@@ -1,0 +1,23 @@
+# Build outputs
+/build/
+/out/
+/target/
+/vcpkg_installed/
+*.pdb
+*.ilk
+*.obj
+
+# Runtime / local
+/logs/
+/saves/
+/.vf/
+*.tracy
+
+# IDE
+/.vs/
+/.vscode/
+/.idea/
+CMakeUserPresets.json
+
+# Claude Code local settings
+.claude/settings.local.json

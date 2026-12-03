@@ -1,0 +1,10 @@
+[package]
+name = "vf-sys"
+description = "Raw bindings to engine/include/vf/vf_api.h"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+path = "src/lib.rs"

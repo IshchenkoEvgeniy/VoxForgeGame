@@ -1,0 +1,26 @@
+[workspace]
+resolver = "3"
+members = ["rust/vf-sys", "rust/vf", "games/colony", "xtask"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "Proprietary"
+publish = false
+
+[workspace.dependencies]
+vf-sys = { path = "rust/vf-sys" }
+vf = { path = "rust/vf" }
+
+# Playable debug builds: dependencies optimized, own code lightly optimized (docs/rules/rust.md).
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 3
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+debug = "line-tables-only"
+# panic must stay "unwind": the engine boundary relies on catch_unwind (docs/rules/ffi.md).

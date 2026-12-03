@@ -1,0 +1,155 @@
+# 09. Интеграция с ИИ
+
+Цель: ИИ-агент (Claude Code или любая другая модель) может **собрать, запустить,
+наблюдать, управлять, проверять и профилировать** движок и игру без человека
+и без GUI. Это не отдельная фича сбоку: она стоит на P4 (команды) и P5 (детерминизм).
+
+## Четыре кита
+
+1. **Реестр команд и запросов со схемами:** всё, что можно сделать, описано машинно.
+2. **Протокол управления** (JSON-RPC 2.0) + **MCP-сервер** поверх него.
+3. **Headless и детерминированный режим:** прогон сценариев без окна, пошагово,
+   воспроизводимо.
+4. **Документация, рассчитанная на агента:** CLAUDE.md, README модулей с инвариантами,
+   плейбуки, единые команды xtask.
+
+## 1. Реестр команд и запросов
+
+Каждая команда или запрос (C++ или Rust) регистрируется с описанием:
+```
+ name          "world.set_voxels"            (пространство.действие, snake_case)
+ kind          command | query
+ doc           короткое описание + пример вызова
+ args_schema   JSON Schema (генерируется из схемы структуры)
+ result_schema JSON Schema
+ flags         mutating, dev_only, cheat, ai_exposed, requires_pause, long_running
+ cost_hint     cheap | medium | expensive (подсказка агенту)
+ errors        перечень кодов ошибок с описанием
+```
+- `cmd.list` и `cmd.describe <name>` дают агенту самодокументируемый интерфейс.
+- `cargo xtask dump-api` выгружает весь реестр в `docs/generated/commands.md` и `.json`.
+  Это всегда актуальная справка, и ИИ читает её, а не угадывает.
+
+## 2. Протокол управления
+
+- Движок в dev/headless слушает **JSON-RPC 2.0** на `127.0.0.1:<port>` (токен из
+  файла `.vf/rpc_token`) или на stdio (когда `vfctl` запускает движок дочерним процессом).
+  В release выключено.
+- Запросы выполняются на снимке состояния сразу, команды ставятся в очередь
+  ближайшего тика (ответ приходит после применения).
+- **Подписки:** `events.subscribe(filter)` даёт поток уведомлений (логи, события игры,
+  изменения).
+- **`vfctl`** (Rust CLI): `vfctl call world.get_voxels '{"box":...}'`,
+  `vfctl run --headless --scenario x`, `vfctl screenshot out.png`, `vfctl log -f`.
+  Подходит агенту без MCP (через Bash) и человеку.
+- **`vf-mcp`** — MCP-сервер, который **автоматически** превращает каждую команду
+  с флагом `ai_exposed` в MCP-инструмент (имя, описание и схема берутся из реестра),
+  а также отдаёт ресурсы: документацию, схемы, текущие логи.
+
+### Базовый набор инструментов (движок, не игра)
+
+| Группа | Команды и запросы |
+|---|---|
+| Жизненный цикл | `engine.status`, `engine.launch(game, world, headless)`, `engine.shutdown`, `game.hot_reload` |
+| Время | `sim.pause`, `sim.resume`, `sim.step(ticks)`, `sim.set_speed`, `sim.run_until(condition, max_ticks)` |
+| Мир (чтение) | `world.get_voxels(box, channel)`, `world.find_voxels(type, box)`, `world.stats`, `world.hash` |
+| Мир (правка) | `world.set_voxels`, `world.fill_box`, `world.load_template(name, pos)` |
+| **Текстовое зрение** | `view.ascii_slice(z, rect, layers)`, `view.ascii_column`, `view.legend` |
+| Визуальное зрение | `view.screenshot(camera?, size, overlays)`, `camera.set/look_at/orbit`, `debug.draw_*`, `debug.clear` |
+| ECS | `ecs.query(filter, fields, limit)`, `entity.inspect(id)`, `entity.spawn(prefab, pos)`, `entity.set(id, component, json)`, `entity.destroy` |
+| Навигация | `nav.path(from, to, profile)` (с визуализацией), `nav.can_reach`, `nav.regions_at` |
+| Диагностика | `log.read(since, level, filter)`, `profiler.frame_stats`, `profiler.capture(frames)`, `mem.stats`, `jobs.stats` |
+| Тесты | `scenario.run(path)`, `replay.record/stop/play`, `state.snapshot/restore` |
+| Контент | `content.reload`, `content.validate`, `registry.list(kind)` |
+| Справка | `cmd.list`, `cmd.describe`, `docs.get(topic)` |
+
+Игра добавляет свои: `colony.designate_mine`, `colony.list_colonists`,
+`colony.jobs_queue`, `adventure.player_move`, …
+
+### Текстовое зрение: ASCII-срезы
+
+Скриншоты дороги для контекста модели и неточны. Поэтому есть DF-стиль срез уровня:
+```
+ view.ascii_slice z=12 rect=[0,0,24,10] layers=[blocks,entities,designation]
+ z=12   x→ 0         1         2
+        0123456789012345678901234
+   0    #########################
+   1    #......#.......~~~~~....#
+   2    #..@...+.......~~~~~....#      легенда:
+   3    #......#..%%...~~~~~....#      # камень  . пол  + дверь  ~ вода(ур≥4)
+   4    ####+###..%%............#      @ колонист(id 17)  % склад  M назначено копать
+   5    #MMMMMM#................#
+```
+Легенда генерируется из контента: у каждого типа вокселя и сущности есть символ
+`ascii` (по умолчанию первая буква). Ответ дополнительно содержит JSON с id
+сущностей по координатам.
+
+## 3. Headless, детерминизм, сценарии
+
+- `vfhost --headless` работает без окна и GPU (рендер выключен или идёт offscreen для
+  скриншотов), тикает с максимальной скоростью или пошагово по RPC.
+- **Сценарии** — декларативные тесты поведения, которые ИИ пишет сам, чтобы проверить
+  фичу:
+```toml
+# scenarios/colony/mining_basic.scenario.toml
+[setup]
+game = "colony"
+world = { template = "flat_test", seed = 42, size = [64, 32, 64] }
+commands = [
+  { cmd = "entity.spawn", args = { prefab = "colony:colonist", pos = [10, 5, 10] } },
+  { cmd = "world.fill_box", args = { box = [[20,0,20],[24,4,24]], state = "core:granite" } },
+  { cmd = "colony.designate_mine", args = { area = [[20,1,20],[24,4,24]], priority = 3 } },
+]
+
+[[step]]
+run_ticks = 3000
+
+[[assert]]
+query = "world.find_voxels"
+args = { type = "core:granite", box = [[20,1,20],[24,4,24]] }
+expect = { count = 0 }
+
+[[assert]]
+query = "ecs.query"
+args = { filter = "colony:item_stone" }
+expect = { count_min = 1 }
+
+[perf]
+max_tick_ms_p99 = 4.0
+```
+- `cargo xtask scenario <path|all>` выдаёт JSON-отчёт: pass/fail, на каком тике
+  упало, хэш мира, перцентили времени тика. При падении автоматически сохраняются
+  реплей, ASCII-срез и скриншот (если есть GPU).
+- **Реплеи:** seed + журнал команд. Баг, пойманный где угодно, воспроизводится
+  `replay.play` до тика N, затем `state.snapshot`, и агент исследует его запросами.
+- **Тест детерминизма:** каждый сценарий в CI прогоняется в 1 и N потоках со сравнением
+  `world.hash`.
+- **Golden-скриншоты** для рендера: сцена-сценарий и сравнение с допуском (FLIP/SSIM).
+
+## 4. Структурированная диагностика
+
+- Логи — JSON Lines в `logs/latest.jsonl`: `{t, tick, level, module, code, msg, data}`,
+  плюс человекочитаемая копия в консоли. Коды ошибок стабильные (`VF-W-0103`), их
+  описания лежат в `docs/generated/errors.md`.
+- **Ошибки с подсказкой:** не «invalid argument», а «`world.set_voxels`: state
+  'core:granit' не найден. Похожие: core:granite, core:granite_bricks».
+- `profiler.frame_stats` выдаёт JSON: время фаз и систем (p50/p95/p99), длины очередей,
+  память по тегам, число чанков по стадиям. Агенту не нужен Tracy GUI.
+- Бенчмарки (`cargo xtask bench`) пишут JSON и сравнивают с базой (`bench/baseline.json`).
+  Регрессия больше порога роняет CI.
+
+## 5. Документация для агента
+
+- `CLAUDE.md` / `AGENTS.md` в корне: правила, команды, определение готовности.
+- `engine/src/<module>/README.md` и `games/<game>/src/<module>/README.md`: назначение,
+  **инварианты**, горячие пути, точки расширения, ссылки на главы.
+- `docs/ai/playbooks/` — пошаговые рецепты частых задач (добавить блок, компонент
+  с системой, команду, сценарий, расследовать регрессию).
+- `docs/generated/` — выгрузки реестров (команды, компоненты, каналы, ошибки).
+  Генерируются, вручную не правятся.
+
+## Безопасность
+
+- RPC только на localhost, с токеном. В release-сборках код сервера не компилируется.
+- Команды с флагом `cheat`/`dev_only` недоступны в обычной игре.
+- MCP-сервер не выполняет произвольный код или shell: только зарегистрированные команды.

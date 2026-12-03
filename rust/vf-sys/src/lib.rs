@@ -1,0 +1,753 @@
+//! Raw bindings to `engine/include/vf/vf_api.h` (ABI v0.1).
+//!
+//! Hand-written mirror of the C header until `cargo xtask gen-bindings` (bindgen, needs libclang)
+//! is set up. `cargo xtask check-api` compares every size, alignment, field offset and constant
+//! below with what the C compiler produces, so a mismatch cannot slip through.
+//!
+//! Do not use this crate from games: use the safe `vf` crate.
+#![allow(clippy::missing_safety_doc)]
+
+use core::ffi::{c_char, c_void};
+use core::marker::{PhantomData, PhantomPinned};
+
+// ===================================================================================== basic types
+
+macro_rules! opaque {
+    ($($name:ident),*) => {$(
+        #[repr(C)]
+        pub struct $name {
+            _private: [u8; 0],
+            _marker: PhantomData<(*mut u8, PhantomPinned)>,
+        }
+    )*};
+}
+opaque!(VfEngine, VfWorld, VfSystemCtx, VfCmdCtx, VfJsonWriter);
+
+pub type VfEntity = u64;
+pub type VfComponentId = u32;
+pub type VfResourceId = u32;
+pub type VfSystemId = u32;
+pub type VfPhaseId = u32;
+pub type VfChannelId = u32;
+pub type VfVoxelState = u32;
+pub type VfStringId = u32;
+pub type VfTick = u64;
+pub type VfJobHandle = u64;
+pub type VfResult = u32;
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct VfStr {
+    pub ptr: *const c_char,
+    pub len: usize,
+}
+
+impl VfStr {
+    pub const EMPTY: VfStr = VfStr { ptr: core::ptr::null(), len: 0 };
+
+    /// Borrows a Rust string. The result is valid only as long as `s` is.
+    pub const fn from_str(s: &str) -> VfStr {
+        VfStr { ptr: s.as_ptr() as *const c_char, len: s.len() }
+    }
+
+    /// # Safety
+    /// `ptr..ptr+len` must be valid UTF-8 that outlives the returned reference.
+    pub unsafe fn as_str<'a>(&self) -> &'a str {
+        if self.ptr.is_null() || self.len == 0 {
+            return "";
+        }
+        // SAFETY: guaranteed by the caller; invalid UTF-8 is replaced by an empty string.
+        let bytes = unsafe { core::slice::from_raw_parts(self.ptr as *const u8, self.len) };
+        core::str::from_utf8(bytes).unwrap_or("")
+    }
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct VfIVec3 {
+    pub x: i32,
+    pub y: i32,
+    pub z: i32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct VfVec3 {
+    pub x: f32,
+    pub y: f32,
+    pub z: f32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct VfDVec3 {
+    pub x: f64,
+    pub y: f64,
+    pub z: f64,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct VfIBox {
+    pub min: VfIVec3,
+    pub max: VfIVec3,
+}
+
+// ===================================================================================== constants
+
+pub const VF_ABI_MAJOR: u32 = 0;
+pub const VF_ABI_MINOR: u32 = 1;
+
+pub const VF_OK: VfResult = 0;
+pub const VF_ERR_UNKNOWN: VfResult = 1;
+pub const VF_ERR_INVALID_ARG: VfResult = 2;
+pub const VF_ERR_INVALID_HANDLE: VfResult = 3;
+pub const VF_ERR_WRONG_PHASE: VfResult = 4;
+pub const VF_ERR_NOT_FOUND: VfResult = 5;
+pub const VF_ERR_ALREADY_EXISTS: VfResult = 6;
+pub const VF_ERR_OUT_OF_MEMORY: VfResult = 7;
+pub const VF_ERR_BUFFER_TOO_SMALL: VfResult = 8;
+pub const VF_ERR_SCHEMA_MISMATCH: VfResult = 9;
+pub const VF_ERR_ABI_MISMATCH: VfResult = 10;
+pub const VF_ERR_NOT_LOADED: VfResult = 11;
+pub const VF_ERR_CANCELLED: VfResult = 12;
+pub const VF_ERR_GAME_PANIC: VfResult = 13;
+pub const VF_ERR_VALIDATION: VfResult = 14;
+pub const VF_ERR_NOT_IMPLEMENTED: VfResult = 15;
+
+pub const VF_FIELD_BOOL: u32 = 1;
+pub const VF_FIELD_U8: u32 = 2;
+pub const VF_FIELD_U16: u32 = 3;
+pub const VF_FIELD_U32: u32 = 4;
+pub const VF_FIELD_U64: u32 = 5;
+pub const VF_FIELD_I8: u32 = 6;
+pub const VF_FIELD_I16: u32 = 7;
+pub const VF_FIELD_I32: u32 = 8;
+pub const VF_FIELD_I64: u32 = 9;
+pub const VF_FIELD_F32: u32 = 10;
+pub const VF_FIELD_F64: u32 = 11;
+pub const VF_FIELD_ENTITY: u32 = 12;
+pub const VF_FIELD_STRING_ID: u32 = 13;
+pub const VF_FIELD_IVEC3: u32 = 14;
+pub const VF_FIELD_VEC3: u32 = 15;
+pub const VF_FIELD_DVEC3: u32 = 16;
+pub const VF_FIELD_IBOX: u32 = 17;
+pub const VF_FIELD_TICK: u32 = 18;
+pub const VF_FIELD_VOXEL_STATE: u32 = 19;
+pub const VF_FIELD_REGISTRY_ID: u32 = 20;
+pub const VF_FIELD_STRUCT: u32 = 21;
+
+pub const VF_TYPE_FLAG_REPLICATED: u32 = 0x1;
+pub const VF_TYPE_FLAG_NO_SAVE: u32 = 0x2;
+pub const VF_TYPE_FLAG_TAG: u32 = 0x4;
+
+pub const VF_ACCESS_READ: u32 = 1;
+pub const VF_ACCESS_WRITE: u32 = 2;
+pub const VF_ACCESS_OPTIONAL_READ: u32 = 3;
+pub const VF_ACCESS_OPTIONAL_WRITE: u32 = 4;
+pub const VF_ACCESS_WITH: u32 = 5;
+pub const VF_ACCESS_WITHOUT: u32 = 6;
+
+pub const VF_SYSTEM_FLAG_MAIN_THREAD: u32 = 0x1;
+pub const VF_SYSTEM_FLAG_EXCLUSIVE: u32 = 0x2;
+pub const VF_SYSTEM_FLAG_VOXEL_READ: u32 = 0x4;
+pub const VF_SYSTEM_FLAG_VOXEL_EDIT: u32 = 0x8;
+
+pub const VF_PHASE_BEGIN_TICK: VfPhaseId = 1;
+pub const VF_PHASE_PRE_TICK: VfPhaseId = 2;
+pub const VF_PHASE_TICK: VfPhaseId = 3;
+pub const VF_PHASE_POST_TICK: VfPhaseId = 4;
+pub const VF_PHASE_WORLD_UPDATE: VfPhaseId = 5;
+pub const VF_PHASE_END_TICK: VfPhaseId = 6;
+
+pub const VF_CMD_KIND_COMMAND: u32 = 1;
+pub const VF_CMD_KIND_QUERY: u32 = 2;
+
+pub const VF_CMD_FLAG_AI_EXPOSED: u32 = 0x01;
+pub const VF_CMD_FLAG_DEV_ONLY: u32 = 0x02;
+pub const VF_CMD_FLAG_CHEAT: u32 = 0x04;
+pub const VF_CMD_FLAG_UNDOABLE: u32 = 0x08;
+pub const VF_CMD_FLAG_REQUIRES_PAUSE: u32 = 0x10;
+pub const VF_CMD_FLAG_LONG_RUNNING: u32 = 0x20;
+
+pub const VF_COST_CHEAP: u32 = 1;
+pub const VF_COST_MEDIUM: u32 = 2;
+pub const VF_COST_EXPENSIVE: u32 = 3;
+
+pub const VF_CHUNK_SIZE: u32 = 32;
+
+pub const VF_CHANNEL_STORAGE_PALETTED: u32 = 1;
+pub const VF_CHANNEL_STORAGE_DENSE: u32 = 2;
+pub const VF_CHANNEL_STORAGE_SPARSE: u32 = 3;
+pub const VF_CHANNEL_STORAGE_BITSET: u32 = 4;
+pub const VF_CHANNEL_AUTHORITATIVE: u32 = 1;
+pub const VF_CHANNEL_DERIVED: u32 = 2;
+
+pub const VF_PRIORITY_CRITICAL: u32 = 0;
+pub const VF_PRIORITY_HIGH: u32 = 1;
+pub const VF_PRIORITY_NORMAL: u32 = 2;
+pub const VF_PRIORITY_LOW: u32 = 3;
+pub const VF_PRIORITY_IDLE: u32 = 4;
+
+pub const VF_LOG_TRACE: u32 = 0;
+pub const VF_LOG_DEBUG: u32 = 1;
+pub const VF_LOG_INFO: u32 = 2;
+pub const VF_LOG_WARN: u32 = 3;
+pub const VF_LOG_ERROR: u32 = 4;
+
+pub const VF_GAME_ENTRY_SYMBOL: &str = "vf_game_entry";
+
+// ===================================================================================== reflection
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct VfFieldDesc {
+    pub name: VfStr,
+    pub r#type: u32,
+    pub offset: u32,
+    pub array_len: u32,
+    pub flags: u32,
+    pub doc: VfStr,
+    pub registry_name: VfStr,
+    pub renamed_from: VfStr,
+    pub nested: *const VfTypeDesc,
+    pub default_value: *const c_void,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct VfTypeDesc {
+    pub struct_size: u32,
+    pub name: VfStr,
+    pub version: u32,
+    pub size: u32,
+    pub align: u32,
+    pub flags: u32,
+    pub fields: *const VfFieldDesc,
+    pub field_count: u32,
+    pub doc: VfStr,
+}
+
+// ===================================================================================== systems
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct VfTermDesc {
+    pub component: VfComponentId,
+    pub access: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct VfResourceAccess {
+    pub resource: VfResourceId,
+    pub access: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct VfIter {
+    pub count: u32,
+    pub column_count: u32,
+    pub entities: *const VfEntity,
+    pub columns: *const *mut c_void,
+    pub tick: VfTick,
+    pub dt: f32,
+    pub lod: u32,
+}
+
+pub type VfSystemFn =
+    Option<unsafe extern "C" fn(ctx: *mut VfSystemCtx, it: *const VfIter, user: *mut c_void) -> VfResult>;
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct VfSystemDesc {
+    pub struct_size: u32,
+    pub name: VfStr,
+    pub phase: VfPhaseId,
+    pub terms: *const VfTermDesc,
+    pub term_count: u32,
+    pub resources: *const VfResourceAccess,
+    pub resource_count: u32,
+    pub every_n_ticks: u32,
+    pub flags: u32,
+    pub run_after: *const VfStr,
+    pub run_after_count: u32,
+    pub run_before: *const VfStr,
+    pub run_before_count: u32,
+    pub mode: VfStr,
+    pub grain: u32,
+    pub r#fn: VfSystemFn,
+    pub user: *mut c_void,
+}
+
+// ===================================================================================== commands
+
+pub type VfCmdValidateFn =
+    Option<unsafe extern "C" fn(ctx: *mut VfCmdCtx, args: *const c_void, user: *mut c_void) -> VfResult>;
+pub type VfCmdApplyFn = Option<
+    unsafe extern "C" fn(
+        ctx: *mut VfCmdCtx,
+        args: *const c_void,
+        out: *mut VfJsonWriter,
+        user: *mut c_void,
+    ) -> VfResult,
+>;
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct VfCommandDesc {
+    pub struct_size: u32,
+    pub name: VfStr,
+    pub kind: u32,
+    pub flags: u32,
+    pub cost_hint: u32,
+    pub doc: VfStr,
+    pub example_json: VfStr,
+    pub args_type: *const VfTypeDesc,
+    pub result_schema_json: VfStr,
+    pub validate: VfCmdValidateFn,
+    pub apply: VfCmdApplyFn,
+    pub user: *mut c_void,
+}
+
+// ===================================================================================== voxels
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct VfChannelDesc {
+    pub struct_size: u32,
+    pub name: VfStr,
+    pub element_bits: u32,
+    pub storage: u32,
+    pub persistence: u32,
+    pub default_value: u32,
+    pub flags: u32,
+    pub doc: VfStr,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct VfVoxelEdit {
+    pub pos: VfIVec3,
+    pub channel: VfChannelId,
+    pub value: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct VfVoxelChange {
+    pub pos: VfIVec3,
+    pub channel: VfChannelId,
+    pub old_value: u32,
+    pub new_value: u32,
+}
+
+pub type VfVoxelChangeFn = Option<
+    unsafe extern "C" fn(
+        ctx: *mut VfSystemCtx,
+        changes: *const VfVoxelChange,
+        count: u32,
+        user: *mut c_void,
+    ) -> VfResult,
+>;
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct VfVoxelSubscriptionDesc {
+    pub struct_size: u32,
+    pub name: VfStr,
+    pub channels: *const VfChannelId,
+    pub channel_count: u32,
+    pub phase: VfPhaseId,
+    pub r#fn: VfVoxelChangeFn,
+    pub user: *mut c_void,
+}
+
+// ===================================================================================== jobs
+
+pub type VfJobFn = Option<unsafe extern "C" fn(user: *mut c_void)>;
+pub type VfParallelForFn = Option<unsafe extern "C" fn(begin: u32, end: u32, user: *mut c_void)>;
+
+// ===================================================================================== engine API
+
+type E = *mut VfEngine;
+type Ctx = *mut VfSystemCtx;
+type Jw = *mut VfJsonWriter;
+
+/// Engine -> game function table. `None` = not implemented in this engine build (v0.x).
+#[repr(C)]
+pub struct VfEngineApi {
+    pub struct_size: u32,
+    pub abi_major: u32,
+    pub abi_minor: u32,
+
+    pub last_error: Option<unsafe extern "C" fn(E) -> VfStr>,
+    pub log: Option<unsafe extern "C" fn(E, u32, VfStr, VfStr, u32, VfStr)>,
+    pub profile_begin: Option<unsafe extern "C" fn(E, VfStr, VfStr, u32) -> u64>,
+    pub profile_end: Option<unsafe extern "C" fn(E, u64)>,
+    pub profile_plot: Option<unsafe extern "C" fn(E, VfStr, f64)>,
+
+    pub mem_alloc: Option<unsafe extern "C" fn(usize, usize, u32) -> *mut c_void>,
+    pub mem_free: Option<unsafe extern "C" fn(*mut c_void, usize, usize, u32)>,
+    pub frame_alloc: Option<unsafe extern "C" fn(Ctx, usize, usize) -> *mut c_void>,
+
+    pub string_intern: Option<unsafe extern "C" fn(E, VfStr) -> VfStringId>,
+    pub string_get: Option<unsafe extern "C" fn(E, VfStringId) -> VfStr>,
+
+    pub component_register:
+        Option<unsafe extern "C" fn(E, *const VfTypeDesc, *mut VfComponentId) -> VfResult>,
+    pub resource_register:
+        Option<unsafe extern "C" fn(E, *const VfTypeDesc, *const c_void, *mut VfResourceId) -> VfResult>,
+    pub phase_register: Option<unsafe extern "C" fn(E, VfStr, VfPhaseId, *mut VfPhaseId) -> VfResult>,
+    pub system_register: Option<unsafe extern "C" fn(E, *const VfSystemDesc, *mut VfSystemId) -> VfResult>,
+    pub command_register: Option<unsafe extern "C" fn(E, *const VfCommandDesc) -> VfResult>,
+    pub channel_register: Option<unsafe extern "C" fn(E, *const VfChannelDesc, *mut VfChannelId) -> VfResult>,
+    pub voxel_subscribe: Option<unsafe extern "C" fn(E, *const VfVoxelSubscriptionDesc) -> VfResult>,
+    pub content_schema_register: Option<unsafe extern "C" fn(E, VfStr, *const VfTypeDesc) -> VfResult>,
+
+    pub voxel_state_lookup: Option<unsafe extern "C" fn(E, VfStr, *mut VfVoxelState) -> VfResult>,
+    pub registry_lookup: Option<unsafe extern "C" fn(E, VfStr, VfStr, *mut u32) -> VfResult>,
+
+    pub ctx_world: Option<unsafe extern "C" fn(Ctx) -> *mut VfWorld>,
+    pub ctx_rng_u64: Option<unsafe extern "C" fn(Ctx, u32) -> u64>,
+    pub resource_get: Option<unsafe extern "C" fn(Ctx, VfResourceId, *mut *mut c_void) -> VfResult>,
+
+    pub entities_spawn: Option<
+        unsafe extern "C" fn(
+            Ctx,
+            *const VfComponentId,
+            u32,
+            *const *const c_void,
+            u32,
+            *mut VfEntity,
+        ) -> VfResult,
+    >,
+    pub entities_destroy: Option<unsafe extern "C" fn(Ctx, *const VfEntity, u32) -> VfResult>,
+    pub components_set:
+        Option<unsafe extern "C" fn(Ctx, VfComponentId, *const VfEntity, *const c_void, u32) -> VfResult>,
+    pub components_remove: Option<unsafe extern "C" fn(Ctx, VfComponentId, *const VfEntity, u32) -> VfResult>,
+    pub components_get: Option<
+        unsafe extern "C" fn(Ctx, VfComponentId, *const VfEntity, *mut c_void, *mut u8, u32) -> VfResult,
+    >,
+
+    pub voxels_read_box: Option<unsafe extern "C" fn(Ctx, VfIBox, VfChannelId, *mut u32, usize) -> VfResult>,
+    pub voxels_read_points:
+        Option<unsafe extern "C" fn(Ctx, VfChannelId, *const VfIVec3, *mut u32, u32) -> VfResult>,
+    pub voxels_edit: Option<unsafe extern "C" fn(Ctx, *const VfVoxelEdit, u32) -> VfResult>,
+    pub voxels_fill_box: Option<unsafe extern "C" fn(Ctx, VfIBox, VfChannelId, u32) -> VfResult>,
+    pub voxels_raycast: Option<
+        unsafe extern "C" fn(
+            Ctx,
+            *const VfDVec3,
+            *const VfVec3,
+            *const f32,
+            u32,
+            *mut VfIVec3,
+            *mut u8,
+            *mut u8,
+        ) -> VfResult,
+    >,
+
+    pub command_submit: Option<unsafe extern "C" fn(E, VfStr, *const c_void) -> VfResult>,
+    pub command_submit_json: Option<unsafe extern "C" fn(E, VfStr, VfStr) -> VfResult>,
+    pub cmd_ctx_world: Option<unsafe extern "C" fn(*mut VfCmdCtx) -> *mut VfWorld>,
+    pub cmd_ctx_as_system: Option<unsafe extern "C" fn(*mut VfCmdCtx) -> Ctx>,
+
+    pub json_begin_object: Option<unsafe extern "C" fn(Jw)>,
+    pub json_end_object: Option<unsafe extern "C" fn(Jw)>,
+    pub json_begin_array: Option<unsafe extern "C" fn(Jw)>,
+    pub json_end_array: Option<unsafe extern "C" fn(Jw)>,
+    pub json_key: Option<unsafe extern "C" fn(Jw, VfStr)>,
+    pub json_string: Option<unsafe extern "C" fn(Jw, VfStr)>,
+    pub json_i64: Option<unsafe extern "C" fn(Jw, i64)>,
+    pub json_f64: Option<unsafe extern "C" fn(Jw, f64)>,
+    pub json_bool: Option<unsafe extern "C" fn(Jw, bool)>,
+    pub json_null: Option<unsafe extern "C" fn(Jw)>,
+    pub json_component: Option<unsafe extern "C" fn(Jw, VfComponentId, *const c_void) -> VfResult>,
+
+    pub job_spawn: Option<unsafe extern "C" fn(E, u32, VfJobFn, *mut c_void) -> VfJobHandle>,
+    pub job_wait: Option<unsafe extern "C" fn(E, VfJobHandle)>,
+    pub parallel_for: Option<unsafe extern "C" fn(Ctx, u32, u32, VfParallelForFn, *mut c_void)>,
+
+    pub mode_register: Option<unsafe extern "C" fn(E, VfStr, VfStr, VfStr, VfStr) -> VfResult>,
+}
+
+// ===================================================================================== game API
+
+/// Game -> engine table, returned by the exported `vf_game_entry`.
+#[repr(C)]
+pub struct VfGameApi {
+    pub struct_size: u32,
+    pub abi_major: u32,
+    pub abi_minor: u32,
+    pub name: VfStr,
+    pub version: VfStr,
+    pub init: Option<unsafe extern "C" fn(E, *const VfEngineApi, bool) -> VfResult>,
+    pub before_reload: Option<unsafe extern "C" fn(E) -> VfResult>,
+    pub shutdown: Option<unsafe extern "C" fn(E)>,
+}
+
+pub type VfGameEntryFn = Option<unsafe extern "C" fn(abi_major: u32, abi_minor: u32) -> *const VfGameApi>;
+
+// ===================================================================================== layout dump
+
+/// Same output format as `engine/tests/api_layout_dump.c`; compared by `cargo xtask check-api`.
+pub mod layout {
+    use super::*;
+    use core::fmt::Write;
+    use core::mem::{align_of, offset_of, size_of};
+
+    macro_rules! s {
+        ($out:ident, $t:ident { $($f:ident),* $(,)? }) => {{
+            let _ = writeln!($out, "S {} {} {}", stringify!($t), size_of::<$t>(), align_of::<$t>());
+            $(
+                let _ = writeln!(
+                    $out, "F {}.{} {}", stringify!($t), stringify!($f).trim_start_matches("r#"), offset_of!($t, $f)
+                );
+            )*
+        }};
+    }
+    macro_rules! k {
+        ($out:ident, $($k:ident),* $(,)?) => {$( let _ = writeln!($out, "K {} {}", stringify!($k), $k as u64); )*};
+    }
+
+    pub fn dump() -> String {
+        let mut o = String::new();
+        s!(o, VfStr { ptr, len });
+        s!(o, VfIVec3 { x, y, z });
+        s!(o, VfVec3 { x, y, z });
+        s!(o, VfDVec3 { x, y, z });
+        s!(o, VfIBox { min, max });
+        s!(
+            o,
+            VfFieldDesc {
+                name,
+                r#type,
+                offset,
+                array_len,
+                flags,
+                doc,
+                registry_name,
+                renamed_from,
+                nested,
+                default_value
+            }
+        );
+        s!(o, VfTypeDesc { struct_size, name, version, size, align, flags, fields, field_count, doc });
+        s!(o, VfTermDesc { component, access });
+        s!(o, VfResourceAccess { resource, access });
+        s!(o, VfIter { count, column_count, entities, columns, tick, dt, lod });
+        s!(
+            o,
+            VfSystemDesc {
+                struct_size,
+                name,
+                phase,
+                terms,
+                term_count,
+                resources,
+                resource_count,
+                every_n_ticks,
+                flags,
+                run_after,
+                run_after_count,
+                run_before,
+                run_before_count,
+                mode,
+                grain,
+                r#fn,
+                user
+            }
+        );
+        s!(
+            o,
+            VfCommandDesc {
+                struct_size,
+                name,
+                kind,
+                flags,
+                cost_hint,
+                doc,
+                example_json,
+                args_type,
+                result_schema_json,
+                validate,
+                apply,
+                user
+            }
+        );
+        s!(
+            o,
+            VfChannelDesc {
+                struct_size,
+                name,
+                element_bits,
+                storage,
+                persistence,
+                default_value,
+                flags,
+                doc
+            }
+        );
+        s!(o, VfVoxelEdit { pos, channel, value });
+        s!(o, VfVoxelChange { pos, channel, old_value, new_value });
+        s!(o, VfVoxelSubscriptionDesc { struct_size, name, channels, channel_count, phase, r#fn, user });
+        s!(
+            o,
+            VfEngineApi {
+                struct_size,
+                abi_major,
+                abi_minor,
+                last_error,
+                log,
+                profile_begin,
+                profile_end,
+                profile_plot,
+                mem_alloc,
+                mem_free,
+                frame_alloc,
+                string_intern,
+                string_get,
+                component_register,
+                resource_register,
+                phase_register,
+                system_register,
+                command_register,
+                channel_register,
+                voxel_subscribe,
+                content_schema_register,
+                voxel_state_lookup,
+                registry_lookup,
+                ctx_world,
+                ctx_rng_u64,
+                resource_get,
+                entities_spawn,
+                entities_destroy,
+                components_set,
+                components_remove,
+                components_get,
+                voxels_read_box,
+                voxels_read_points,
+                voxels_edit,
+                voxels_fill_box,
+                voxels_raycast,
+                command_submit,
+                command_submit_json,
+                cmd_ctx_world,
+                cmd_ctx_as_system,
+                json_begin_object,
+                json_end_object,
+                json_begin_array,
+                json_end_array,
+                json_key,
+                json_string,
+                json_i64,
+                json_f64,
+                json_bool,
+                json_null,
+                json_component,
+                job_spawn,
+                job_wait,
+                parallel_for,
+                mode_register
+            }
+        );
+        s!(o, VfGameApi { struct_size, abi_major, abi_minor, name, version, init, before_reload, shutdown });
+
+        k!(o, VF_ABI_MAJOR, VF_ABI_MINOR);
+        k!(
+            o,
+            VF_OK,
+            VF_ERR_UNKNOWN,
+            VF_ERR_INVALID_ARG,
+            VF_ERR_INVALID_HANDLE,
+            VF_ERR_WRONG_PHASE,
+            VF_ERR_NOT_FOUND,
+            VF_ERR_ALREADY_EXISTS,
+            VF_ERR_OUT_OF_MEMORY,
+            VF_ERR_BUFFER_TOO_SMALL,
+            VF_ERR_SCHEMA_MISMATCH,
+            VF_ERR_ABI_MISMATCH,
+            VF_ERR_NOT_LOADED,
+            VF_ERR_CANCELLED,
+            VF_ERR_GAME_PANIC,
+            VF_ERR_VALIDATION,
+            VF_ERR_NOT_IMPLEMENTED
+        );
+        k!(
+            o,
+            VF_FIELD_BOOL,
+            VF_FIELD_U8,
+            VF_FIELD_U16,
+            VF_FIELD_U32,
+            VF_FIELD_U64,
+            VF_FIELD_I8,
+            VF_FIELD_I16,
+            VF_FIELD_I32,
+            VF_FIELD_I64,
+            VF_FIELD_F32,
+            VF_FIELD_F64,
+            VF_FIELD_ENTITY,
+            VF_FIELD_STRING_ID,
+            VF_FIELD_IVEC3,
+            VF_FIELD_VEC3,
+            VF_FIELD_DVEC3,
+            VF_FIELD_IBOX,
+            VF_FIELD_TICK,
+            VF_FIELD_VOXEL_STATE,
+            VF_FIELD_REGISTRY_ID,
+            VF_FIELD_STRUCT
+        );
+        k!(o, VF_TYPE_FLAG_REPLICATED, VF_TYPE_FLAG_NO_SAVE, VF_TYPE_FLAG_TAG);
+        k!(
+            o,
+            VF_ACCESS_READ,
+            VF_ACCESS_WRITE,
+            VF_ACCESS_OPTIONAL_READ,
+            VF_ACCESS_OPTIONAL_WRITE,
+            VF_ACCESS_WITH,
+            VF_ACCESS_WITHOUT
+        );
+        k!(
+            o,
+            VF_SYSTEM_FLAG_MAIN_THREAD,
+            VF_SYSTEM_FLAG_EXCLUSIVE,
+            VF_SYSTEM_FLAG_VOXEL_READ,
+            VF_SYSTEM_FLAG_VOXEL_EDIT
+        );
+        k!(
+            o,
+            VF_PHASE_BEGIN_TICK,
+            VF_PHASE_PRE_TICK,
+            VF_PHASE_TICK,
+            VF_PHASE_POST_TICK,
+            VF_PHASE_WORLD_UPDATE,
+            VF_PHASE_END_TICK
+        );
+        k!(o, VF_CMD_KIND_COMMAND, VF_CMD_KIND_QUERY);
+        k!(
+            o,
+            VF_CMD_FLAG_AI_EXPOSED,
+            VF_CMD_FLAG_DEV_ONLY,
+            VF_CMD_FLAG_CHEAT,
+            VF_CMD_FLAG_UNDOABLE,
+            VF_CMD_FLAG_REQUIRES_PAUSE,
+            VF_CMD_FLAG_LONG_RUNNING
+        );
+        k!(o, VF_COST_CHEAP, VF_COST_MEDIUM, VF_COST_EXPENSIVE);
+        k!(o, VF_CHUNK_SIZE);
+        k!(
+            o,
+            VF_CHANNEL_STORAGE_PALETTED,
+            VF_CHANNEL_STORAGE_DENSE,
+            VF_CHANNEL_STORAGE_SPARSE,
+            VF_CHANNEL_STORAGE_BITSET,
+            VF_CHANNEL_AUTHORITATIVE,
+            VF_CHANNEL_DERIVED
+        );
+        k!(o, VF_PRIORITY_CRITICAL, VF_PRIORITY_HIGH, VF_PRIORITY_NORMAL, VF_PRIORITY_LOW, VF_PRIORITY_IDLE);
+        k!(o, VF_LOG_TRACE, VF_LOG_DEBUG, VF_LOG_INFO, VF_LOG_WARN, VF_LOG_ERROR);
+        o
+    }
+}

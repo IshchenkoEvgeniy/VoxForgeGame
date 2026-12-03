@@ -1,0 +1,43 @@
+#pragma once
+
+#include "core/types.h"
+
+#include <string>
+#include <string_view>
+#include <vector>
+
+// OS abstraction (ADR-011: Windows only, but every OS call lives here so a port stays possible).
+// All strings are UTF-8.
+namespace vf::platform {
+
+// ---- time ----
+u64 now_ns(); // monotonic
+void sleep_ns(u64 ns);
+
+// ---- process ----
+std::vector<std::string> command_line_args(); // argv[0] excluded
+u32 process_id();
+void install_interrupt_handler();             // Ctrl+C / console close -> interrupt_requested()
+bool interrupt_requested();
+
+// ---- dynamic libraries ----
+struct DynLib;
+DynLib* dynlib_open(std::string_view path, std::string* error);
+void* dynlib_symbol(DynLib* lib, const char* name);
+void dynlib_close(DynLib* lib);
+
+// ---- files ----
+bool file_exists(std::string_view path);
+bool file_write_time(std::string_view path, u64* out_time); // opaque monotonic-ish timestamp
+bool file_copy(std::string_view from, std::string_view to, std::string* error);
+bool file_delete(std::string_view path);
+bool file_is_readable_exclusive(std::string_view path); // false while a writer (linker) holds it
+bool dir_create_all(std::string_view path);
+bool dir_remove_empty(std::string_view path); // removes the directory only if it is empty
+std::string temp_dir(); // with trailing separator
+std::string path_absolute(std::string_view path);
+std::string path_filename_stem(std::string_view path);
+
+std::string last_error_message();
+
+} // namespace vf::platform
