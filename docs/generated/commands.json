@@ -50,39 +50,6 @@
     },
     {
       "cost": "cheap",
-      "doc": "Makes the colony say a line in the log (a test command for tools and AI agents).",
-      "example": {
-        "text": "hello",
-        "times": 2
-      },
-      "flags": [
-        "ai_exposed"
-      ],
-      "kind": "command",
-      "name": "colony.say",
-      "owner": "game",
-      "params": {
-        "additionalProperties": false,
-        "description": "Makes the colony say a line in the log (a test command for tools and AI agents).",
-        "properties": {
-          "text": {
-            "default": "",
-            "description": "Text to log; must not be empty.",
-            "type": "string"
-          },
-          "times": {
-            "default": 1,
-            "description": "How many times to say it, 1..=10.",
-            "maximum": 4294967295,
-            "minimum": 0,
-            "type": "integer"
-          }
-        },
-        "type": "object"
-      }
-    },
-    {
-      "cost": "cheap",
       "doc": "Stops the engine after the current request (clean shutdown, logs flushed).",
       "flags": [
         "ai_exposed"
@@ -365,5 +332,5 @@
       }
     }
   ],
-  "game": "colony"
+  "game": "none"
 }

@@ -30,9 +30,9 @@ pub enum Phase {
 /// ```ignore
 /// #[derive(Clone, Copy, Default, vf::Schema)]
 /// #[repr(C)]
-/// #[vf(name = "colony:stats")]
+/// #[vf(name = "mygame:stats")]
 /// pub struct Stats { pub heartbeats: u64 }
-/// impl vf::Resource for Stats { const NAME: &'static str = "colony:stats"; }
+/// impl vf::Resource for Stats { const NAME: &'static str = "mygame:stats"; }
 /// ```
 pub trait Resource: Copy + 'static {
     /// Registry name, `"namespace:snake_name"`.

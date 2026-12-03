@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["rust/vf-sys", "rust/vf-macros", "rust/vf", "games/colony", "tools/vf-client", "tools/vfctl", "tools/vf-mcp", "xtask"]
+members = ["rust/vf-sys", "rust/vf-macros", "rust/vf", "tools/vf-client", "tools/vfctl", "tools/vf-mcp", "xtask"]
 
 [workspace.package]
 version = "0.1.0"

@@ -1,7 +1,7 @@
 # AGENTS.md — правила для ИИ-агентов (любая модель)
 
-VoxForge — воксельный движок на C++20 (`engine/`) с играми на Rust (`games/`).
-Первая игра — колония в стиле RimWorld/DF + режим приключения.
+VoxForge — воксельный движок на C++20 (`engine/`) для игр на Rust. Игры живут в своих
+репозиториях рядом с движком (первая — `../VoxColony`), здесь кода игр нет (ADR-020).
 Документация на русском, код и комментарии на английском.
 
 ## Перед любой задачей
@@ -42,17 +42,21 @@ VoxForge — воксельный движок на C++20 (`engine/`) с игр�
 Работают сейчас (фаза 1):
 ```
 cargo xtask build [--config dev|debug|release]
-cargo xtask run [--game colony] [--headless] [-- <аргументы vfhost>]
+cargo xtask run [--headless] [-- <аргументы vfhost>]      # с игрой из --game-dir (см. ниже)
 cargo xtask watch                      # движок + пересборка игры при правке → hot reload
-cargo xtask test                       # всё: сборка, cargo test, check-api, smoke, hot reload,
-                                       # детерминизм, RPC, сценарии, актуальность docs/generated
-cargo xtask scenario [файл|папка ...]  # сценарии scenarios/**/*.scenario.toml
-cargo xtask dump-api                   # docs/generated/commands.{md,json} из реестра команд
+cargo xtask test                       # всё: сборка, cargo test, check-api, сценарии движка,
+                                       # docs/generated + с игрой: hot reload, детерминизм, RPC,
+                                       # сценарии игры
+cargo xtask scenario [файл|папка ...]  # сценарии движка и игры (*.scenario.toml)
+cargo xtask dump-api                   # docs/generated/commands.{md,json}: команды движка
 cargo xtask check-api                  # vf_api.h (C) против rust/vf-sys
 cargo xtask fmt && cargo xtask lint
 target/debug/vfctl.exe help            # CLI к движку: status, call, list, describe, step, log, launch
 build/vs/bin/RelWithDebInfo/vfhost.exe --help   # --headless, --paused, --rpc, --seed, --max-ticks ...
 ```
+Игра для xtask: `--game-dir <путь>`, `VF_GAME_DIR` или соседний `../VoxColony`; `--no-game` —
+только движок. Инструменты (`vfctl`, `vf-mcp`, сценарии) работают в текущем Cargo workspace
+(движок или репозиторий игры), игру берут из `--game <имя|путь>` или `VF_GAME`.
 MCP-сервер `vf-mcp` подключается через `.mcp.json` (нужна сборка: `cargo xtask build`).
 Появятся позже (см. `docs/roadmap.md`): `bench`, `world.*`, `view.*`, `ecs.*`, реплеи.
 Если команды ещё нет, так и скажите: полный список существующих — `cmd.list`.
@@ -60,8 +64,9 @@ MCP-сервер `vf-mcp` подключается через `.mcp.json` (ну�
 ## Как проверять свою работу в движке
 - **Через MCP** (`vf-mcp`): `engine_launch` запускает headless-движок на паузе, после чего
   каждая команда движка и игры доступна как инструмент (`sim_step`, `log_read`,
-  `cmd_describe`, `resource_get`, `colony_say`…). Неизвестная команда → `engine_call`.
-- **Через Bash**: `target/debug/vfctl.exe launch --headless --paused`, затем
+  `cmd_describe`, `resource_get`…). Неизвестная команда → `engine_call`. Без игры в движке
+  только встроенные команды; с игрой — `engine_launch {game: "<путь к dll>"}`.
+- **Через Bash**: `target/debug/vfctl.exe launch --headless --paused [--game <dll>]`, затем
   `vfctl step 60`, `vfctl call <команда> '<json>'`, `vfctl log --level warn`, `vfctl shutdown`.
 - **Сценарий** — главный способ доказать, что механика работает
   (`docs/ai/playbooks/write-scenario.md`). Каждая новая механика или команда получает сценарий.

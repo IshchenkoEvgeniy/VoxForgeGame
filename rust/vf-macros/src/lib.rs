@@ -5,10 +5,10 @@
 //! dependencies without an ADR (AGENTS.md).
 //!
 //! ```ignore
-//! /// Makes the colony say something (doc becomes the command/resource description).
+//! /// Makes the game say something (doc becomes the command/resource description).
 //! #[derive(Clone, Copy, vf::Schema)]
 //! #[repr(C)]
-//! #[vf(name = "colony.say")]                // optional type name (default: struct name)
+//! #[vf(name = "mygame.say")]                // optional type name (default: struct name)
 //! pub struct Say {
 //!     /// What to say.
 //!     pub text: vf::StringId,

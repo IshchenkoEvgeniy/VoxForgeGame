@@ -2,7 +2,7 @@
 //! (console, RPC, MCP tools, scenarios) — docs/architecture/09-ai-integration.md.
 //!
 //! ```ignore
-//! /// Makes the colony say something.
+//! /// Makes the game say something.
 //! #[derive(Clone, Copy, vf::Schema)]
 //! #[repr(C)]
 //! pub struct Say {
@@ -13,7 +13,7 @@
 //! }
 //!
 //! impl vf::Command for Say {
-//!     const NAME: &'static str = "colony.say";
+//!     const NAME: &'static str = "mygame.say";
 //!     fn apply(&self, ctx: &mut vf::CmdCtx, out: &mut vf::JsonOut) -> vf::Result<()> {
 //!         out.begin_object().field_u64("said", self.times as u64).end_object();
 //!         Ok(())
@@ -39,7 +39,7 @@ pub enum CommandKind {
 /// A command or query declared by the game. The struct's fields are the arguments; its doc
 /// comment is the description shown to people and AI agents.
 pub trait Command: Schema {
-    /// `"namespace.verb_object"`, e.g. `"colony.designate_mine"`.
+    /// `"namespace.verb_object"`, e.g. `"mygame.designate_mine"`.
     const NAME: &'static str;
     const KIND: CommandKind = CommandKind::Command;
     /// `VF_CMD_FLAG_*`. Default: exposed as an MCP tool.

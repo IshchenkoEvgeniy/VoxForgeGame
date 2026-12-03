@@ -12,7 +12,7 @@ use crate::{Error, Result};
 /// Implemented by every game crate. The implementing type carries no state (principle P2):
 /// persistent data lives in engine-owned components and resources.
 pub trait Game: 'static {
-    /// Short identifier, e.g. `"colony"`.
+    /// Short identifier, e.g. `"mygame"`.
     const NAME: &'static str;
     const VERSION: &'static str;
 

@@ -3,8 +3,8 @@
 ## Единая точка входа: `cargo xtask`
 | Команда | Что делает |
 |---|---|
-| `cargo xtask build [--config dev\|debug\|release]` | CMake (движок + хост) + cargo (игры, инструменты) + шейдеры + бейк |
-| `cargo xtask run [--game colony] [--world name] [--headless]` | сборка и запуск |
+| `cargo xtask build [--config dev\|debug\|release]` | CMake (движок + хост) + cargo (крейты vf, инструменты, подключённая игра) + шейдеры + бейк |
+| `cargo xtask run [--game-dir <игра>] [--world name] [--headless]` | сборка и запуск (игра — соседний репозиторий, ADR-020) |
 | `cargo xtask watch` | пересборка игры и шейдеров при изменении, hot reload |
 | `cargo xtask test` | C++ doctest + cargo test + content-check + check-api + check-layers |
 | `cargo xtask scenario <path\|all> [--perf]` | headless-сценарии, JSON-отчёт |

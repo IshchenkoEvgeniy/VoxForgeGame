@@ -39,7 +39,7 @@ pub fn plot(name: &str, value: f64) {
     }
 }
 
-/// Profiles the rest of the enclosing scope: `vf::profile_scope!("colony:pathfinding");`
+/// Profiles the rest of the enclosing scope: `vf::profile_scope!("mygame:pathfinding");`
 #[macro_export]
 macro_rules! profile_scope {
     ($name:expr) => {

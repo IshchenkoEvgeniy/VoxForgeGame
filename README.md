@@ -3,8 +3,13 @@
 Воксельный движок на **C++20** с играми на **Rust**, рассчитанный на производительность,
 вариативность и плотную интеграцию с ИИ-агентами.
 
-Первая игра: 3D-воксельная колония (вдохновители RimWorld и Dwarf Fortress) с режимом
-приключения от лица одного персонажа.
+Игры живут в своих репозиториях рядом с движком; первая — VoxColony (`../VoxColony`).
+```
+C:\games\VoxForgeGame   этот репозиторий: движок, крейты vf*, vfctl, vf-mcp
+C:\games\VoxColony      игра: свой Cargo workspace, сценарии, контент, дизайн
+```
+Игры в коде движка нет. xtask движка подключает её через `--game-dir`, `VF_GAME_DIR` или
+находит соседнюю `../VoxColony`. В самой игре `cargo xtask ...` вызывает xtask движка (ADR-020).
 
 > Статус: **фаза 1 готова.** Движок загружает Rust-игру; есть фиксированный тик,
 > структурные логи, Tracy и горячая перезагрузка. Реестр команд со схемами, JSON-RPC,
@@ -13,22 +18,22 @@
 
 ## Быстрый старт
 ```
-cargo xtask run                 # сборка всего (первый раз ~2 мин: качаются SDL3 и Tracy) и запуск окна
-cargo xtask watch               # то же + правка games/colony/src/*.rs перезагружает игру на лету
-cargo xtask test                # все проверки
+cargo xtask run                 # сборка движка и игры (первый раз ~2 мин: SDL3, Tracy) и запуск окна
+cargo xtask watch               # то же + правка Rust-кода игры перезагружает её на лету
+cargo xtask test                # все проверки (часть из них — на подключённой игре)
 cargo xtask run --headless -- --max-ticks 300
-cargo xtask scenario            # сценарии из scenarios/
+cargo xtask scenario            # сценарии движка и игры
 ```
 Управление работающим движком (в dev-сборке RPC включён):
 ```
-target/debug/vfctl.exe launch --headless --paused   # движок в фоне
+target/debug/vfctl.exe launch --headless --paused   # движок в фоне (игра: --game <dll>)
 target/debug/vfctl.exe step 60                      # 60 тиков
-target/debug/vfctl.exe call colony.say '{"text":"привет"}'
-target/debug/vfctl.exe log --contains colony
+target/debug/vfctl.exe call resource.get '{"name":"core:time"}'
+target/debug/vfctl.exe log --level info --limit 20
 target/debug/vfctl.exe shutdown
 ```
 Claude Code подхватывает MCP-сервер `vf-mcp` из `.mcp.json`: инструменты `engine_launch`,
-`sim_step`, `log_read`, `colony_say` и все остальные команды из реестра.
+`sim_step`, `log_read` и все остальные команды из реестра, включая команды загруженной игры.
 Логи: `logs/latest.jsonl` (JSON Lines). Профайлер: запустите Tracy 0.15 GUI и подключитесь к
 `127.0.0.1` (в dev-сборке профилирование включается при подключении).
 

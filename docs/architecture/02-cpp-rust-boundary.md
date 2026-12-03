@@ -57,7 +57,7 @@ VF_GAME_EXPORT const VfGameApi* vf_game_entry(uint32_t abi_major, uint32_t abi_m
 ```rust
 #[derive(Component, Clone, Copy, Default)]
 #[repr(C)]
-#[vf(name = "colony:needs", version = 2)]
+#[vf(name = "mygame:needs", version = 2)]
 pub struct Needs {
     pub hunger: f32,          // 0..1
     pub rest: f32,
@@ -114,7 +114,7 @@ fn hunger(it: Iter<(Write<Needs>, Read<Metabolism>)>, time: Res<SimTime>) {
  Rust                                      Движок (C++)
  #[derive(vf::Schema)] struct Say {..}  ─▶ VfTypeDesc (static в dll) ─ копия ─▶ reflect::TypeInfo
  app.command::<Say>()                   ─▶ command_register: имя, doc, схема, 2 трамплина
- RPC {"method":"colony.say","params":{..}}
+ RPC {"method":"mygame.say","params":{..}}
                                            decode_json(TypeInfo) ─▶ буфер нужного размера
  validate_trampoline::<Say>(ctx, args)  ◀─ validate  (catch_unwind, ошибка → error_set)
  apply_trampoline::<Say>(ctx, args, out)◀─ apply     (результат через json_* в VfJsonWriter)
@@ -167,7 +167,7 @@ fn hunger(it: Iter<(Write<Needs>, Read<Metabolism>)>, time: Res<SimTime>) {
 ## Горячая перезагрузка (dev)
 
 ```
- файл game_colony.dll изменился (xtask watch пересобрал)
+ файл game_<имя>.dll изменился (xtask watch пересобрал)
    → дождаться конца тика → game.before_reload()
    → снять регистрации систем, команд и хуков (данные и типы компонентов остаются)
    → выгрузить dll (на Windows грузим копию dll, чтобы линкер мог перезаписать оригинал)

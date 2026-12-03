@@ -77,12 +77,12 @@ pub struct LaunchOptions {
 }
 
 impl LaunchOptions {
-    /// Defaults for the repository layout: dev build of vfhost, debug build of the game.
-    pub fn new(root: &Path, game: &str) -> Self {
+    /// Dev build of `vfhost` from `engine_root`, logs in `<project>/logs`.
+    pub fn new(engine_root: &Path, game: Option<PathBuf>, project: &Path) -> Self {
         Self {
-            host: host_path(root, "dev"),
-            game: Some(game_path(root, game)),
-            log_dir: root.join("logs"),
+            host: host_path(engine_root, "dev"),
+            game,
+            log_dir: project.join("logs"),
             paused: true,
             seed: None,
             extra_args: Vec::new(),
@@ -91,39 +91,75 @@ impl LaunchOptions {
     }
 }
 
+// ------------------------------------------------------------------------------------------ paths
+//
+// The engine and each game live in separate repositories (ADR-020). Two roots matter:
+// - the **engine root** (VoxForgeGame checkout): where vfhost and these tools are built;
+// - the **project**: the repository being worked on (a game, or the engine itself), which owns
+//   the game dll, scenarios, logs and `.vf/rpc.json`.
+
 /// `build/vs/bin/<Config>/vfhost.exe` for `dev` | `debug` | `release`.
-pub fn host_path(root: &Path, config: &str) -> PathBuf {
+pub fn host_path(engine_root: &Path, config: &str) -> PathBuf {
     let cfg = match config {
         "debug" => "Debug",
         "release" => "Release",
         _ => "RelWithDebInfo",
     };
-    root.join("build").join("vs").join("bin").join(cfg).join("vfhost.exe")
+    engine_root.join("build").join("vs").join("bin").join(cfg).join("vfhost.exe")
 }
 
-/// A game name (`colony`) maps to `target/debug/game_colony.dll`; anything that looks like a
-/// path is used as is.
-pub fn game_path(root: &Path, game: &str) -> PathBuf {
-    if game.ends_with(".dll") || game.contains('/') || game.contains('\\') {
-        PathBuf::from(game)
-    } else {
-        root.join("target").join("debug").join(format!("game_{game}.dll"))
+/// The engine checkout: `$VF_ENGINE_DIR`, else the ancestor of this executable (tools are built
+/// inside the engine repository), else of the current directory, that contains `vf_api.h`.
+pub fn engine_root() -> Option<PathBuf> {
+    if let Ok(dir) = std::env::var("VF_ENGINE_DIR") {
+        return Some(PathBuf::from(dir));
     }
-}
-
-/// The repository root: `$VF_ROOT`, else the nearest ancestor of the current directory (or of
-/// this executable) that contains `AGENTS.md` and `engine/`.
-pub fn find_root() -> Option<PathBuf> {
-    if let Ok(root) = std::env::var("VF_ROOT") {
-        return Some(PathBuf::from(root));
-    }
-    let is_root = |p: &Path| p.join("AGENTS.md").is_file() && p.join("engine").is_dir();
-    let from_cwd =
-        std::env::current_dir().ok().and_then(|d| d.ancestors().find(|p| is_root(p)).map(Path::to_path_buf));
-    from_cwd.or_else(|| {
-        let exe = std::env::current_exe().ok()?;
-        exe.ancestors().find(|p| is_root(p)).map(Path::to_path_buf)
+    let is_engine = |p: &Path| p.join("engine").join("include").join("vf").join("vf_api.h").is_file();
+    let from_exe = std::env::current_exe()
+        .ok()
+        .and_then(|e| e.ancestors().find(|p| is_engine(p)).map(Path::to_path_buf));
+    from_exe.or_else(|| {
+        let cwd = std::env::current_dir().ok()?;
+        cwd.ancestors().find(|p| is_engine(p)).map(Path::to_path_buf)
     })
+}
+
+/// The project containing `start`: the nearest ancestor with a Cargo workspace manifest
+/// (`[workspace]` in Cargo.toml). Falls back to `start` itself.
+pub fn project_root(start: &Path) -> PathBuf {
+    let start = std::path::absolute(start).unwrap_or_else(|_| start.to_path_buf());
+    for dir in start.ancestors() {
+        let manifest = dir.join("Cargo.toml");
+        if std::fs::read_to_string(&manifest).is_ok_and(|t| t.lines().any(|l| l.trim() == "[workspace]")) {
+            return dir.to_path_buf();
+        }
+    }
+    start
+}
+
+/// The project of the current directory.
+pub fn current_project() -> PathBuf {
+    project_root(&std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")))
+}
+
+/// The game to use when none is given: `$VF_GAME` (set by the game repository's `.mcp.json`),
+/// else no game.
+pub fn default_game() -> String {
+    std::env::var("VF_GAME").unwrap_or_else(|_| "none".to_owned())
+}
+
+/// Resolves a game reference relative to `project`:
+/// `"none"`/`""` → no game; a name (`mygame`) → `<project>/target/debug/game_mygame.dll`;
+/// anything that looks like a path → that path (relative to the project).
+pub fn resolve_game(project: &Path, game: &str) -> Option<PathBuf> {
+    if game.is_empty() || game == "none" {
+        return None;
+    }
+    if game.ends_with(".dll") || game.contains('/') || game.contains('\\') {
+        let p = PathBuf::from(game);
+        return Some(if p.is_absolute() { p } else { project.join(p) });
+    }
+    Some(project.join("target").join("debug").join(format!("game_{game}.dll")))
 }
 
 fn spawn_line_reader<R: std::io::Read + Send + 'static>(reader: R) -> Receiver<String> {
@@ -144,7 +180,7 @@ impl Client {
     pub fn launch(opts: &LaunchOptions) -> Result<Client> {
         if !opts.host.is_file() {
             return Err(RpcError::transport(format!(
-                "engine not found at {} (build it: cargo xtask build)",
+                "engine not found at {} (build the engine: `cargo xtask build` in the VoxForgeGame repo)",
                 opts.host.display()
             )));
         }
@@ -153,7 +189,7 @@ impl Client {
         if let Some(game) = &opts.game {
             if !game.is_file() {
                 return Err(RpcError::transport(format!(
-                    "game module not found at {} (build it: cargo build -p game_<name>)",
+                    "game module not found at {} (build the game: `cargo xtask build` in its repo)",
                     game.display()
                 )));
             }

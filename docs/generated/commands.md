@@ -1,13 +1,12 @@
 # Справочник команд (сгенерирован)
 
-> Создан `cargo xtask dump-api` из живого реестра: движок + игра `colony`. Не правьте вручную.
+> Создан `cargo xtask dump-api` из живого реестра: только движок. Не правьте вручную.
 > Тот же список в машинном виде: `commands.json`. В работающем движке: `cmd.list`, `cmd.describe`.
 
 | Команда | Вид | Владелец | Описание |
 |---|---|---|---|
 | [`cmd.describe`](#cmddescribe) | query | engine | Full description of one command: doc, flags, cost and the JSON Schema of its params. |
 | [`cmd.list`](#cmdlist) | query | engine | Lists all commands and queries (engine and game) with one-line docs, sorted by name. |
-| [`colony.say`](#colonysay) | command | game | Makes the colony say a line in the log (a test command for tools and AI agents). |
 | [`engine.shutdown`](#engineshutdown) | control | engine | Stops the engine after the current request (clean shutdown, logs flushed). |
 | [`engine.status`](#enginestatus) | query | engine | Engine overview: ABI, build, uptime, simulation state, loaded game, registry sizes. |
 | [`game.reload`](#gamereload) | control | engine | Reloads the game module from disk now (state in engine resources survives). |
@@ -43,19 +42,6 @@ Lists all commands and queries (engine and game) with one-line docs, sorted by n
 |---|---|---|---|
 | `full` | boolean | `false` | also return flags and the params JSON Schema of each command |
 | `prefix` | string | — | only names starting with this, e.g. "sim." |
-
-## `colony.say`
-
-Makes the colony say a line in the log (a test command for tools and AI agents).
-
-Вид: command · владелец: game · стоимость: cheap · флаги: ai_exposed
-
-| Параметр | Тип | По умолчанию | Описание |
-|---|---|---|---|
-| `text` | string | `""` | Text to log; must not be empty. |
-| `times` | integer 0..4294967295 | `1` | How many times to say it, 1..=10. |
-
-Пример: `{"text":"hello","times":2}`
 
 ## `engine.shutdown`
 

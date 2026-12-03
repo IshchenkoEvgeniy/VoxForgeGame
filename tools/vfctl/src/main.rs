@@ -7,12 +7,18 @@ use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 use std::time::{Duration, Instant};
-use vf_client::{Client, LaunchOptions, find_root, pretty, scenario};
+use vf_client::{
+    Client, LaunchOptions, current_project, default_game, engine_root, pretty, resolve_game, scenario,
+};
 
 const USAGE: &str = "\
 usage: vfctl [--rpc-file <path>] <command> [args]
 
-Talk to a running engine (default rpc file: <repo>/.vf/rpc.json):
+Paths are relative to the current project (the Cargo workspace you are in: the engine or a
+game repository). vfhost comes from the engine checkout (VF_ENGINE_DIR or where vfctl was built).
+Games: \"none\", a name (<project>/target/debug/game_<name>.dll) or a dll path; default $VF_GAME.
+
+Talk to a running engine (default rpc file: <project>/.vf/rpc.json):
   status                         engine.status
   call <method> [json-params]    any command or query, e.g. vfctl call sim.step '{\"ticks\":30}'
   list [prefix]                  commands and queries (cmd.list)
@@ -23,13 +29,13 @@ Talk to a running engine (default rpc file: <repo>/.vf/rpc.json):
   shutdown                       stop the engine
 
 Start an engine in the background (window unless --headless; RPC on a free port):
-  launch [--game colony] [--headless] [--paused] [--config dev|debug|release] [-- vfhost args]
+  launch [--game <game>] [--headless] [--paused] [--config dev|debug|release] [-- vfhost args]
 
 Run scenario tests in fresh headless engines (JSON report, exit 1 on failure):
   scenario <file.scenario.toml | dir>...
 
-Generate the command reference (docs/generated/commands.{md,json}):
-  dump-api [--game colony] [--out dir]
+Generate the command reference (commands.{md,json}):
+  dump-api [--game <game>] [--out dir]      (default out: <project>/docs/generated)
 ";
 
 fn main() -> ExitCode {
@@ -43,8 +49,8 @@ fn main() -> ExitCode {
     }
 }
 
-fn root() -> Result<PathBuf, String> {
-    find_root().ok_or_else(|| "cannot find the VoxForge repository (run inside it or set VF_ROOT)".to_owned())
+fn engine() -> Result<PathBuf, String> {
+    engine_root().ok_or_else(|| "cannot find the VoxForge engine checkout (set VF_ENGINE_DIR)".to_owned())
 }
 
 fn run(mut args: Vec<String>) -> Result<ExitCode, String> {
@@ -64,7 +70,7 @@ fn run(mut args: Vec<String>) -> Result<ExitCode, String> {
     let rpc_path = || -> Result<PathBuf, String> {
         match &rpc_file {
             Some(p) => Ok(p.clone()),
-            None => Ok(root()?.join(".vf").join("rpc.json")),
+            None => Ok(current_project().join(".vf").join("rpc.json")),
         }
     };
     let connect = || -> Result<Client, String> { Client::attach(&rpc_path()?).map_err(|e| e.to_string()) };
@@ -167,8 +173,9 @@ fn log(mut c: Client, args: &[String]) -> Result<ExitCode, String> {
 }
 
 fn launch(args: &[String], rpc_file: &Path) -> Result<ExitCode, String> {
-    let root = root()?;
-    let mut game = "colony".to_owned();
+    let engine = engine()?;
+    let project = current_project();
+    let mut game = default_game();
     let mut config = "dev".to_owned();
     let mut extra: Vec<String> = Vec::new();
     let mut i = 0;
@@ -191,16 +198,21 @@ fn launch(args: &[String], rpc_file: &Path) -> Result<ExitCode, String> {
         }
         i += 1;
     }
-    let host = vf_client::host_path(&root, &config);
+    let host = vf_client::host_path(&engine, &config);
     if !host.is_file() {
-        return Err(format!("engine not found at {} (cargo xtask build)", host.display()));
+        return Err(format!(
+            "engine not found at {} (build the engine: cargo xtask build in VoxForgeGame)",
+            host.display()
+        ));
     }
     let _ = std::fs::remove_file(rpc_file);
+    stop_std_handle_inheritance();
     let mut cmd = Command::new(&host);
-    cmd.current_dir(&root)
-        .arg("--game")
-        .arg(vf_client::game_path(&root, &game))
-        .arg("--rpc")
+    cmd.current_dir(&project);
+    if let Some(g) = resolve_game(&project, &game) {
+        cmd.arg("--game").arg(g);
+    }
+    cmd.arg("--rpc")
         .arg("0")
         .arg("--rpc-file")
         .arg(rpc_file)
@@ -227,14 +239,47 @@ fn launch(args: &[String], rpc_file: &Path) -> Result<ExitCode, String> {
         }
         std::thread::sleep(Duration::from_millis(100));
     }
-    Err(format!("engine did not start within 15 s; see {}", root.join("logs").join("latest.jsonl").display()))
+    Err(format!(
+        "engine did not start within 15 s; see {}",
+        project.join("logs").join("latest.jsonl").display()
+    ))
 }
 
+/// Windows hands every inheritable handle to a child, not only the ones given to `Command`. If
+/// our stdout is a pipe (`vfctl launch | grep ...`), the long-lived engine would keep it open and
+/// the reader would never see EOF. Make our std handles non-inheritable before spawning it.
+#[cfg(windows)]
+fn stop_std_handle_inheritance() {
+    use std::os::windows::io::AsRawHandle;
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn SetHandleInformation(handle: *mut std::ffi::c_void, mask: u32, flags: u32) -> i32;
+    }
+    const HANDLE_FLAG_INHERIT: u32 = 1;
+    let handles = [
+        std::io::stdin().as_raw_handle(),
+        std::io::stdout().as_raw_handle(),
+        std::io::stderr().as_raw_handle(),
+    ];
+    for h in handles {
+        if !h.is_null() {
+            // SAFETY: a valid (or null-checked) handle owned by this process; only a flag changes.
+            unsafe { SetHandleInformation(h, HANDLE_FLAG_INHERIT, 0) };
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn stop_std_handle_inheritance() {}
+
 fn scenarios(args: &[String]) -> Result<ExitCode, String> {
-    let root = root()?;
+    let engine = engine()?;
     let mut files = Vec::new();
-    let inputs: Vec<PathBuf> =
-        if args.is_empty() { vec![root.join("scenarios")] } else { args.iter().map(PathBuf::from).collect() };
+    let inputs: Vec<PathBuf> = if args.is_empty() {
+        vec![current_project().join("scenarios")]
+    } else {
+        args.iter().map(PathBuf::from).collect()
+    };
     for p in inputs {
         scenario::collect_files(&p, &mut files)?;
     }
@@ -245,7 +290,7 @@ fn scenarios(args: &[String]) -> Result<ExitCode, String> {
     let mut all_pass = true;
     let mut reports = Vec::new();
     for f in &files {
-        let r = scenario::run_file(&root, f);
+        let r = scenario::run_file(&engine, f);
         eprintln!("{} {} ({:.0} ms, tick {})", if r.pass { "PASS" } else { "FAIL" }, r.name, r.ms, r.tick);
         for failure in &r.failures {
             eprintln!("     {failure}");
@@ -260,11 +305,12 @@ fn scenarios(args: &[String]) -> Result<ExitCode, String> {
 // ------------------------------------------------------------------------------------------ dump-api
 
 /// Launches a headless engine with the game, reads the full command registry and writes
-/// `commands.json` + `commands.md` (docs/generated by default).
+/// `commands.json` + `commands.md` (`<project>/docs/generated` by default).
 fn dump_api(args: &[String]) -> Result<ExitCode, String> {
-    let root = root()?;
-    let mut game = "colony".to_owned();
-    let mut out = root.join("docs").join("generated");
+    let engine = engine()?;
+    let project = current_project();
+    let mut game = default_game();
+    let mut out = project.join("docs").join("generated");
     let mut i = 0;
     while i < args.len() {
         let value = args.get(i + 1).cloned().ok_or(format!("{} requires a value", args[i]))?;
@@ -275,9 +321,12 @@ fn dump_api(args: &[String]) -> Result<ExitCode, String> {
         }
         i += 2;
     }
-    let mut opts = LaunchOptions::new(&root, &game);
-    opts.log_dir = root.join("build").join("dump-api-logs");
+    let mut opts = LaunchOptions::new(&engine, resolve_game(&project, &game), &project);
+    opts.log_dir = project.join("target").join("vf-dump-api-logs");
     let mut c = Client::launch(&opts).map_err(|e| e.to_string())?;
+    // The name the game reports (not the path given), so the output is the same on every machine.
+    let status = c.call("engine.status", json!({})).map_err(|e| e.to_string())?;
+    let game = status["game"]["name"].as_str().unwrap_or("none").to_owned();
     let list = c.call("cmd.list", json!({})).map_err(|e| e.to_string())?;
     let mut commands = Vec::new();
     for item in list.as_array().cloned().unwrap_or_default() {
@@ -320,8 +369,13 @@ fn markdown(game: &str, commands: &[Value]) -> String {
     let text = |v: &Value| v.as_str().unwrap_or("").to_owned();
     let mut md = String::new();
     md.push_str("# Справочник команд (сгенерирован)\n\n");
+    let source = if game == "none" {
+        "только движок".to_owned()
+    } else {
+        format!("движок + игра `{game}`")
+    };
     md.push_str(&format!(
-        "> Создан `cargo xtask dump-api` из живого реестра: движок + игра `{game}`. Не правьте вручную.\n\
+        "> Создан `cargo xtask dump-api` из живого реестра: {source}. Не правьте вручную.\n\
          > Тот же список в машинном виде: `commands.json`. В работающем движке: `cmd.list`, `cmd.describe`.\n\n"
     ));
     md.push_str("| Команда | Вид | Владелец | Описание |\n|---|---|---|---|\n");

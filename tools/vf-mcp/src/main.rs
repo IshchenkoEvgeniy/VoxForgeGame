@@ -11,7 +11,10 @@
 use serde_json::{Map, Value, json};
 use std::io::{BufRead, Write};
 use std::path::PathBuf;
-use vf_client::{Client, LaunchOptions, RpcError, find_root, pretty, scenario};
+use vf_client::{
+    Client, LaunchOptions, RpcError, current_project, default_game, engine_root, pretty, resolve_game,
+    scenario,
+};
 
 const SERVER_NAME: &str = "vf-mcp";
 const SUPPORTED_VERSIONS: &[&str] = &["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
@@ -20,11 +23,14 @@ const INSTRUCTIONS: &str = "\
 Controls the VoxForge voxel engine. Start with engine_launch (headless, paused) or engine_attach \
 (to an engine started with `vfctl launch` or `cargo xtask run`). Then every engine command is a \
 tool: sim_step advances ticks, log_read reads logs, cmd_describe explains any command, \
-engine_status shows state. Game commands (e.g. colony_say) appear after a game is loaded. \
+engine_status shows state. Game commands appear after a game is loaded (the default game comes from VF_GAME). \
 scenario_run runs a *.scenario.toml test in a fresh engine.";
 
 struct Server {
-    root: Option<PathBuf>,
+    /// Engine checkout (vfhost lives here).
+    engine: Option<PathBuf>,
+    /// The project this session works in (game or engine repository): game dll, logs, scenarios.
+    project: PathBuf,
     client: Option<Client>,
     /// MCP tool name -> engine command name, for the dynamic tools.
     dynamic: Vec<(String, String, Value)>, // (tool, command, tool json)
@@ -32,7 +38,13 @@ struct Server {
 }
 
 fn main() {
-    let mut server = Server { root: find_root(), client: None, dynamic: Vec::new(), out: std::io::stdout() };
+    let mut server = Server {
+        engine: engine_root(),
+        project: current_project(),
+        client: None,
+        dynamic: Vec::new(),
+        out: std::io::stdout(),
+    };
     let stdin = std::io::stdin();
     for line in stdin.lock().lines() {
         let Ok(line) = line else { break };
@@ -101,7 +113,7 @@ impl Server {
                 "name": "engine_launch",
                 "description": "Starts a fresh headless VoxForge engine owned by this session (stopped when the session ends) and loads a game. Starts paused: advance time with sim_step. Afterwards all engine and game commands are available as tools.",
                 "inputSchema": { "type": "object", "properties": {
-                    "game": { "type": "string", "default": "colony", "description": "game name (target/debug/game_<name>.dll), a dll path, or \"none\"" },
+                    "game": { "type": "string", "description": "game name (<project>/target/debug/game_<name>.dll), a dll path, or \"none\"; default: $VF_GAME" },
                     "paused": { "type": "boolean", "default": true },
                     "seed": { "type": "integer", "minimum": 0, "description": "world seed for reproducible runs" },
                     "args": { "type": "array", "items": { "type": "string" }, "description": "extra vfhost arguments, e.g. [\"--tick-rate\", \"60\"]" },
@@ -127,7 +139,7 @@ impl Server {
                 "name": "scenario_run",
                 "description": "Runs scenario tests (*.scenario.toml) each in its own fresh headless engine and returns a pass/fail report. Does not touch the connected engine.",
                 "inputSchema": { "type": "object", "properties": {
-                    "path": { "type": "string", "description": "scenario file or directory, relative to the repo root (default: scenarios)" }
+                    "path": { "type": "string", "description": "scenario file or directory, relative to the project root (default: scenarios)" }
                 }, "additionalProperties": false }
             }),
         ]
@@ -238,25 +250,21 @@ impl Server {
         r.map_err(|e| e.to_string())
     }
 
-    fn root(&self) -> Result<PathBuf, String> {
-        self.root
+    fn engine(&self) -> Result<PathBuf, String> {
+        self.engine
             .clone()
-            .ok_or_else(|| "cannot find the VoxForge repository (run vf-mcp inside it or set VF_ROOT)".into())
+            .ok_or_else(|| "cannot find the VoxForge engine checkout (set VF_ENGINE_DIR)".into())
     }
 
     fn launch(&mut self, args: &Value) -> Result<Value, String> {
         if self.client.is_some() && !args["restart"].as_bool().unwrap_or(false) {
             return Err("an engine is already connected: pass restart=true or call engine_shutdown".into());
         }
-        let root = self.root()?;
-        let game = args["game"].as_str().unwrap_or("colony");
-        let mut opts = LaunchOptions::new(&root, game);
-        if game == "none" {
-            opts.game = None;
-        }
+        let engine = self.engine()?;
+        let game = args["game"].as_str().map_or_else(default_game, str::to_owned);
+        let mut opts = LaunchOptions::new(&engine, resolve_game(&self.project, &game), &self.project);
         opts.paused = args["paused"].as_bool().unwrap_or(true);
         opts.seed = args["seed"].as_u64();
-        opts.log_dir = root.join("logs");
         opts.extra_args = args["args"]
             .as_array()
             .map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_owned)).collect())
@@ -275,7 +283,7 @@ impl Server {
     fn attach(&mut self, args: &Value) -> Result<Value, String> {
         let path = match args["rpc_file"].as_str() {
             Some(p) => PathBuf::from(p),
-            None => self.root()?.join(".vf").join("rpc.json"),
+            None => self.project.join(".vf").join("rpc.json"),
         };
         let mut client = Client::attach(&path).map_err(|e| e.to_string())?;
         let status = client.call("engine.status", json!({})).map_err(|e| e.to_string())?;
@@ -286,16 +294,16 @@ impl Server {
     }
 
     fn scenario(&mut self, args: &Value) -> Result<Value, String> {
-        let root = self.root()?;
+        let engine = self.engine()?;
         let rel = args["path"].as_str().unwrap_or("scenarios");
-        let path = if PathBuf::from(rel).is_absolute() { PathBuf::from(rel) } else { root.join(rel) };
+        let path = if PathBuf::from(rel).is_absolute() { PathBuf::from(rel) } else { self.project.join(rel) };
         let mut files = Vec::new();
         scenario::collect_files(&path, &mut files)?;
         files.sort();
         if files.is_empty() {
             return Err(format!("no *.scenario.toml under {}", path.display()));
         }
-        let reports: Vec<scenario::Report> = files.iter().map(|f| scenario::run_file(&root, f)).collect();
+        let reports: Vec<scenario::Report> = files.iter().map(|f| scenario::run_file(&engine, f)).collect();
         let pass = reports.iter().all(|r| r.pass);
         Ok(
             json!({ "pass": pass, "scenarios": reports.iter().map(scenario::Report::to_json).collect::<Vec<_>>() }),

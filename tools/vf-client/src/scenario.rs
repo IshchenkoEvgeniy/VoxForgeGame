@@ -3,28 +3,28 @@
 //! Phase-1 subset of the format in docs/architecture/09-ai-integration.md (no world yet):
 //!
 //! ```toml
-//! description = "colony.say validates its arguments and counts lines"
+//! description = "mygame.say validates its arguments and counts lines"
 //!
 //! [setup]
-//! game = "colony"                 # name, dll path, or "none"
+//! game = "mygame"                 # "none" (default), a name -> <project>/target/debug/game_mygame.dll, or a dll path
 //! seed = 42
 //! args = []                       # extra vfhost arguments
-//! commands = [ { cmd = "colony.say", args = { text = "hi" } } ]
+//! commands = [ { cmd = "mygame.say", args = { text = "hi" } } ]
 //!
 //! [[step]]
 //! run_ticks = 60
 //!
 //! [[step]]
-//! cmd = "colony.say"
+//! cmd = "mygame.say"
 //! args = { text = "hi", times = 0 }
 //! expect_error = "times"          # substring of the error message
 //!
 //! [[step]]
-//! run_until = { query = "resource.get", args = { name = "colony:stats" }, expect = { value = { heartbeats_min = 5 } }, max_ticks = 300 }
+//! run_until = { query = "resource.get", args = { name = "mygame:stats" }, expect = { value = { heartbeats_min = 5 } }, max_ticks = 300 }
 //!
 //! [[assert]]
 //! query = "resource.get"
-//! args = { name = "colony:stats" }
+//! args = { name = "mygame:stats" }
 //! expect = { value = { lines_said = 1 } }
 //!
 //! [options]
@@ -65,12 +65,14 @@ impl Report {
     }
 }
 
-/// Runs one scenario file. `root` is the repository root (engine and game paths, log dir).
-pub fn run_file(root: &Path, path: &Path) -> Report {
+/// Runs one scenario file. `engine_root` locates vfhost; the game, logs and relative paths
+/// belong to the project (repository) containing the scenario file.
+pub fn run_file(engine_root: &Path, path: &Path) -> Report {
+    let project = crate::project_root(path.parent().unwrap_or(Path::new(".")));
     let name =
         path.file_name().and_then(|n| n.to_str()).unwrap_or("scenario").trim_end_matches(".scenario.toml");
     let name = name.to_owned();
-    let log_dir = root.join("build").join("scenario-logs").join(&name);
+    let log_dir = project.join("target").join("vf-scenario-logs").join(&name);
     let mut report = Report {
         name,
         pass: false,
@@ -81,7 +83,7 @@ pub fn run_file(root: &Path, path: &Path) -> Report {
         log_dir: log_dir.display().to_string(),
     };
     let start = Instant::now();
-    if let Err(e) = run_inner(root, path, &log_dir, &mut report) {
+    if let Err(e) = run_inner(engine_root, &project, path, &log_dir, &mut report) {
         report.failures.push(e);
     }
     report.ms = start.elapsed().as_secs_f64() * 1000.0;
@@ -89,7 +91,13 @@ pub fn run_file(root: &Path, path: &Path) -> Report {
     report
 }
 
-fn run_inner(root: &Path, path: &Path, log_dir: &Path, report: &mut Report) -> Result<(), String> {
+fn run_inner(
+    engine_root: &Path,
+    project: &Path,
+    path: &Path,
+    log_dir: &Path,
+    report: &mut Report,
+) -> Result<(), String> {
     let text = std::fs::read_to_string(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
     let doc: toml::Table =
         toml::from_str(&text).map_err(|e| format!("{}: invalid TOML: {e}", path.display()))?;
@@ -104,11 +112,8 @@ fn run_inner(root: &Path, path: &Path, log_dir: &Path, report: &mut Report) -> R
         report.notes.push("[perf] is not supported yet (roadmap phase 2): ignored".into());
     }
     let setup = doc.get("setup").cloned().unwrap_or(json!({}));
-    let game = setup["game"].as_str().unwrap_or("colony");
-    let mut opts = LaunchOptions::new(root, game);
-    if game == "none" {
-        opts.game = None;
-    }
+    let game = setup["game"].as_str().unwrap_or("none");
+    let mut opts = LaunchOptions::new(engine_root, crate::resolve_game(project, game), project);
     opts.log_dir = log_dir.to_path_buf();
     opts.seed = setup["seed"].as_u64();
     opts.extra_args = setup["args"]

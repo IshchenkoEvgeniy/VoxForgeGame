@@ -2,7 +2,7 @@
 
 **Команда** меняет мир: она применяется между тиками и попадает в журнал
 `logs/commands.jsonl` (из него строятся реплеи). **Запрос** (`CommandKind::Query`) только
-читает и в журнал не пишется. Живой пример: `colony.say` в `games/colony/src/lib.rs`.
+читает и в журнал не пишется. Живой пример: `colony.say` в `game/src/lib.rs` репозитория VoxColony.
 
 1. Аргументы — структура со схемой. Doc-комментарий структуры становится описанием
    команды и MCP-инструмента, doc-комментарии полей — описаниями параметров:
@@ -10,7 +10,7 @@
    /// Помечает блоки в параллелепипеде для копки.
    #[derive(Clone, Copy, Debug, vf::Schema)]
    #[repr(C)]
-   #[vf(name = "colony.designate_mine")]
+   #[vf(name = "mygame.designate_mine")]
    pub struct DesignateMine {
        /// Область [[min], [max]), max не включается.
        pub area: vf::IBox,
@@ -22,7 +22,7 @@
 2. Поведение:
    ```rust
    impl vf::Command for DesignateMine {
-       const NAME: &'static str = "colony.designate_mine";
+       const NAME: &'static str = "mygame.designate_mine";
        const EXAMPLE: &'static str = r#"{"area": [[0,0,0],[4,4,4]], "priority": 3}"#;
        // const KIND: vf::CommandKind = vf::CommandKind::Query;   // для запросов
 
@@ -44,9 +44,9 @@
 4. Ошибки валидации пишите так, чтобы вызывающий понял, **что исправить**. Неизвестные
    поля, неверные типы и выход за диапазон типа движок отклоняет сам, ещё до `validate`.
 5. Проверка:
-   - `vfctl describe colony.designate_mine` (или MCP `cmd_describe`): схема и описание на месте;
-   - вызов: `vfctl call colony.designate_mine '{...}'` (или MCP-инструмент
-     `colony_designate_mine`), затем запрос состояния (`resource.get`, позже `view.ascii_slice`);
+   - `vfctl describe mygame.designate_mine` (или MCP `cmd_describe`): схема и описание на месте;
+   - вызов: `vfctl call mygame.designate_mine '{...}'` (или MCP-инструмент
+     `mygame_designate_mine`), затем запрос состояния (`resource.get`, позже `view.ascii_slice`);
    - сценарий в `scenarios/<game>/` с успешным вызовом и `expect_error` на неверные аргументы
      (`docs/ai/playbooks/write-scenario.md`).
 6. `cargo xtask dump-api` обновляет `docs/generated/commands.md`. `cargo xtask test`

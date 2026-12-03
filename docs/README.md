@@ -13,7 +13,7 @@
 | [07-threading-memory](architecture/07-threading-memory.md) | потоки, задачи, синхронизация, аллокаторы, профилирование |
 | [08-persistence-content](architecture/08-persistence-content.md) | сейвы, контент TOML, бейк ассетов, моды |
 | [09-ai-integration](architecture/09-ai-integration.md) | команды, JSON-RPC, MCP, ASCII-зрение, сценарии, реплеи |
-| [10-game-modes](architecture/10-game-modes.md) | режимы, колония ↔ приключение, вариативность |
+| [10-game-modes](architecture/10-game-modes.md) | режимы, вариативность, игры в отдельных репозиториях |
 
 ## Правила (как писать код)
 [C++](rules/cpp.md) · [Rust](rules/rust.md) · [FFI](rules/ffi.md) ·

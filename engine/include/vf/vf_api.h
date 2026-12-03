@@ -144,7 +144,7 @@ typedef struct VfFieldDesc {
 
 struct VfTypeDesc {
     uint32_t struct_size; /* sizeof(VfTypeDesc)                                       */
-    VfStr name;           /* "namespace:snake_name", e.g. "colony:needs"              */
+    VfStr name;           /* "namespace:snake_name", e.g. "mygame:needs"              */
     uint32_t version;
     uint32_t size;
     uint32_t align;
@@ -196,7 +196,7 @@ typedef VfResult (*VfSystemFn)(VfSystemCtx* ctx, const VfIter* it, void* user);
 
 typedef struct VfSystemDesc {
     uint32_t struct_size;
-    VfStr name; /* "colony:hunger"                                          */
+    VfStr name; /* "mygame:hunger"                                          */
     VfPhaseId phase;
     const VfTermDesc* terms;
     uint32_t term_count;
@@ -247,7 +247,7 @@ typedef VfResult (*VfCmdApplyFn)(VfCmdCtx* ctx, const void* args, VfJsonWriter* 
 
 typedef struct VfCommandDesc {
     uint32_t struct_size;
-    VfStr name;                  /* "colony.designate_mine"                                  */
+    VfStr name;                  /* "mygame.designate_mine"                                  */
     uint32_t kind;               /* VF_CMD_KIND_*                                            */
     uint32_t flags;              /* VF_CMD_FLAG_*                                            */
     uint32_t cost_hint;          /* VF_COST_*                                                */
@@ -276,7 +276,7 @@ typedef struct VfCommandDesc {
 
 typedef struct VfChannelDesc {
     uint32_t struct_size;
-    VfStr name;            /* "colony:designation"                                     */
+    VfStr name;            /* "mygame:designation"                                     */
     uint32_t element_bits; /* 1, 2, 4, 8, 16 or 32                                     */
     uint32_t storage;      /* VF_CHANNEL_STORAGE_*                                     */
     uint32_t persistence;  /* VF_CHANNEL_AUTHORITATIVE / DERIVED                       */
@@ -461,7 +461,7 @@ typedef struct VfGameApi {
     uint32_t struct_size;
     uint32_t abi_major; /* must equal the engine's VF_ABI_MAJOR                     */
     uint32_t abi_minor; /* engine supports games with abi_minor <= its own          */
-    VfStr name;         /* "colony"                                                 */
+    VfStr name;         /* "mygame"                                                 */
     VfStr version;      /* game version string                                      */
 
     /* Register components, systems, commands, channels, modes. Called on start and after every

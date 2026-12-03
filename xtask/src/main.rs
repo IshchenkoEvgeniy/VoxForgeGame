@@ -1,5 +1,9 @@
 //! `cargo xtask <command>` — the single entry point for development tasks (docs/rules/workflow.md).
 //! Standard library only, so it builds instantly and needs no network.
+//!
+//! The engine and each game live in separate repositories (ADR-020). This xtask builds and tests
+//! the engine; a game is attached with `--game-dir` (or `VF_GAME_DIR`). A game repository's own
+//! `cargo xtask` forwards here with `--game-dir <its root>`.
 
 use std::collections::BTreeSet;
 use std::env;
@@ -11,23 +15,31 @@ use std::time::{Duration, SystemTime};
 
 type R = Result<(), String>;
 
+/// Game checkout used by default when it exists next to the engine (the owner's first game).
+/// Override with `--game-dir` / `VF_GAME_DIR`, disable with `--no-game`.
+const DEFAULT_GAME_DIR: &str = "../VoxColony";
+
 const HELP: &str = "\
 usage: cargo xtask <command> [options] [-- <vfhost args>]
 
 commands:
-  build        build engine (CMake), host and all Rust crates
+  build        build the engine (CMake + Rust workspace) and the attached game
   run          build, then start the engine with the game
   watch        build, start the engine and rebuild the game on every source change (hot reload)
-  test         build + cargo test + check-api + smoke/hot-reload/determinism + RPC + scenarios + docs
+  test         engine checks (cargo test, check-api, engine scenarios, docs/generated) and checks
+               with the game (smoke/hot reload/determinism, RPC over TCP, game scenarios)
   check-api    compare vf_api.h layout (C compiler) with rust/vf-sys (sizes, offsets, constants)
   fmt          format Rust (rustfmt) and C++ (clang-format, if installed)
   lint         clippy with -D warnings
-  scenario     build, then run scenario tests: cargo xtask scenario [file|dir ...] (default: scenarios/)
-  dump-api     regenerate docs/generated/commands.md + .json from the live command registry
+  scenario     build, then run scenario tests: cargo xtask scenario [file|dir ...]
+               (default: scenarios/ of the engine and of the game)
+  dump-api     regenerate docs/generated/commands.{md,json} from the live command registry
 
 options:
   --config <debug|dev|release>   build configuration (default: dev)
-  --game <name>                  game crate games/<name> (default: colony)
+  --game-dir <path>              game repository (default: $VF_GAME_DIR, else ../VoxColony if present)
+  --no-game                      engine only: no game is built, run or tested
+  --game-only                    test/scenario/dump-api: only the game's part (used by game repos)
   --headless                     run without a window (run/watch)
 ";
 
@@ -69,10 +81,22 @@ impl Config {
 #[derive(Clone)]
 struct Opts {
     config: Config,
-    game: String,
+    /// Root of the attached game repository.
+    game_dir: Option<PathBuf>,
+    no_game: bool,
+    game_only: bool,
     headless: bool,
     passthrough: Vec<String>,
     positional: Vec<String>,
+}
+
+impl Opts {
+    fn game_dir(&self) -> Result<&Path, String> {
+        self.game_dir.as_deref().ok_or_else(|| {
+            "no game attached: pass --game-dir <path>, set VF_GAME_DIR, or use --no-game for engine-only checks"
+                .to_owned()
+        })
+    }
 }
 
 fn main() -> ExitCode {
@@ -116,11 +140,14 @@ fn main() -> ExitCode {
 fn parse_opts(args: &[String]) -> Result<Opts, String> {
     let mut o = Opts {
         config: Config::Dev,
-        game: "colony".into(),
+        game_dir: None,
+        no_game: false,
+        game_only: false,
         headless: false,
         passthrough: vec![],
         positional: vec![],
     };
+    let mut explicit_game: Option<PathBuf> = None;
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
@@ -129,10 +156,12 @@ fn parse_opts(args: &[String]) -> Result<Opts, String> {
                 let v = args.get(i).ok_or("--config needs a value")?;
                 o.config = Config::parse(v).ok_or_else(|| format!("unknown config '{v}'"))?;
             }
-            "--game" => {
+            "--game-dir" => {
                 i += 1;
-                o.game = args.get(i).ok_or("--game needs a value")?.clone();
+                explicit_game = Some(PathBuf::from(args.get(i).ok_or("--game-dir needs a value")?));
             }
+            "--no-game" => o.no_game = true,
+            "--game-only" => o.game_only = true,
             "--headless" => o.headless = true,
             "--" => {
                 o.passthrough = args[i + 1..].to_vec();
@@ -142,6 +171,24 @@ fn parse_opts(args: &[String]) -> Result<Opts, String> {
             other => return Err(format!("unknown option '{other}'")),
         }
         i += 1;
+    }
+    if !o.no_game {
+        o.game_dir = match explicit_game.or_else(|| env::var_os("VF_GAME_DIR").map(PathBuf::from)) {
+            Some(d) => {
+                let d = std::path::absolute(&d).map_err(|e| format!("{}: {e}", d.display()))?;
+                if !d.join("Cargo.toml").is_file() {
+                    return Err(format!("game dir {} has no Cargo.toml", d.display()));
+                }
+                Some(d)
+            }
+            None => {
+                let d = root().join(DEFAULT_GAME_DIR);
+                d.join("Cargo.toml").is_file().then(|| std::path::absolute(&d).unwrap_or(d))
+            }
+        };
+    }
+    if o.game_only && o.game_dir.is_none() {
+        return Err("--game-only needs a game (--game-dir or VF_GAME_DIR)".into());
     }
     Ok(o)
 }
@@ -160,14 +207,38 @@ fn layout_dump_exe(c: Config) -> PathBuf {
     root().join("build/vs/bin").join(c.cmake_dir()).join("vf_api_layout_dump.exe")
 }
 
-fn game_dll(c: Config, game: &str) -> PathBuf {
-    root().join("target").join(c.cargo_dir()).join(format!("game_{game}.dll"))
+fn vfctl_exe(c: Config) -> PathBuf {
+    root().join("target").join(c.cargo_dir()).join("vfctl.exe")
+}
+
+/// The single `game_*.dll` the game repository builds.
+fn game_dll(c: Config, game_dir: &Path) -> Result<PathBuf, String> {
+    let dir = game_dir.join("target").join(c.cargo_dir());
+    let mut found: Vec<PathBuf> = fs::read_dir(&dir)
+        .map_err(|e| format!("{}: {e} (build the game first)", dir.display()))?
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| {
+            p.extension().is_some_and(|x| x == "dll")
+                && p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("game_"))
+        })
+        .collect();
+    found.sort();
+    match found.len() {
+        1 => Ok(found.remove(0)),
+        0 => Err(format!("no game_*.dll in {} (does the game crate build a cdylib?)", dir.display())),
+        _ => Err(format!("several game_*.dll in {}: {found:?}", dir.display())),
+    }
+}
+
+fn cargo_in(dir: &Path) -> Command {
+    let mut cmd = Command::new(env::var("CARGO").unwrap_or_else(|_| "cargo".into()));
+    cmd.current_dir(dir);
+    cmd
 }
 
 fn cargo() -> Command {
-    let mut cmd = Command::new(env::var("CARGO").unwrap_or_else(|_| "cargo".into()));
-    cmd.current_dir(root());
-    cmd
+    cargo_in(&root())
 }
 
 fn step(name: &str) {
@@ -196,14 +267,11 @@ fn build_cpp(c: Config, target: Option<&str>) -> R {
     exec(&mut cmd, "cmake build")
 }
 
-fn build_rust(c: Config, package: Option<&str>) -> R {
-    step(&format!("cargo build ({})", package.unwrap_or("workspace")));
-    let mut cmd = cargo();
-    cmd.arg("build");
-    match package {
-        Some(p) => cmd.args(["-p", p]),
-        None => cmd.args(["--workspace", "--exclude", "xtask"]), // xtask.exe is running: cannot relink
-    };
+/// `cargo build` of a workspace (except its xtask, which may be the running executable).
+fn build_workspace(c: Config, dir: &Path, what: &str) -> R {
+    step(&format!("cargo build ({what})"));
+    let mut cmd = cargo_in(dir);
+    cmd.args(["build", "--workspace", "--exclude", "xtask"]);
     if c == Config::Release {
         cmd.arg("--release");
     }
@@ -212,16 +280,24 @@ fn build_rust(c: Config, package: Option<&str>) -> R {
 
 fn build(o: &Opts) -> R {
     build_cpp(o.config, None)?;
-    build_rust(o.config, None)
+    build_workspace(o.config, &root(), "engine workspace")?;
+    if let Some(g) = &o.game_dir {
+        build_workspace(o.config, g, &format!("game {}", g.display()))?;
+    }
+    Ok(())
 }
 
+/// vfhost with the attached game (if any), running in the game's directory.
 fn host_command(o: &Opts) -> Result<Command, String> {
-    let dll = game_dll(o.config, &o.game);
-    if !dll.exists() {
-        return Err(format!("game module not found: {} (is there a games/{} crate?)", dll.display(), o.game));
-    }
     let mut cmd = Command::new(host_exe(o.config));
-    cmd.current_dir(root()).arg("--game").arg(dll);
+    match &o.game_dir {
+        Some(g) => {
+            cmd.current_dir(g).arg("--game").arg(game_dll(o.config, g)?);
+        }
+        None => {
+            cmd.current_dir(root());
+        }
+    }
     if o.headless {
         cmd.arg("--headless");
     }
@@ -242,7 +318,7 @@ fn visit_files(dir: &Path, f: &mut dyn FnMut(&Path)) {
     for e in entries.flatten() {
         let p = e.path();
         if p.is_dir() {
-            if p.file_name().is_some_and(|n| n == "target") {
+            if p.file_name().is_some_and(|n| n == "target" || n == "logs" || n == ".git" || n == ".vf") {
                 continue;
             }
             visit_files(&p, f);
@@ -256,7 +332,9 @@ fn newest_mtime(dirs: &[PathBuf]) -> SystemTime {
     let mut newest = SystemTime::UNIX_EPOCH;
     for d in dirs {
         visit_files(d, &mut |p| {
-            if let Ok(t) = fs::metadata(p).and_then(|m| m.modified()) {
+            if p.extension().is_some_and(|e| e == "rs" || e == "toml")
+                && let Ok(t) = fs::metadata(p).and_then(|m| m.modified())
+            {
                 newest = newest.max(t);
             }
         });
@@ -266,9 +344,13 @@ fn newest_mtime(dirs: &[PathBuf]) -> SystemTime {
 
 fn watch(o: &Opts) -> R {
     build(o)?;
-    let watched = [root().join("games").join(&o.game), root().join("rust")];
+    let game = o.game_dir()?.to_path_buf();
+    let watched = [game.clone(), root().join("rust")];
     step("watch");
-    println!("engine runs with hot reload; editing Rust under games/{}/ or rust/ rebuilds the game.", o.game);
+    println!(
+        "engine runs with hot reload; editing Rust in {} or rust/vf* rebuilds the game.",
+        game.display()
+    );
     println!("C++ changes need a restart (Ctrl+C, then `cargo xtask watch` again).");
     let mut child = host_command(o)?.spawn().map_err(|e| format!("cannot start vfhost: {e}"))?;
     let mut last = newest_mtime(&watched);
@@ -280,8 +362,8 @@ fn watch(o: &Opts) -> R {
         let now = newest_mtime(&watched);
         if now != last {
             last = now;
-            println!("\n[xtask watch] change detected, rebuilding game_{}", o.game);
-            if let Err(e) = build_rust(o.config, Some(&format!("game_{}", o.game))) {
+            println!("\n[xtask watch] change detected, rebuilding the game");
+            if let Err(e) = build_workspace(o.config, &game, "game") {
                 println!("[xtask watch] build failed, engine keeps running the previous version: {e}");
             }
         }
@@ -327,11 +409,35 @@ fn read_log(dir: &Path) -> Result<String, String> {
     fs::read_to_string(dir.join("latest.jsonl")).map_err(|e| format!("cannot read {}: {e}", dir.display()))
 }
 
-/// The `msg` values of heartbeat records (other fields such as time and thread id vary per run).
-fn heartbeat_lines(log: &str) -> Vec<&str> {
+fn json_str<'a>(line: &'a str, key: &str) -> Option<&'a str> {
+    let pat = format!("\"{key}\":\"");
+    let start = line.find(&pat)? + pat.len();
+    let rest = &line[start..];
+    let mut end = 0;
+    let bytes = rest.as_bytes();
+    while end < bytes.len() {
+        match bytes[end] {
+            b'\\' => end += 2,
+            b'"' => return Some(&rest[..end]),
+            _ => end += 1,
+        }
+    }
+    None
+}
+
+fn json_u64(line: &str, key: &str) -> Option<u64> {
+    let pat = format!("\"{key}\":");
+    let start = line.find(&pat)? + pat.len();
+    let digits: String = line[start..].chars().take_while(char::is_ascii_digit).collect();
+    digits.parse().ok()
+}
+
+/// `(tick, msg)` of every record logged by game code (module `game_*`). Time, thread ids and
+/// file paths vary per run; these must not.
+fn game_records(log: &str) -> Vec<(u64, String)> {
     log.lines()
-        .filter_map(|l| l.split_once("\"msg\":\"")?.1.split_once("\",\"file\"").map(|(msg, _)| msg))
-        .filter(|msg| msg.starts_with("heartbeat"))
+        .filter(|l| json_str(l, "module").is_some_and(|m| m.starts_with("game_")))
+        .map(|l| (json_u64(l, "tick").unwrap_or(0), json_str(l, "msg").unwrap_or("").to_owned()))
         .collect()
 }
 
@@ -346,98 +452,139 @@ fn run_headless(o: &Opts, log_dir: &Path, extra: &[&str]) -> Result<String, Stri
     read_log(log_dir)
 }
 
+fn report(checks: &[(&str, bool)]) -> bool {
+    let mut ok = true;
+    for (name, pass) in checks {
+        println!("  [{}] {name}", if *pass { "ok" } else { "FAIL" });
+        ok &= *pass;
+    }
+    ok
+}
+
 fn test(o: &Opts) -> R {
     build(o)?;
-
-    step("cargo test");
-    exec(cargo().args(["test", "--workspace", "--exclude", "xtask"]), "cargo test")?;
-
-    check_api()?;
-
-    step("smoke test: load game, run 125 ticks, force a hot reload every 40 ticks");
-    let logs = root().join("build/test-logs");
-    let log1 = run_headless(o, &logs.join("run1"), &["--max-ticks", "125", "--force-reload-every", "40"])?;
-    let checks: [(&str, bool); 5] = [
-        ("game loaded", log1.contains("loaded game '")),
-        ("game init ran", log1.contains("reload=false")),
-        ("3 hot reloads", log1.matches("reloaded (#").count() == 3 && log1.contains("reload=true")),
-        ("systems tick after reload", heartbeat_lines(&log1).len() == 4),
-        ("no errors logged", !log1.contains("\"level\":\"error\"")),
-    ];
-    let mut failed = false;
-    for (name, ok) in checks {
-        println!("  [{}] {name}", if ok { "ok" } else { "FAIL" });
-        failed |= !ok;
+    if !o.game_only {
+        step("cargo test (engine)");
+        exec(cargo().args(["test", "--workspace", "--exclude", "xtask"]), "cargo test")?;
+        check_api()?;
+        run_scenarios(o, &[root().join("scenarios")])?;
+        step("generated docs (engine)");
+        check_generated_docs(o)?;
     }
-    if failed {
+    if o.no_game {
+        println!("\nengine tests passed (--no-game: checks that need a game were skipped)");
+        return Ok(());
+    }
+    let game = o.game_dir()?.to_path_buf();
+    println!("\n==> checks with the game {}", game.display());
+
+    step("cargo test (game)");
+    exec(cargo_in(&game).args(["test", "--workspace", "--exclude", "xtask"]), "cargo test (game)")?;
+
+    step("smoke test: load the game, run 125 ticks, force a hot reload every 40 ticks");
+    let logs = game.join("target/vf-test-logs");
+    let reload_args = ["--max-ticks", "125", "--force-reload-every", "40"];
+    let log1 = run_headless(o, &logs.join("run1"), &reload_args)?;
+    let records = game_records(&log1);
+    let ok = report(&[
+        ("game loaded", log1.contains("loaded game '")),
+        ("game code logged at init", records.iter().any(|(t, _)| *t == 0)),
+        ("3 hot reloads", log1.matches("reloaded (#").count() == 3),
+        ("game systems run between reloads", records.iter().any(|(t, _)| *t > 40 && t % 40 != 0)),
+        ("no errors logged", !log1.contains("\"level\":\"error\"")),
+    ]);
+    if !ok {
         return Err(format!("smoke test failed, see {}", logs.join("run1/latest.jsonl").display()));
     }
 
-    step("determinism: same seed and inputs => identical results");
-    let log2 = run_headless(o, &logs.join("run2"), &["--max-ticks", "125", "--force-reload-every", "40"])?;
-    if heartbeat_lines(&log1) != heartbeat_lines(&log2) {
-        return Err("two identical runs produced different results".into());
+    step("determinism: same seed and inputs => identical game output");
+    let log2 = run_headless(o, &logs.join("run2"), &reload_args)?;
+    if records != game_records(&log2) {
+        return Err("two identical runs produced different game output".into());
     }
-    println!("  [ok] identical heartbeat output in two runs");
+    println!("  [ok] identical game log output in two runs ({} records)", records.len());
 
     rpc_smoke(o)?;
-    run_scenarios(&Opts { positional: vec![], ..o.clone() })?;
-    step("generated docs");
-    check_generated_docs(o)?;
-
+    run_scenarios(o, &[game.join("scenarios")])?;
+    if game.join("docs/generated").is_dir() {
+        step("generated docs (game)");
+        check_generated_docs(&Opts { game_only: true, ..o.clone() })?;
+    }
     println!("\nall tests passed");
     Ok(())
 }
 
 // ------------------------------------------------------------------------------------------ scenarios / RPC
 
-fn vfctl_exe(c: Config) -> PathBuf {
-    root().join("target").join(c.cargo_dir()).join("vfctl.exe")
-}
-
 fn scenario(o: &Opts) -> R {
     build(o)?;
-    run_scenarios(o)
+    let inputs: Vec<PathBuf> = if !o.positional.is_empty() {
+        o.positional.iter().map(PathBuf::from).collect()
+    } else {
+        let mut v = Vec::new();
+        if !o.game_only {
+            v.push(root().join("scenarios"));
+        }
+        if let Some(g) = &o.game_dir {
+            v.push(g.join("scenarios"));
+        }
+        v
+    };
+    run_scenarios(o, &inputs)
 }
 
-fn run_scenarios(o: &Opts) -> R {
+fn run_scenarios(o: &Opts, inputs: &[PathBuf]) -> R {
     step("scenarios");
     let mut cmd = Command::new(vfctl_exe(o.config));
-    cmd.current_dir(root()).arg("scenario").args(&o.positional).stdout(Stdio::null()); // summary on stderr
+    cmd.current_dir(o.game_dir.as_deref().unwrap_or(&root()))
+        .arg("scenario")
+        .args(inputs)
+        .stdout(Stdio::null()); // summary on stderr
     exec(&mut cmd, "scenarios")
 }
 
-/// Writes docs/generated/commands.{md,json} (or into `out_dir`).
+/// Writes `commands.{md,json}`: the engine's commands into the engine's docs/generated, or with
+/// `--game-only` engine + game commands into the game's docs/generated (or into `out_dir`).
 fn dump_api(o: &Opts, out_dir: Option<&Path>) -> R {
     if out_dir.is_none() {
         build(o)?;
     }
-    let out = out_dir.map(Path::to_path_buf).unwrap_or_else(|| root().join("docs/generated"));
+    let (game, project) = if o.game_only {
+        let g = o.game_dir()?;
+        (game_dll(o.config, g)?.display().to_string(), g.to_path_buf())
+    } else {
+        ("none".to_owned(), root())
+    };
+    let out = out_dir.map(Path::to_path_buf).unwrap_or_else(|| project.join("docs/generated"));
     step(&format!("dump-api -> {}", out.display()));
     let mut cmd = Command::new(vfctl_exe(o.config));
-    cmd.current_dir(root()).args(["dump-api", "--game", &o.game, "--out"]).arg(&out);
+    cmd.current_dir(&project).args(["dump-api", "--game", &game, "--out"]).arg(&out);
     exec(&mut cmd, "vfctl dump-api")
 }
 
 /// The generated command reference must match the code (docs never lag behind).
 fn check_generated_docs(o: &Opts) -> R {
-    let tmp = root().join("build/test-logs/generated");
+    let project = if o.game_only { o.game_dir()?.to_path_buf() } else { root() };
+    let tmp = project.join("target/vf-test-logs/generated");
     dump_api(o, Some(&tmp))?;
     for f in ["commands.json", "commands.md"] {
         let fresh = fs::read_to_string(tmp.join(f)).map_err(|e| e.to_string())?;
-        let committed = fs::read_to_string(root().join("docs/generated").join(f)).unwrap_or_default();
+        let committed = fs::read_to_string(project.join("docs/generated").join(f)).unwrap_or_default();
         if fresh.replace("\r\n", "\n") != committed.replace("\r\n", "\n") {
-            return Err(format!("docs/generated/{f} is out of date: run `cargo xtask dump-api`"));
+            return Err(format!(
+                "{} is out of date: run `cargo xtask dump-api`",
+                project.join("docs/generated").join(f).display()
+            ));
         }
     }
     println!("  [ok] docs/generated matches the command registry");
     Ok(())
 }
 
-/// TCP transport + token auth: start an engine with --rpc 0 and drive it with vfctl.
+/// TCP transport + token auth: start an engine with the game and --rpc 0, drive it with vfctl.
 fn rpc_smoke(o: &Opts) -> R {
-    step("RPC over TCP: vfctl status / call / shutdown");
-    let dir = root().join("build/test-logs/rpc-tcp");
+    step("RPC over TCP: vfctl status / step / cmd.list / shutdown");
+    let dir = o.game_dir()?.join("target/vf-test-logs/rpc-tcp");
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let rpc_file = dir.join("rpc.json");
@@ -458,7 +605,6 @@ fn rpc_smoke(o: &Opts) -> R {
         }
         let vfctl = |args: &[&str]| -> Result<String, String> {
             let out = Command::new(vfctl_exe(o.config))
-                .current_dir(root())
                 .arg("--rpc-file")
                 .arg(&rpc_file)
                 .args(args)
@@ -471,19 +617,14 @@ fn rpc_smoke(o: &Opts) -> R {
         };
         let status = vfctl(&["status"])?;
         let step_out = vfctl(&["step", "30"])?;
-        let say = vfctl(&["call", "colony.say", r#"{"text":"over tcp"}"#])?;
-        let checks = [
-            ("status names the game", status.contains("\"colony\"")),
+        let list = vfctl(&["call", "cmd.list", r#"{"full":true}"#])?;
+        let ok = report(&[
+            ("status reports a loaded game", status.contains("\"game\": {")),
             ("step reached tick 30", step_out.contains("\"tick\": 30")),
-            ("game command over TCP", say.contains("\"said\": 1")),
-        ];
-        let mut failed = false;
-        for (name, ok) in checks {
-            println!("  [{}] {name}", if ok { "ok" } else { "FAIL" });
-            failed |= !ok;
-        }
+            ("game commands registered", list.contains("\"owner\": \"game\"")),
+        ]);
         vfctl(&["shutdown"])?;
-        if failed { Err("RPC smoke test failed".into()) } else { Ok(()) }
+        if ok { Ok(()) } else { Err(format!("RPC smoke test failed:\n{status}")) }
     })();
     for _ in 0..100 {
         if child.try_wait().ok().flatten().is_some() {
