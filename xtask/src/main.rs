@@ -18,10 +18,12 @@ commands:
   build        build engine (CMake), host and all Rust crates
   run          build, then start the engine with the game
   watch        build, start the engine and rebuild the game on every source change (hot reload)
-  test         build + cargo test + check-api + headless smoke/hot-reload/determinism tests
+  test         build + cargo test + check-api + smoke/hot-reload/determinism + RPC + scenarios + docs
   check-api    compare vf_api.h layout (C compiler) with rust/vf-sys (sizes, offsets, constants)
   fmt          format Rust (rustfmt) and C++ (clang-format, if installed)
   lint         clippy with -D warnings
+  scenario     build, then run scenario tests: cargo xtask scenario [file|dir ...] (default: scenarios/)
+  dump-api     regenerate docs/generated/commands.md + .json from the live command registry
 
 options:
   --config <debug|dev|release>   build configuration (default: dev)
@@ -64,11 +66,13 @@ impl Config {
     }
 }
 
+#[derive(Clone)]
 struct Opts {
     config: Config,
     game: String,
     headless: bool,
     passthrough: Vec<String>,
+    positional: Vec<String>,
 }
 
 fn main() -> ExitCode {
@@ -92,6 +96,8 @@ fn main() -> ExitCode {
         "check-api" => check_api(),
         "fmt" => fmt(),
         "lint" => lint(),
+        "scenario" => scenario(&opts),
+        "dump-api" => dump_api(&opts, None),
         "help" | "--help" | "-h" => {
             print!("{HELP}");
             Ok(())
@@ -108,7 +114,13 @@ fn main() -> ExitCode {
 }
 
 fn parse_opts(args: &[String]) -> Result<Opts, String> {
-    let mut o = Opts { config: Config::Dev, game: "colony".into(), headless: false, passthrough: vec![] };
+    let mut o = Opts {
+        config: Config::Dev,
+        game: "colony".into(),
+        headless: false,
+        passthrough: vec![],
+        positional: vec![],
+    };
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
@@ -126,6 +138,7 @@ fn parse_opts(args: &[String]) -> Result<Opts, String> {
                 o.passthrough = args[i + 1..].to_vec();
                 break;
             }
+            other if !other.starts_with('-') => o.positional.push(other.to_owned()),
             other => return Err(format!("unknown option '{other}'")),
         }
         i += 1;
@@ -325,7 +338,10 @@ fn heartbeat_lines(log: &str) -> Vec<&str> {
 fn run_headless(o: &Opts, log_dir: &Path, extra: &[&str]) -> Result<String, String> {
     let _ = fs::remove_dir_all(log_dir);
     let mut cmd = host_command(o)?;
-    cmd.args(["--headless", "--fast", "--log-dir"]).arg(log_dir).args(extra).stdout(Stdio::null());
+    cmd.args(["--headless", "--fast", "--rpc", "off", "--log-dir"])
+        .arg(log_dir)
+        .args(extra)
+        .stdout(Stdio::null());
     exec(&mut cmd, "vfhost headless run")?;
     read_log(log_dir)
 }
@@ -364,8 +380,119 @@ fn test(o: &Opts) -> R {
     }
     println!("  [ok] identical heartbeat output in two runs");
 
+    rpc_smoke(o)?;
+    run_scenarios(&Opts { positional: vec![], ..o.clone() })?;
+    step("generated docs");
+    check_generated_docs(o)?;
+
     println!("\nall tests passed");
     Ok(())
+}
+
+// ------------------------------------------------------------------------------------------ scenarios / RPC
+
+fn vfctl_exe(c: Config) -> PathBuf {
+    root().join("target").join(c.cargo_dir()).join("vfctl.exe")
+}
+
+fn scenario(o: &Opts) -> R {
+    build(o)?;
+    run_scenarios(o)
+}
+
+fn run_scenarios(o: &Opts) -> R {
+    step("scenarios");
+    let mut cmd = Command::new(vfctl_exe(o.config));
+    cmd.current_dir(root()).arg("scenario").args(&o.positional).stdout(Stdio::null()); // summary on stderr
+    exec(&mut cmd, "scenarios")
+}
+
+/// Writes docs/generated/commands.{md,json} (or into `out_dir`).
+fn dump_api(o: &Opts, out_dir: Option<&Path>) -> R {
+    if out_dir.is_none() {
+        build(o)?;
+    }
+    let out = out_dir.map(Path::to_path_buf).unwrap_or_else(|| root().join("docs/generated"));
+    step(&format!("dump-api -> {}", out.display()));
+    let mut cmd = Command::new(vfctl_exe(o.config));
+    cmd.current_dir(root()).args(["dump-api", "--game", &o.game, "--out"]).arg(&out);
+    exec(&mut cmd, "vfctl dump-api")
+}
+
+/// The generated command reference must match the code (docs never lag behind).
+fn check_generated_docs(o: &Opts) -> R {
+    let tmp = root().join("build/test-logs/generated");
+    dump_api(o, Some(&tmp))?;
+    for f in ["commands.json", "commands.md"] {
+        let fresh = fs::read_to_string(tmp.join(f)).map_err(|e| e.to_string())?;
+        let committed = fs::read_to_string(root().join("docs/generated").join(f)).unwrap_or_default();
+        if fresh.replace("\r\n", "\n") != committed.replace("\r\n", "\n") {
+            return Err(format!("docs/generated/{f} is out of date: run `cargo xtask dump-api`"));
+        }
+    }
+    println!("  [ok] docs/generated matches the command registry");
+    Ok(())
+}
+
+/// TCP transport + token auth: start an engine with --rpc 0 and drive it with vfctl.
+fn rpc_smoke(o: &Opts) -> R {
+    step("RPC over TCP: vfctl status / call / shutdown");
+    let dir = root().join("build/test-logs/rpc-tcp");
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let rpc_file = dir.join("rpc.json");
+    let mut host = host_command(o)?;
+    host.args(["--headless", "--paused", "--rpc", "0", "--rpc-file"])
+        .arg(&rpc_file)
+        .arg("--log-dir")
+        .arg(&dir)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    let mut child = host.spawn().map_err(|e| format!("cannot start vfhost: {e}"))?;
+    let result = (|| -> R {
+        for _ in 0..100 {
+            if rpc_file.exists() {
+                break;
+            }
+            sleep(Duration::from_millis(50));
+        }
+        let vfctl = |args: &[&str]| -> Result<String, String> {
+            let out = Command::new(vfctl_exe(o.config))
+                .current_dir(root())
+                .arg("--rpc-file")
+                .arg(&rpc_file)
+                .args(args)
+                .output()
+                .map_err(|e| e.to_string())?;
+            if !out.status.success() {
+                return Err(format!("vfctl {args:?} failed: {}", String::from_utf8_lossy(&out.stderr)));
+            }
+            Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+        };
+        let status = vfctl(&["status"])?;
+        let step_out = vfctl(&["step", "30"])?;
+        let say = vfctl(&["call", "colony.say", r#"{"text":"over tcp"}"#])?;
+        let checks = [
+            ("status names the game", status.contains("\"colony\"")),
+            ("step reached tick 30", step_out.contains("\"tick\": 30")),
+            ("game command over TCP", say.contains("\"said\": 1")),
+        ];
+        let mut failed = false;
+        for (name, ok) in checks {
+            println!("  [{}] {name}", if ok { "ok" } else { "FAIL" });
+            failed |= !ok;
+        }
+        vfctl(&["shutdown"])?;
+        if failed { Err("RPC smoke test failed".into()) } else { Ok(()) }
+    })();
+    for _ in 0..100 {
+        if child.try_wait().ok().flatten().is_some() {
+            return result;
+        }
+        sleep(Duration::from_millis(50));
+    }
+    let _ = child.kill();
+    result.and(Err("engine did not exit after engine.shutdown".into()))
 }
 
 // ------------------------------------------------------------------------------------------ fmt / lint

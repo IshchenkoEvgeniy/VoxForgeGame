@@ -1,0 +1,99 @@
+#pragma once
+
+#include "vf/vf_api.h"
+
+#include "core/json.h"
+#include "core/types.h"
+#include "reflect/reflect.h"
+
+#include <cstdio>
+#include <string>
+#include <string_view>
+#include <vector>
+
+struct VfEngine;
+struct yyjson_val;
+
+// Command & query registry: the single entry point for changing or inspecting the engine from the
+// outside (console, RPC, MCP, scenarios, the game itself). docs/architecture/09-ai-integration.md
+namespace vf {
+
+enum class CmdKind : u32 {
+    Command = VF_CMD_KIND_COMMAND, // mutates the world; journaled; applied between ticks
+    Query = VF_CMD_KIND_QUERY,     // read-only
+    Control = 100,                 // engine control (pause, step, reload); not part of world state
+};
+const char* cmd_kind_name(CmdKind kind);
+
+// Built-in commands implemented in C++ take raw JSON params and describe them with a JSON Schema.
+using NativeHandler = VfResult (*)(VfEngine& e, yyjson_val* params, JsonWriter& out, std::string* error);
+
+struct CommandEntry {
+    std::string name;
+    CmdKind kind = CmdKind::Query;
+    u32 flags = 0;
+    u32 cost = VF_COST_CHEAP;
+    std::string doc;
+    std::string example_json;
+    u32 owner = 0; // kOwnerEngine / kOwnerGame
+
+    NativeHandler native = nullptr;
+    std::string params_schema; // native: hand-written JSON Schema
+
+    reflect::TypeInfo args; // game: schema of the args struct
+    VfCmdValidateFn validate = nullptr;
+    VfCmdApplyFn apply = nullptr;
+    void* user = nullptr;
+};
+
+struct NativeCommandDesc {
+    const char* name;
+    CmdKind kind;
+    u32 flags;
+    const char* doc;
+    const char* params_schema; // JSON Schema of params ("{}" style object schema)
+    NativeHandler handler;
+};
+
+class CommandRegistry {
+  public:
+    void add_native(const NativeCommandDesc& d);
+    VfResult add_game(const VfCommandDesc& desc, u32 owner, std::string* error);
+    void remove_owner(u32 owner);
+
+    const CommandEntry* find(std::string_view name) const;
+    const std::vector<CommandEntry>& all() const { return m_entries; }
+    std::vector<std::string> suggest(std::string_view name) const; // similar names for typos
+
+    void write_schema(const CommandEntry& c, JsonWriter& out) const;
+
+  private:
+    std::vector<CommandEntry> m_entries;
+};
+
+// Append-only journal of executed commands (<log_dir>/commands.jsonl): with the world seed it is
+// the basis for replays (docs/architecture/03-ecs-and-simulation.md).
+class CommandJournal {
+  public:
+    bool open(std::string_view dir);
+    void close();
+    void record(u64 tick, std::string_view source, std::string_view name, std::string_view args_json);
+
+  private:
+    FILE* m_file = nullptr;
+    u64 m_seq = 0;
+};
+
+// Executes `name` with JSON params. Runs on the main thread between ticks. On failure returns the
+// error code and fills *error.
+VfResult execute_command(VfEngine& e, std::string_view source, std::string_view name, yyjson_val* params,
+                         JsonWriter& out, std::string* error);
+
+void register_builtin_commands(VfEngine& e); // builtin.cpp
+
+} // namespace vf
+
+// Opaque contexts from vf_api.h.
+struct VfJsonWriter {
+    vf::JsonWriter json;
+};

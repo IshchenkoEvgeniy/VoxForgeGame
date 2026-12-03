@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["rust/vf-sys", "rust/vf", "games/colony", "xtask"]
+members = ["rust/vf-sys", "rust/vf-macros", "rust/vf", "games/colony", "tools/vf-client", "tools/vfctl", "tools/vf-mcp", "xtask"]
 
 [workspace.package]
 version = "0.1.0"
@@ -11,6 +11,12 @@ publish = false
 [workspace.dependencies]
 vf-sys = { path = "rust/vf-sys" }
 vf = { path = "rust/vf" }
+vf-macros = { path = "rust/vf-macros" }
+vf-client = { path = "tools/vf-client" }
+
+# tools/ only (docs/rules/rust.md): never in games or rust/vf*
+serde_json = "1"
+toml = "0.9"
 
 # Playable debug builds: dependencies optimized, own code lightly optimized (docs/rules/rust.md).
 [profile.dev]

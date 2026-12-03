@@ -13,7 +13,9 @@ namespace {
 constexpr u64 kPollIntervalNs = 250'000'000ull;
 constexpr u64 kSettleNs = 300'000'000ull; // file must stay unchanged this long before reloading
 
-std::string_view to_view(VfStr s) { return s.ptr ? std::string_view(s.ptr, s.len) : std::string_view(); }
+std::string_view to_view(VfStr s) {
+    return s.ptr ? std::string_view(s.ptr, s.len) : std::string_view();
+}
 
 } // namespace
 
@@ -51,9 +53,14 @@ void GameModule::unload(VfEngine& engine) {
         m_current.api->shutdown(&engine);
     }
     engine.systems.remove_owner(kOwnerGame);
+    engine.commands.remove_owner(kOwnerGame);
     close(m_current);
     m_current = {};
     platform::dir_remove_empty(m_copy_dir);
+}
+
+std::string GameModule::version() const {
+    return m_current.api ? std::string(to_view(m_current.api->version)) : std::string();
 }
 
 bool GameModule::open_copy(Loaded* out, std::string* error) {
@@ -97,12 +104,16 @@ bool GameModule::open_copy(Loaded* out, std::string* error) {
 
 bool GameModule::call_init(VfEngine& engine, Loaded& module, bool is_reload, std::string* error) {
     VF_PROFILE_SCOPE("game init");
+    api::set_last_error("");
     engine.registration_open = true;
     const VfResult r = module.api->init(&engine, api::engine_api(), is_reload);
     engine.registration_open = false;
     if (r != VF_OK) {
         engine.systems.remove_owner(kOwnerGame);
-        *error = "game '" + m_name + "' init failed with error " + std::to_string(r);
+        engine.commands.remove_owner(kOwnerGame);
+        const std::string detail = api::last_error_copy();
+        *error = "game '" + m_name + "' init failed with " + api::result_name(r) +
+                 (detail.empty() ? "" : ": " + detail);
         return false;
     }
     return true;
@@ -132,6 +143,7 @@ bool GameModule::reload(VfEngine& engine, std::string* error) {
             m_current.api->before_reload(&engine);
         }
         engine.systems.remove_owner(kOwnerGame);
+        engine.commands.remove_owner(kOwnerGame);
         close(m_current);
     }
     if (!call_init(engine, next, true, error)) {
@@ -142,7 +154,7 @@ bool GameModule::reload(VfEngine& engine, std::string* error) {
     m_current = next;
     ++m_reload_count;
     VF_INFO("game", "game '{}' reloaded (#{}, {:.1f} ms)", m_name, m_reload_count,
-                static_cast<double>(platform::now_ns() - t0) / 1e6);
+            static_cast<double>(platform::now_ns() - t0) / 1e6);
     return true;
 }
 

@@ -25,4 +25,4 @@
 - [Дорожная карта](roadmap.md)
 - [Плейбуки для ИИ](ai/playbooks/)
 - [Шаблон README модуля](module-readme-template.md)
-- `generated/` — выгрузки реестров (появятся с фазы 1)
+- `generated/` — выгрузки реестров (`cargo xtask dump-api`; руками не правятся)

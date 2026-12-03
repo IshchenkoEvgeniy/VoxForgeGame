@@ -1,0 +1,369 @@
+{
+  "commands": [
+    {
+      "cost": "cheap",
+      "doc": "Full description of one command: doc, flags, cost and the JSON Schema of its params.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "query",
+      "name": "cmd.describe",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "description": "command name, e.g. \"sim.step\"",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Lists all commands and queries (engine and game) with one-line docs, sorted by name.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "query",
+      "name": "cmd.list",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "full": {
+            "default": false,
+            "description": "also return flags and the params JSON Schema of each command",
+            "type": "boolean"
+          },
+          "prefix": {
+            "description": "only names starting with this, e.g. \"sim.\"",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Makes the colony say a line in the log (a test command for tools and AI agents).",
+      "example": {
+        "text": "hello",
+        "times": 2
+      },
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "command",
+      "name": "colony.say",
+      "owner": "game",
+      "params": {
+        "additionalProperties": false,
+        "description": "Makes the colony say a line in the log (a test command for tools and AI agents).",
+        "properties": {
+          "text": {
+            "default": "",
+            "description": "Text to log; must not be empty.",
+            "type": "string"
+          },
+          "times": {
+            "default": 1,
+            "description": "How many times to say it, 1..=10.",
+            "maximum": 4294967295,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Stops the engine after the current request (clean shutdown, logs flushed).",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "control",
+      "name": "engine.shutdown",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Engine overview: ABI, build, uptime, simulation state, loaded game, registry sizes.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "query",
+      "name": "engine.status",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Reloads the game module from disk now (state in engine resources survives).",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "control",
+      "name": "game.reload",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Reads recent log records (newest `limit` matching, oldest first). Poll with since_seq = previous next_seq.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "query",
+      "name": "log.read",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "contains": {
+            "description": "substring of the record",
+            "type": "string"
+          },
+          "level": {
+            "description": "minimum level",
+            "enum": [
+              "trace",
+              "debug",
+              "info",
+              "warn",
+              "error"
+            ],
+            "type": "string"
+          },
+          "limit": {
+            "default": 100,
+            "maximum": 4096,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "module": {
+            "description": "exact module name, e.g. \"game\"",
+            "type": "string"
+          },
+          "since_seq": {
+            "description": "only records with seq >= this",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Live bytes and allocations per memory tag.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "query",
+      "name": "mem.stats",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Reads a resource as JSON; with schema=true also returns its JSON Schema.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "query",
+      "name": "resource.get",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "description": "e.g. \"core:time\"",
+            "type": "string"
+          },
+          "schema": {
+            "default": false,
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Lists world resources (engine and game singletons).",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "query",
+      "name": "resource.list",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Changes fields of a game resource (partial update, validated against its schema). Journaled.",
+      "flags": [
+        "ai_exposed",
+        "dev_only",
+        "cheat"
+      ],
+      "kind": "command",
+      "name": "resource.set",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "value": {
+            "description": "fields to change",
+            "type": "object"
+          }
+        },
+        "required": [
+          "name",
+          "value"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Pauses the simulation (ticks stop; RPC keeps working).",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "control",
+      "name": "sim.pause",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Resumes real-time simulation.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "control",
+      "name": "sim.resume",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Sets the real-time speed multiplier (1 = tick_rate ticks per second). Ignored with --fast.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "control",
+      "name": "sim.set_speed",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "speed": {
+            "maximum": 64,
+            "minimum": 0.1,
+            "type": "number"
+          }
+        },
+        "required": [
+          "speed"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Simulation state: tick, paused, speed, tick rate.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "query",
+      "name": "sim.status",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Pauses the simulation and runs exactly `ticks` ticks now; returns when they are done.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "control",
+      "name": "sim.step",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "ticks": {
+            "default": 1,
+            "maximum": 100000,
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Registered systems with phase, period and owner.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "query",
+      "name": "systems.list",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      }
+    }
+  ],
+  "game": "colony"
+}

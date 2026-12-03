@@ -1,0 +1,29 @@
+description = "game.reload swaps the module; resources keep their values and game commands are re-registered"
+
+[setup]
+game = "colony"
+commands = [ { cmd = "colony.say", args = { text = "before" } } ]
+
+[[step]]
+run_ticks = 60
+
+[[step]]
+cmd = "game.reload"
+expect = { reloads = 1 }
+
+[[step]]
+run_ticks = 30
+
+[[step]]
+cmd = "colony.say"
+args = { text = "after" }
+expect = { lines_said_total = 2 }
+
+[[assert]]
+query = "resource.get"
+args = { name = "colony:stats" }
+expect = { value = { heartbeats = 3, lines_said = 2 } }
+
+[[assert]]
+query = "engine.status"
+expect = { game = { name = "colony", reloads = 1 } }

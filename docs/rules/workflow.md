@@ -11,9 +11,9 @@
 | `cargo xtask bench [--compare]` | бенчмарки и сравнение с baseline |
 | `cargo xtask fmt` / `lint` | clang-format, rustfmt / clang-tidy, clippy |
 | `cargo xtask check-api` | сверка vf_api.h (C) и rust/vf-sys: размеры, смещения, константы |
-| `cargo xtask dump-api` | (фаза 1) реестры команд, компонентов и ошибок → docs/generated |
+| `cargo xtask dump-api` | реестр команд → docs/generated (компоненты и ошибки — с фазы 2) |
 
-`scenario`, `bench`, `dump-api` появятся в фазах 1–2; `test` пока запускает smoke-тесты.
+`scenario` и `dump-api` работают с фазы 1 (`--perf` и `bench` — с фазы 2); `test` запускает всё, включая сценарии.
 
 ## Определение готовности (Definition of Done)
 1. Собирается без предупреждений в `dev` и `release`.

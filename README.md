@@ -6,8 +6,9 @@
 Первая игра: 3D-воксельная колония (вдохновители RimWorld и Dwarf Fortress) с режимом
 приключения от лица одного персонажа.
 
-> Статус: **фаза 0 готова**: движок загружает Rust-игру, есть фиксированный тик,
-> структурные логи, Tracy и горячая перезагрузка. Дальше фаза 1: команды, RPC, MCP
+> Статус: **фаза 1 готова.** Движок загружает Rust-игру; есть фиксированный тик,
+> структурные логи, Tracy и горячая перезагрузка. Реестр команд со схемами, JSON-RPC,
+> `vfctl`, MCP-сервер и headless-сценарии работают. Дальше фаза 2: ECS и системы
 > (`docs/roadmap.md`).
 
 ## Быстрый старт
@@ -16,7 +17,18 @@ cargo xtask run                 # сборка всего (первый раз ~
 cargo xtask watch               # то же + правка games/colony/src/*.rs перезагружает игру на лету
 cargo xtask test                # все проверки
 cargo xtask run --headless -- --max-ticks 300
+cargo xtask scenario            # сценарии из scenarios/
 ```
+Управление работающим движком (в dev-сборке RPC включён):
+```
+target/debug/vfctl.exe launch --headless --paused   # движок в фоне
+target/debug/vfctl.exe step 60                      # 60 тиков
+target/debug/vfctl.exe call colony.say '{"text":"привет"}'
+target/debug/vfctl.exe log --contains colony
+target/debug/vfctl.exe shutdown
+```
+Claude Code подхватывает MCP-сервер `vf-mcp` из `.mcp.json`: инструменты `engine_launch`,
+`sim_step`, `log_read`, `colony_say` и все остальные команды из реестра.
 Логи: `logs/latest.jsonl` (JSON Lines). Профайлер: запустите Tracy 0.15 GUI и подключитесь к
 `127.0.0.1` (в dev-сборке профилирование включается при подключении).
 

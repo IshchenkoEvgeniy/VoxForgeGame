@@ -8,7 +8,49 @@
 | Фаза | Состояние |
 |---|---|
 | 0 | ✅ готово (2026-12-03), см. отчёт ниже |
-| 1+ | не начато |
+| 1 | ✅ готово (2026-12-03), см. отчёт ниже |
+| 2+ | не начато |
+
+## Фаза 1. Командный слой и headless — ✅ готово
+**Сделано:**
+- `vf_api.h` v0.2 (совместимо, только добавления): `resource_find`, `error_set`,
+  `VfSimTime`. Реализованы `resource_register/get`, `command_register`,
+  `command_submit(_json)`, `cmd_ctx_as_system`, `json_*`.
+- Движок:
+  - `reflect/` — копия схем в память движка, JSON ⇄ struct, JSON Schema, миграция по
+    именам полей;
+  - `command/` — реестр, журнал `commands.jsonl`, 17 встроенных команд;
+  - `app/resources` — ресурсы, которые переживают hot reload, и `core:time`;
+  - `rpc/` — JSON-RPC 2.0 по TCP 127.0.0.1 с токеном или по stdio;
+  - кольцевой буфер логов для `log.read`;
+  - флаги `--rpc`, `--rpc-file`, `--paused`, `--seed`;
+  - пауза, скорость, `sim.step`. Зависимость yyjson (ADR-008).
+- Rust:
+  - `vf-macros` (`#[derive(Schema)]` без syn/quote, ADR-017);
+  - в `vf` появились `Command`, `CmdCtx`, `JsonOut`, `Resource`, `StringId`,
+    `App::command/resource`, `ctx.resource(_mut)`, `ctx.submit`; системы возвращают
+    `vf::Result<()>`;
+  - в colony есть ресурс `colony:stats` и команда `colony.say`.
+- Инструменты: `tools/vf-client` (клиент и раннер сценариев), `vfctl`, `vf-mcp` (MCP по
+  stdio, инструменты строятся из реестра), `.mcp.json`; `cargo xtask scenario`,
+  `cargo xtask dump-api` → `docs/generated/commands.{md,json}`.
+
+**Проверено:**
+- `cargo xtask test`:
+  - ABI: 19 структур, 164 поля, 86 констант;
+  - smoke и 3 hot reload, детерминизм;
+  - RPC по TCP через `vfctl`;
+  - 5 сценариев;
+  - `docs/generated` совпадает с реестром.
+- MCP вручную по stdio: `initialize` → `engine_launch` → `sim_step` → `colony_say` →
+  `log_read` → `engine_shutdown`, с уведомлениями `tools/list_changed`.
+
+**Отложено:**
+- `sim.run_until` в движке (пока `run_until` выполняет раннер сценариев);
+- `events.subscribe`, MCP-ресурсы (документация, логи), `docs.get`;
+- `[perf]` в сценариях (фаза 2, когда появятся замеры времени тика);
+- вложенные структуры в схемах;
+- `vf-test` как отдельный крейт: раннер живёт в `tools/vf-client`.
 
 ## Фаза 0. Скелет и конвейер — ✅ готово
 **Сделано:** CMake (FetchContent: SDL3, Tracy) + cargo workspace + `xtask` (build, run,
@@ -34,7 +76,7 @@ Rust-кода в работающем движке (~2 мс, тики не сб�
 **Выход:** `cargo xtask run` открывает окно, лог Rust виден в JSONL, Tracy видит зоны
 обеих сторон, пересборка dll перезагружает игру без рестарта.
 
-## Фаза 1. Командный слой и headless (1–2 недели)
+## Фаза 1. Командный слой и headless (1–2 недели) — исходный план
 - `reflect/`, реестр команд и запросов, JSON-RPC сервер, `vfctl`, `vf-mcp` (минимум:
   `engine.status`, `cmd.list`, `log.read`, `sim.step`).
 - Headless-режим, фиксированный тик, `SimTime`, фазы.

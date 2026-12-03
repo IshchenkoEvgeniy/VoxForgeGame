@@ -29,3 +29,13 @@ FetchContent_Declare(tracy
 FetchContent_MakeAvailable(SDL3 tracy)
 target_compile_definitions(TracyClient PUBLIC $<$<NOT:$<CONFIG:Release>>:TRACY_ENABLE>)
 target_compile_options(TracyClient PRIVATE /EHsc)
+
+# ---- yyjson: JSON reader/writer for RPC and reflection ---------------------------------------
+set(YYJSON_INSTALL OFF CACHE BOOL "" FORCE)
+set(YYJSON_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+FetchContent_Declare(yyjson
+    URL https://github.com/ibireme/yyjson/archive/refs/tags/0.13.0.tar.gz
+    URL_HASH SHA256=34e0f62a2bc11ab20d601e8ca1cc2b2079503aa45119a19133d89d19b94a0fae
+    SYSTEM
+)
+FetchContent_MakeAvailable(yyjson)

@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "vf-mcp": {
+      "type": "stdio",
+      "command": "target/debug/vf-mcp.exe",
+      "args": [],
+      "env": {}
+    }
+  }
+}

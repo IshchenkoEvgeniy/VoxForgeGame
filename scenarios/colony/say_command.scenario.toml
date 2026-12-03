@@ -1,0 +1,35 @@
+description = "colony.say (a command declared in Rust) validates, applies, logs and updates colony:stats"
+
+[setup]
+game = "colony"
+seed = 42
+
+[[step]]
+cmd = "colony.say"
+args = { text = "привет", times = 2 }
+expect = { said = 2, lines_said_total = 2 }
+
+[[step]]
+cmd = "colony.say"
+args = { text = "x", times = 11 }
+expect_error = "1..=10"
+
+[[step]]
+cmd = "colony.say"
+args = { times = 1 }
+expect_error = "must not be empty"
+
+[[step]]
+cmd = "colony.say"
+args = { text = "x", volume = 3 }
+expect_error = "unknown field 'volume'"
+
+[[assert]]
+query = "log.read"
+args = { contains = "colony says" }
+expect = { records = { count = 2 } }
+
+[[assert]]
+query = "resource.get"
+args = { name = "colony:stats" }
+expect = { value = { lines_said = 2 } }

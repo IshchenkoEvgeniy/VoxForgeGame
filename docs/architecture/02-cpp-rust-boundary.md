@@ -108,6 +108,31 @@ fn hunger(it: Iter<(Write<Needs>, Read<Metabolism>)>, time: Res<SimTime>) {
   вокселей) внутри системы делаются только через `Commands` (командный буфер) и
   применяются в sync point.
 
+## Команды, ресурсы и схемы (реализовано в фазе 1)
+
+```
+ Rust                                      Движок (C++)
+ #[derive(vf::Schema)] struct Say {..}  ─▶ VfTypeDesc (static в dll) ─ копия ─▶ reflect::TypeInfo
+ app.command::<Say>()                   ─▶ command_register: имя, doc, схема, 2 трамплина
+ RPC {"method":"colony.say","params":{..}}
+                                           decode_json(TypeInfo) ─▶ буфер нужного размера
+ validate_trampoline::<Say>(ctx, args)  ◀─ validate  (catch_unwind, ошибка → error_set)
+ apply_trampoline::<Say>(ctx, args, out)◀─ apply     (результат через json_* в VfJsonWriter)
+```
+- Схема — статические данные в dll, сгенерированные `#[derive(Schema)]`: смещения из
+  `offset_of!`, вид поля из трейта `FieldType`, значения по умолчанию — статики. Движок
+  копирует их при регистрации и после этого не обращается к памяти dll (dll может
+  выгрузиться при hot reload).
+- Трамплины мономорфные (`apply_trampoline::<C>`), `user` не используется. Никаких
+  `transmute` указателей на функции.
+- Ошибка из `validate`/`apply` (`vf::Error::validation(...)`) не логируется как ошибка. Она
+  передаётся через `error_set` и возвращается вызывающему с кодом `VF_ERR_VALIDATION`.
+- **Ресурсы** — блоки памяти движка по имени (`resource_register` / `resource_find` /
+  `resource_get`). Rust получает `&mut T` только на время вызова системы или команды.
+  `resource_find` сверяет размер, чтобы старый код не прочитал чужой layout.
+- Команда из игрового кода (`ctx.submit(&cmd)` → `command_submit`) сразу кодируется в JSON
+  по схеме и ставится в очередь. К моменту применения dll может быть уже другой.
+
 ## Что запрещено пересекать границу
 
 | Запрещено | Почему | Вместо этого |

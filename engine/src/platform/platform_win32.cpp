@@ -1,10 +1,11 @@
 #include "platform/platform.h"
 
-#include <windows.h>
-
-#include <shellapi.h>
-
 #include <atomic>
+// Win32 headers need this order: windows.h first.
+// clang-format off
+#include <windows.h>
+#include <shellapi.h>
+// clang-format on
 
 namespace vf::platform {
 namespace {
@@ -92,11 +93,17 @@ std::vector<std::string> command_line_args() {
     return out;
 }
 
-u32 process_id() { return static_cast<u32>(GetCurrentProcessId()); }
+u32 process_id() {
+    return static_cast<u32>(GetCurrentProcessId());
+}
 
-void install_interrupt_handler() { SetConsoleCtrlHandler(console_handler, TRUE); }
+void install_interrupt_handler() {
+    SetConsoleCtrlHandler(console_handler, TRUE);
+}
 
-bool interrupt_requested() { return g_interrupt.load(); }
+bool interrupt_requested() {
+    return g_interrupt.load();
+}
 
 // ---- dynamic libraries ----
 
@@ -130,7 +137,8 @@ bool file_write_time(std::string_view path, u64* out_time) {
     if (!GetFileAttributesExW(widen(path).c_str(), GetFileExInfoStandard, &data)) {
         return false;
     }
-    *out_time = (static_cast<u64>(data.ftLastWriteTime.dwHighDateTime) << 32) | data.ftLastWriteTime.dwLowDateTime;
+    *out_time =
+        (static_cast<u64>(data.ftLastWriteTime.dwHighDateTime) << 32) | data.ftLastWriteTime.dwLowDateTime;
     return true;
 }
 
@@ -144,7 +152,9 @@ bool file_copy(std::string_view from, std::string_view to, std::string* error) {
     return true;
 }
 
-bool file_delete(std::string_view path) { return DeleteFileW(widen(path).c_str()) != 0; }
+bool file_delete(std::string_view path) {
+    return DeleteFileW(widen(path).c_str()) != 0;
+}
 
 bool file_is_readable_exclusive(std::string_view path) {
     // Succeeds only if nobody has the file open for writing (the linker releases it when done).
@@ -173,7 +183,9 @@ bool dir_create_all(std::string_view path) {
     return true;
 }
 
-bool dir_remove_empty(std::string_view path) { return RemoveDirectoryW(widen(path).c_str()) != 0; }
+bool dir_remove_empty(std::string_view path) {
+    return RemoveDirectoryW(widen(path).c_str()) != 0;
+}
 
 std::string temp_dir() {
     wchar_t buf[MAX_PATH + 1];

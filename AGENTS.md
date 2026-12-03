@@ -18,7 +18,7 @@ VoxForge — воксельный движок на C++20 (`engine/`) с игр�
 3. **Пакетность через FFI.** Никаких вызовов границы на сущность или воксель. Нужна
    per-item функция? Сначала сделайте пакетную.
 4. **Мир меняется только** через командные буферы систем, буферы правок вокселей или
-   команды (`#[command]`). Никаких прямых записей в чанк.
+   команды (`impl vf::Command`). Никаких прямых записей в чанк.
 5. **Детерминизм.** Логика не читает реальное время, RNG только `ctx.rng(stream)`, нет
    итерации по `HashMap` с рандомным хэшем, нет зависимости от порядка потоков.
 6. **Без работы на главном потоке**, растущей с размером мира. Без неограниченных очередей.
@@ -39,27 +39,36 @@ VoxForge — воксельный движок на C++20 (`engine/`) с игр�
 - Удаление тестов или сценариев, ослабление порогов производительности.
 
 ## Команды
-Работают сейчас (фаза 0):
+Работают сейчас (фаза 1):
 ```
 cargo xtask build [--config dev|debug|release]
 cargo xtask run [--game colony] [--headless] [-- <аргументы vfhost>]
 cargo xtask watch                      # движок + пересборка игры при правке → hot reload
-cargo xtask test                       # сборка, cargo test, check-api, smoke + hot reload + детерминизм
+cargo xtask test                       # всё: сборка, cargo test, check-api, smoke, hot reload,
+                                       # детерминизм, RPC, сценарии, актуальность docs/generated
+cargo xtask scenario [файл|папка ...]  # сценарии scenarios/**/*.scenario.toml
+cargo xtask dump-api                   # docs/generated/commands.{md,json} из реестра команд
 cargo xtask check-api                  # vf_api.h (C) против rust/vf-sys
 cargo xtask fmt && cargo xtask lint
-build/vs/bin/RelWithDebInfo/vfhost.exe --help   # headless, --max-ticks, --force-reload-every ...
+target/debug/vfctl.exe help            # CLI к движку: status, call, list, describe, step, log, launch
+build/vs/bin/RelWithDebInfo/vfhost.exe --help   # --headless, --paused, --rpc, --seed, --max-ticks ...
 ```
-Появятся позже (см. `docs/roadmap.md`): `scenario`, `bench`, `dump-api`, `vfctl`, MCP.
-Если команды ещё нет, так и скажите.
+MCP-сервер `vf-mcp` подключается через `.mcp.json` (нужна сборка: `cargo xtask build`).
+Появятся позже (см. `docs/roadmap.md`): `bench`, `world.*`, `view.*`, `ecs.*`, реплеи.
+Если команды ещё нет, так и скажите: полный список существующих — `cmd.list`.
 
 ## Как проверять свою работу в движке
-Сейчас (фаза 0): headless-прогон `vfhost --headless --fast --max-ticks N --game target/debug/game_colony.dll`
-и чтение `logs/latest.jsonl`. Ниже — целевые инструменты следующих фаз:
-- Headless + RPC/MCP: `sim.step`, `world.get_voxels`, `ecs.query`, `entity.inspect`.
-- **Смотреть:** `view.ascii_slice` (дёшево, точно) → `view.screenshot` (когда важна картинка).
-  Для наглядности добавляйте `debug.draw_*`.
-- Логи: `logs/latest.jsonl` или `log.read`. Производительность: `profiler.frame_stats`.
-- Баг воспроизводится реплеем: `replay.play` + `state.snapshot`.
+- **Через MCP** (`vf-mcp`): `engine_launch` запускает headless-движок на паузе, после чего
+  каждая команда движка и игры доступна как инструмент (`sim_step`, `log_read`,
+  `cmd_describe`, `resource_get`, `colony_say`…). Неизвестная команда → `engine_call`.
+- **Через Bash**: `target/debug/vfctl.exe launch --headless --paused`, затем
+  `vfctl step 60`, `vfctl call <команда> '<json>'`, `vfctl log --level warn`, `vfctl shutdown`.
+- **Сценарий** — главный способ доказать, что механика работает
+  (`docs/ai/playbooks/write-scenario.md`). Каждая новая механика или команда получает сценарий.
+- Логи: `logs/latest.jsonl` или `log.read`; журнал команд `logs/commands.jsonl`.
+- Целевые инструменты следующих фаз: `world.get_voxels`, `ecs.query`, `entity.inspect`,
+  `view.ascii_slice` (дёшево, точно) → `view.screenshot`, `debug.draw_*`,
+  `profiler.frame_stats`, `replay.play` + `state.snapshot`.
 
 ## Определение готовности
 Сборка без предупреждений · `cargo xtask test` зелёный · сценарий для новой механики ·

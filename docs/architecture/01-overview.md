@@ -16,7 +16,7 @@
 ```
 
 - **vfhost** разбирает аргументы, загружает движок и модуль игры, передаёт управление.
-  Режимы: `--game <dll>`, `--headless`, `--scenario <file>`, `--rpc <port|stdio>`.
+  Режимы: `--game <dll>`, `--headless`, `--paused`, `--rpc <off|stdio|port>`; сценарии запускает `vfctl scenario`.
 - **vfengine** владеет главным циклом, памятью, ECS, миром, рендером и задачами.
 - **game_*.dll** — Rust. Регистрирует компоненты, системы, команды, контент и режимы.
 - В релизе всё можно слинковать статически в один exe (Rust `staticlib` + C++). ABI тот же.
@@ -134,8 +134,8 @@ VoxForgeGame/
   rust/
     vf-sys/                   # сырые биндинги vf_api.h (сверяются check-api, ADR-015)
     vf/                       # безопасный Rust API поверх vf-sys
-    vf-macros/                # derive(Component), #[system], #[command]
-    vf-test/                  # сценарии, ассерты, headless-раннер
+    vf-macros/                # derive(Schema); позже derive(Component), #[system]
+    vf-test/                  # (позже) Rust-API сценариев; раннер TOML сейчас в tools/vf-client
   games/
     colony/                   # game_colony: режимы colony и adventure
   content/                    # пакеты данных: core/, colony/

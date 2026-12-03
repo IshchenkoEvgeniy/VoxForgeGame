@@ -1,0 +1,374 @@
+//! vfctl — control a VoxForge engine from the command line (people, scripts, AI agents via Bash).
+//!
+//! Connects to the engine named in `.vf/rpc.json` (written by `vfhost` when RPC is on, which is
+//! the default in dev builds). Output is JSON on stdout; errors go to stderr with exit code 1.
+
+use serde_json::{Value, json};
+use std::path::{Path, PathBuf};
+use std::process::{Command, ExitCode, Stdio};
+use std::time::{Duration, Instant};
+use vf_client::{Client, LaunchOptions, find_root, pretty, scenario};
+
+const USAGE: &str = "\
+usage: vfctl [--rpc-file <path>] <command> [args]
+
+Talk to a running engine (default rpc file: <repo>/.vf/rpc.json):
+  status                         engine.status
+  call <method> [json-params]    any command or query, e.g. vfctl call sim.step '{\"ticks\":30}'
+  list [prefix]                  commands and queries (cmd.list)
+  describe <name>                full description and params schema (cmd.describe)
+  step [n]                       pause and run n ticks (default 1)
+  pause | resume                 simulation control
+  log [--level L] [--module M] [--contains S] [--limit N] [--follow]
+  shutdown                       stop the engine
+
+Start an engine in the background (window unless --headless; RPC on a free port):
+  launch [--game colony] [--headless] [--paused] [--config dev|debug|release] [-- vfhost args]
+
+Run scenario tests in fresh headless engines (JSON report, exit 1 on failure):
+  scenario <file.scenario.toml | dir>...
+
+Generate the command reference (docs/generated/commands.{md,json}):
+  dump-api [--game colony] [--out dir]
+";
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    match run(args) {
+        Ok(code) => code,
+        Err(e) => {
+            eprintln!("vfctl: {e}");
+            ExitCode::from(1)
+        }
+    }
+}
+
+fn root() -> Result<PathBuf, String> {
+    find_root().ok_or_else(|| "cannot find the VoxForge repository (run inside it or set VF_ROOT)".to_owned())
+}
+
+fn run(mut args: Vec<String>) -> Result<ExitCode, String> {
+    let mut rpc_file: Option<PathBuf> = None;
+    if args.first().map(String::as_str) == Some("--rpc-file") {
+        if args.len() < 2 {
+            return Err("--rpc-file requires a path".into());
+        }
+        rpc_file = Some(PathBuf::from(args.remove(1)));
+        args.remove(0);
+    }
+    let Some(cmd) = args.first().cloned() else {
+        print!("{USAGE}");
+        return Ok(ExitCode::from(2));
+    };
+    let rest = &args[1..];
+    let rpc_path = || -> Result<PathBuf, String> {
+        match &rpc_file {
+            Some(p) => Ok(p.clone()),
+            None => Ok(root()?.join(".vf").join("rpc.json")),
+        }
+    };
+    let connect = || -> Result<Client, String> { Client::attach(&rpc_path()?).map_err(|e| e.to_string()) };
+    let print_call = |method: &str, params: Value| -> Result<ExitCode, String> {
+        let mut c = connect()?;
+        let v = c.call(method, params).map_err(|e| e.to_string())?;
+        println!("{}", pretty(&v));
+        Ok(ExitCode::SUCCESS)
+    };
+
+    match cmd.as_str() {
+        "help" | "--help" | "-h" => {
+            print!("{USAGE}");
+            Ok(ExitCode::SUCCESS)
+        }
+        "status" => print_call("engine.status", json!({})),
+        "call" => {
+            let method = rest.first().ok_or("call needs a method name (see vfctl list)")?;
+            let params = match rest.get(1) {
+                Some(p) => serde_json::from_str(p).map_err(|e| format!("params are not valid JSON: {e}"))?,
+                None => json!({}),
+            };
+            print_call(method, params)
+        }
+        "list" => {
+            let mut c = connect()?;
+            let prefix = rest.first().cloned().unwrap_or_default();
+            let v = c.call("cmd.list", json!({ "prefix": prefix })).map_err(|e| e.to_string())?;
+            for item in v.as_array().cloned().unwrap_or_default() {
+                println!(
+                    "{:<24} {:<8} {}",
+                    item["name"].as_str().unwrap_or(""),
+                    item["kind"].as_str().unwrap_or(""),
+                    item["doc"].as_str().unwrap_or("")
+                );
+            }
+            Ok(ExitCode::SUCCESS)
+        }
+        "describe" => {
+            let name = rest.first().ok_or("describe needs a command name")?;
+            print_call("cmd.describe", json!({ "name": name }))
+        }
+        "step" => {
+            let ticks: u64 = match rest.first() {
+                Some(n) => n.parse().map_err(|_| format!("'{n}' is not a tick count"))?,
+                None => 1,
+            };
+            print_call("sim.step", json!({ "ticks": ticks }))
+        }
+        "pause" => print_call("sim.pause", json!({})),
+        "resume" => print_call("sim.resume", json!({})),
+        "shutdown" => print_call("engine.shutdown", json!({})),
+        "log" => log(connect()?, rest),
+        "launch" => launch(rest, &rpc_path()?),
+        "scenario" => scenarios(rest),
+        "dump-api" => dump_api(rest),
+        other => Err(format!("unknown command '{other}'\n{USAGE}")),
+    }
+}
+
+fn log(mut c: Client, args: &[String]) -> Result<ExitCode, String> {
+    let mut params = serde_json::Map::new();
+    let mut follow = false;
+    let mut i = 0;
+    while i < args.len() {
+        let value = |i: usize| args.get(i + 1).cloned().ok_or(format!("{} requires a value", args[i]));
+        match args[i].as_str() {
+            "--level" => params.insert("level".into(), json!(value(i)?)),
+            "--module" => params.insert("module".into(), json!(value(i)?)),
+            "--contains" => params.insert("contains".into(), json!(value(i)?)),
+            "--limit" => {
+                params.insert("limit".into(), json!(value(i)?.parse::<u64>().map_err(|e| e.to_string())?))
+            }
+            "--follow" | "-f" => {
+                follow = true;
+                i += 1;
+                continue;
+            }
+            other => return Err(format!("log: unknown option '{other}'")),
+        };
+        i += 2;
+    }
+    loop {
+        let v = c.call("log.read", Value::Object(params.clone())).map_err(|e| e.to_string())?;
+        for r in v["records"].as_array().cloned().unwrap_or_default() {
+            println!(
+                "[tick {:>6}] {:<5} {}: {}",
+                r["tick"],
+                r["level"].as_str().unwrap_or(""),
+                r["module"].as_str().unwrap_or(""),
+                r["msg"].as_str().unwrap_or("")
+            );
+        }
+        if !follow {
+            return Ok(ExitCode::SUCCESS);
+        }
+        params.insert("since_seq".into(), v["next_seq"].clone());
+        std::thread::sleep(Duration::from_millis(250));
+    }
+}
+
+fn launch(args: &[String], rpc_file: &Path) -> Result<ExitCode, String> {
+    let root = root()?;
+    let mut game = "colony".to_owned();
+    let mut config = "dev".to_owned();
+    let mut extra: Vec<String> = Vec::new();
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--game" => {
+                game = args.get(i + 1).cloned().ok_or("--game requires a value")?;
+                i += 1;
+            }
+            "--config" => {
+                config = args.get(i + 1).cloned().ok_or("--config requires a value")?;
+                i += 1;
+            }
+            "--headless" | "--paused" => extra.push(args[i].clone()),
+            "--" => {
+                extra.extend(args[i + 1..].iter().cloned());
+                break;
+            }
+            other => return Err(format!("launch: unknown option '{other}' (pass engine flags after --)")),
+        }
+        i += 1;
+    }
+    let host = vf_client::host_path(&root, &config);
+    if !host.is_file() {
+        return Err(format!("engine not found at {} (cargo xtask build)", host.display()));
+    }
+    let _ = std::fs::remove_file(rpc_file);
+    let mut cmd = Command::new(&host);
+    cmd.current_dir(&root)
+        .arg("--game")
+        .arg(vf_client::game_path(&root, &game))
+        .arg("--rpc")
+        .arg("0")
+        .arg("--rpc-file")
+        .arg(rpc_file)
+        .args(&extra)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const DETACHED_PROCESS: u32 = 0x0000_0008;
+        const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+        cmd.creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP);
+    }
+    let child = cmd.spawn().map_err(|e| format!("cannot start {}: {e}", host.display()))?;
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while Instant::now() < deadline {
+        if rpc_file.is_file()
+            && let Ok(mut c) = Client::attach(rpc_file)
+        {
+            let status = c.call("engine.status", json!({})).map_err(|e| e.to_string())?;
+            println!("{}", pretty(&json!({ "pid": child.id(), "rpc_file": rpc_file, "status": status })));
+            return Ok(ExitCode::SUCCESS);
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    Err(format!("engine did not start within 15 s; see {}", root.join("logs").join("latest.jsonl").display()))
+}
+
+fn scenarios(args: &[String]) -> Result<ExitCode, String> {
+    let root = root()?;
+    let mut files = Vec::new();
+    let inputs: Vec<PathBuf> =
+        if args.is_empty() { vec![root.join("scenarios")] } else { args.iter().map(PathBuf::from).collect() };
+    for p in inputs {
+        scenario::collect_files(&p, &mut files)?;
+    }
+    if files.is_empty() {
+        return Err("no *.scenario.toml files found".into());
+    }
+    files.sort();
+    let mut all_pass = true;
+    let mut reports = Vec::new();
+    for f in &files {
+        let r = scenario::run_file(&root, f);
+        eprintln!("{} {} ({:.0} ms, tick {})", if r.pass { "PASS" } else { "FAIL" }, r.name, r.ms, r.tick);
+        for failure in &r.failures {
+            eprintln!("     {failure}");
+        }
+        all_pass &= r.pass;
+        reports.push(r.to_json());
+    }
+    println!("{}", pretty(&json!({ "pass": all_pass, "scenarios": reports })));
+    Ok(if all_pass { ExitCode::SUCCESS } else { ExitCode::from(1) })
+}
+
+// ------------------------------------------------------------------------------------------ dump-api
+
+/// Launches a headless engine with the game, reads the full command registry and writes
+/// `commands.json` + `commands.md` (docs/generated by default).
+fn dump_api(args: &[String]) -> Result<ExitCode, String> {
+    let root = root()?;
+    let mut game = "colony".to_owned();
+    let mut out = root.join("docs").join("generated");
+    let mut i = 0;
+    while i < args.len() {
+        let value = args.get(i + 1).cloned().ok_or(format!("{} requires a value", args[i]))?;
+        match args[i].as_str() {
+            "--game" => game = value,
+            "--out" => out = PathBuf::from(value),
+            other => return Err(format!("dump-api: unknown option '{other}'")),
+        }
+        i += 2;
+    }
+    let mut opts = LaunchOptions::new(&root, &game);
+    opts.log_dir = root.join("build").join("dump-api-logs");
+    let mut c = Client::launch(&opts).map_err(|e| e.to_string())?;
+    let list = c.call("cmd.list", json!({})).map_err(|e| e.to_string())?;
+    let mut commands = Vec::new();
+    for item in list.as_array().cloned().unwrap_or_default() {
+        let name = item["name"].as_str().unwrap_or_default();
+        commands.push(c.call("cmd.describe", json!({ "name": name })).map_err(|e| e.to_string())?);
+    }
+    c.close();
+
+    std::fs::create_dir_all(&out).map_err(|e| format!("{}: {e}", out.display()))?;
+    let mut json_text = pretty(&json!({ "game": game, "commands": commands }));
+    json_text.push('\n');
+    std::fs::write(out.join("commands.json"), json_text).map_err(|e| e.to_string())?;
+    std::fs::write(out.join("commands.md"), markdown(&game, &commands)).map_err(|e| e.to_string())?;
+    eprintln!("wrote {} commands to {}", commands.len(), out.display());
+    Ok(ExitCode::SUCCESS)
+}
+
+/// Escapes a table cell for Markdown.
+fn cell(s: &str) -> String {
+    s.replace('|', "\\|").replace('\n', " ")
+}
+
+fn type_of(schema: &Value) -> String {
+    let mut s = match schema["type"].as_str().unwrap_or("any") {
+        "array" => format!("array of {}", type_of(&schema["items"])),
+        t => t.to_owned(),
+    };
+    if let Some(e) = schema["enum"].as_array() {
+        s = e.iter().map(|v| v.to_string()).collect::<Vec<_>>().join(" / ");
+    }
+    match (schema.get("minimum"), schema.get("maximum")) {
+        (Some(a), Some(b)) => s += &format!(" {a}..{b}"),
+        (Some(a), None) => s += &format!(" ≥ {a}"),
+        _ => {}
+    }
+    s
+}
+
+fn markdown(game: &str, commands: &[Value]) -> String {
+    let text = |v: &Value| v.as_str().unwrap_or("").to_owned();
+    let mut md = String::new();
+    md.push_str("# Справочник команд (сгенерирован)\n\n");
+    md.push_str(&format!(
+        "> Создан `cargo xtask dump-api` из живого реестра: движок + игра `{game}`. Не правьте вручную.\n\
+         > Тот же список в машинном виде: `commands.json`. В работающем движке: `cmd.list`, `cmd.describe`.\n\n"
+    ));
+    md.push_str("| Команда | Вид | Владелец | Описание |\n|---|---|---|---|\n");
+    for c in commands {
+        let name = text(&c["name"]);
+        md.push_str(&format!(
+            "| [`{name}`](#{anchor}) | {} | {} | {} |\n",
+            text(&c["kind"]),
+            text(&c["owner"]),
+            cell(&text(&c["doc"])),
+            anchor = name.replace(['.', ':'], ""),
+        ));
+    }
+    for c in commands {
+        md.push_str(&format!("\n## `{}`\n\n{}\n\n", text(&c["name"]), text(&c["doc"])));
+        let flags: Vec<String> =
+            c["flags"].as_array().cloned().unwrap_or_default().iter().map(text).collect();
+        md.push_str(&format!(
+            "Вид: {} · владелец: {} · стоимость: {}{}\n\n",
+            text(&c["kind"]),
+            text(&c["owner"]),
+            text(&c["cost"]),
+            if flags.is_empty() { String::new() } else { format!(" · флаги: {}", flags.join(", ")) }
+        ));
+        let props = c["params"]["properties"].as_object().cloned().unwrap_or_default();
+        if props.is_empty() {
+            md.push_str("Без параметров.\n");
+        } else {
+            let required: Vec<String> =
+                c["params"]["required"].as_array().cloned().unwrap_or_default().iter().map(text).collect();
+            md.push_str("| Параметр | Тип | По умолчанию | Описание |\n|---|---|---|---|\n");
+            for (p, s) in &props {
+                let default = match s.get("default") {
+                    Some(d) => format!("`{d}`"),
+                    None if required.contains(p) => "**обязателен**".into(),
+                    None => "—".into(),
+                };
+                md.push_str(&format!(
+                    "| `{p}` | {} | {default} | {} |\n",
+                    type_of(s),
+                    cell(&text(&s["description"]))
+                ));
+            }
+        }
+        if let Some(ex) = c.get("example") {
+            md.push_str(&format!("\nПример: `{ex}`\n"));
+        }
+    }
+    md
+}
