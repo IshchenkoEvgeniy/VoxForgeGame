@@ -1,0 +1,28 @@
+description = "the command registry describes itself and rejects unknown commands with suggestions"
+
+[setup]
+game = "none"
+
+[[step]]
+cmd = "sim.stpe"
+expect_error = "Did you mean: sim.step"
+
+[[step]]
+cmd = "cmd.describe"
+args = { name = "sim.step" }
+expect = { kind = "control", params = { properties = { ticks = { maximum = 100000 } } } }
+
+[[step]]
+cmd = "engine.status"
+args = { unexpected = 1 }
+expect_error = "unknown parameter 'unexpected'"
+
+[[assert]]
+query = "cmd.list"
+args = { prefix = "sim." }
+expect = [ { name = "sim.step" }, { name = "sim.pause" }, { name = "sim.resume" } ]
+
+[[assert]]
+query = "cmd.list"
+args = { prefix = "sim." }
+expect = { count = 5 }

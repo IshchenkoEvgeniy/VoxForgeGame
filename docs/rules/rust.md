@@ -1,4 +1,4 @@
-# Правила Rust (rust/, games/, tools/, xtask/)
+# Правила Rust (rust/, tools/, xtask/ и код игр)
 
 ## Общее
 - Edition 2024, стабильный toolchain (версия зафиксирована в `rust-toolchain.toml`).
@@ -6,7 +6,7 @@
 - В dev-профиле зависимости собираются с `opt-level = 3`, свой код с `opt-level = 1`,
   чтобы игра была играбельна в отладке.
 
-## Игровой код (games/*)
+## Игровой код (репозитории игр)
 - **Состояние только в движке:** компоненты, ресурсы, каналы (см. архитектуру, глава 02).
   Запрещены `static mut`, `thread_local!`, `OnceLock`/`lazy_static` с изменяемым
   состоянием, глобальные `Mutex`. Иначе ломается hot reload.
@@ -15,7 +15,7 @@
   списки — сущности-дети или связи.
 - Системы — свободные функции с атрибутом `#[system(...)]`. Доступ объявляется в
   сигнатуре (`Read`, `Write`, `Res`, `ResMut`, `Commands`, `Voxels`).
-- Изменение мира извне системы (UI, ввод) только через команды (`#[command]`).
+- Изменение мира извне системы (UI, ввод) только через команды (`impl vf::Command`).
 - Никаких своих потоков, `rayon`, `tokio` в игре. Параллелизм — `vf::jobs`.
 - Случайность только `ctx.rng(stream)`. Время только `SimTime`. Никакого `Instant::now()`
   в логике.
@@ -27,8 +27,26 @@
 - Ошибки: `Result<_, vf::Error>`. `unwrap()`/`expect()` в игровом коде только с
   комментарием, почему невозможно. Паника ловится движком, но отключает систему.
 
+### Что из этого уже есть (фаза 1)
+Пример целиком: `game/src/lib.rs` в репозитории VoxColony.
+- **Системы** — `fn(&mut vf::SysCtx) -> vf::Result<()>`, регистрация
+  `app.system("ns:name", Phase::Tick, every_n_ticks, f)`. Компонентных запросов и
+  `#[system]` пока нет (фаза 2).
+- **Схема** — `#[derive(Clone, Copy, vf::Schema)]` + `#[repr(C)]`. Поля: числа, `bool`,
+  `StringId`, `IVec3`/`Vec3`/`DVec3`/`IBox`, массивы `[T; N]`. Атрибуты: `#[vf(name = "...")]`
+  на структуре, `#[vf(default = <const expr>)]` и `#[vf(renamed_from = "old")]` на полях.
+  Doc-комментарии становятся описаниями в `cmd.describe` и MCP — пишите их всегда.
+- **Ресурс** — схема + `Default` + `impl vf::Resource { const NAME = "ns:name" }`, имя в
+  `#[vf(name)]` совпадает с `NAME`. Регистрация `app.resource::<T>()`, доступ
+  `ctx.resource::<T>()` / `ctx.resource_mut::<T>()`. Значение живёт в движке и переживает
+  hot reload (изменённая структура мигрирует по именам полей).
+- **Команда** — схема аргументов + `impl vf::Command` (`NAME = "ns.verb_object"`, `KIND`,
+  `validate`, `apply`). Ошибки валидации — `vf::Error::validation("что не так и как
+  исправить")`. Регистрация `app.command::<T>()`; из системы — `ctx.submit(&cmd)`
+  (применится в начале следующего тика).
+
 ## Крейт vf (безопасная обёртка)
-- Весь `unsafe` сосредоточен в `vf` и `vf-sys`. В `games/*` стоит `#![deny(unsafe_code)]`
+- Весь `unsafe` сосредоточен в `vf` и `vf-sys`. В играх стоит `#![deny(unsafe_code)]`
   (не `forbid`: макрос `vf::export_game!` локально разрешает `#[unsafe(no_mangle)]`).
 - Каждый `unsafe` блок снабжается комментарием `// SAFETY:` с обоснованием.
 - Хендлы — newtype (`Entity(u64)`, `ChunkHandle`, `ComponentId<T>` с фантомным типом).
@@ -36,14 +54,15 @@
   `catch_unwind`.
 
 ## Инструменты (tools/*, xtask)
-- Здесь можно `tokio`, `serde`, `clap`, `anyhow`: это обычные приложения.
+- Здесь можно `tokio`, `serde`, `clap`, `anyhow`: это обычные приложения. Сейчас
+  используются только `serde_json` и `toml` (ADR-018). В `rust/vf*` и в играх их нет.
 - `xtask` — единственная точка входа для задач разработки. Новая задача добавляется
   подкомандой `cargo xtask <name>`, а не отдельным скриптом.
 
 ## Именование
 Стандартное для Rust. Имена компонентов, команд и типов контента в реестре:
-`"<namespace>:<snake_name>"` (`colony:needs`); команды `"<namespace>.<verb_object>"`
-(`colony.designate_mine`).
+`"<namespace>:<snake_name>"` (`mygame:needs`); команды `"<namespace>.<verb_object>"`
+(`mygame.designate_mine`).
 
 ## Тесты
 - Юнит-тесты логики без движка, где возможно (чистые функции).

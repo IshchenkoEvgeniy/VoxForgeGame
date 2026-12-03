@@ -1,6 +1,6 @@
 # <module> — шаблон README модуля
 
-Копируйте в `engine/src/<module>/README.md` или `games/<game>/src/<module>/README.md`.
+Копируйте в `engine/src/<module>/README.md` или в README модуля игры (в её репозитории).
 
 ## Назначение
 Одна-две фразы: за что отвечает модуль и за что НЕ отвечает.

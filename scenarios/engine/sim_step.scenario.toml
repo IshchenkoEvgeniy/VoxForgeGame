@@ -1,0 +1,31 @@
+description = "sim.step runs exactly N ticks; pause/resume and core:time reflect the state"
+
+[setup]
+game = "none"
+seed = 1
+
+[[step]]
+cmd = "sim.status"
+expect = { tick = 0, paused = true }
+
+[[step]]
+run_ticks = 120
+
+[[step]]
+cmd = "resource.get"
+args = { name = "core:time" }
+expect = { value = { tick = 120, paused = 1, tick_rate = 30 } }
+
+[[step]]
+cmd = "sim.step"
+args = { ticks = 0 }
+expect_error = "ticks"
+
+[[step]]
+cmd = "resource.set"
+args = { name = "core:time", value = { tick = 5 } }
+expect_error = "read-only"
+
+[[assert]]
+query = "sim.status"
+expect = { tick = 120 }

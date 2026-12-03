@@ -17,7 +17,7 @@ void sleep_ns(u64 ns);
 // ---- process ----
 std::vector<std::string> command_line_args(); // argv[0] excluded
 u32 process_id();
-void install_interrupt_handler();             // Ctrl+C / console close -> interrupt_requested()
+void install_interrupt_handler(); // Ctrl+C / console close -> interrupt_requested()
 bool interrupt_requested();
 
 // ---- dynamic libraries ----
@@ -34,7 +34,7 @@ bool file_delete(std::string_view path);
 bool file_is_readable_exclusive(std::string_view path); // false while a writer (linker) holds it
 bool dir_create_all(std::string_view path);
 bool dir_remove_empty(std::string_view path); // removes the directory only if it is empty
-std::string temp_dir(); // with trailing separator
+std::string temp_dir();                       // with trailing separator
 std::string path_absolute(std::string_view path);
 std::string path_filename_stem(std::string_view path);
 

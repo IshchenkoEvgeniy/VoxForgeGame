@@ -4,13 +4,15 @@ use core::ffi::c_void;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use vf_sys as sys;
 
-use crate::system::{Phase, SystemFn, system_trampoline};
+use crate::command::{Command, CommandKind, apply_trampoline, validate_trampoline};
+use crate::schema::Schema;
+use crate::system::{Phase, Resource, SystemFn, system_trampoline};
 use crate::{Error, Result};
 
 /// Implemented by every game crate. The implementing type carries no state (principle P2):
 /// persistent data lives in engine-owned components and resources.
 pub trait Game: 'static {
-    /// Short identifier, e.g. `"colony"`.
+    /// Short identifier, e.g. `"mygame"`.
     const NAME: &'static str;
     const VERSION: &'static str;
 
@@ -57,6 +59,57 @@ impl App {
         let mut id = 0;
         // SAFETY: desc and its strings are valid for the call; the engine copies what it keeps.
         Error::check(unsafe { register(crate::engine::engine(), &desc, &mut id) })
+    }
+
+    /// Registers a world resource with its default value. On hot reload the engine keeps the
+    /// current value (and migrates it field by field if the struct changed).
+    pub fn resource<R: Resource + Schema + Default>(&mut self) -> Result<()> {
+        let api = crate::engine::api().ok_or_else(|| Error::not_implemented("engine connection"))?;
+        let register = api.resource_register.ok_or_else(|| Error::not_implemented("resource_register"))?;
+        let desc = R::type_desc();
+        // SAFETY: the derive macro builds `desc.name` from a string literal ('static UTF-8).
+        let name = unsafe { desc.name.as_str() };
+        if name != R::NAME {
+            return Err(Error::new(
+                sys::VF_ERR_INVALID_ARG,
+                format!(
+                    "resource schema is named '{name}' but Resource::NAME is '{}': add #[vf(name = \"{}\")]",
+                    R::NAME,
+                    R::NAME
+                ),
+            ));
+        }
+        let initial = R::default();
+        let mut id = 0;
+        // SAFETY: `desc` is 'static; `initial` is valid for the call and copied by the engine.
+        Error::check(unsafe {
+            register(crate::engine::engine(), desc, (&initial as *const R).cast(), &mut id)
+        })
+    }
+
+    /// Registers a command or query (see [`Command`]).
+    pub fn command<C: Command>(&mut self) -> Result<()> {
+        let api = crate::engine::api().ok_or_else(|| Error::not_implemented("engine connection"))?;
+        let register = api.command_register.ok_or_else(|| Error::not_implemented("command_register"))?;
+        let desc = sys::VfCommandDesc {
+            struct_size: size_of::<sys::VfCommandDesc>() as u32,
+            name: sys::VfStr::from_str(C::NAME),
+            kind: match C::KIND {
+                CommandKind::Command => sys::VF_CMD_KIND_COMMAND,
+                CommandKind::Query => sys::VF_CMD_KIND_QUERY,
+            },
+            flags: C::FLAGS,
+            cost_hint: sys::VF_COST_CHEAP,
+            doc: sys::VfStr::EMPTY, // the engine takes the schema's doc comment
+            example_json: sys::VfStr::from_str(C::EXAMPLE),
+            args_type: C::type_desc(),
+            result_schema_json: sys::VfStr::EMPTY,
+            validate: Some(validate_trampoline::<C>),
+            apply: Some(apply_trampoline::<C>),
+            user: core::ptr::null_mut(),
+        };
+        // SAFETY: desc and its strings are valid for the call; the engine copies what it keeps.
+        Error::check(unsafe { register(crate::engine::engine(), &desc) })
     }
 }
 

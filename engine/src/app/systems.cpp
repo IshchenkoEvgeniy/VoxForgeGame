@@ -9,7 +9,9 @@
 namespace vf {
 namespace {
 
-std::string_view to_view(VfStr s) { return s.ptr ? std::string_view(s.ptr, s.len) : std::string_view(); }
+std::string_view to_view(VfStr s) {
+    return s.ptr ? std::string_view(s.ptr, s.len) : std::string_view();
+}
 
 u64 fnv1a(std::string_view s) {
     u64 h = 0xcbf29ce484222325ull;
@@ -86,7 +88,7 @@ void SystemRegistry::run_phase(VfEngine& engine, VfPhaseId phase, u64 tick, floa
 
         VfSystemCtx ctx;
         ctx.engine = &engine;
-        ctx.system = &s;
+        ctx.rng_key = s.name_hash;
         ctx.tick = tick;
         VfIter it{};
         it.tick = tick;

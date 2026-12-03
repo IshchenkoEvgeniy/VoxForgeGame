@@ -1,8 +1,9 @@
 #pragma once
 
+#include "vf/vf_api.h"
+
 #include "core/types.h"
 #include "platform/platform.h"
-#include "vf/vf_api.h"
 
 #include <string>
 #include <string_view>
@@ -15,7 +16,7 @@ namespace vf {
 // (docs/architecture/02-cpp-rust-boundary.md, "Горячая перезагрузка").
 // A COPY of the dll is loaded so cargo can overwrite the original while the game runs.
 class GameModule {
-public:
+  public:
     bool load(VfEngine& engine, std::string_view path, std::string* error);
     void unload(VfEngine& engine);
 
@@ -27,8 +28,9 @@ public:
     bool loaded() const { return m_current.api != nullptr; }
     const std::string& name() const { return m_name; }
     u32 reload_count() const { return m_reload_count; }
+    std::string version() const;
 
-private:
+  private:
     struct Loaded {
         platform::DynLib* lib = nullptr;
         const VfGameApi* api = nullptr;

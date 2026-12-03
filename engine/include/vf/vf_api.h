@@ -1,7 +1,7 @@
 /*
  * vf_api.h — the ONLY public contract between the VoxForge engine (C++) and game modules (Rust).
  *
- * STATUS: DRAFT v0.1 — design sketch written alongside docs/architecture/02-cpp-rust-boundary.md.
+ * STATUS: DRAFT v0.2 — design sketch written alongside docs/architecture/02-cpp-rust-boundary.md.
  *         It will be refined during roadmap phases 0–3. Shape and rules matter more than exact names.
  *
  * Rules (see docs/rules/ffi.md):
@@ -20,7 +20,7 @@
 #include <stdint.h>
 
 #define VF_ABI_MAJOR 0u
-#define VF_ABI_MINOR 1u
+#define VF_ABI_MINOR 2u
 
 #if defined(_WIN32)
 #define VF_DLL_EXPORT __declspec(dllexport)
@@ -45,7 +45,7 @@ typedef struct VfSystemCtx VfSystemCtx;   /* opaque: context of a running system
 typedef struct VfCmdCtx VfCmdCtx;         /* opaque: context of a command/query invocation      */
 typedef struct VfJsonWriter VfJsonWriter; /* opaque: streaming JSON writer for query results    */
 
-typedef uint64_t VfEntity;     /* 32-bit index | 32-bit generation. 0 = null entity              */
+typedef uint64_t VfEntity; /* 32-bit index | 32-bit generation. 0 = null entity              */
 typedef uint32_t VfComponentId;
 typedef uint32_t VfResourceId; /* resources are singleton components of a world                  */
 typedef uint32_t VfSystemId;
@@ -62,28 +62,37 @@ typedef struct VfStr {
     size_t len;
 } VfStr;
 
-typedef struct VfIVec3 { int32_t x, y, z; } VfIVec3;
-typedef struct VfVec3  { float x, y, z; } VfVec3;
-typedef struct VfDVec3 { double x, y, z; } VfDVec3;
-typedef struct VfIBox  { VfIVec3 min; VfIVec3 max; } VfIBox; /* min inclusive, max exclusive */
+typedef struct VfIVec3 {
+    int32_t x, y, z;
+} VfIVec3;
+typedef struct VfVec3 {
+    float x, y, z;
+} VfVec3;
+typedef struct VfDVec3 {
+    double x, y, z;
+} VfDVec3;
+typedef struct VfIBox {
+    VfIVec3 min;
+    VfIVec3 max;
+} VfIBox; /* min inclusive, max exclusive */
 
 /* ----- Result codes ----- */
-#define VF_OK                     0u
-#define VF_ERR_UNKNOWN            1u
-#define VF_ERR_INVALID_ARG        2u
-#define VF_ERR_INVALID_HANDLE     3u  /* stale entity, unloaded chunk, unknown id               */
-#define VF_ERR_WRONG_PHASE        4u  /* API call not allowed in the current phase              */
-#define VF_ERR_NOT_FOUND          5u
-#define VF_ERR_ALREADY_EXISTS     6u
-#define VF_ERR_OUT_OF_MEMORY      7u
-#define VF_ERR_BUFFER_TOO_SMALL   8u
-#define VF_ERR_SCHEMA_MISMATCH    9u  /* component layout changed and migration failed          */
-#define VF_ERR_ABI_MISMATCH      10u
-#define VF_ERR_NOT_LOADED        11u  /* requested voxel region is not resident                 */
-#define VF_ERR_CANCELLED         12u
-#define VF_ERR_GAME_PANIC        13u  /* returned by Rust trampolines after catch_unwind        */
-#define VF_ERR_VALIDATION        14u  /* command validation failed (message in last_error)      */
-#define VF_ERR_NOT_IMPLEMENTED   15u  /* feature exists in the ABI but not in this engine build */
+#define VF_OK                   0u
+#define VF_ERR_UNKNOWN          1u
+#define VF_ERR_INVALID_ARG      2u
+#define VF_ERR_INVALID_HANDLE   3u /* stale entity, unloaded chunk, unknown id               */
+#define VF_ERR_WRONG_PHASE      4u /* API call not allowed in the current phase              */
+#define VF_ERR_NOT_FOUND        5u
+#define VF_ERR_ALREADY_EXISTS   6u
+#define VF_ERR_OUT_OF_MEMORY    7u
+#define VF_ERR_BUFFER_TOO_SMALL 8u
+#define VF_ERR_SCHEMA_MISMATCH  9u /* component layout changed and migration failed          */
+#define VF_ERR_ABI_MISMATCH     10u
+#define VF_ERR_NOT_LOADED       11u /* requested voxel region is not resident                 */
+#define VF_ERR_CANCELLED        12u
+#define VF_ERR_GAME_PANIC       13u /* returned by Rust trampolines after catch_unwind        */
+#define VF_ERR_VALIDATION       14u /* command validation failed (message in last_error)      */
+#define VF_ERR_NOT_IMPLEMENTED  15u /* feature exists in the ABI but not in this engine build */
 
 /* NOTE (v0.x): a NULL function pointer in VfEngineApi means "not implemented in this engine build".
  * The safe Rust wrapper turns it into VF_ERR_NOT_IMPLEMENTED. From v1.0 every entry is non-NULL.   */
@@ -92,15 +101,15 @@ typedef struct VfIBox  { VfIVec3 min; VfIVec3 max; } VfIBox; /* min inclusive, m
 /* Reflection (schemas for components, resources, command args, content)                 */
 /* ===================================================================================== */
 
-#define VF_FIELD_BOOL         1u
-#define VF_FIELD_U8           2u
-#define VF_FIELD_U16          3u
-#define VF_FIELD_U32          4u
-#define VF_FIELD_U64          5u
-#define VF_FIELD_I8           6u
-#define VF_FIELD_I16          7u
-#define VF_FIELD_I32          8u
-#define VF_FIELD_I64          9u
+#define VF_FIELD_BOOL        1u
+#define VF_FIELD_U8          2u
+#define VF_FIELD_U16         3u
+#define VF_FIELD_U32         4u
+#define VF_FIELD_U64         5u
+#define VF_FIELD_I8          6u
+#define VF_FIELD_I16         7u
+#define VF_FIELD_I32         8u
+#define VF_FIELD_I64         9u
 #define VF_FIELD_F32         10u
 #define VF_FIELD_F64         11u
 #define VF_FIELD_ENTITY      12u
@@ -121,25 +130,25 @@ typedef struct VfIBox  { VfIVec3 min; VfIVec3 max; } VfIBox; /* min inclusive, m
 typedef struct VfTypeDesc VfTypeDesc;
 
 typedef struct VfFieldDesc {
-    VfStr name;                   /* stable identity for save migration (matched by name)     */
-    uint32_t type;                /* VF_FIELD_*                                               */
-    uint32_t offset;              /* byte offset inside the struct                            */
-    uint32_t array_len;           /* 1 for scalars, N for fixed arrays                        */
+    VfStr name;         /* stable identity for save migration (matched by name)     */
+    uint32_t type;      /* VF_FIELD_*                                               */
+    uint32_t offset;    /* byte offset inside the struct                            */
+    uint32_t array_len; /* 1 for scalars, N for fixed arrays                        */
     uint32_t flags;
     VfStr doc;
-    VfStr registry_name;          /* for VF_FIELD_REGISTRY_ID, e.g. "items"                   */
-    VfStr renamed_from;           /* optional previous name, for migration                    */
-    const VfTypeDesc* nested;     /* for VF_FIELD_STRUCT                                      */
-    const void* default_value;    /* optional pointer to array_len elements; NULL = zero      */
+    VfStr registry_name;       /* for VF_FIELD_REGISTRY_ID, e.g. "items"                   */
+    VfStr renamed_from;        /* optional previous name, for migration                    */
+    const VfTypeDesc* nested;  /* for VF_FIELD_STRUCT                                      */
+    const void* default_value; /* optional pointer to array_len elements; NULL = zero      */
 } VfFieldDesc;
 
 struct VfTypeDesc {
-    uint32_t struct_size;         /* sizeof(VfTypeDesc)                                       */
-    VfStr name;                   /* "namespace:snake_name", e.g. "colony:needs"              */
+    uint32_t struct_size; /* sizeof(VfTypeDesc)                                       */
+    VfStr name;           /* "namespace:snake_name", e.g. "mygame:needs"              */
     uint32_t version;
     uint32_t size;
     uint32_t align;
-    uint32_t flags;               /* VF_TYPE_FLAG_*                                           */
+    uint32_t flags; /* VF_TYPE_FLAG_*                                           */
     const VfFieldDesc* fields;
     uint32_t field_count;
     VfStr doc;
@@ -149,33 +158,33 @@ struct VfTypeDesc {
 /* Systems                                                                               */
 /* ===================================================================================== */
 
-#define VF_ACCESS_READ          1u
-#define VF_ACCESS_WRITE         2u
-#define VF_ACCESS_OPTIONAL_READ 3u  /* column may be NULL in a given table                    */
+#define VF_ACCESS_READ           1u
+#define VF_ACCESS_WRITE          2u
+#define VF_ACCESS_OPTIONAL_READ  3u /* column may be NULL in a given table                    */
 #define VF_ACCESS_OPTIONAL_WRITE 4u
-#define VF_ACCESS_WITH          5u  /* filter only, no column                                 */
-#define VF_ACCESS_WITHOUT       6u  /* filter only, no column                                 */
+#define VF_ACCESS_WITH           5u /* filter only, no column                                 */
+#define VF_ACCESS_WITHOUT        6u /* filter only, no column                                 */
 
 typedef struct VfTermDesc {
     VfComponentId component;
-    uint32_t access;              /* VF_ACCESS_*                                              */
+    uint32_t access; /* VF_ACCESS_*                                              */
 } VfTermDesc;
 
 typedef struct VfResourceAccess {
     VfResourceId resource;
-    uint32_t access;              /* VF_ACCESS_READ or VF_ACCESS_WRITE                        */
+    uint32_t access; /* VF_ACCESS_READ or VF_ACCESS_WRITE                        */
 } VfResourceAccess;
 
 /* Iteration over ONE archetype table (or a sub-range of it). The engine invokes a system once
  * per table chunk, never once per entity. Column pointers are valid only during the call.     */
 typedef struct VfIter {
-    uint32_t count;               /* number of rows                                           */
-    uint32_t column_count;        /* == term count with columns (filters excluded)            */
-    const VfEntity* entities;     /* [count]                                                  */
-    void* const* columns;         /* [column_count] -> arrays of [count] components or NULL   */
+    uint32_t count;           /* number of rows                                           */
+    uint32_t column_count;    /* == term count with columns (filters excluded)            */
+    const VfEntity* entities; /* [count]                                                  */
+    void* const* columns;     /* [column_count] -> arrays of [count] components or NULL   */
     VfTick tick;
-    float dt;                     /* fixed tick duration in seconds                           */
-    uint32_t lod;                 /* simulation LOD of this batch (0 = full)                  */
+    float dt;     /* fixed tick duration in seconds                           */
+    uint32_t lod; /* simulation LOD of this batch (0 = full)                  */
 } VfIter;
 
 typedef VfResult (*VfSystemFn)(VfSystemCtx* ctx, const VfIter* it, void* user);
@@ -187,22 +196,22 @@ typedef VfResult (*VfSystemFn)(VfSystemCtx* ctx, const VfIter* it, void* user);
 
 typedef struct VfSystemDesc {
     uint32_t struct_size;
-    VfStr name;                   /* "colony:hunger"                                          */
+    VfStr name; /* "mygame:hunger"                                          */
     VfPhaseId phase;
     const VfTermDesc* terms;
     uint32_t term_count;
     const VfResourceAccess* resources;
     uint32_t resource_count;
-    uint32_t every_n_ticks;       /* 0/1 = every tick; N = 1/N of entities each tick (spread) */
-    uint32_t flags;               /* VF_SYSTEM_FLAG_*                                         */
-    const VfStr* run_after;       /* explicit ordering by system name                         */
+    uint32_t every_n_ticks; /* 0/1 = every tick; N = 1/N of entities each tick (spread) */
+    uint32_t flags;         /* VF_SYSTEM_FLAG_*                                         */
+    const VfStr* run_after; /* explicit ordering by system name                         */
     uint32_t run_after_count;
     const VfStr* run_before;
     uint32_t run_before_count;
-    VfStr mode;                   /* run only while this mode is active; empty = always      */
-    uint32_t grain;               /* rows per parallel task; 0 = engine decides               */
+    VfStr mode;     /* run only while this mode is active; empty = always      */
+    uint32_t grain; /* rows per parallel task; 0 = engine decides               */
     VfSystemFn fn;
-    void* user;                   /* re-supplied on every registration (hot reload safe)      */
+    void* user; /* re-supplied on every registration (hot reload safe)      */
 } VfSystemDesc;
 
 /* Standard phases (games may register more between them). */
@@ -217,8 +226,8 @@ typedef struct VfSystemDesc {
 /* Commands & queries (single entry point for input, UI, AI, network, scenarios)          */
 /* ===================================================================================== */
 
-#define VF_CMD_KIND_COMMAND 1u   /* mutates the world, journaled, applied at BeginTick         */
-#define VF_CMD_KIND_QUERY   2u   /* read-only, executed immediately on a snapshot              */
+#define VF_CMD_KIND_COMMAND 1u /* mutates the world, journaled, applied at BeginTick         */
+#define VF_CMD_KIND_QUERY   2u /* read-only, executed immediately on a snapshot              */
 
 #define VF_CMD_FLAG_AI_EXPOSED     0x01u /* exported as an MCP tool                           */
 #define VF_CMD_FLAG_DEV_ONLY       0x02u
@@ -238,15 +247,15 @@ typedef VfResult (*VfCmdApplyFn)(VfCmdCtx* ctx, const void* args, VfJsonWriter* 
 
 typedef struct VfCommandDesc {
     uint32_t struct_size;
-    VfStr name;                   /* "colony.designate_mine"                                  */
-    uint32_t kind;                /* VF_CMD_KIND_*                                            */
-    uint32_t flags;               /* VF_CMD_FLAG_*                                            */
-    uint32_t cost_hint;           /* VF_COST_*                                                */
-    VfStr doc;                    /* becomes the MCP tool description                         */
-    VfStr example_json;           /* optional example args                                    */
-    const VfTypeDesc* args_type;  /* schema of args (JSON Schema is generated from it)        */
-    VfStr result_schema_json;     /* optional JSON Schema of the result                       */
-    VfCmdValidateFn validate;     /* may be NULL                                              */
+    VfStr name;                  /* "mygame.designate_mine"                                  */
+    uint32_t kind;               /* VF_CMD_KIND_*                                            */
+    uint32_t flags;              /* VF_CMD_FLAG_*                                            */
+    uint32_t cost_hint;          /* VF_COST_*                                                */
+    VfStr doc;                   /* becomes the MCP tool description                         */
+    VfStr example_json;          /* optional example args                                    */
+    const VfTypeDesc* args_type; /* schema of args (JSON Schema is generated from it)        */
+    VfStr result_schema_json;    /* optional JSON Schema of the result                       */
+    VfCmdValidateFn validate;    /* may be NULL                                              */
     VfCmdApplyFn apply;
     void* user;
 } VfCommandDesc;
@@ -267,10 +276,10 @@ typedef struct VfCommandDesc {
 
 typedef struct VfChannelDesc {
     uint32_t struct_size;
-    VfStr name;                   /* "colony:designation"                                     */
-    uint32_t element_bits;        /* 1, 2, 4, 8, 16 or 32                                     */
-    uint32_t storage;             /* VF_CHANNEL_STORAGE_*                                     */
-    uint32_t persistence;         /* VF_CHANNEL_AUTHORITATIVE / DERIVED                       */
+    VfStr name;            /* "mygame:designation"                                     */
+    uint32_t element_bits; /* 1, 2, 4, 8, 16 or 32                                     */
+    uint32_t storage;      /* VF_CHANNEL_STORAGE_*                                     */
+    uint32_t persistence;  /* VF_CHANNEL_AUTHORITATIVE / DERIVED                       */
     uint32_t default_value;
     uint32_t flags;
     VfStr doc;
@@ -279,7 +288,7 @@ typedef struct VfChannelDesc {
 typedef struct VfVoxelEdit {
     VfIVec3 pos;
     VfChannelId channel;
-    uint32_t value;               /* VfVoxelState for the blocks channel                      */
+    uint32_t value; /* VfVoxelState for the blocks channel                      */
 } VfVoxelEdit;
 
 /* Batched change notification delivered to subscribers (FRAME_LIFETIME). */
@@ -296,9 +305,9 @@ typedef VfResult (*VfVoxelChangeFn)(VfSystemCtx* ctx, const VfVoxelChange* chang
 typedef struct VfVoxelSubscriptionDesc {
     uint32_t struct_size;
     VfStr name;
-    const VfChannelId* channels;  /* filter by channel; count 0 = all                         */
+    const VfChannelId* channels; /* filter by channel; count 0 = all                         */
     uint32_t channel_count;
-    VfPhaseId phase;              /* where the callback runs (default POST_TICK)              */
+    VfPhaseId phase; /* where the callback runs (default POST_TICK)              */
     VfVoxelChangeFn fn;
     void* user;
 } VfVoxelSubscriptionDesc;
@@ -315,6 +324,20 @@ typedef struct VfVoxelSubscriptionDesc {
 
 typedef void (*VfJobFn)(void* user);
 typedef void (*VfParallelForFn)(uint32_t begin, uint32_t end, void* user);
+
+/* ===================================================================================== */
+/* Engine-defined resources                                                              */
+/* ===================================================================================== */
+
+/* Simulation time, updated by the engine every tick. Read it with resource_find + resource_get. */
+#define VF_RESOURCE_SIM_TIME "core:time"
+typedef struct VfSimTime {
+    VfTick tick;        /* last completed tick                                      */
+    float dt;           /* fixed tick duration, seconds                             */
+    float speed;        /* simulation speed multiplier                              */
+    uint32_t paused;    /* 0/1                                                      */
+    uint32_t tick_rate; /* ticks per second at speed 1                              */
+} VfSimTime;
 
 /* ===================================================================================== */
 /* Logging                                                                               */
@@ -378,21 +401,20 @@ typedef struct VfEngineApi {
     VfResult (*entities_destroy)(VfSystemCtx* ctx, const VfEntity* entities, uint32_t n);
     VfResult (*components_set)(VfSystemCtx* ctx, VfComponentId comp, const VfEntity* entities,
                                const void* data, uint32_t n);
-    VfResult (*components_remove)(VfSystemCtx* ctx, VfComponentId comp, const VfEntity* entities,
-                                  uint32_t n);
-    VfResult (*components_get)(VfSystemCtx* ctx, VfComponentId comp, const VfEntity* entities,
-                               void* out_data, uint8_t* out_present, uint32_t n); /* random access, batched */
+    VfResult (*components_remove)(VfSystemCtx* ctx, VfComponentId comp, const VfEntity* entities, uint32_t n);
+    VfResult (*components_get)(VfSystemCtx* ctx, VfComponentId comp, const VfEntity* entities, void* out_data,
+                               uint8_t* out_present, uint32_t n); /* random access, batched */
 
     /* --- voxels --- */
     VfResult (*voxels_read_box)(VfSystemCtx* ctx, VfIBox box, VfChannelId channel, uint32_t* out,
                                 size_t out_count); /* layout: x fastest, then z, then y       */
-    VfResult (*voxels_read_points)(VfSystemCtx* ctx, VfChannelId channel, const VfIVec3* pos,
-                                   uint32_t* out, uint32_t n);
+    VfResult (*voxels_read_points)(VfSystemCtx* ctx, VfChannelId channel, const VfIVec3* pos, uint32_t* out,
+                                   uint32_t n);
     VfResult (*voxels_edit)(VfSystemCtx* ctx, const VfVoxelEdit* edits, uint32_t n); /* buffered */
     VfResult (*voxels_fill_box)(VfSystemCtx* ctx, VfIBox box, VfChannelId channel, uint32_t value);
     VfResult (*voxels_raycast)(VfSystemCtx* ctx, const VfDVec3* origins, const VfVec3* dirs,
-                               const float* max_dist, uint32_t n, VfIVec3* out_hit_pos,
-                               uint8_t* out_hit_face, uint8_t* out_hit /* bool */);
+                               const float* max_dist, uint32_t n, VfIVec3* out_hit_pos, uint8_t* out_hit_face,
+                               uint8_t* out_hit /* bool */);
 
     /* --- commands (from game code, e.g. UI) --- */
     VfResult (*command_submit)(VfEngine* e, VfStr name, const void* args); /* next tick         */
@@ -416,14 +438,19 @@ typedef struct VfEngineApi {
     /* --- jobs (games must not create their own threads) --- */
     VfJobHandle (*job_spawn)(VfEngine* e, uint32_t priority, VfJobFn fn, void* user);
     void (*job_wait)(VfEngine* e, VfJobHandle h); /* allowed only outside systems             */
-    void (*parallel_for)(VfSystemCtx* ctx, uint32_t count, uint32_t grain, VfParallelForFn fn,
-                         void* user);
+    void (*parallel_for)(VfSystemCtx* ctx, uint32_t count, uint32_t grain, VfParallelForFn fn, void* user);
 
     /* --- modes --- */
     VfResult (*mode_register)(VfEngine* e, VfStr name, VfStr camera, VfStr input_context,
                               VfStr render_preset);
 
     /* Append new functions BELOW this line only. Bump VF_ABI_MINOR. */
+
+    /* --- v0.2 --- */
+    /* Finds a resource by name; fails with VF_ERR_SCHEMA_MISMATCH if its size != expected_size. */
+    VfResult (*resource_find)(VfEngine* e, VfStr name, uint32_t expected_size, VfResourceId* out_id);
+    /* Sets this thread's last_error message (games use it to explain a failing VfResult). */
+    void (*error_set)(VfEngine* e, VfStr message);
 } VfEngineApi;
 
 /* ===================================================================================== */
@@ -432,10 +459,10 @@ typedef struct VfEngineApi {
 
 typedef struct VfGameApi {
     uint32_t struct_size;
-    uint32_t abi_major;           /* must equal the engine's VF_ABI_MAJOR                     */
-    uint32_t abi_minor;           /* engine supports games with abi_minor <= its own          */
-    VfStr name;                   /* "colony"                                                 */
-    VfStr version;                /* game version string                                      */
+    uint32_t abi_major; /* must equal the engine's VF_ABI_MAJOR                     */
+    uint32_t abi_minor; /* engine supports games with abi_minor <= its own          */
+    VfStr name;         /* "mygame"                                                 */
+    VfStr version;      /* game version string                                      */
 
     /* Register components, systems, commands, channels, modes. Called on start and after every
      * hot reload (is_reload = true). The game must not keep state across calls except through

@@ -51,14 +51,22 @@ TagStats stats(Tag tag) {
 
 const char* tag_name(Tag tag) {
     switch (tag) {
-    case Tag::General: return "general";
-    case Tag::Core: return "core";
-    case Tag::World: return "world";
-    case Tag::Mesh: return "mesh";
-    case Tag::Nav: return "nav";
-    case Tag::Render: return "render";
-    case Tag::Game: return "game";
-    case Tag::Count: break;
+    case Tag::General:
+        return "general";
+    case Tag::Core:
+        return "core";
+    case Tag::World:
+        return "world";
+    case Tag::Mesh:
+        return "mesh";
+    case Tag::Nav:
+        return "nav";
+    case Tag::Render:
+        return "render";
+    case Tag::Game:
+        return "game";
+    case Tag::Count:
+        break;
     }
     return "unknown";
 }

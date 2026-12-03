@@ -1,44 +1,219 @@
 #include "app/engine.h"
 
+#include "api/engine_api.h"
+#include "core/assert.h"
+#include "core/json.h"
 #include "core/log.h"
 #include "core/profiler.h"
+#include "platform/net.h"
 #include "platform/platform.h"
 #include "platform/window.h"
 
 #include <cmath>
+#include <cstddef>
 #include <cstdio>
+#include <filesystem>
 #include <format>
 #include <memory>
+#include <yyjson.h>
 
 namespace vf {
 namespace {
 
-constexpr int kMaxTicksPerFrame = 8; // beyond this the game slows down instead of spiralling
+constexpr int kMaxTicksPerFrame = 8;          // beyond this the game slows down instead of spiralling
+constexpr usize kMaxRpcRequestsPerFrame = 64; // bounded work per loop iteration (golden rule 6)
+constexpr u64 kRpcPollNs = 2'000'000ull;      // headless: wake at least this often to answer RPC
 
 constexpr VfPhaseId kPhases[] = {VF_PHASE_BEGIN_TICK, VF_PHASE_PRE_TICK,     VF_PHASE_TICK,
                                  VF_PHASE_POST_TICK,  VF_PHASE_WORLD_UPDATE, VF_PHASE_END_TICK};
 
-void run_tick(VfEngine& e) {
-    VF_PROFILE_SCOPE("tick");
-    ++e.tick;
-    log::set_tick(e.tick);
-    for (VfPhaseId phase : kPhases) {
-        e.systems.run_phase(e, phase, e.tick, e.dt);
-    }
+// ---- core:time resource ----
 
-    // Tick boundary: the only place where the game module may be swapped.
-    if (e.args.force_reload_every != 0 && e.tick % e.args.force_reload_every == 0 && e.game.loaded()) {
-        std::string error;
-        if (!e.game.reload(e, &error)) {
-            VF_ERROR("game", "forced reload failed: {}", error);
+constexpr VfStr lit(const char* s, usize n) {
+    return VfStr{s, n};
+}
+#define VF_LIT(s) lit(s, sizeof(s) - 1)
+
+const VfFieldDesc kTimeFields[] = {
+    {VF_LIT("tick"),
+     VF_FIELD_TICK,
+     offsetof(VfSimTime, tick),
+     1,
+     0,
+     VF_LIT("last completed tick"),
+     {},
+     {},
+     nullptr,
+     nullptr},
+    {VF_LIT("dt"),
+     VF_FIELD_F32,
+     offsetof(VfSimTime, dt),
+     1,
+     0,
+     VF_LIT("fixed tick duration, seconds"),
+     {},
+     {},
+     nullptr,
+     nullptr},
+    {VF_LIT("speed"),
+     VF_FIELD_F32,
+     offsetof(VfSimTime, speed),
+     1,
+     0,
+     VF_LIT("real-time speed multiplier"),
+     {},
+     {},
+     nullptr,
+     nullptr},
+    {VF_LIT("paused"),
+     VF_FIELD_U32,
+     offsetof(VfSimTime, paused),
+     1,
+     0,
+     VF_LIT("1 when paused"),
+     {},
+     {},
+     nullptr,
+     nullptr},
+    {VF_LIT("tick_rate"),
+     VF_FIELD_U32,
+     offsetof(VfSimTime, tick_rate),
+     1,
+     0,
+     VF_LIT("ticks per second at speed 1"),
+     {},
+     {},
+     nullptr,
+     nullptr},
+};
+
+void register_engine_resources(VfEngine& e) {
+    VfTypeDesc desc{};
+    desc.struct_size = sizeof(VfTypeDesc);
+    desc.name = VF_LIT(VF_RESOURCE_SIM_TIME);
+    desc.version = 1;
+    desc.size = sizeof(VfSimTime);
+    desc.align = alignof(VfSimTime);
+    desc.fields = kTimeFields;
+    desc.field_count = static_cast<u32>(std::size(kTimeFields));
+    desc.doc = VF_LIT("Simulation time (engine-owned, read-only for games).");
+    std::string error;
+    VF_VERIFY(e.resources.add(desc, nullptr, &e.time_resource, &error) == VF_OK,
+              "core:time registration failed");
+}
+
+void update_time_resource(VfEngine& e) {
+    ResourceEntry* r = e.resources.get(e.time_resource);
+    auto* t = static_cast<VfSimTime*>(r->data);
+    t->tick = e.tick;
+    t->dt = e.dt;
+    t->speed = e.speed;
+    t->paused = e.paused ? 1u : 0u;
+    t->tick_rate = e.args.tick_rate;
+}
+
+// ---- pending commands submitted by game code ----
+
+void apply_pending_commands(VfEngine& e) {
+    // Only commands queued before this tick: commands submitted while applying wait for the next one.
+    for (usize n = e.pending_commands.size(); n > 0 && !e.pending_commands.empty(); --n) {
+        PendingCommand pc = std::move(e.pending_commands.front());
+        e.pending_commands.pop_front();
+        yyjson_doc* doc = yyjson_read(pc.args_json.data(), pc.args_json.size(), 0);
+        if (!doc) {
+            VF_ERROR("command", "submitted command '{}' has invalid JSON args", pc.name);
+            continue;
         }
-    } else if (e.args.hot_reload) {
-        e.game.poll_hot_reload(e);
+        JsonWriter out;
+        std::string error;
+        if (execute_command(e, "game", pc.name, yyjson_doc_get_root(doc), out, &error) != VF_OK) {
+            VF_WARN("command", "submitted command '{}' failed: {}", pc.name, error);
+        }
+        yyjson_doc_free(doc);
     }
 }
 
+// ---- RPC ----
+
+std::filesystem::path to_path(std::string_view s) {
+    return std::filesystem::path(std::u8string_view(reinterpret_cast<const char8_t*>(s.data()), s.size()));
+}
+
+bool write_rpc_file(const VfEngine& e, const std::string& token, std::string* error) {
+    const std::filesystem::path path = to_path(e.args.rpc_file);
+    std::error_code ec;
+    if (path.has_parent_path()) {
+        std::filesystem::create_directories(path.parent_path(), ec);
+    }
+    JsonWriter w;
+    w.begin_object();
+    w.key("port");
+    w.u64(e.rpc.port());
+    w.key("token");
+    w.string(token);
+    w.key("pid");
+    w.u64(platform::process_id());
+    w.key("log_dir");
+    const std::u8string log_dir = std::filesystem::absolute(to_path(e.args.log_dir), ec).u8string();
+    w.string(std::string_view(reinterpret_cast<const char*>(log_dir.data()), log_dir.size()));
+    w.end_object();
+
+    std::filesystem::path tmp = path;
+    tmp += ".tmp";
+    FILE* f = _wfopen(tmp.c_str(), L"wb");
+    if (!f) {
+        *error = "cannot write " + e.args.rpc_file;
+        return false;
+    }
+    std::fwrite(w.str().data(), 1, w.str().size(), f);
+    std::fclose(f);
+    std::filesystem::rename(tmp, path, ec); // atomic replace: clients never see a partial file
+    if (ec) {
+        *error = "cannot write " + e.args.rpc_file + ": " + ec.message();
+        return false;
+    }
+    return true;
+}
+
+bool start_rpc(VfEngine& e, std::string* error) {
+    switch (e.args.rpc) {
+    case LaunchArgs::RpcMode::Off:
+        return true;
+    case LaunchArgs::RpcMode::Stdio:
+        VF_INFO("rpc", "JSON-RPC on stdin/stdout (one message per line)");
+        return e.rpc.start_stdio(error);
+    case LaunchArgs::RpcMode::Tcp: {
+        u8 bytes[16];
+        if (!platform::net::random_bytes(bytes, sizeof(bytes))) {
+            *error = "cannot generate RPC token";
+            return false;
+        }
+        std::string token;
+        for (u8 b : bytes) {
+            token += std::format("{:02x}", b);
+        }
+        if (!e.rpc.start_tcp(e.args.rpc_port, token, error) || !write_rpc_file(e, token, error)) {
+            return false;
+        }
+        VF_INFO("rpc", "JSON-RPC on 127.0.0.1:{} (token in {})", e.rpc.port(), e.args.rpc_file);
+        return true;
+    }
+    }
+    return true;
+}
+
+void stop_rpc(VfEngine& e) {
+    if (e.args.rpc == LaunchArgs::RpcMode::Tcp && e.rpc.port() != 0) {
+        std::error_code ec;
+        std::filesystem::remove(to_path(e.args.rpc_file), ec);
+    }
+    e.rpc.stop();
+}
+
+// ---- main loop ----
+
 int run_loop(VfEngine& e) {
-    const u64 tick_ns = 1'000'000'000ull / e.args.tick_rate;
+    const bool rpc_on = e.args.rpc != LaunchArgs::RpcMode::Off;
     const u64 start = platform::now_ns();
     u64 prev = start;
     u64 accumulator = 0;
@@ -58,26 +233,30 @@ int run_loop(VfEngine& e) {
                 break;
             }
         }
+        if (rpc_on) {
+            rpc::process_requests(e, e.rpc, kMaxRpcRequestsPerFrame); // between ticks
+            update_time_resource(e);
+        }
 
+        const u64 tick_ns = static_cast<u64>(1e9 / (static_cast<double>(e.args.tick_rate) * e.speed));
         const u64 now = platform::now_ns();
         accumulator += now - prev;
         prev = now;
 
-        for (int n = 0; e.args.fast || accumulator >= tick_ns; ++n) {
-            if (n == kMaxTicksPerFrame) {
-                if (!e.args.fast) {
-                    accumulator = 0; // drop the backlog: simulation slows down (DF-style)
+        if (e.paused) {
+            accumulator = 0;
+        } else {
+            for (int n = 0; !e.quit && (e.args.fast || accumulator >= tick_ns); ++n) {
+                if (n == kMaxTicksPerFrame) {
+                    if (!e.args.fast) {
+                        accumulator = 0; // drop the backlog: simulation slows down (DF-style)
+                    }
+                    break;
                 }
-                break;
-            }
-            if (!e.args.fast) {
-                accumulator -= tick_ns;
-            }
-            run_tick(e);
-            if (e.args.max_ticks != 0 && e.tick >= e.args.max_ticks) {
-                VF_INFO("engine", "reached --max-ticks {}", e.args.max_ticks);
-                e.quit = true;
-                break;
+                if (!e.args.fast) {
+                    accumulator -= tick_ns;
+                }
+                run_tick(e);
             }
         }
         if (e.args.max_seconds > 0.0 &&
@@ -89,18 +268,27 @@ int run_loop(VfEngine& e) {
         if (e.window) {
             VF_PROFILE_SCOPE("present");
             const float pulse = 0.5f + 0.5f * std::sin(static_cast<float>(e.tick) * 0.05f);
-            platform::window_present_placeholder(e.window, 0.08f, 0.10f + 0.04f * pulse, 0.14f + 0.06f * pulse);
+            platform::window_present_placeholder(e.window, 0.08f, 0.10f + 0.04f * pulse,
+                                                 0.14f + 0.06f * pulse);
             const u64 t = platform::now_ns();
             if (t - title_time >= 500'000'000ull) {
-                const double tps = static_cast<double>(e.tick - title_tick) / (static_cast<double>(t - title_time) / 1e9);
-                const std::string title = std::format("VoxForge — {} — tick {} — {:.1f} TPS",
-                                                      e.game.loaded() ? e.game.name() : "no game", e.tick, tps);
+                const double tps =
+                    static_cast<double>(e.tick - title_tick) / (static_cast<double>(t - title_time) / 1e9);
+                const std::string title = std::format("VoxForge — {} — tick {} — {:.1f} TPS{}",
+                                                      e.game.loaded() ? e.game.name() : "no game", e.tick,
+                                                      tps, e.paused ? " — paused" : "");
                 platform::window_set_title(e.window, title.c_str());
                 title_time = t;
                 title_tick = e.tick;
             }
+        } else if (e.paused) {
+            platform::sleep_ns(kRpcPollNs);
         } else if (!e.args.fast && accumulator < tick_ns) {
-            platform::sleep_ns(tick_ns - accumulator);
+            u64 wait = tick_ns - accumulator;
+            if (rpc_on && wait > kRpcPollNs) {
+                wait = kRpcPollNs;
+            }
+            platform::sleep_ns(wait);
         }
         VF_PROFILE_FRAME();
     }
@@ -108,6 +296,35 @@ int run_loop(VfEngine& e) {
 }
 
 } // namespace
+
+void run_tick(VfEngine& e) {
+    VF_PROFILE_SCOPE("tick");
+    ++e.tick;
+    log::set_tick(e.tick);
+    update_time_resource(e);
+    apply_pending_commands(e);
+    for (VfPhaseId phase : kPhases) {
+        e.systems.run_phase(e, phase, e.tick, e.dt);
+    }
+
+    // Tick boundary: the only place where the game module may be swapped. Never while a command
+    // (e.g. sim.step) is running: it may hold references into the registries.
+    if (!e.in_command) {
+        if (e.args.force_reload_every != 0 && e.tick % e.args.force_reload_every == 0 && e.game.loaded()) {
+            std::string error;
+            if (!e.game.reload(e, &error)) {
+                VF_ERROR("game", "forced reload failed: {}", error);
+            }
+        } else if (e.args.hot_reload) {
+            e.game.poll_hot_reload(e);
+        }
+    }
+
+    if (e.args.max_ticks != 0 && e.tick >= e.args.max_ticks && !e.quit) {
+        VF_INFO("engine", "reached --max-ticks {}", e.args.max_ticks);
+        e.quit = true;
+    }
+}
 
 int engine_run() {
     platform::install_interrupt_handler();
@@ -123,7 +340,10 @@ int engine_run() {
         return 0;
     }
 
-    if (!log::init({args.log_dir, true, log::Level::Debug})) {
+    log::Config log_config;
+    log_config.dir = args.log_dir;
+    log_config.console_to_stderr = args.rpc == LaunchArgs::RpcMode::Stdio; // stdout carries RPC
+    if (!log::init(log_config)) {
         std::fprintf(stderr, "warning: cannot open log file in '%s', logging to console only\n",
                      args.log_dir.c_str());
     }
@@ -133,14 +353,25 @@ int engine_run() {
     VfEngine& e = *engine;
     e.args = args;
     e.dt = 1.0f / static_cast<float>(args.tick_rate);
+    e.world_seed = args.seed;
+    e.paused = args.paused;
+    e.start_ns = platform::now_ns();
 
 #if defined(VF_DEV)
     constexpr const char* kBuild = "dev";
 #else
     constexpr const char* kBuild = "release";
 #endif
-    VF_INFO("engine", "VoxForge engine starting: ABI {}.{}, {} build, {} TPS, {}", VF_ABI_MAJOR, VF_ABI_MINOR,
-                kBuild, args.tick_rate, args.headless ? "headless" : "windowed");
+    VF_INFO("engine", "VoxForge engine starting: ABI {}.{}, {} build, {} TPS, {}{}", VF_ABI_MAJOR,
+            VF_ABI_MINOR, kBuild, args.tick_rate, args.headless ? "headless" : "windowed",
+            args.paused ? ", paused" : "");
+
+    register_engine_resources(e);
+    update_time_resource(e);
+    register_builtin_commands(e);
+    if (!e.journal.open(args.log_dir)) {
+        VF_WARN("engine", "cannot open {}/commands.jsonl: commands are not journaled", args.log_dir);
+    }
 
     int exit_code = 0;
     if (!args.headless) {
@@ -158,11 +389,18 @@ int engine_run() {
             exit_code = 2;
         }
     }
+    // RPC starts after the game is loaded, so the first cmd.list already sees game commands.
+    if (exit_code == 0 && !start_rpc(e, &error)) {
+        VF_ERROR("rpc", "cannot start RPC server: {}", error);
+        exit_code = 2;
+    }
     if (exit_code == 0) {
         exit_code = run_loop(e);
     }
 
+    stop_rpc(e);
     e.game.unload(e);
+    e.journal.close();
     if (e.window) {
         platform::window_destroy(e.window);
         e.window = nullptr;

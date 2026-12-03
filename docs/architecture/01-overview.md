@@ -4,7 +4,7 @@
 
 ```
  ┌──────────────┐  загружает  ┌───────────────────┐  загружает  ┌──────────────────────┐
- │ vfhost.exe   │ ──────────▶ │ vfengine.dll      │ ──────────▶ │ game_colony.dll      │
+ │ vfhost.exe   │ ──────────▶ │ vfengine.dll      │ ──────────▶ │ game_<имя>.dll       │
  │ (крошечный   │             │ C++ движок,       │  C ABI      │ Rust cdylib, логика  │
  │  лаунчер)    │             │ экспортирует      │ (таблицы    │ игры, без состояния, │
  └──────────────┘             │ vf_api.h          │  функций)   │ горячая перезагрузка │
@@ -16,7 +16,7 @@
 ```
 
 - **vfhost** разбирает аргументы, загружает движок и модуль игры, передаёт управление.
-  Режимы: `--game <dll>`, `--headless`, `--scenario <file>`, `--rpc <port|stdio>`.
+  Режимы: `--game <dll>`, `--headless`, `--paused`, `--rpc <off|stdio|port>`; сценарии запускает `vfctl scenario`.
 - **vfengine** владеет главным циклом, памятью, ECS, миром, рендером и задачами.
 - **game_*.dll** — Rust. Регистрирует компоненты, системы, команды, контент и режимы.
 - В релизе всё можно слинковать статически в один exe (Rust `staticlib` + C++). ABI тот же.
@@ -100,7 +100,7 @@
 1. **Изменение мира:** команда или система → `VoxelEditBuffer` → sync point → применение →
    `ChunkChangeEvent` (маска изменённых каналов и список позиций) → подписчики
    (свет, nav, мешинг, жидкости, коллайдеры, игровые хуки).
-2. **Стриминг:** центры интереса (камера, игроки, активные зоны колонии) → желаемый набор
+2. **Стриминг:** центры интереса (камера, игроки, активные зоны игры) → желаемый набор
    чанков с приоритетами → загрузка с диска или генерация → свет → меш → GPU.
 3. **ИИ и инструменты:** JSON-RPC → реестр команд → (запрос: читаем сразу из снимка) или
    (команда: в очередь тика) → результат в JSON.
@@ -121,7 +121,7 @@
 ```
 VoxForgeGame/
   CLAUDE.md  AGENTS.md  README.md
-  Cargo.toml                  # workspace: rust/*, games/*, tools/*, xtask
+  Cargo.toml                  # workspace: rust/*, tools/*, xtask (игр здесь нет, ADR-020)
   CMakeLists.txt  CMakePresets.json  cmake/   # Dependencies.cmake, CompilerOptions.cmake
   docs/                       # архитектура, правила, решения, плейбуки для ИИ
   engine/
@@ -134,15 +134,18 @@ VoxForgeGame/
   rust/
     vf-sys/                   # сырые биндинги vf_api.h (сверяются check-api, ADR-015)
     vf/                       # безопасный Rust API поверх vf-sys
-    vf-macros/                # derive(Component), #[system], #[command]
-    vf-test/                  # сценарии, ассерты, headless-раннер
-  games/
-    colony/                   # game_colony: режимы colony и adventure
-  content/                    # пакеты данных: core/, colony/
-  scenarios/                  # *.scenario.toml (тесты поведения)
+    vf-macros/                # derive(Schema); позже derive(Component), #[system]
+    vf-test/                  # (позже) Rust-API сценариев; раннер TOML сейчас в tools/vf-client
+  content/core/               # (позже) общие данные движка: core:* блоки и материалы
+  scenarios/                  # *.scenario.toml механизмов движка (без игры)
   tools/
+    vf-client/                # протокол и раннер сценариев (общий для vfctl и vf-mcp)
     vfctl/                    # CLI к работающему движку
     vf-mcp/                   # MCP-сервер для ИИ
     vfbake/                   # бейк ассетов
   xtask/
 ```
+
+Игры лежат в **своих репозиториях** рядом с движком (`../VoxColony` и т.д.): крейт
+`game_<имя>`, контент, сценарии и дизайн-документы игры. Раскладка репозитория игры описана в
+главе 10, решение — ADR-020.

@@ -1,4 +1,4 @@
-//! Raw bindings to `engine/include/vf/vf_api.h` (ABI v0.1).
+//! Raw bindings to `engine/include/vf/vf_api.h` (ABI v0.2).
 //!
 //! Hand-written mirror of the C header until `cargo xtask gen-bindings` (bindgen, needs libclang)
 //! is set up. `cargo xtask check-api` compares every size, alignment, field offset and constant
@@ -96,7 +96,7 @@ pub struct VfIBox {
 // ===================================================================================== constants
 
 pub const VF_ABI_MAJOR: u32 = 0;
-pub const VF_ABI_MINOR: u32 = 1;
+pub const VF_ABI_MINOR: u32 = 2;
 
 pub const VF_OK: VfResult = 0;
 pub const VF_ERR_UNKNOWN: VfResult = 1;
@@ -196,6 +196,20 @@ pub const VF_LOG_WARN: u32 = 3;
 pub const VF_LOG_ERROR: u32 = 4;
 
 pub const VF_GAME_ENTRY_SYMBOL: &str = "vf_game_entry";
+
+// ===================================================================================== engine resources
+
+pub const VF_RESOURCE_SIM_TIME: &str = "core:time";
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct VfSimTime {
+    pub tick: VfTick,
+    pub dt: f32,
+    pub speed: f32,
+    pub paused: u32,
+    pub tick_rate: u32,
+}
 
 // ===================================================================================== reflection
 
@@ -471,6 +485,10 @@ pub struct VfEngineApi {
     pub parallel_for: Option<unsafe extern "C" fn(Ctx, u32, u32, VfParallelForFn, *mut c_void)>,
 
     pub mode_register: Option<unsafe extern "C" fn(E, VfStr, VfStr, VfStr, VfStr) -> VfResult>,
+
+    // --- v0.2 ---
+    pub resource_find: Option<unsafe extern "C" fn(E, VfStr, u32, *mut VfResourceId) -> VfResult>,
+    pub error_set: Option<unsafe extern "C" fn(E, VfStr)>,
 }
 
 // ===================================================================================== game API
@@ -650,9 +668,12 @@ pub mod layout {
                 job_spawn,
                 job_wait,
                 parallel_for,
-                mode_register
+                mode_register,
+                resource_find,
+                error_set
             }
         );
+        s!(o, VfSimTime { tick, dt, speed, paused, tick_rate });
         s!(o, VfGameApi { struct_size, abi_major, abi_minor, name, version, init, before_reload, shutdown });
 
         k!(o, VF_ABI_MAJOR, VF_ABI_MINOR);

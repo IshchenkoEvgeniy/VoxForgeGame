@@ -5,8 +5,7 @@
 namespace vf {
 namespace {
 
-template <typename T>
-bool parse_number(const std::string& s, T* out) {
+template <typename T> bool parse_number(const std::string& s, T* out) {
     const char* end = s.data() + s.size();
     auto [ptr, ec] = std::from_chars(s.data(), end, *out);
     return ec == std::errc() && ptr == end;
@@ -25,6 +24,11 @@ const char* usage() {
            "  --log-dir <dir>           directory for latest.jsonl (default: logs)\n"
            "  --no-hot-reload           do not watch the game module for changes\n"
            "  --force-reload-every <n>  reload the game module every n ticks (testing)\n"
+           "  --paused                  start paused (advance with the sim.step command)\n"
+           "  --seed <n>                world seed (default 0x5EED000000000001)\n"
+           "  --rpc <off|stdio|port>    JSON-RPC control server; port 0 = any free port\n"
+           "                            (default: 0 in dev builds, off in release)\n"
+           "  --rpc-file <path>         where the TCP port and token are written (default .vf/rpc.json)\n"
            "  --help                    show this help\n";
 }
 
@@ -90,6 +94,33 @@ bool parse_args(const std::vector<std::string>& argv, LaunchArgs* out, std::stri
             if (!number("--force-reload-every", &out->force_reload_every)) {
                 return false;
             }
+        } else if (a == "--paused") {
+            out->paused = true;
+        } else if (a == "--seed") {
+            if (!number("--seed", &out->seed)) {
+                return false;
+            }
+        } else if (a == "--rpc") {
+            const std::string* v = value("--rpc");
+            if (!v) {
+                return false;
+            }
+            if (*v == "off") {
+                out->rpc = LaunchArgs::RpcMode::Off;
+            } else if (*v == "stdio") {
+                out->rpc = LaunchArgs::RpcMode::Stdio;
+            } else if (parse_number(*v, &out->rpc_port)) {
+                out->rpc = LaunchArgs::RpcMode::Tcp;
+            } else {
+                *error = "--rpc expects off, stdio or a port number, got '" + *v + "'";
+                return false;
+            }
+        } else if (a == "--rpc-file") {
+            const std::string* v = value("--rpc-file");
+            if (!v) {
+                return false;
+            }
+            out->rpc_file = *v;
         } else {
             *error = "unknown argument '" + a + "'";
             return false;

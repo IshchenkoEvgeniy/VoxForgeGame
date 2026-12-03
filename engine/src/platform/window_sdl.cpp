@@ -51,18 +51,23 @@ void window_poll(Window* w, WindowEvents* out) {
     while (SDL_PollEvent(&e)) {
         switch (e.type) {
         case SDL_EVENT_QUIT:
-        case SDL_EVENT_WINDOW_CLOSE_REQUESTED: out->quit_requested = true; break;
+        case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
+            out->quit_requested = true;
+            break;
         case SDL_EVENT_KEY_DOWN:
             if (e.key.key == SDLK_ESCAPE) {
                 out->quit_requested = true;
             }
             break;
-        default: break;
+        default:
+            break;
         }
     }
 }
 
-void window_set_title(Window* w, const char* title) { SDL_SetWindowTitle(w->window, title); }
+void window_set_title(Window* w, const char* title) {
+    SDL_SetWindowTitle(w->window, title);
+}
 
 void window_present_placeholder(Window* w, float r, float g, float b) {
     if (!w->renderer) {

@@ -1,0 +1,333 @@
+//! Scenario runner: declarative behaviour tests executed in a fresh headless engine.
+//!
+//! Phase-1 subset of the format in docs/architecture/09-ai-integration.md (no world yet):
+//!
+//! ```toml
+//! description = "mygame.say validates its arguments and counts lines"
+//!
+//! [setup]
+//! game = "mygame"                 # "none" (default), a name -> <project>/target/debug/game_mygame.dll, or a dll path
+//! seed = 42
+//! args = []                       # extra vfhost arguments
+//! commands = [ { cmd = "mygame.say", args = { text = "hi" } } ]
+//!
+//! [[step]]
+//! run_ticks = 60
+//!
+//! [[step]]
+//! cmd = "mygame.say"
+//! args = { text = "hi", times = 0 }
+//! expect_error = "times"          # substring of the error message
+//!
+//! [[step]]
+//! run_until = { query = "resource.get", args = { name = "mygame:stats" }, expect = { value = { heartbeats_min = 5 } }, max_ticks = 300 }
+//!
+//! [[assert]]
+//! query = "resource.get"
+//! args = { name = "mygame:stats" }
+//! expect = { value = { lines_said = 1 } }
+//!
+//! [options]
+//! allow_errors = false            # fail if the engine logged an error
+//! ```
+//!
+//! `expect` is a subset match: objects need only the listed keys, arrays need each listed element
+//! to match some element. Key suffixes `_min` / `_max` compare numbers; `count`, `count_min`,
+//! `count_max` against an array compare its length.
+
+use crate::{Client, LaunchOptions, RpcError};
+use serde_json::{Map, Value, json};
+use std::path::{Path, PathBuf};
+use std::time::Instant;
+
+#[derive(Debug)]
+pub struct Report {
+    pub name: String,
+    pub pass: bool,
+    pub tick: u64,
+    pub ms: f64,
+    pub failures: Vec<String>,
+    pub notes: Vec<String>,
+    pub log_dir: String,
+}
+
+impl Report {
+    pub fn to_json(&self) -> Value {
+        json!({
+            "scenario": self.name,
+            "pass": self.pass,
+            "tick": self.tick,
+            "ms": (self.ms * 10.0).round() / 10.0,
+            "failures": self.failures,
+            "notes": self.notes,
+            "log_dir": self.log_dir,
+        })
+    }
+}
+
+/// Runs one scenario file. `engine_root` locates vfhost; the game, logs and relative paths
+/// belong to the project (repository) containing the scenario file.
+pub fn run_file(engine_root: &Path, path: &Path) -> Report {
+    let project = crate::project_root(path.parent().unwrap_or(Path::new(".")));
+    let name =
+        path.file_name().and_then(|n| n.to_str()).unwrap_or("scenario").trim_end_matches(".scenario.toml");
+    let name = name.to_owned();
+    let log_dir = project.join("target").join("vf-scenario-logs").join(&name);
+    let mut report = Report {
+        name,
+        pass: false,
+        tick: 0,
+        ms: 0.0,
+        failures: Vec::new(),
+        notes: Vec::new(),
+        log_dir: log_dir.display().to_string(),
+    };
+    let start = Instant::now();
+    if let Err(e) = run_inner(engine_root, &project, path, &log_dir, &mut report) {
+        report.failures.push(e);
+    }
+    report.ms = start.elapsed().as_secs_f64() * 1000.0;
+    report.pass = report.failures.is_empty();
+    report
+}
+
+fn run_inner(
+    engine_root: &Path,
+    project: &Path,
+    path: &Path,
+    log_dir: &Path,
+    report: &mut Report,
+) -> Result<(), String> {
+    let text = std::fs::read_to_string(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+    let doc: toml::Table =
+        toml::from_str(&text).map_err(|e| format!("{}: invalid TOML: {e}", path.display()))?;
+    let doc: Value = serde_json::to_value(doc).map_err(|e| e.to_string())?;
+
+    for key in doc.as_object().map(|o| o.keys().cloned().collect::<Vec<_>>()).unwrap_or_default() {
+        if !["name", "description", "setup", "step", "assert", "options", "perf"].contains(&key.as_str()) {
+            return Err(format!("unknown top-level key '{key}'"));
+        }
+    }
+    if doc.get("perf").is_some() {
+        report.notes.push("[perf] is not supported yet (roadmap phase 2): ignored".into());
+    }
+    let setup = doc.get("setup").cloned().unwrap_or(json!({}));
+    let game = setup["game"].as_str().unwrap_or("none");
+    let mut opts = LaunchOptions::new(engine_root, crate::resolve_game(project, game), project);
+    opts.log_dir = log_dir.to_path_buf();
+    opts.seed = setup["seed"].as_u64();
+    opts.extra_args = setup["args"]
+        .as_array()
+        .map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_owned)).collect())
+        .unwrap_or_default();
+    opts.extra_args.push("--no-hot-reload".into());
+
+    let mut client = Client::launch(&opts).map_err(|e| format!("launch: {e}"))?;
+
+    for (i, c) in setup["commands"].as_array().cloned().unwrap_or_default().iter().enumerate() {
+        let cmd = c["cmd"].as_str().ok_or(format!("setup.commands[{i}]: missing 'cmd'"))?;
+        client
+            .call(cmd, c.get("args").cloned().unwrap_or(json!({})))
+            .map_err(|e| format!("setup.commands[{i}] {cmd}: {e}"))?;
+    }
+
+    for (i, step) in doc["step"].as_array().cloned().unwrap_or_default().iter().enumerate() {
+        if let Err(e) = run_step(&mut client, step) {
+            report.failures.push(format!("step[{i}]: {e}"));
+            break; // later steps usually depend on earlier ones
+        }
+    }
+
+    if report.failures.is_empty() {
+        for (i, a) in doc["assert"].as_array().cloned().unwrap_or_default().iter().enumerate() {
+            let query = a["query"].as_str().ok_or(format!("assert[{i}]: missing 'query'"))?;
+            let result = client.call(query, a.get("args").cloned().unwrap_or(json!({})));
+            match result {
+                Ok(v) => {
+                    if let Err(e) = matches(a.get("expect").unwrap_or(&json!({})), &v, "") {
+                        report.failures.push(format!("assert[{i}] {query}: {e}; actual: {v}"));
+                    }
+                }
+                Err(e) => report.failures.push(format!("assert[{i}] {query}: {e}")),
+            }
+        }
+    }
+
+    report.tick = client.call("sim.status", json!({})).ok().and_then(|v| v["tick"].as_u64()).unwrap_or(0);
+    let allow_errors = doc["options"]["allow_errors"].as_bool().unwrap_or(false);
+    if !allow_errors && let Ok(v) = client.call("log.read", json!({ "level": "error", "limit": 5 })) {
+        for r in v["records"].as_array().cloned().unwrap_or_default() {
+            report.failures.push(format!("engine logged an error at tick {}: {}", r["tick"], r["msg"]));
+        }
+    }
+    client.close();
+    Ok(())
+}
+
+fn run_step(client: &mut Client, step: &Value) -> Result<(), String> {
+    if let Some(n) = step.get("run_ticks") {
+        let n = n.as_u64().ok_or("run_ticks must be a positive integer")?;
+        let mut left = n;
+        while left > 0 {
+            let chunk = left.min(100_000);
+            client.call("sim.step", json!({ "ticks": chunk })).map_err(|e| e.to_string())?;
+            left -= chunk;
+        }
+        return Ok(());
+    }
+    if let Some(until) = step.get("run_until") {
+        let query = until["query"].as_str().ok_or("run_until: missing 'query'")?;
+        let args = until.get("args").cloned().unwrap_or(json!({}));
+        let expect = until.get("expect").ok_or("run_until: missing 'expect'")?;
+        let max_ticks = until["max_ticks"].as_u64().ok_or("run_until: missing 'max_ticks'")?;
+        let every = until["every"].as_u64().unwrap_or(1).max(1);
+        let mut ran = 0;
+        loop {
+            let v = client.call(query, args.clone()).map_err(|e| e.to_string())?;
+            let check = matches(expect, &v, "");
+            if check.is_ok() {
+                return Ok(());
+            }
+            if ran >= max_ticks {
+                return Err(format!(
+                    "run_until: condition not met after {max_ticks} ticks: {}; last {query}: {v}",
+                    check.unwrap_err()
+                ));
+            }
+            let n = every.min(max_ticks - ran);
+            client.call("sim.step", json!({ "ticks": n })).map_err(|e| e.to_string())?;
+            ran += n;
+        }
+    }
+    let cmd = step["cmd"].as_str().ok_or("a step needs run_ticks, run_until or cmd")?;
+    let result = client.call(cmd, step.get("args").cloned().unwrap_or(json!({})));
+    match (result, step.get("expect_error")) {
+        (Ok(v), None) => match step.get("expect") {
+            Some(exp) => matches(exp, &v, "").map_err(|e| format!("{cmd}: {e}; actual: {v}")),
+            None => Ok(()),
+        },
+        (Ok(v), Some(_)) => Err(format!("{cmd}: expected an error, got {v}")),
+        (Err(e), None) => Err(format!("{cmd}: {e}")),
+        (Err(e), Some(want)) => check_error(cmd, &e, want),
+    }
+}
+
+fn check_error(cmd: &str, e: &RpcError, want: &Value) -> Result<(), String> {
+    let want = want.as_str().ok_or("expect_error must be a string")?;
+    let text = e.to_string();
+    if text.contains(want) { Ok(()) } else { Err(format!("{cmd}: error '{text}' does not contain '{want}'")) }
+}
+
+/// Subset match of `expected` against `actual`. Err describes the first mismatch with a path.
+pub fn matches(expected: &Value, actual: &Value, path: &str) -> Result<(), String> {
+    match expected {
+        Value::Object(exp) => match_object(exp, actual, path),
+        Value::Array(exp) => {
+            let act = actual.as_array().ok_or(format!("{}: expected an array", show(path)))?;
+            for (i, e) in exp.iter().enumerate() {
+                if !act.iter().any(|a| matches(e, a, "").is_ok()) {
+                    return Err(format!("{}[{i}]: no element matches {e}", show(path)));
+                }
+            }
+            Ok(())
+        }
+        Value::Number(n) => {
+            let ok = actual
+                .as_f64()
+                .zip(n.as_f64())
+                .is_some_and(|(a, b)| (a - b).abs() <= 1e-9 * b.abs().max(1.0));
+            if ok { Ok(()) } else { Err(format!("{}: expected {n}, got {actual}", show(path))) }
+        }
+        _ => {
+            if expected == actual {
+                Ok(())
+            } else {
+                Err(format!("{}: expected {expected}, got {actual}", show(path)))
+            }
+        }
+    }
+}
+
+fn match_object(exp: &Map<String, Value>, actual: &Value, path: &str) -> Result<(), String> {
+    for (k, v) in exp {
+        let sub = if path.is_empty() { k.clone() } else { format!("{path}.{k}") };
+        if let Some(arr) = actual.as_array() {
+            let len = arr.len() as f64;
+            let n = v.as_f64().ok_or(format!("{sub}: expected a number"))?;
+            let ok = match k.as_str() {
+                "count" => len == n,
+                "count_min" => len >= n,
+                "count_max" => len <= n,
+                _ => {
+                    return Err(format!("{}: is an array; only count/count_min/count_max apply", show(path)));
+                }
+            };
+            if !ok {
+                return Err(format!("{sub}: array has {len} elements"));
+            }
+            continue;
+        }
+        let obj = actual.as_object().ok_or(format!("{}: expected an object, got {actual}", show(path)))?;
+        if let Some(a) = obj.get(k) {
+            matches(v, a, &sub)?;
+            continue;
+        }
+        let bound =
+            k.strip_suffix("_min").map(|b| (b, true)).or_else(|| k.strip_suffix("_max").map(|b| (b, false)));
+        match bound.and_then(|(base, is_min)| obj.get(base).map(|a| (a, is_min))) {
+            Some((a, is_min)) => {
+                let (a, b) = (a.as_f64(), v.as_f64());
+                let ok = matches!((a, b), (Some(a), Some(b)) if if is_min { a >= b } else { a <= b });
+                if !ok {
+                    return Err(format!(
+                        "{sub}: bound {v} not satisfied by {}",
+                        a.map_or("?".into(), |x| x.to_string())
+                    ));
+                }
+            }
+            None => return Err(format!("{sub}: missing")),
+        }
+    }
+    Ok(())
+}
+
+fn show(path: &str) -> &str {
+    if path.is_empty() { "result" } else { path }
+}
+
+/// Collects `*.scenario.toml` files under `p` (a file or a directory, recursively).
+pub fn collect_files(p: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {
+    if p.is_dir() {
+        for e in std::fs::read_dir(p).map_err(|e| format!("{}: {e}", p.display()))? {
+            collect_files(&e.map_err(|e| e.to_string())?.path(), out)?;
+        }
+    } else if p.is_file() {
+        if p.to_string_lossy().ends_with(".scenario.toml") {
+            out.push(p.to_path_buf());
+        }
+    } else {
+        return Err(format!("{} does not exist", p.display()));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::matches;
+    use serde_json::json;
+
+    #[test]
+    fn subset_object_and_bounds() {
+        let actual = json!({ "tick": 60, "value": { "heartbeats": 2, "x": "y" }, "records": [{ "msg": "a" }, { "msg": "b" }] });
+        assert!(matches(&json!({ "tick": 60 }), &actual, "").is_ok());
+        assert!(
+            matches(&json!({ "value": { "heartbeats_min": 2, "heartbeats_max": 2 } }), &actual, "").is_ok()
+        );
+        assert!(matches(&json!({ "value": { "heartbeats_min": 3 } }), &actual, "").is_err());
+        assert!(matches(&json!({ "records": [{ "msg": "b" }] }), &actual, "").is_ok());
+        assert!(matches(&json!({ "records": { "count": 2 } }), &actual, "").is_ok());
+        assert!(matches(&json!({ "records": { "count_min": 3 } }), &actual, "").is_err());
+        assert!(matches(&json!({ "missing": 1 }), &actual, "").is_err());
+        assert!(matches(&json!({ "tick": 60.0 }), &actual, "").is_ok());
+    }
+}

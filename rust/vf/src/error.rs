@@ -19,6 +19,11 @@ impl Error {
         Self::new(sys::VF_ERR_NOT_IMPLEMENTED, format!("{what} is not implemented in this engine build"))
     }
 
+    /// Invalid command arguments. The message should tell the caller how to fix the call.
+    pub fn validation(message: impl Into<String>) -> Self {
+        Self::new(sys::VF_ERR_VALIDATION, message)
+    }
+
     /// Converts a `VfResult` into `Result`, fetching the engine's message on failure.
     pub(crate) fn check(code: sys::VfResult) -> Result<()> {
         if code == sys::VF_OK {

@@ -27,24 +27,39 @@
  errors        перечень кодов ошибок с описанием
 ```
 - `cmd.list` и `cmd.describe <name>` дают агенту самодокументируемый интерфейс.
+- Как устроено сейчас (фаза 1, `engine/src/command/`, `engine/src/reflect/`):
+  - C++-команды движка пишут JSON Schema параметров вручную;
+  - игровые команды получают схему из `#[derive(vf::Schema)]`. Движок сам декодирует JSON
+    в структуру: неизвестные поля и выход за диапазон — ошибка, отсутствующие поля берут
+    значения по умолчанию. Затем вызывает `validate` и `apply`;
+  - третий вид, `control` (пауза, шаг, перезагрузка), — это управление движком, а не
+    состояние мира: в журнал не пишется.
 - `cargo xtask dump-api` выгружает весь реестр в `docs/generated/commands.md` и `.json`.
   Это всегда актуальная справка, и ИИ читает её, а не угадывает.
 
 ## 2. Протокол управления
 
-- Движок в dev/headless слушает **JSON-RPC 2.0** на `127.0.0.1:<port>` (токен из
-  файла `.vf/rpc_token`) или на stdio (когда `vfctl` запускает движок дочерним процессом).
-  В release выключено.
-- Запросы выполняются на снимке состояния сразу, команды ставятся в очередь
-  ближайшего тика (ответ приходит после применения).
-- **Подписки:** `events.subscribe(filter)` даёт поток уведомлений (логи, события игры,
-  изменения).
-- **`vfctl`** (Rust CLI): `vfctl call world.get_voxels '{"box":...}'`,
-  `vfctl run --headless --scenario x`, `vfctl screenshot out.png`, `vfctl log -f`.
-  Подходит агенту без MCP (через Bash) и человеку.
-- **`vf-mcp`** — MCP-сервер, который **автоматически** превращает каждую команду
-  с флагом `ai_exposed` в MCP-инструмент (имя, описание и схема берутся из реестра),
-  а также отдаёт ресурсы: документацию, схемы, текущие логи.
+- Движок в dev слушает **JSON-RPC 2.0** (одно сообщение на строку) на
+  `127.0.0.1:<свободный порт>`. Порт и токен лежат в `.vf/rpc.json`, первое сообщение —
+  `rpc.auth {token}`. Второй транспорт — stdio: так `vf-client` (vfctl, vf-mcp, сценарии)
+  запускает движок дочерним процессом. В release выключено. Флаги: `--rpc off|stdio|<port>`,
+  `--rpc-file`. Подробности — ADR-016.
+- Все запросы выполняются на главном потоке между тиками. Команды из RPC применяются
+  сразу (то же, что «в начале следующего тика»), команды из игрового кода — в начале
+  следующего тика (ADR-019). Ошибки: `-32601` неизвестная команда (с подсказками похожих
+  имён), `-32602` неверные параметры, `-32000` прочее; `data.vf_error` содержит код `VF_ERR_*`.
+- **Подписки** (позже): `events.subscribe(filter)` даёт поток уведомлений (логи, события
+  игры, изменения). Сейчас логи опрашиваются через `log.read` с `since_seq`.
+- **`vfctl`** (Rust CLI, `tools/vfctl`): `status`, `call <метод> '<json>'`, `list`,
+  `describe`, `step`, `pause/resume`, `log [--follow]`, `launch`, `shutdown`,
+  `scenario`, `dump-api`. Подходит агенту без MCP (через Bash) и человеку.
+- **`vf-mcp`** (`tools/vf-mcp`, подключён в `.mcp.json`) — MCP-сервер по stdio. Каждую
+  команду с флагом `ai_exposed` он **автоматически** превращает в инструмент: имя — команда
+  с `_` вместо `.` (`sim.step` → `sim_step`), описание и схема берутся из реестра. Набор
+  меняется при запуске, перезагрузке игры и остановке движка, клиент получает
+  `notifications/tools/list_changed`. Постоянные инструменты: `engine_launch` (свой
+  headless-движок на паузе), `engine_attach` (к запущенному), `engine_call` (любая команда
+  по имени), `scenario_run`. MCP-ресурсы (документация, логи) — позже.
 
 ### Базовый набор инструментов (движок, не игра)
 
@@ -63,8 +78,8 @@
 | Контент | `content.reload`, `content.validate`, `registry.list(kind)` |
 | Справка | `cmd.list`, `cmd.describe`, `docs.get(topic)` |
 
-Игра добавляет свои: `colony.designate_mine`, `colony.list_colonists`,
-`colony.jobs_queue`, `adventure.player_move`, …
+Игра добавляет свои: `mygame.designate_mine`, `mygame.list_colonists`,
+`mygame.jobs_queue`, `mygame.player_move`, …
 
 ### Текстовое зрение: ASCII-срезы
 
@@ -77,7 +92,7 @@
    1    #......#.......~~~~~....#
    2    #..@...+.......~~~~~....#      легенда:
    3    #......#..%%...~~~~~....#      # камень  . пол  + дверь  ~ вода(ур≥4)
-   4    ####+###..%%............#      @ колонист(id 17)  % склад  M назначено копать
+   4    ####+###..%%............#      @ агент(id 17)     % склад  M назначено копать
    5    #MMMMMM#................#
 ```
 Легенда генерируется из контента: у каждого типа вокселя и сущности есть символ
@@ -91,14 +106,14 @@
 - **Сценарии** — декларативные тесты поведения, которые ИИ пишет сам, чтобы проверить
   фичу:
 ```toml
-# scenarios/colony/mining_basic.scenario.toml
+# <игра>/scenarios/mining_basic.scenario.toml (сценарии игры живут в её репозитории)
 [setup]
-game = "colony"
+game = "mygame"
 world = { template = "flat_test", seed = 42, size = [64, 32, 64] }
 commands = [
-  { cmd = "entity.spawn", args = { prefab = "colony:colonist", pos = [10, 5, 10] } },
+  { cmd = "entity.spawn", args = { prefab = "mygame:colonist", pos = [10, 5, 10] } },
   { cmd = "world.fill_box", args = { box = [[20,0,20],[24,4,24]], state = "core:granite" } },
-  { cmd = "colony.designate_mine", args = { area = [[20,1,20],[24,4,24]], priority = 3 } },
+  { cmd = "mygame.designate_mine", args = { area = [[20,1,20],[24,4,24]], priority = 3 } },
 ]
 
 [[step]]
@@ -111,12 +126,20 @@ expect = { count = 0 }
 
 [[assert]]
 query = "ecs.query"
-args = { filter = "colony:item_stone" }
+args = { filter = "mygame:item_stone" }
 expect = { count_min = 1 }
 
 [perf]
 max_tick_ms_p99 = 4.0
 ```
+- **Реализовано в фазе 1** (мира ещё нет): `[setup]` (`game`, `seed`, `args`, `commands`),
+  `[[step]]` (`run_ticks`; `run_until = {query, args, expect, max_ticks, every}`;
+  `cmd` + `args` + `expect` / `expect_error`), `[[assert]]`, `[options] allow_errors`.
+  `expect` сравнивает по подмножеству и понимает суффиксы `_min`/`_max` и `count*` для
+  массивов. Ошибка в логе движка роняет сценарий. Раннер — `tools/vf-client/src/scenario.rs`.
+  Пути и игра считаются от проекта, в котором лежит сценарий (ADR-020): сценарии игры живут
+  в её репозитории, `game` по умолчанию `"none"`.
+  Рецепт: `docs/ai/playbooks/write-scenario.md`.
 - `cargo xtask scenario <path|all>` выдаёт JSON-отчёт: pass/fail, на каком тике
   упало, хэш мира, перцентили времени тика. При падении автоматически сохраняются
   реплей, ASCII-срез и скриншот (если есть GPU).
@@ -141,7 +164,7 @@ max_tick_ms_p99 = 4.0
 ## 5. Документация для агента
 
 - `CLAUDE.md` / `AGENTS.md` в корне: правила, команды, определение готовности.
-- `engine/src/<module>/README.md` и `games/<game>/src/<module>/README.md`: назначение,
+- `engine/src/<module>/README.md` и README модулей игры (в её репозитории): назначение,
   **инварианты**, горячие пути, точки расширения, ссылки на главы.
 - `docs/ai/playbooks/` — пошаговые рецепты частых задач (добавить блок, компонент
   с системой, команду, сценарий, расследовать регрессию).
