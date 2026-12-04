@@ -65,8 +65,8 @@ ECS (фаза 2): `ecs.components`, `ecs.query`, `entity.inspect/spawn/set/remov
 `systems.list`, события `events.list/read/send`.
 Модели (фаза 3, E0): `model.new/list/close`, `model.palette.*`, `model.part.*`, правка
 `model.set_voxels/fill_box/primitive/line/flood_fill/paint`, зрение текстом
-`model.ascii_slice/projection/stats/get_voxels/hash`, история `model.undo/redo/history`,
-выделение `model.select/selection`, `model.selection.delete/paint`, `model.transform_selection`,
+`model.ascii_slice/projection/stats/get_voxels/hash`, история `model.undo/redo/history` (группа правок в один шаг — `model.history.begin_group/end_group`),
+выделение `model.select/selection` (box, color, wand, face, rect, lasso, grow, shrink), `model.selection.delete/paint`, `model.transform_selection`,
 `model.copy/paste`, кисть `model.brush`, файлы `model.save/open` (`.vfmodel.toml` + `.vfmodel.bin`), `.vox` через
 `model.import/export`, рецепты `model.recipe.run/record`.
 Вьюпорт и редактор (фаза 3, E1–E2): `vfhost --editor [file]` — окно редактора с панелями (ImGui) и моделью; `view.camera`,

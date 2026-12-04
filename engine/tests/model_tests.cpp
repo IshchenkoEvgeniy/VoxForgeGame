@@ -141,6 +141,43 @@ void history_tests(test::Runner& t) {
         VF_CHECK(t, d.history.undo(d) && d.model.voxel_count() == 0);
         VF_CHECK(t, d.history.redo(d) && d.model.hash() == h);
     }
+
+    t.begin("model: a group of edits is one undo step and keeps its commands");
+    {
+        Session s;
+        Document& d = s.create(Model::make_default("g"));
+        Part* body = d.model.find_part(1u);
+        const u64 empty = d.model.hash();
+        d.history.begin_group(d, "stroke", "user");
+        VF_CHECK(t, d.history.group_open() && d.history.recording());
+        for (i32 i = 0; i < 3; ++i) { // three dabs of a stroke, each a command
+            d.history.begin(d, "model.brush", "user", "{\"points\":[]}");
+            d.history.track(*body);
+            fill_box(body->volume, {{i * 4, 0, 0}, {i * 4 + 2, 2, 2}}, EditMode::Add, 2);
+            d.history.end(d);
+        }
+        d.history.begin(d, "model.brush", "user", "{\"bad\":1}");
+        d.history.discard_group_command(); // a failed command is forgotten
+        d.history.end(d);
+        VF_CHECK(t, d.history.steps().empty() && d.history.group_open()); // nothing until the group closes
+        VF_CHECK(t, d.history.end(d) && !d.history.group_open() && !d.history.recording());
+        VF_CHECK(t, d.history.steps().size() == 1);
+        const HistoryStep& st = d.history.steps()[0];
+        VF_CHECK(t, st.label == "stroke" && st.source == "user" && st.group.size() == 3);
+        VF_CHECK(t, st.group[0].cmd == "model.brush" && st.group[2].args == "{\"points\":[]}");
+        const u64 painted = d.model.hash();
+        VF_CHECK(t, d.history.undo(d) && d.model.hash() == empty);
+        VF_CHECK(t, d.history.redo(d) && d.model.hash() == painted);
+
+        // An empty group adds no step; the next single command has no group.
+        d.history.begin_group(d, "nothing", "user");
+        VF_CHECK(t, !d.history.end(d) && d.history.steps().size() == 1);
+        edit(d, "fill", [&] {
+            d.history.track(*body);
+            fill_box(body->volume, {{0, 8, 0}, {1, 9, 1}}, EditMode::Add, 3);
+        });
+        VF_CHECK(t, d.history.steps().size() == 2 && d.history.steps()[1].group.empty());
+    }
 }
 
 std::vector<IVec3> selected(const Selection& s) {
@@ -173,6 +210,44 @@ void selection_tests(test::Runner& t) {
         VF_CHECK(t, sel.count() == 3);
         candidates_invert(p, sel, &c);
         VF_CHECK(t, c.count() == 8);
+    }
+
+    t.begin("model: face, grow, shrink and where selections");
+    {
+        Model m = Model::make_default("f");
+        Part& p = m.parts[0];
+        fill_box(p.volume, {{0, 0, 0}, {4, 2, 4}}, EditMode::Add, 1); // 5x3x5 block
+        p.volume.set({2, 3, 2}, 2);                                   // a bump on the top face
+        voxel::Volume c;
+        candidates_face(p, {0, 2, 0}, {0, 1, 0}, false, &c);
+        VF_CHECK(t, c.count() == 24); // the top layer minus the voxel under the bump
+        VF_CHECK(t, c.get({2, 2, 2}) == 0 && c.get({4, 2, 4}) == 1 && c.get({0, 1, 0}) == 0);
+        candidates_face(p, {0, 0, 0}, {-1, 0, 0}, false, &c);
+        VF_CHECK(t, c.count() == 15); // the -X side, 3 x 5
+        candidates_face(p, {2, 1, 2}, {0, 1, 0}, false, &c);
+        VF_CHECK(t, c.count() == 0); // not an exposed face
+
+        Selection sel;
+        combine(
+            &sel, p.id,
+            [&] {
+                voxel::Volume one;
+                one.set({2, 1, 2}, 1);
+                return one;
+            }(),
+            SelectMode::Replace);
+        candidates_grow(p, sel, &c);
+        VF_CHECK(t, c.count() == 7); // the voxel and its 6 neighbours
+        combine(&sel, p.id, c, SelectMode::Replace);
+        candidates_shrink(p, sel, &c);
+        VF_CHECK(t, c.count() == 1 && c.get({2, 1, 2}) == 1); // erosion undoes the grow here
+        candidates_all(p, &c);
+        combine(&sel, p.id, c, SelectMode::Replace);
+        candidates_shrink(p, sel, &c);
+        VF_CHECK(t, c.count() == sel.count()); // everything selected: no unselected neighbour
+
+        candidates_where(p, [](IVec3 q) { return q.x == 0; }, &c);
+        VF_CHECK(t, c.count() == 15);
     }
 
     t.begin("model: transform_selected rotate, mirror, move, copy");

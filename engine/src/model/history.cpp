@@ -118,8 +118,17 @@ u64 HistoryStep::bricks() const {
     return n;
 }
 
+void History::begin_group(Document& d, std::string_view label, std::string_view source) {
+    begin(d, label, source, "");
+    m_grouping = true;
+    m_group.clear();
+}
+
 void History::begin(Document& d, std::string_view label, std::string_view source, std::string_view args) {
     if (m_depth++ > 0) {
+        if (m_grouping && m_depth == 2) { // a command of a group: kept for model.recipe.record
+            m_group.push_back({std::string(label), std::string(args)});
+        }
         return; // nested: part of the outer step
     }
     m_label = std::string(label);
@@ -142,6 +151,7 @@ bool History::end(Document& d) {
     if (m_depth == 0 || --m_depth > 0) {
         return false;
     }
+    m_grouping = false; // a group ends with its outermost end()
     HistoryStep step;
     for (auto& [id, journal] : m_journals) {
         Part* part = d.model.find_part(id);
@@ -183,6 +193,7 @@ bool History::end(Document& d) {
         step.meta_after = std::move(after);
     }
     if (step.parts.empty() && !step.has_meta) {
+        m_group.clear();
         return false;
     }
     // A new step drops the redo tail.
@@ -194,6 +205,10 @@ bool History::end(Document& d) {
     step.label = std::move(m_label);
     step.source = std::move(m_source);
     step.args = std::move(m_args);
+    step.group = std::move(m_group);
+    for (const HistoryStep::SubCommand& c : step.group) {
+        step.bytes += c.cmd.size() + c.args.size();
+    }
     step.bytes += step.args.size() + step.label.size();
     m_bytes += step.bytes;
     m_steps.push_back(std::move(step));

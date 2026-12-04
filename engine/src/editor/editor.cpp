@@ -66,6 +66,8 @@ struct SettingsAccess {
             ed->m_show_properties = i != 0;
         } else if (std::sscanf(line, "palette=%d", &i) == 1) {
             ed->m_show_palette = i != 0;
+        } else if (std::sscanf(line, "tools=%d", &i) == 1) {
+            ed->m_show_tools = i != 0;
         } else if (std::sscanf(line, "history=%d", &i) == 1) {
             ed->m_show_history = i != 0;
         }
@@ -80,6 +82,7 @@ struct SettingsAccess {
         buf->appendf("[%s][Editor]\n", h->TypeName);
         buf->appendf("language=%s\n", ed->m_language_setting.c_str());
         buf->appendf("scale=%.2f\n", ed->m_ui.scale());
+        buf->appendf("tools=%d\n", ed->m_show_tools ? 1 : 0);
         buf->appendf("outliner=%d\nproperties=%d\npalette=%d\nhistory=%d\n\n", ed->m_show_outliner ? 1 : 0,
                      ed->m_show_properties ? 1 : 0, ed->m_show_palette ? 1 : 0, ed->m_show_history ? 1 : 0);
     }
@@ -120,6 +123,7 @@ void Editor::apply_language() {
         m_language_setting = "ru";
     }
     m_ui.i18n().set_language(lang);
+    m_title_tools = std::string(tr("Tools")) + "###tools";
     m_title_outliner = std::string(tr("Outliner")) + "###outliner";
     m_title_properties = std::string(tr("Properties")) + "###properties";
     m_title_palette = std::string(tr("Palette")) + "###palette";
@@ -163,6 +167,9 @@ void Editor::frame(VfEngine& e, const platform::WindowEvents& ev) {
     main_menu(e);
     status_bar(e);
     dockspace(e);
+    if (m_show_tools) {
+        tools_panel(e);
+    }
     if (m_show_outliner) {
         outliner(e);
     }
@@ -174,6 +181,10 @@ void Editor::frame(VfEngine& e, const platform::WindowEvents& ev) {
     }
     if (m_show_history) {
         history(e);
+    }
+    if (m_focus_properties > 0) { // a new default layout shows the Properties tab, not History
+        --m_focus_properties;
+        ImGui::SetWindowFocus(m_title_properties.c_str());
     }
     if (m_show_settings) {
         settings_window();
@@ -187,6 +198,8 @@ void Editor::frame(VfEngine& e, const platform::WindowEvents& ev) {
     unsaved_modal(e);
     notifications();
     hotkeys(e, ev);
+    tool_hotkeys(e, ev);
+    add_menu(e);
 
     // The viewport: the central area between the panels, in drawable pixels.
     const ImGuiIO& io = ImGui::GetIO();
@@ -226,6 +239,9 @@ void Editor::frame(VfEngine& e, const platform::WindowEvents& ev) {
     } else {
         m_hover = ViewportHit{};
     }
+    tool_input(e, ev, over_view);
+    tool_overlay(e);
+    last_op_panel(e);
 
     m_ui.end_frame();
     m_in_frame = false;
@@ -239,7 +255,7 @@ void Editor::viewport_hover(VfEngine& e, const platform::WindowEvents& ev) {
 }
 
 void Editor::dockspace(VfEngine& /*e*/) {
-    m_dock_id = ImGui::GetID("vf_main_dock");
+    m_dock_id = ImGui::GetID("vf_main_dock_v7"); // v7: the Tools panel (E2.2) joined the default layout
     if (m_reset_layout || !ImGui::DockBuilderGetNode(m_dock_id)) {
         build_default_layout(m_dock_id);
         m_reset_layout = false;
@@ -248,7 +264,7 @@ void Editor::dockspace(VfEngine& /*e*/) {
 }
 
 void Editor::build_default_layout(u32 id) {
-    // Blender-like: outliner and properties on the right, palette and history on the left.
+    // Blender-like: panels around the viewport.
     const ImGuiViewport* vp = ImGui::GetMainViewport();
     ImGui::DockBuilderRemoveNode(id);
     ImGui::DockBuilderAddNode(id, static_cast<ImGuiDockNodeFlags>(ImGuiDockNodeFlags_DockSpace) |
@@ -256,15 +272,18 @@ void Editor::build_default_layout(u32 id) {
     ImGui::DockBuilderSetNodePos(id, vp->WorkPos);
     ImGui::DockBuilderSetNodeSize(id, vp->WorkSize);
     ImGuiID center = id;
+    // Left: tools over the palette. Right: outliner over properties and history (tabs).
     ImGuiID right = ImGui::DockBuilderSplitNode(center, ImGuiDir_Right, 0.22f, nullptr, &center);
-    ImGuiID right_bottom = ImGui::DockBuilderSplitNode(right, ImGuiDir_Down, 0.55f, nullptr, &right);
-    ImGuiID left = ImGui::DockBuilderSplitNode(center, ImGuiDir_Left, 0.17f, nullptr, &center);
-    ImGuiID left_bottom = ImGui::DockBuilderSplitNode(left, ImGuiDir_Down, 0.45f, nullptr, &left);
+    ImGuiID right_bottom = ImGui::DockBuilderSplitNode(right, ImGuiDir_Down, 0.6f, nullptr, &right);
+    ImGuiID left = ImGui::DockBuilderSplitNode(center, ImGuiDir_Left, 0.19f, nullptr, &center);
+    ImGuiID left_bottom = ImGui::DockBuilderSplitNode(left, ImGuiDir_Down, 0.42f, nullptr, &left);
     ImGui::DockBuilderDockWindow("###outliner", right);
     ImGui::DockBuilderDockWindow("###properties", right_bottom);
-    ImGui::DockBuilderDockWindow("###palette", left);
-    ImGui::DockBuilderDockWindow("###history", left_bottom);
+    ImGui::DockBuilderDockWindow("###history", right_bottom);
+    ImGui::DockBuilderDockWindow("###tools", left);
+    ImGui::DockBuilderDockWindow("###palette", left_bottom);
     ImGui::DockBuilderFinish(id);
+    m_focus_properties = 2; // the tab is selected once the windows are docked (next frame)
 }
 
 // ---- menus ----
@@ -348,17 +367,19 @@ void Editor::main_menu(VfEngine& e) {
         ImGui::Separator();
         ImGui::MenuItem(tr("Grid"), nullptr, &e.view.grid);
         ImGui::MenuItem(tr("Ambient Occlusion"), nullptr, &e.view.ao);
+        ImGui::MenuItem(tr("Selection Highlight"), nullptr, &e.view.selection);
         if (ImGui::MenuItem(tr("Clip Off"), nullptr, false, e.view.clip)) {
             e.view.clip = false;
         }
         ImGui::Separator();
+        ImGui::MenuItem(tr("Tools"), nullptr, &m_show_tools);
         ImGui::MenuItem(tr("Outliner"), nullptr, &m_show_outliner);
         ImGui::MenuItem(tr("Properties"), nullptr, &m_show_properties);
         ImGui::MenuItem(tr("Palette"), nullptr, &m_show_palette);
         ImGui::MenuItem(tr("History"), nullptr, &m_show_history);
         if (ImGui::MenuItem(tr("Reset Layout"))) {
             m_reset_layout = true;
-            m_show_outliner = m_show_properties = m_show_palette = m_show_history = true;
+            m_show_tools = m_show_outliner = m_show_properties = m_show_palette = m_show_history = true;
         }
         ImGui::EndMenu();
     }
@@ -401,7 +422,8 @@ void Editor::status_bar(VfEngine& e) {
             ImGui::TextDisabled("|");
             ImGui::SameLine();
         }
-        ImGui::TextDisabled("%s", tr("MMB: orbit  Shift+MMB: pan  Wheel: zoom  Numpad 1/3/7: views"));
+        ImGui::TextDisabled("%s  |  %s", tool_hint(),
+                            tr("MMB: orbit  Shift+MMB: pan  Wheel: zoom  Numpad 1/3/7: views"));
         if (d) {
             const std::string right = std::format("{}: {}  {}: {}", tr("Voxels"), d->model.voxel_count(),
                                                   tr("Parts"), d->model.parts.size());

@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <span>
 
 namespace vf::render {
 namespace {
@@ -89,6 +90,17 @@ bool ModelMeshes::grow(const Gpu& gpu, u32 min_words, u64 frame) {
 
 void ModelMeshes::update(const Gpu& gpu, model::Model* model, u32 doc, jobs::Pool& pool, u64 frame,
                          u64 completed) {
+    m_sources.clear();
+    if (model) {
+        for (model::Part& part : model->parts) {
+            m_sources.push_back({part.id, &part.volume, part.offset, part.visible});
+        }
+    }
+    update_sources(gpu, m_sources, model ? doc : 0, pool, frame, completed);
+}
+
+void ModelMeshes::update_sources(const Gpu& gpu, std::span<const MeshSource> sources, u32 doc,
+                                 jobs::Pool& pool, u64 frame, u64 completed) {
     const u64 t0 = platform::now_ns();
     m_alloc.release_until(completed);
     for (usize i = 0; i < m_retired.size();) {
@@ -101,12 +113,12 @@ void ModelMeshes::update(const Gpu& gpu, model::Model* model, u32 doc, jobs::Poo
         }
     }
     m_stats.meshed = 0;
-    if (!model || doc != m_doc) {
+    if (doc == 0 || doc != m_doc) {
         clear_all(frame);
-        m_doc = model ? doc : 0;
+        m_doc = doc;
     }
     m_draws.clear();
-    if (!model) {
+    if (doc == 0) {
         m_stats = MeshStats{};
         m_stats.arena_bytes = usize{m_alloc.capacity()} * 4;
         return;
@@ -114,7 +126,8 @@ void ModelMeshes::update(const Gpu& gpu, model::Model* model, u32 doc, jobs::Poo
 
     // Parts gone from the model.
     for (auto it = m_parts.begin(); it != m_parts.end();) {
-        if (!model->find_part(it->first)) {
+        if (std::none_of(sources.begin(), sources.end(),
+                         [&](const MeshSource& s) { return s.id == it->first; })) {
             free_part(it->second, frame);
             it = m_parts.erase(it);
         } else {
@@ -123,14 +136,14 @@ void ModelMeshes::update(const Gpu& gpu, model::Model* model, u32 doc, jobs::Poo
     }
     // Changed bricks and their neighbours become pending.
     std::vector<u64> changed;
-    for (model::Part& part : model->parts) {
+    for (const MeshSource& part : sources) {
         auto [it, inserted] = m_parts.try_emplace(part.id);
         PartCache& pc = it->second;
-        if (inserted || !part.volume.tracking_changes()) {
+        if (inserted || !part.volume->tracking_changes()) {
             free_part(pc, frame);
-            part.volume.track_changes(true); // every brick counts as changed
+            part.volume->track_changes(true); // every brick counts as changed
         }
-        part.volume.take_changes(&changed);
+        part.volume->take_changes(&changed);
         if (changed.empty()) {
             continue;
         }
@@ -153,14 +166,14 @@ void ModelMeshes::update(const Gpu& gpu, model::Model* model, u32 doc, jobs::Poo
 
     // Jobs: pending bricks that exist; absent ones just drop their mesh.
     m_jobs.clear();
-    for (model::Part& part : model->parts) {
+    for (const MeshSource& part : sources) {
         PartCache& pc = m_parts[part.id];
         usize taken = 0;
         for (; taken < pc.pending.size() && m_jobs.size() < kMaxBricksPerUpdate; ++taken) {
             const u64 key = pc.pending[taken];
             const IVec3 b = voxel::brick_from_key(key);
-            if (part.volume.find_brick(b)) {
-                m_jobs.push_back({&part.volume, b, part.id, key});
+            if (part.volume->find_brick(b)) {
+                m_jobs.push_back({part.volume, b, part.id, key});
             } else if (auto e = pc.bricks.find(key); e != pc.bricks.end()) {
                 m_alloc.free_later(e->second.base, e->second.words, frame);
                 pc.bricks.erase(e);
@@ -245,7 +258,7 @@ void ModelMeshes::update(const Gpu& gpu, model::Model* model, u32 doc, jobs::Poo
     m_stats.quads = 0;
     m_stats.pending = 0;
     std::vector<u64>& keys = changed; // reused as scratch
-    for (const model::Part& part : model->parts) {
+    for (const MeshSource& part : sources) {
         PartCache& pc = m_parts[part.id];
         m_stats.pending += static_cast<u32>(pc.pending.size());
         if (!part.visible) {

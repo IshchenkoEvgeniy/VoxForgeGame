@@ -113,3 +113,22 @@ float4 fs_main(VsOut i) : SV_Target {
     const float3 light = 0.75 * key + 0.2 * fill + (0.18 + 0.12 * sky) * ao;
     return float4(albedo * light * lerp(1.0, ao, 0.5), 1.0);
 }
+
+// Selection highlight: the selection mask meshed like a part and drawn over the model with an
+// equal-or-nearer depth test, so only the visible faces of selected voxels are tinted.
+[shader("fragment")]
+float4 fs_select(VsOut i) : SV_Target {
+    FrameData f = *push.frame;
+    if (f.clip_min.w != 0) {
+        const int3 v = int3(floor(i.world - kNormal[i.face] * 0.5));
+        if (any(v < f.clip_min.xyz) || any(v > f.clip_max.xyz)) {
+            discard;
+        }
+    }
+    // A thin darker rim along voxel edges keeps the shape readable under the tint.
+    const float3 g = abs(frac(i.local) - 0.5);
+    const float3 n = abs(kNormal[i.face]);
+    const float edge = max(max(g.x * (1 - n.x), g.y * (1 - n.y)), g.z * (1 - n.z));
+    const float rim = edge > 0.44 ? 1.0 : 0.0;
+    return lerp(float4(1.0, 0.42, 0.05, 0.42), float4(1.0, 0.6, 0.1, 0.85), rim);
+}

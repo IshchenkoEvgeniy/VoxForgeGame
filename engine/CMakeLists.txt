@@ -43,6 +43,7 @@ add_library(vfengine_lib STATIC
     src/app/viewport.cpp
     src/editor/editor.cpp
     src/editor/panels.cpp
+    src/editor/tools.cpp
     src/command/builtin.cpp
     src/command/builtin_ecs.cpp
     src/command/builtin_model.cpp

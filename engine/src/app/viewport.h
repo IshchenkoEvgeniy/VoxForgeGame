@@ -24,7 +24,8 @@ struct ViewState {
     render::OrbitCamera camera;
     bool grid = true;
     bool ao = true;
-    bool clip = false; // show only clip_box (MagicaVoxel-style section)
+    bool selection = true; // tint the selected voxels
+    bool clip = false;     // show only clip_box (MagicaVoxel-style section)
     IBox clip_box{};
     u32 framed_doc = 0; // the document the camera was last fitted to (fitted once, on first sight)
     // The 3D view inside the window (pixels): the whole window, or the central area of the editor
@@ -58,6 +59,15 @@ void viewport_size(const VfEngine& e, u32* width, u32* height);
 // The ray through pixel (px, py) of a width x height view with the current camera (top-left origin).
 void viewport_ray(const VfEngine& e, f32 px, f32 py, u32 width, u32 height, render::Vec3* origin,
                   render::Vec3* direction);
-ViewportHit viewport_pick(const VfEngine& e, render::Vec3 origin, render::Vec3 direction);
+// only_part != 0: hits only that part (the edit tools work on the active part).
+ViewportHit viewport_pick(const VfEngine& e, render::Vec3 origin, render::Vec3 direction, u32 only_part = 0);
+// World (model voxel) positions -> pixels of a width x height view with the current camera
+// (top-left origin). project() fails for points behind the camera.
+struct ViewProjector {
+    render::Mat4 view_proj;
+    f32 width = 1, height = 1;
+    bool project(render::Vec3 p, f32* x, f32* y) const;
+};
+ViewProjector viewport_projector(const VfEngine& e, u32 width, u32 height);
 
 } // namespace vf

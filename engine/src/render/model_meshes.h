@@ -6,12 +6,16 @@
 #include "render/buffer.h"
 
 #include <memory>
+#include <span>
 #include <string>
 #include <unordered_map>
 #include <vector>
 
 namespace vf::jobs {
 class Pool;
+}
+namespace vf::voxel {
+class Volume;
 }
 namespace vf::model {
 struct Model;
@@ -29,6 +33,14 @@ struct BrickDraw {
     u32 base = 0; // arena word offset
     u32 face_start[6] = {};
     u32 face_count[6] = {};
+};
+
+// One volume to mesh: a part of the model, or the selection mask drawn over it.
+struct MeshSource {
+    u32 id = 0;                      // stable key of the volume (part id)
+    voxel::Volume* volume = nullptr; // change tracking is turned on and consumed
+    IVec3 offset{};                  // added to the brick origins (model coordinates)
+    bool visible = true;             // meshed but not drawn when false
 };
 
 struct MeshStats {
@@ -51,6 +63,9 @@ class ModelMeshes {
     // Brings the meshes of `doc` (0 = none) up to date. `frame` is the frame being recorded;
     // `completed` the last frame the GPU finished (ranges freed before it are reused).
     void update(const Gpu& gpu, model::Model* model, u32 doc, jobs::Pool& pool, u64 frame, u64 completed);
+    // The same for any volumes; `doc` = 0 drops everything, a different key drops the cache.
+    void update_sources(const Gpu& gpu, std::span<const MeshSource> sources, u32 doc, jobs::Pool& pool,
+                        u64 frame, u64 completed);
 
     // Visible bricks, sorted (deterministic order).
     const std::vector<BrickDraw>& draws() const { return m_draws; }
@@ -90,6 +105,7 @@ class ModelMeshes {
         u64 key = 0;
     };
     std::vector<Job> m_jobs;
+    std::vector<MeshSource> m_sources; // update(model): the parts as sources
     std::vector<std::unique_ptr<mesh::BrickMesh>> m_results;
     std::vector<std::unique_ptr<mesh::Scratch>> m_scratch;
 };

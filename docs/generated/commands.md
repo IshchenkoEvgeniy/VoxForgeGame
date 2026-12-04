@@ -34,6 +34,8 @@
 | [`model.get_voxels`](#modelget_voxels) | query | engine | Voxels of the box min..max (up to 2^20): list of non-empty [x, y, z, color] or dense values. |
 | [`model.hash`](#modelhash) | query | engine | Deterministic hash of the model (palette, parts, voxels). Equal commands on equal files give equal hashes. |
 | [`model.history`](#modelhistory) | query | engine | Undo history: the newest `limit` steps with command, source, touched bricks and memory; `position` = number of applied steps. Old steps are evicted above the memory budget (512 MB). |
+| [`model.history.begin_group`](#modelhistorybegin_group) | command | engine | Opens a group: the editing commands until model.history.end_group become one undo step labelled `label` (the editor uses it for a brush stroke). model.recipe.record replays the commands of a group. Undo and redo are refused while a group is open. |
+| [`model.history.end_group`](#modelhistoryend_group) | command | engine | Closes the open group into one undo step. `step` = false if the group changed nothing. |
 | [`model.import`](#modelimport) | command | engine | Imports a MagicaVoxel .vox as a new model: every shape of the scene becomes a part (name from the scene, translations and rotations applied), palette indices 1..255 and materials kept. .vox is Z-up: engine (x, y, z) = vox (x, z, -y). |
 | [`model.line`](#modelline) | command | engine | Draws a line from..to: radius 0 is a connected one-voxel line, radius > 0 a capsule. |
 | [`model.list`](#modellist) | query | engine | Open models with parts, voxel counts, path and dirty flag. |
@@ -53,7 +55,7 @@
 | [`model.recipe.run`](#modelreciperun) | command | engine | Builds a new model from a recipe: TOML with [model] (name, voxel_size, palette), [params] and [[step]] cmd/args/repeat. In args "$p" is a parameter, "=expr" a number computed from parameters (+ - * / // % min max abs floor ceil round sqrt), "{expr}" inside strings is replaced ("leg_{i}"); repeat = n runs a step n times with i = 0..n-1. Every step is one undo step. On an error nothing stays open and the error names the line. |
 | [`model.redo`](#modelredo) | command | engine | Redoes `steps` undone changes (a new edit drops them). |
 | [`model.save`](#modelsave) | command | engine | Saves a model as <name>.vfmodel.toml (meta, palette, parts: readable text) plus <name>.vfmodel.bin (voxels, zstd) next to it. Without 'path' saves where it was opened or last saved. Equal models give byte-identical files. Paths are relative to the engine's working directory or absolute. |
-| [`model.select`](#modelselect) | command | engine | Selects non-empty voxels of a part (default: the active part): by box (min..max), color (optionally within min..max), wand (connected from start; same_color=false: any colour), all, invert, none. mode: replace, add, subtract, intersect. The selection is not saved and not undone. |
+| [`model.select`](#modelselect) | command | engine | Selects non-empty voxels of a part (default: the active part): by box (min..max), color (optionally within min..max), wand (connected from start; same_color=false: any colour), face (the flat region of exposed faces at start facing `normal`, like a click on a surface), rect / lasso (voxels whose centre is inside a rectangle or polygon in view pixels with the current camera, at any depth), all, invert, grow, shrink (one voxel layer), none. mode: replace, add, subtract, intersect. The selection is not saved and not undone. |
 | [`model.selection`](#modelselection) | query | engine | The current selection (made by a person in the editor or by model.select): part, voxel count, bounds, colours. |
 | [`model.selection.delete`](#modelselectiondelete) | command | engine | Erases the selected voxels. |
 | [`model.selection.paint`](#modelselectionpaint) | command | engine | Recolours the selected voxels. |
@@ -402,6 +404,27 @@ Undo history: the newest `limit` steps with command, source, touched bricks and 
 | `limit` | integer ≥ 1 | `50` |  |
 | `model` | integer ≥ 1 | — | model id (default: the active model) |
 
+## `model.history.begin_group`
+
+Opens a group: the editing commands until model.history.end_group become one undo step labelled `label` (the editor uses it for a brush stroke). model.recipe.record replays the commands of a group. Undo and redo are refused while a group is open.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `label` | string | `"group"` |  |
+| `model` | integer ≥ 1 | — | model id (default: the active model) |
+
+## `model.history.end_group`
+
+Closes the open group into one undo step. `step` = false if the group changed nothing.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `model` | integer ≥ 1 | — | model id (default: the active model) |
+
 ## `model.import`
 
 Imports a MagicaVoxel .vox as a new model: every shape of the scene becomes a part (name from the scene, translations and rotations applied), palette indices 1..255 and materials kept. .vox is Z-up: engine (x, y, z) = vox (x, z, -y).
@@ -643,21 +666,24 @@ Saves a model as <name>.vfmodel.toml (meta, palette, parts: readable text) plus 
 
 ## `model.select`
 
-Selects non-empty voxels of a part (default: the active part): by box (min..max), color (optionally within min..max), wand (connected from start; same_color=false: any colour), all, invert, none. mode: replace, add, subtract, intersect. The selection is not saved and not undone.
+Selects non-empty voxels of a part (default: the active part): by box (min..max), color (optionally within min..max), wand (connected from start; same_color=false: any colour), face (the flat region of exposed faces at start facing `normal`, like a click on a surface), rect / lasso (voxels whose centre is inside a rectangle or polygon in view pixels with the current camera, at any depth), all, invert, grow, shrink (one voxel layer), none. mode: replace, add, subtract, intersect. The selection is not saved and not undone.
 
 Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
 
 | Параметр | Тип | По умолчанию | Описание |
 |---|---|---|---|
-| `by` | "box" / "color" / "wand" / "all" / "invert" / "none" | **обязателен** |  |
+| `by` | "box" / "color" / "wand" / "face" / "rect" / "lasso" / "all" / "invert" / "grow" / "shrink" / "none" | **обязателен** |  |
 | `color` | any | — | palette index, palette name, "empty" or "#rrggbb[aa]" (added to the palette if new) |
+| `lasso` | array of array of number | — | polygon [[x, y], ...], view pixels |
 | `max` | array of integer | — | corner |
 | `min` | array of integer | — | corner |
 | `mode` | "replace" / "add" / "subtract" / "intersect" | `"replace"` |  |
 | `model` | integer ≥ 1 | — | model id (default: the active model) |
+| `normal` | array of integer | — | face: direction the face looks, e.g. [0, 1, 0] |
 | `part` | any | — | part id or name (default: the active part) |
-| `same_color` | boolean | `true` |  |
-| `start` | array of integer | — | wand seed voxel |
+| `rect` | array of number | — | [x0, y0, x1, y1], view pixels |
+| `same_color` | boolean | — | wand: default true; face: default false |
+| `start` | array of integer | — | wand or face seed voxel |
 
 ## `model.selection`
 

@@ -53,6 +53,12 @@ struct HistoryStep {
     std::string label;  // command name, e.g. "model.fill_box"
     std::string source; // who made the change ("rpc", "game"; "user" / "ai:<name>" with the editor window)
     std::string args;   // params of the command as JSON (model.recipe.record replays them)
+    // A group (model.history.begin_group/end_group, e.g. a brush stroke in the editor): the commands
+    // it is made of, in order; recipe.record replays them. Empty for a single command.
+    struct SubCommand {
+        std::string cmd, args;
+    };
+    std::vector<SubCommand> group;
     std::vector<PartDelta> parts;
     bool has_meta = false;
     ModelMeta meta_before, meta_after;
@@ -68,6 +74,15 @@ class History {
     // `args`: the command's params as JSON (for model.recipe.record).
     void begin(Document& d, std::string_view label, std::string_view source, std::string_view args = {});
     bool recording() const { return m_depth > 0; }
+    // Starts a group: commands until end_group (History::end) become one step labelled `label`.
+    void begin_group(Document& d, std::string_view label, std::string_view source);
+    bool group_open() const { return m_grouping; }
+    // Forgets the last command recorded into the open group (it failed).
+    void discard_group_command() {
+        if (m_grouping && !m_group.empty()) {
+            m_group.pop_back();
+        }
+    }
     // Attaches a journal to a part so that its brick writes are recorded (idempotent).
     void track(Part& part);
     // Ends recording; a step is pushed if anything changed. Returns true if a step was added.
@@ -97,6 +112,8 @@ class History {
     // recording state
     u32 m_depth = 0;
     std::string m_label, m_source, m_args;
+    bool m_grouping = false;
+    std::vector<HistoryStep::SubCommand> m_group;
     ModelMeta m_meta_before;
     std::map<u32, voxel::BrickJournal> m_journals; // by part id: stable addresses
 };

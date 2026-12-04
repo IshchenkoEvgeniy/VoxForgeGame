@@ -72,6 +72,8 @@ void image_barrier(VkCommandBuffer cmd, VkImage image, VkImageAspectFlags aspect
 struct PipelineDesc {
     VkShaderModule module;
     bool depth_test = false, depth_write = false, blend = false, cull = false;
+    const char* fragment = "fs_main";
+    bool depth_equal = false; // equal or nearer, pulled towards the camera (overlays on the model)
 };
 
 u64 palette_hash(const model::Model& m) {
@@ -124,7 +126,8 @@ bool Renderer::init_common(std::string* error) {
             m_timestamp_period = 0;
         }
     }
-    return create_frames(error) && create_pipelines(error) && m_meshes.init(m_gpu, error);
+    return create_frames(error) && create_pipelines(error) && m_meshes.init(m_gpu, error) &&
+           m_selection_meshes.init(m_gpu, error);
 }
 
 bool Renderer::create_image(Image* img, VkFormat format, VkExtent2D extent, VkImageUsageFlags usage,
@@ -284,7 +287,7 @@ bool Renderer::create_pipelines(std::string* error) {
                      0,
                      VK_SHADER_STAGE_FRAGMENT_BIT,
                      d.module,
-                     "fs_main",
+                     d.fragment,
                      nullptr};
         VkPipelineVertexInputStateCreateInfo vin{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
         VkPipelineInputAssemblyStateCreateInfo ia{
@@ -303,7 +306,13 @@ bool Renderer::create_pipelines(std::string* error) {
         VkPipelineDepthStencilStateCreateInfo ds{VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
         ds.depthTestEnable = d.depth_test;
         ds.depthWriteEnable = d.depth_write;
-        ds.depthCompareOp = VK_COMPARE_OP_GREATER; // reversed Z
+        ds.depthCompareOp =
+            d.depth_equal ? VK_COMPARE_OP_GREATER_OR_EQUAL : VK_COMPARE_OP_GREATER; // reversed Z
+        if (d.depth_equal) { // the mask is meshed differently from the model: same planes, other triangles
+            rs.depthBiasEnable = VK_TRUE;
+            rs.depthBiasConstantFactor = 2.0f; // reversed Z: positive = nearer
+            rs.depthBiasSlopeFactor = 1.0f;
+        }
         VkPipelineColorBlendAttachmentState att{};
         att.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT |
                              VK_COLOR_COMPONENT_A_BIT;
@@ -361,6 +370,11 @@ bool Renderer::create_pipelines(std::string* error) {
          {VK_NULL_HANDLE, true, false, true, false},
          &m_grid_pipeline,
          "grid"},
+        {shaders::k_model,
+         shaders::k_model_size,
+         {VK_NULL_HANDLE, true, false, true, false, "fs_select", true},
+         &m_select_pipeline,
+         "selection"},
     };
     for (const Item& it : items) {
         PipelineDesc d = it.desc;
@@ -380,7 +394,7 @@ bool Renderer::create_pipelines(std::string* error) {
 }
 
 void Renderer::destroy_pipelines() {
-    for (VkPipeline* p : {&m_bg_pipeline, &m_model_pipeline, &m_grid_pipeline}) {
+    for (VkPipeline* p : {&m_bg_pipeline, &m_model_pipeline, &m_grid_pipeline, &m_select_pipeline}) {
         if (*p != VK_NULL_HANDLE) {
             vkDestroyPipeline(m_gpu.device(), *p, nullptr);
             *p = VK_NULL_HANDLE;
@@ -416,6 +430,13 @@ void Renderer::record_scene(Frame& f, Scene& scene, VkImage color, VkImageView c
     // no longer reads ranges freed now, the previous one still may.
     const u64 completed = frame > kFramesInFlight ? frame - kFramesInFlight : 0;
     m_meshes.update(m_gpu, scene.model, scene.doc, *m_pool, frame - 1, completed);
+    {
+        const MeshSource sel{1, scene.selection, scene.selection_offset, true};
+        const bool has = scene.model && scene.selection && scene.selection_key != 0;
+        m_selection_meshes.update_sources(
+            m_gpu, has ? std::span<const MeshSource>(&sel, 1) : std::span<const MeshSource>{},
+            has ? scene.selection_key : 0, *m_pool, frame - 1, completed);
+    }
 
     // Per-frame data and palette of this slot.
     // The 3D view's rectangle (the whole target unless the editor docks panels around it).
@@ -528,19 +549,23 @@ void Renderer::record_scene(Frame& f, Scene& scene, VkImage color, VkImageView c
     vkCmdSetViewport(cmd, 0, 1, &view_vp);
     vkCmdSetScissor(cmd, 0, 1, &view_rect);
 
-    // Model: one draw per brick and visible face group (groups facing away are skipped).
+    // Model: one draw per brick and visible face group (groups facing away are skipped). Then the
+    // selection mask the same way, tinted over the model's visible faces.
     m_stats.draws = 0;
     m_stats.quads_drawn = 0;
-    if (scene.model && !m_meshes.draws().empty()) {
-        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_model_pipeline);
+    const bool ortho = scene.camera.ortho;
+    const f32 e[3] = {eye.x, eye.y, eye.z};
+    const f32 fw[3] = {f_dir.x, f_dir.y, f_dir.z};
+    auto draw_meshes = [&](const ModelMeshes& meshes, VkPipeline pipeline) {
+        if (!scene.model || meshes.draws().empty()) {
+            return;
+        }
+        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
         ModelPush push{};
         push.frame = f.frame_data.address;
-        push.arena = m_meshes.arena_address();
+        push.arena = meshes.arena_address();
         push.palette = f.palette.address;
-        const bool ortho = scene.camera.ortho;
-        const f32 e[3] = {eye.x, eye.y, eye.z};
-        const f32 fw[3] = {f_dir.x, f_dir.y, f_dir.z};
-        for (const BrickDraw& d : m_meshes.draws()) {
+        for (const BrickDraw& d : meshes.draws()) {
             push.origin_base[0] = d.origin.x;
             push.origin_base[1] = d.origin.y;
             push.origin_base[2] = d.origin.z;
@@ -566,7 +591,9 @@ void Renderer::record_scene(Frame& f, Scene& scene, VkImage color, VkImageView c
                 m_stats.quads_drawn += n;
             }
         }
-    }
+    };
+    draw_meshes(m_meshes, m_model_pipeline);
+    draw_meshes(m_selection_meshes, m_select_pipeline);
 
     if (scene.grid) {
         const u64 frame_address = f.frame_data.address;
@@ -801,6 +828,7 @@ void Renderer::shutdown() {
     const VkDevice dev = m_gpu.device();
     vkDeviceWaitIdle(dev);
     m_meshes.shutdown(m_gpu);
+    m_selection_meshes.shutdown(m_gpu);
     destroy_pipelines();
     if (m_layout != VK_NULL_HANDLE) {
         vkDestroyPipelineLayout(dev, m_layout, nullptr);

@@ -43,6 +43,12 @@ struct Scene {
     // viewport into the central area of its docked panels; the background still fills everything.
     i32 rect_x = 0, rect_y = 0;
     u32 rect_w = 0, rect_h = 0;
+    // The selection, tinted over the model: a mask volume (value 1 = selected) in the coordinates of
+    // a part, drawn with that part's offset. selection_key changes when the mask belongs to another
+    // part or model (drops its cached meshes); 0 = no selection.
+    voxel::Volume* selection = nullptr;
+    IVec3 selection_offset{};
+    u32 selection_key = 0;
 };
 
 // Drawn over the scene in the same frame (the editor interface): `record` gets the command buffer
@@ -159,8 +165,10 @@ class Renderer {
     VkPipeline m_bg_pipeline = VK_NULL_HANDLE;
     VkPipeline m_model_pipeline = VK_NULL_HANDLE;
     VkPipeline m_grid_pipeline = VK_NULL_HANDLE;
+    VkPipeline m_select_pipeline = VK_NULL_HANDLE;
 
     ModelMeshes m_meshes;
+    ModelMeshes m_selection_meshes; // the selection mask (Scene::selection)
     FrameStats m_stats;
     f32 m_intervals[kIntervals] = {};
     u32 m_interval_count = 0;

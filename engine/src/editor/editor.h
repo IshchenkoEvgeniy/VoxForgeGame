@@ -63,6 +63,23 @@ class Editor {
     void unsaved_modal(VfEngine& e);
     void dialog_results(VfEngine& e);
 
+    // Tools of the viewport (tools.cpp, E2.2): each action is a command on the active part.
+    void tools_panel(VfEngine& e);
+    void tool_hotkeys(VfEngine& e, const platform::WindowEvents& ev);
+    void tool_input(VfEngine& e, const platform::WindowEvents& ev, bool over_view);
+    void tool_overlay(VfEngine& e);
+    void add_menu(VfEngine& e);
+    void last_op_panel(VfEngine& e);
+    void finish_stroke(VfEngine& e);
+    void stroke_to(VfEngine& e, IVec3 model_pos);
+    bool pick_at(VfEngine& e, f32 view_x, f32 view_y, u32 only_part, ViewportHit* hit) const;
+    bool brush_target(VfEngine& e, f32 view_x, f32 view_y, bool start, IVec3* model_pos);
+    void select_click(VfEngine& e, f32 view_x, f32 view_y, const char* mode);
+    void run_primitive(VfEngine& e, bool replace_last);
+    void extrude(VfEngine& e);
+    void paste(VfEngine& e);
+    const char* tool_hint() const;
+
     void new_model(VfEngine& e);
     void open_dialog(bool import_vox);
     void save(VfEngine& e, u32 doc, bool save_as);
@@ -76,6 +93,7 @@ class Editor {
     platform::Window* m_window = nullptr;
     u32 m_dock_id = 0;
     bool m_reset_layout = false;
+    int m_focus_properties = 0; // frames left to focus the Properties tab after a layout reset
 
     // Panels shown (View menu; kept in the settings).
     bool m_show_outliner = true, m_show_properties = true, m_show_palette = true, m_show_history = true;
@@ -83,6 +101,53 @@ class Editor {
 
     u32 m_color = 1; // current palette colour (tools, E2.2)
     ViewportHit m_hover;
+
+    // Tools (E2.2). Brush tools write with model.brush in one history group per stroke.
+    enum class Tool : u8 {
+        Pencil,
+        Eraser,
+        Paint,
+        Fill,
+        Eyedropper,
+        SelectBox,
+        SelectLasso,
+        SelectWand,
+        SelectFace,
+        Count
+    };
+    Tool m_tool = Tool::Pencil;
+    bool m_show_tools = true;
+    i32 m_brush_radius = 0; // cube half-size or sphere radius, voxels
+    bool m_brush_sphere = false;
+    bool m_symmetry[3] = {};       // mirror strokes across the model's x = 0 / y = 0 / z = 0 planes
+    bool m_fill_layer = false;     // fill in the clicked layer only
+    bool m_wand_same_color = true; // wand: only the clicked colour
+
+    bool m_stroke = false; // a brush stroke is under way (the history group is open)
+    u32 m_stroke_doc = 0;  // model and part the stroke writes to
+    u32 m_stroke_part = 0;
+    IVec3 m_stroke_last{}; // last stroke point (model coordinates)
+    i32 m_stroke_axis = 1; // pencil: the stroke stays in this layer across the start face
+    i32 m_stroke_layer = 0;
+    bool m_tool_drag = false; // a select tool drag (box or lasso) is under way
+    f32 m_drag_x0 = 0, m_drag_y0 = 0, m_drag_x1 = 0, m_drag_y1 = 0; // view pixels
+    std::vector<f32> m_lasso;                                       // x, y pairs, view pixels
+    IVec3 m_face_normal{}; // normal of the last face selection (Alt+E extrudes along it)
+
+    // Shift+A primitive and its "last operation" panel: changing a value redoes the primitive.
+    struct LastPrimitive {
+        bool valid = false;
+        u32 doc = 0, part = 0;
+        u64 seq = 0; // history step it made
+        i32 shape = 0, axis = 1, mode = 0, hollow = 0;
+        bool flip = false;
+        IVec3 min{}, max{}; // part coordinates
+        u32 color = 1;
+    };
+    LastPrimitive m_last_prim;
+    bool m_last_op_dirty = false;
+    bool m_open_add_menu = false;
+    bool m_last_op_open = true;
     bool m_drag_view = false; // a mouse drag that began in the viewport keeps going to it
 
     u32 m_rename_part = 0; // part being renamed in the outliner (0: none)
@@ -111,6 +176,7 @@ class Editor {
     std::vector<Notification> m_notes;
 
     // Window titles with stable ids (translated part + "###id"), rebuilt when the language changes.
+    std::string m_title_tools;
     std::string m_title_outliner, m_title_properties, m_title_palette, m_title_history, m_title_settings,
         m_title_about;
     std::string m_language_setting = "ru";

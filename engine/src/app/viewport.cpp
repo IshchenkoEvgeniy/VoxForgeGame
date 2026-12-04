@@ -91,14 +91,32 @@ void viewport_ray(const VfEngine& e, f32 px, f32 py, u32 w, u32 h, render::Vec3*
     *dir = render::Vec3{b.x / b.w, b.y / b.w, b.z / b.w} - *origin;
 }
 
-ViewportHit viewport_pick(const VfEngine& e, render::Vec3 origin, render::Vec3 dir) {
+ViewProjector viewport_projector(const VfEngine& e, u32 w, u32 h) {
+    ViewProjector p;
+    p.width = static_cast<f32>(std::max(1u, w));
+    p.height = static_cast<f32>(std::max(1u, h));
+    p.view_proj = e.view.camera.view_projection(p.width / p.height);
+    return p;
+}
+
+bool ViewProjector::project(render::Vec3 p, f32* x, f32* y) const {
+    const render::Vec4 c = view_proj * render::Vec4{p.x, p.y, p.z, 1.0f};
+    if (c.w <= 1e-6f) {
+        return false;
+    }
+    *x = (c.x / c.w + 1.0f) * 0.5f * width;
+    *y = (c.y / c.w + 1.0f) * 0.5f * height;
+    return true;
+}
+
+ViewportHit viewport_pick(const VfEngine& e, render::Vec3 origin, render::Vec3 dir, u32 only_part) {
     ViewportHit best;
     const model::Document* d = e.models.active();
     if (!d) {
         return best;
     }
     for (const model::Part& part : d->model.parts) {
-        if (!part.visible) {
+        if (!part.visible || (only_part != 0 && part.id != only_part)) {
             continue;
         }
         const f32 o[3] = {origin.x - static_cast<f32>(part.offset.x),
@@ -143,6 +161,14 @@ render::Scene viewport_scene(VfEngine& e) {
     s.rect_y = e.view.rect_y;
     s.rect_w = e.view.rect_w;
     s.rect_h = e.view.rect_h;
+    if (d && e.view.selection && d->selection.count() > 0) {
+        const model::Part* part = d->model.find_part(d->selection.part);
+        if (part && part->visible) {
+            s.selection = &d->selection.mask;
+            s.selection_offset = part->offset;
+            s.selection_key = (d->id << 16) ^ part->id;
+        }
+    }
     return s;
 }
 
