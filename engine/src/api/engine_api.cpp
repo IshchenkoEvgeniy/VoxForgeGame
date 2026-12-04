@@ -9,6 +9,7 @@
 #include "core/strings.h"
 
 #include <algorithm>
+#include <cstring>
 #include <string>
 
 #if defined(TRACY_ENABLE)
@@ -117,7 +118,7 @@ VfResult api_system_register(VfEngine* e, const VfSystemDesc* desc, VfSystemId* 
                     "system_register: systems can only be registered inside VfGameApi::init");
     }
     std::string error;
-    const VfResult r = e->systems.add(*desc, kOwnerGame, out_id, &error);
+    const VfResult r = e->systems.add(*desc, kOwnerGame, e->world, e->resources, out_id, &error);
     return r == VF_OK ? VF_OK : fail(r, std::move(error));
 }
 
@@ -162,7 +163,214 @@ VfResult api_resource_get(VfSystemCtx* ctx, VfResourceId id, void** out_ptr) {
     if (!r) {
         return fail(VF_ERR_INVALID_HANDLE, "resource_get: unknown resource id " + std::to_string(id));
     }
+    // A system sees only the resources it declared (the scheduler orders systems by them);
+    // engine-owned core:* resources are read-only and always visible; exclusive systems and
+    // commands see everything.
+    if (const SystemEntry* s = ctx->system;
+        s && !(s->flags & VF_SYSTEM_FLAG_EXCLUSIVE) && !r->type.name.starts_with("core:")) {
+        const bool declared = std::any_of(s->resources.begin(), s->resources.end(),
+                                          [id](const VfResourceAccess& a) { return a.resource == id; });
+        if (!declared) {
+            return fail(VF_ERR_WRONG_PHASE, "resource_get: system '" + s->name +
+                                                "' did not declare resource '" + r->type.name +
+                                                "' (add it to the system's resources)");
+        }
+    }
     *out_ptr = r->data; // valid until the system/command returns (rules/ffi.md: no stored pointers)
+    return VF_OK;
+}
+
+// ---- components and entities ----
+
+constexpr uint32_t kMaxSpawnComponents = 31; // + the engine's entity tag = flecs FLECS_ID_DESC_MAX
+constexpr uint32_t kMaxBatch = 1u << 24;     // sanity bound for one call
+
+VfResult api_component_register(VfEngine* e, const VfTypeDesc* desc, VfComponentId* out_id) {
+    if (!e || !desc) {
+        return fail(VF_ERR_INVALID_ARG, "component_register: engine and desc must not be NULL");
+    }
+    if (!e->registration_open) {
+        return fail(VF_ERR_WRONG_PHASE,
+                    "component_register: components can only be registered inside VfGameApi::init");
+    }
+    std::string error;
+    const VfResult r = e->world.register_component(*desc, out_id, &error);
+    return r == VF_OK ? VF_OK : fail(r, "component_register: " + error);
+}
+
+VfResult api_component_find(VfEngine* e, VfStr name, uint32_t expected_size, VfComponentId* out_id) {
+    if (!e || !out_id) {
+        return fail(VF_ERR_INVALID_ARG, "component_find: engine and out_id must not be NULL");
+    }
+    const ecs::ComponentEntry* c = e->world.find_component(to_view(name));
+    if (!c) {
+        return fail(VF_ERR_NOT_FOUND, "component_find: no component '" + std::string(to_view(name)) +
+                                          "' (register it in Game::init with app.component)");
+    }
+    if (c->type.size != expected_size) {
+        return fail(VF_ERR_SCHEMA_MISMATCH, "component_find: '" + c->type.name + "' has size " +
+                                                std::to_string(c->type.size) + ", caller expects " +
+                                                std::to_string(expected_size));
+    }
+    *out_id = c->id;
+    return VF_OK;
+}
+
+// Common checks of the entity calls (context, batch size, entity array).
+VfResult check_batch(const char* fn, VfSystemCtx* ctx, const void* entities, uint32_t n) {
+    if (!ctx || !ctx->cmds) {
+        return fail(VF_ERR_INVALID_ARG, std::string(fn) + ": ctx must be a live system or command context");
+    }
+    if (n > kMaxBatch) {
+        return fail(VF_ERR_INVALID_ARG,
+                    std::string(fn) + ": n = " + std::to_string(n) + " exceeds " + std::to_string(kMaxBatch));
+    }
+    if (n > 0 && !entities) {
+        return fail(VF_ERR_INVALID_ARG, std::string(fn) + ": entities must not be NULL");
+    }
+    return VF_OK;
+}
+
+const ecs::ComponentEntry* find_comp(const char* fn, VfSystemCtx* ctx, VfComponentId comp) {
+    const ecs::ComponentEntry* c = ctx->engine->world.component(comp);
+    if (!c) {
+        fail(VF_ERR_INVALID_HANDLE, std::string(fn) + ": unknown component id " + std::to_string(comp));
+    }
+    return c;
+}
+
+// A handle usable in a structural call: alive, or provisional from this context's buffer.
+VfResult check_entities(const char* fn, VfSystemCtx* ctx, const VfEntity* entities, uint32_t n) {
+    for (uint32_t i = 0; i < n; ++i) {
+        if (!ctx->engine->world.alive(entities[i]) && !ctx->cmds->owns(entities[i])) {
+            return fail(VF_ERR_INVALID_HANDLE, std::string(fn) + ": entities[" + std::to_string(i) +
+                                                   "] = " + std::to_string(entities[i]) + " is not alive");
+        }
+    }
+    return VF_OK;
+}
+
+VfResult api_entities_spawn(VfSystemCtx* ctx, const VfComponentId* comps, uint32_t comp_count,
+                            const void* const* comp_data, uint32_t n, VfEntity* out_entities) {
+    if (const VfResult r = check_batch("entities_spawn", ctx, out_entities, n); r != VF_OK) {
+        return r;
+    }
+    if (comp_count > kMaxSpawnComponents || (comp_count > 0 && !comps)) {
+        return fail(VF_ERR_INVALID_ARG, "entities_spawn: comps must hold 0.." +
+                                            std::to_string(kMaxSpawnComponents) + " component ids");
+    }
+    const ecs::ComponentEntry* entries[kMaxSpawnComponents];
+    for (uint32_t i = 0; i < comp_count; ++i) {
+        entries[i] = find_comp("entities_spawn", ctx, comps[i]);
+        if (!entries[i]) {
+            return VF_ERR_INVALID_HANDLE;
+        }
+        for (uint32_t k = 0; k < i; ++k) {
+            if (comps[k] == comps[i]) {
+                return fail(VF_ERR_INVALID_ARG,
+                            "entities_spawn: component '" + entries[i]->type.name + "' is listed twice");
+            }
+        }
+    }
+    if (n > 0) {
+        ctx->cmds->spawn(entries, comp_count, comp_data, n, out_entities);
+    }
+    return VF_OK;
+}
+
+VfResult api_entities_destroy(VfSystemCtx* ctx, const VfEntity* entities, uint32_t n) {
+    if (const VfResult r = check_batch("entities_destroy", ctx, entities, n); r != VF_OK) {
+        return r;
+    }
+    if (n > 0) {
+        ctx->cmds->destroy(entities, n); // dead entities are ignored: destroy is idempotent
+    }
+    return VF_OK;
+}
+
+VfResult api_components_set(VfSystemCtx* ctx, VfComponentId comp, const VfEntity* entities, const void* data,
+                            uint32_t n) {
+    if (const VfResult r = check_batch("components_set", ctx, entities, n); r != VF_OK) {
+        return r;
+    }
+    const ecs::ComponentEntry* c = find_comp("components_set", ctx, comp);
+    if (!c) {
+        return VF_ERR_INVALID_HANDLE;
+    }
+    if (n > 0 && !c->tag && !data) {
+        return fail(VF_ERR_INVALID_ARG, "components_set: data must not be NULL for '" + c->type.name + "'");
+    }
+    if (const VfResult r = check_entities("components_set", ctx, entities, n); r != VF_OK) {
+        return r;
+    }
+    if (n > 0) {
+        ctx->cmds->set(*c, entities, data, n);
+    }
+    return VF_OK;
+}
+
+VfResult api_components_remove(VfSystemCtx* ctx, VfComponentId comp, const VfEntity* entities, uint32_t n) {
+    if (const VfResult r = check_batch("components_remove", ctx, entities, n); r != VF_OK) {
+        return r;
+    }
+    const ecs::ComponentEntry* c = find_comp("components_remove", ctx, comp);
+    if (!c) {
+        return VF_ERR_INVALID_HANDLE;
+    }
+    if (const VfResult r = check_entities("components_remove", ctx, entities, n); r != VF_OK) {
+        return r;
+    }
+    if (n > 0) {
+        ctx->cmds->remove(*c, entities, n);
+    }
+    return VF_OK;
+}
+
+VfResult api_components_get(VfSystemCtx* ctx, VfComponentId comp, const VfEntity* entities, void* out_data,
+                            uint8_t* out_present, uint32_t n) {
+    if (const VfResult r = check_batch("components_get", ctx, entities, n); r != VF_OK) {
+        return r;
+    }
+    const ecs::ComponentEntry* c = find_comp("components_get", ctx, comp);
+    if (!c) {
+        return VF_ERR_INVALID_HANDLE;
+    }
+    if (n > 0 && ((!c->tag && !out_data) || !out_present)) {
+        return fail(VF_ERR_INVALID_ARG,
+                    "components_get: out_present (and out_data for '" + c->type.name + "') must not be NULL");
+    }
+    // Reads the state as of the last sync point; buffered changes of this phase are not visible.
+    const ecs::World& w = ctx->engine->world;
+    for (uint32_t i = 0; i < n; ++i) {
+        const bool present = w.alive(entities[i]) && w.has(entities[i], *c);
+        out_present[i] = present ? 1 : 0;
+        if (c->tag) {
+            continue;
+        }
+        u8* dst = static_cast<u8*>(out_data) + static_cast<usize>(i) * c->type.size;
+        if (present) {
+            std::memcpy(dst, w.get(entities[i], *c), c->type.size);
+        } else {
+            std::memset(dst, 0, c->type.size);
+        }
+    }
+    return VF_OK;
+}
+
+VfResult api_json_component(VfJsonWriter* w, VfComponentId comp, const void* data) {
+    if (!w || !data) {
+        return fail(VF_ERR_INVALID_ARG, "json_component: writer and data must not be NULL");
+    }
+    // The writer belongs to a command running on the main thread: its engine is not reachable from
+    // here, so the component table comes from the writer's owner.
+    if (!w->engine) {
+        return fail(VF_ERR_INVALID_ARG, "json_component: writer is not bound to an engine");
+    }
+    const ecs::ComponentEntry* c = w->engine->world.component(comp);
+    if (!c) {
+        return fail(VF_ERR_INVALID_HANDLE, "json_component: unknown component id " + std::to_string(comp));
+    }
+    reflect::encode_json(c->type, data, w->json);
     return VF_OK;
 }
 
@@ -297,8 +505,16 @@ VfEngineApi make_api() {
     a.resource_register = api_resource_register;
     a.command_register = api_command_register;
 
+    a.component_register = api_component_register;
+
     a.ctx_rng_u64 = api_ctx_rng_u64;
     a.resource_get = api_resource_get;
+
+    a.entities_spawn = api_entities_spawn;
+    a.entities_destroy = api_entities_destroy;
+    a.components_set = api_components_set;
+    a.components_remove = api_components_remove;
+    a.components_get = api_components_get;
 
     a.command_submit = api_command_submit;
     a.command_submit_json = api_command_submit_json;
@@ -314,10 +530,14 @@ VfEngineApi make_api() {
     a.json_f64 = api_json_f64;
     a.json_bool = api_json_bool;
     a.json_null = api_json_null;
+    a.json_component = api_json_component;
 
     // v0.2
     a.resource_find = api_resource_find;
     a.error_set = api_error_set;
+
+    // v0.3
+    a.component_find = api_component_find;
     return a;
 }
 

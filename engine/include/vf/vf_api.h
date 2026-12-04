@@ -1,7 +1,7 @@
 /*
  * vf_api.h — the ONLY public contract between the VoxForge engine (C++) and game modules (Rust).
  *
- * STATUS: DRAFT v0.2 — design sketch written alongside docs/architecture/02-cpp-rust-boundary.md.
+ * STATUS: DRAFT v0.3 — design sketch written alongside docs/architecture/02-cpp-rust-boundary.md.
  *         It will be refined during roadmap phases 0–3. Shape and rules matter more than exact names.
  *
  * Rules (see docs/rules/ffi.md):
@@ -20,7 +20,7 @@
 #include <stdint.h>
 
 #define VF_ABI_MAJOR 0u
-#define VF_ABI_MINOR 2u
+#define VF_ABI_MINOR 3u
 
 #if defined(_WIN32)
 #define VF_DLL_EXPORT __declspec(dllexport)
@@ -394,10 +394,17 @@ typedef struct VfEngineApi {
     uint64_t (*ctx_rng_u64)(VfSystemCtx* ctx, uint32_t stream); /* deterministic per stream  */
     VfResult (*resource_get)(VfSystemCtx* ctx, VfResourceId id, void** out_ptr); /* access as declared */
 
-    /* --- structural changes: buffered, applied at the next sync point --- */
+    /* --- structural changes ---
+     * In systems they are buffered and applied at the sync point after the phase. Ids returned by
+     * entities_spawn are then PROVISIONAL: valid in later calls of the same phase and inside
+     * VF_FIELD_ENTITY fields of data passed to these calls; the engine swaps in the real ids at the
+     * sync point. In commands (between ticks) changes apply immediately and ids are final.
+     * set/remove on a dead entity fail with VF_ERR_INVALID_HANDLE; destroy ignores dead entities;
+     * get reports dead or provisional entities as absent (out_present = 0). */
     VfResult (*entities_spawn)(VfSystemCtx* ctx, const VfComponentId* comps, uint32_t comp_count,
-                               const void* const* comp_data, /* [comp_count] arrays of [n] */
-                               uint32_t n, VfEntity* out_entities /* [n], reserved ids */);
+                               const void* const* comp_data, /* [comp_count] arrays of [n]; NULL entry
+                                                                (or whole array) = defaults */
+                               uint32_t n, VfEntity* out_entities /* [n] */);
     VfResult (*entities_destroy)(VfSystemCtx* ctx, const VfEntity* entities, uint32_t n);
     VfResult (*components_set)(VfSystemCtx* ctx, VfComponentId comp, const VfEntity* entities,
                                const void* data, uint32_t n);
@@ -451,6 +458,10 @@ typedef struct VfEngineApi {
     VfResult (*resource_find)(VfEngine* e, VfStr name, uint32_t expected_size, VfResourceId* out_id);
     /* Sets this thread's last_error message (games use it to explain a failing VfResult). */
     void (*error_set)(VfEngine* e, VfStr message);
+
+    /* --- v0.3 --- */
+    /* Finds a component type by name; fails with VF_ERR_SCHEMA_MISMATCH if its size != expected_size. */
+    VfResult (*component_find)(VfEngine* e, VfStr name, uint32_t expected_size, VfComponentId* out_id);
 } VfEngineApi;
 
 /* ===================================================================================== */

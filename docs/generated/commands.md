@@ -7,8 +7,15 @@
 |---|---|---|---|
 | [`cmd.describe`](#cmddescribe) | query | engine | Full description of one command: doc, flags, cost and the JSON Schema of its params. |
 | [`cmd.list`](#cmdlist) | query | engine | Lists all commands and queries (engine and game) with one-line docs, sorted by name. |
+| [`ecs.components`](#ecscomponents) | query | engine | Lists component types (engine and game) with size, tag flag and live entity count; with schema=true also their JSON Schema. |
+| [`ecs.query`](#ecsquery) | query | engine | Finds entities that have all `with` and none of `without` components, sorted by id. Returns `total` and a page (offset/limit) with the values of `fields` (default: all components). |
 | [`engine.shutdown`](#engineshutdown) | control | engine | Stops the engine after the current request (clean shutdown, logs flushed). |
 | [`engine.status`](#enginestatus) | query | engine | Engine overview: ABI, build, uptime, simulation state, loaded game, registry sizes. |
+| [`entity.destroy`](#entitydestroy) | command | engine | Destroys entities; ids that are not alive are counted, not errors. |
+| [`entity.inspect`](#entityinspect) | query | engine | All components of one entity with their values (tags as true). |
+| [`entity.remove`](#entityremove) | command | engine | Removes components from an entity. |
+| [`entity.set`](#entityset) | command | engine | Adds components to an entity or changes fields of existing ones (partial update). |
+| [`entity.spawn`](#entityspawn) | command | engine | Creates `count` entities with the given components (missing fields take defaults). Returns their ids. |
 | [`game.reload`](#gamereload) | control | engine | Reloads the game module from disk now (state in engine resources survives). |
 | [`log.read`](#logread) | query | engine | Reads recent log records (newest `limit` matching, oldest first). Poll with since_seq = previous next_seq. |
 | [`mem.stats`](#memstats) | query | engine | Live bytes and allocations per memory tag. |
@@ -20,7 +27,8 @@
 | [`sim.set_speed`](#simset_speed) | control | engine | Sets the real-time speed multiplier (1 = tick_rate ticks per second). Ignored with --fast. |
 | [`sim.status`](#simstatus) | query | engine | Simulation state: tick, paused, speed, tick rate. |
 | [`sim.step`](#simstep) | control | engine | Pauses the simulation and runs exactly `ticks` ticks now; returns when they are done. |
-| [`systems.list`](#systemslist) | query | engine | Registered systems with phase, period and owner. |
+| [`systems.list`](#systemslist) | query | engine | Registered systems in execution order: phase, order, period, owner, component terms and declared resources. |
+| [`world.hash`](#worldhash) | query | engine | Deterministic hash of the world state (saved components of all entities and game resources). Equal seeds and command journals must give equal hashes. |
 
 ## `cmd.describe`
 
@@ -43,6 +51,30 @@ Lists all commands and queries (engine and game) with one-line docs, sorted by n
 | `full` | boolean | `false` | also return flags and the params JSON Schema of each command |
 | `prefix` | string | — | only names starting with this, e.g. "sim." |
 
+## `ecs.components`
+
+Lists component types (engine and game) with size, tag flag and live entity count; with schema=true also their JSON Schema.
+
+Вид: query · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `schema` | boolean | `false` |  |
+
+## `ecs.query`
+
+Finds entities that have all `with` and none of `without` components, sorted by id. Returns `total` and a page (offset/limit) with the values of `fields` (default: all components).
+
+Вид: query · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `fields` | array of string | — | components whose values to return; default all |
+| `limit` | integer 1..10000 | `100` |  |
+| `offset` | integer ≥ 0 | `0` |  |
+| `with` | array of string | — | required components; empty = every entity |
+| `without` | array of string | — | excluded components |
+
 ## `engine.shutdown`
 
 Stops the engine after the current request (clean shutdown, logs flushed).
@@ -58,6 +90,59 @@ Engine overview: ABI, build, uptime, simulation state, loaded game, registry siz
 Вид: query · владелец: engine · стоимость: cheap · флаги: ai_exposed
 
 Без параметров.
+
+## `entity.destroy`
+
+Destroys entities; ids that are not alive are counted, not errors.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed, dev_only, cheat
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `ids` | array of integer ≥ 1 | **обязателен** |  |
+
+## `entity.inspect`
+
+All components of one entity with their values (tags as true).
+
+Вид: query · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `id` | integer ≥ 1 | **обязателен** | entity id |
+
+## `entity.remove`
+
+Removes components from an entity.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed, dev_only, cheat
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `components` | array of string | **обязателен** |  |
+| `id` | integer ≥ 1 | **обязателен** |  |
+
+## `entity.set`
+
+Adds components to an entity or changes fields of existing ones (partial update).
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed, dev_only, cheat
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `components` | object | **обязателен** | {"<component>": {<fields to change>}} |
+| `id` | integer ≥ 1 | **обязателен** |  |
+
+## `entity.spawn`
+
+Creates `count` entities with the given components (missing fields take defaults). Returns their ids.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed, dev_only, cheat
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `components` | object | — | {"<component>": {<fields>} \| null (defaults) \| true (tag)} |
+| `count` | integer 1..100000 | `1` |  |
 
 ## `game.reload`
 
@@ -165,7 +250,15 @@ Pauses the simulation and runs exactly `ticks` ticks now; returns when they are 
 
 ## `systems.list`
 
-Registered systems with phase, period and owner.
+Registered systems in execution order: phase, order, period, owner, component terms and declared resources.
+
+Вид: query · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+Без параметров.
+
+## `world.hash`
+
+Deterministic hash of the world state (saved components of all entities and game resources). Equal seeds and command journals must give equal hashes.
 
 Вид: query · владелец: engine · стоимость: cheap · флаги: ai_exposed
 

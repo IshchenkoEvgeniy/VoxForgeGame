@@ -691,6 +691,10 @@ bool same_layout(const TypeInfo& a, const TypeInfo& b) {
 
 void migrate(const TypeInfo& from, const void* src, const TypeInfo& to, void* dst,
              std::vector<std::string>* notes) {
+    std::vector<std::string> discarded;
+    if (!notes) {
+        notes = &discarded; // bulk migration reports notes once, for the first value only
+    }
     init_defaults(to, dst);
     for (const FieldInfo& t : to.fields) {
         const FieldInfo* f = find_field(from, t.name);

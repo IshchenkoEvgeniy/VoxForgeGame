@@ -96,7 +96,7 @@ pub struct VfIBox {
 // ===================================================================================== constants
 
 pub const VF_ABI_MAJOR: u32 = 0;
-pub const VF_ABI_MINOR: u32 = 2;
+pub const VF_ABI_MINOR: u32 = 3;
 
 pub const VF_OK: VfResult = 0;
 pub const VF_ERR_UNKNOWN: VfResult = 1;
@@ -489,6 +489,9 @@ pub struct VfEngineApi {
     // --- v0.2 ---
     pub resource_find: Option<unsafe extern "C" fn(E, VfStr, u32, *mut VfResourceId) -> VfResult>,
     pub error_set: Option<unsafe extern "C" fn(E, VfStr)>,
+
+    // --- v0.3 ---
+    pub component_find: Option<unsafe extern "C" fn(E, VfStr, u32, *mut VfComponentId) -> VfResult>,
 }
 
 // ===================================================================================== game API
@@ -670,7 +673,8 @@ pub mod layout {
                 parallel_for,
                 mode_register,
                 resource_find,
-                error_set
+                error_set,
+                component_find
             }
         );
         s!(o, VfSimTime { tick, dt, speed, paused, tick_rate });

@@ -6,6 +6,8 @@
 #include "app/systems.h"
 #include "command/commands.h"
 #include "core/types.h"
+#include "ecs/command_buffer.h"
+#include "ecs/world.h"
 #include "rpc/server.h"
 
 #include <deque>
@@ -28,6 +30,9 @@ struct VfEngine {
     vf::LaunchArgs args;
     vf::SystemRegistry systems;
     vf::ResourceRegistry resources;
+    vf::ecs::World world;
+    vf::ecs::CommandBuffer command_buffer; // commands: direct mode (main thread, between ticks)
+    vf::ecs::CommandBuffer phase_buffer;   // systems of the running phase; flushed after it
     vf::CommandRegistry commands;
     vf::CommandJournal journal;
     vf::GameModule game;

@@ -5,6 +5,8 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use vf_sys as sys;
 
 use crate::command::{Command, CommandKind, apply_trampoline, validate_trampoline};
+use crate::ecs::Component;
+use crate::query::Query;
 use crate::schema::Schema;
 use crate::system::{Phase, Resource, SystemFn, system_trampoline};
 use crate::{Error, Result};
@@ -32,33 +34,31 @@ pub struct App {
 }
 
 impl App {
-    /// Registers a system without component terms, run once every `every_n_ticks` ticks
-    /// (0 or 1 = every tick). `name` must look like `"namespace:snake_name"`.
-    pub fn system(&mut self, name: &str, phase: Phase, every_n_ticks: u32, f: SystemFn) -> Result<()> {
-        let api = crate::engine::api().ok_or_else(|| Error::not_implemented("engine connection"))?;
-        let register = api.system_register.ok_or_else(|| Error::not_implemented("system_register"))?;
-        let desc = sys::VfSystemDesc {
-            struct_size: size_of::<sys::VfSystemDesc>() as u32,
-            name: sys::VfStr::from_str(name),
-            phase: phase as u32,
-            terms: core::ptr::null(),
-            term_count: 0,
-            resources: core::ptr::null(),
-            resource_count: 0,
-            every_n_ticks,
+    /// Starts declaring a system over query `Q` (columns with read/write access; `()` for none).
+    /// Finish with [`SystemBuilder::run`]. `name` must look like `"namespace:snake_name"`.
+    ///
+    /// ```ignore
+    /// app.system::<(vf::Write<Needs>, vf::Read<Position>)>("mygame:hunger", vf::Phase::Tick)
+    ///     .every(10)
+    ///     .with::<Colonist>()
+    ///     .res_mut::<Stats>()
+    ///     .after("mygame:eat")
+    ///     .run(hunger)?;
+    /// ```
+    pub fn system<Q: Query>(&mut self, name: &str, phase: Phase) -> SystemBuilder<'_, Q> {
+        SystemBuilder {
+            _app: self,
+            name: name.to_owned(),
+            phase,
+            every: 1,
             flags: 0,
-            run_after: core::ptr::null(),
-            run_after_count: 0,
-            run_before: core::ptr::null(),
-            run_before_count: 0,
-            mode: sys::VfStr::EMPTY,
             grain: 0,
-            r#fn: Some(system_trampoline),
-            user: f as *mut c_void,
-        };
-        let mut id = 0;
-        // SAFETY: desc and its strings are valid for the call; the engine copies what it keeps.
-        Error::check(unsafe { register(crate::engine::engine(), &desc, &mut id) })
+            filters: Vec::new(),
+            resources: Vec::new(),
+            after: Vec::new(),
+            before: Vec::new(),
+            _query: core::marker::PhantomData,
+        }
     }
 
     /// Registers a world resource with its default value. On hot reload the engine keeps the
@@ -85,6 +85,29 @@ impl App {
         Error::check(unsafe {
             register(crate::engine::engine(), desc, (&initial as *const R).cast(), &mut id)
         })
+    }
+
+    /// Registers a component type. On hot reload existing values stay in the engine; if the struct
+    /// changed, every value is migrated field by field (matched by name, see `renamed_from`).
+    pub fn component<C: Component>(&mut self) -> Result<()> {
+        let api = crate::engine::api().ok_or_else(|| Error::not_implemented("engine connection"))?;
+        let register = api.component_register.ok_or_else(|| Error::not_implemented("component_register"))?;
+        let desc = C::type_desc();
+        // SAFETY: the derive macro builds `desc.name` from a string literal ('static UTF-8).
+        let name = unsafe { desc.name.as_str() };
+        if name != C::NAME {
+            return Err(Error::new(
+                sys::VF_ERR_INVALID_ARG,
+                format!(
+                    "component schema is named '{name}' but Component::NAME is '{}': add #[vf(name = \"{}\")]",
+                    C::NAME,
+                    C::NAME
+                ),
+            ));
+        }
+        let mut id = 0;
+        // SAFETY: `desc` is 'static; the engine deep-copies it.
+        Error::check(unsafe { register(crate::engine::engine(), desc, &mut id) })
     }
 
     /// Registers a command or query (see [`Command`]).
@@ -203,4 +226,130 @@ macro_rules! export_game {
             $crate::game::entry(&API, abi_major, abi_minor)
         }
     };
+}
+
+type IdFn = fn() -> Result<u32>;
+
+/// Declaration of one system, started by [`App::system`]. Nothing is registered until
+/// [`run`](Self::run).
+pub struct SystemBuilder<'a, Q: Query> {
+    _app: &'a mut App,
+    name: String,
+    phase: Phase,
+    every: u32,
+    flags: u32,
+    grain: u32,
+    filters: Vec<(IdFn, u32)>,
+    resources: Vec<(IdFn, u32)>,
+    after: Vec<String>,
+    before: Vec<String>,
+    _query: core::marker::PhantomData<Q>,
+}
+
+fn resource_id<R: Resource>() -> Result<u32> {
+    let api = crate::engine::api().ok_or_else(|| Error::not_implemented("engine connection"))?;
+    let find = api.resource_find.ok_or_else(|| Error::not_implemented("resource_find"))?;
+    let mut id = 0;
+    // SAFETY: valid string and out-pointer for the call.
+    Error::check(unsafe {
+        find(crate::engine::engine(), sys::VfStr::from_str(R::NAME), size_of::<R>() as u32, &mut id)
+    })?;
+    Ok(id)
+}
+
+impl<Q: Query> SystemBuilder<'_, Q> {
+    /// Runs the system with period `n`. With a query, every tick handles 1/n of each table's
+    /// rows (each entity once per n ticks, flat load); without one, the system runs every n-th tick.
+    pub fn every(mut self, n: u32) -> Self {
+        self.every = n.max(1);
+        self
+    }
+
+    /// Only entities that have component `C` (no data access; works for tags).
+    pub fn with<C: Component>(mut self) -> Self {
+        self.filters.push((crate::ecs::component_id::<C>, sys::VF_ACCESS_WITH));
+        self
+    }
+
+    /// Only entities that do not have component `C`.
+    pub fn without<C: Component>(mut self) -> Self {
+        self.filters.push((crate::ecs::component_id::<C>, sys::VF_ACCESS_WITHOUT));
+        self
+    }
+
+    /// Declares read access to resource `R` (required for `ctx.resource::<R>()`; `core:*` excepted).
+    pub fn res<R: Resource>(mut self) -> Self {
+        self.resources.push((resource_id::<R>, sys::VF_ACCESS_READ));
+        self
+    }
+
+    /// Declares write access to resource `R` (required for `ctx.resource_mut::<R>()`).
+    pub fn res_mut<R: Resource>(mut self) -> Self {
+        self.resources.push((resource_id::<R>, sys::VF_ACCESS_WRITE));
+        self
+    }
+
+    /// Runs after system `name` of the same phase.
+    pub fn after(mut self, name: &str) -> Self {
+        self.after.push(name.to_owned());
+        self
+    }
+
+    /// Runs before system `name` of the same phase.
+    pub fn before(mut self, name: &str) -> Self {
+        self.before.push(name.to_owned());
+        self
+    }
+
+    /// Runs alone, with access to every resource (rare: world-wide or structural work).
+    pub fn exclusive(mut self) -> Self {
+        self.flags |= sys::VF_SYSTEM_FLAG_EXCLUSIVE;
+        self
+    }
+
+    /// Rows per parallel task (0 = the engine decides).
+    pub fn grain(mut self, rows: u32) -> Self {
+        self.grain = rows;
+        self
+    }
+
+    /// Registers the system with function `f`. Components and resources it names must already be
+    /// registered.
+    pub fn run(self, f: SystemFn<Q>) -> Result<()> {
+        let api = crate::engine::api().ok_or_else(|| Error::not_implemented("engine connection"))?;
+        let register = api.system_register.ok_or_else(|| Error::not_implemented("system_register"))?;
+        let mut terms = Vec::with_capacity(Q::LEN + self.filters.len());
+        Q::terms(&mut terms)?;
+        for (id, access) in &self.filters {
+            terms.push(sys::VfTermDesc { component: id()?, access: *access });
+        }
+        let mut resources = Vec::with_capacity(self.resources.len());
+        for (id, access) in &self.resources {
+            resources.push(sys::VfResourceAccess { resource: id()?, access: *access });
+        }
+        let after: Vec<sys::VfStr> = self.after.iter().map(|s| sys::VfStr::from_str(s)).collect();
+        let before: Vec<sys::VfStr> = self.before.iter().map(|s| sys::VfStr::from_str(s)).collect();
+        let desc = sys::VfSystemDesc {
+            struct_size: size_of::<sys::VfSystemDesc>() as u32,
+            name: sys::VfStr::from_str(&self.name),
+            phase: self.phase as u32,
+            terms: terms.as_ptr(),
+            term_count: terms.len() as u32,
+            resources: resources.as_ptr(),
+            resource_count: resources.len() as u32,
+            every_n_ticks: self.every,
+            flags: self.flags,
+            run_after: after.as_ptr(),
+            run_after_count: after.len() as u32,
+            run_before: before.as_ptr(),
+            run_before_count: before.len() as u32,
+            mode: sys::VfStr::EMPTY,
+            grain: self.grain,
+            r#fn: Some(system_trampoline::<Q>),
+            user: f as *mut c_void,
+        };
+        let mut id = 0;
+        // SAFETY: desc, its arrays and strings are valid for the call; the engine copies them.
+        Error::check(unsafe { register(crate::engine::engine(), &desc, &mut id) })
+    }
 }

@@ -3,6 +3,7 @@
 #include "api/engine_api.h"
 #include "app/engine.h"
 #include "command/commands.h"
+#include "command/params.h"
 #include "core/log.h"
 #include "core/memory.h"
 #include "platform/platform.h"
@@ -14,62 +15,17 @@
 namespace vf {
 namespace {
 
-// ---- params helpers: strict, with readable errors ----
+// ---- params helpers: strict, with readable errors (command/params.h) ----
 
-bool check_keys(yyjson_val* params, std::initializer_list<std::string_view> allowed, std::string* error) {
-    if (!params || !yyjson_is_obj(params)) {
-        return true;
-    }
-    size_t idx, max;
-    yyjson_val *k, *v;
-    yyjson_obj_foreach(params, idx, max, k, v) {
-        const std::string_view key(yyjson_get_str(k), yyjson_get_len(k));
-        if (std::find(allowed.begin(), allowed.end(), key) == allowed.end()) {
-            std::string list;
-            for (std::string_view a : allowed) {
-                list += list.empty() ? std::string(a) : ", " + std::string(a);
-            }
-            *error = std::format("unknown parameter '{}' (allowed: {})", key, list.empty() ? "none" : list);
-            return false;
-        }
-    }
-    return true;
+using params::check_keys;
+yyjson_val* param(yyjson_val* p, const char* key) {
+    return params::get(p, key);
 }
-
-yyjson_val* param(yyjson_val* params, const char* key) {
-    return params && yyjson_is_obj(params) ? yyjson_obj_get(params, key) : nullptr;
+bool param_u64(yyjson_val* p, const char* key, u64 def, u64 min, u64 max, u64* out, std::string* error) {
+    return params::get_u64(p, key, def, min, max, out, error);
 }
-
-bool param_u64(yyjson_val* params, const char* key, u64 def, u64 min, u64 max, u64* out, std::string* error) {
-    yyjson_val* v = param(params, key);
-    if (!v) {
-        *out = def;
-        return true;
-    }
-    if (!yyjson_is_uint(v) || yyjson_get_uint(v) < min || yyjson_get_uint(v) > max) {
-        *error = std::format("'{}' must be an integer in {}..{}", key, min, max);
-        return false;
-    }
-    *out = yyjson_get_uint(v);
-    return true;
-}
-
-bool param_str(yyjson_val* params, const char* key, std::string_view* out, std::string* error,
-               bool required) {
-    yyjson_val* v = param(params, key);
-    if (!v) {
-        if (required) {
-            *error = std::format("missing required parameter '{}'", key);
-            return false;
-        }
-        return true;
-    }
-    if (!yyjson_is_str(v)) {
-        *error = std::format("'{}' must be a string", key);
-        return false;
-    }
-    *out = std::string_view(yyjson_get_str(v), yyjson_get_len(v));
-    return true;
+bool param_str(yyjson_val* p, const char* key, std::string_view* out, std::string* error, bool required) {
+    return params::get_str(p, key, out, error, required);
 }
 
 double uptime_s(const VfEngine& e) {
@@ -135,6 +91,10 @@ VfResult engine_status(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string*
     out.u64(e.commands.all().size());
     out.key("systems");
     out.u64(e.systems.all().size());
+    out.key("components");
+    out.u64(e.world.components().size());
+    out.key("entities");
+    out.u64(e.world.entity_count());
     out.key("resources");
     out.u64(e.resources.all().size());
     out.key("log_dir");
@@ -365,23 +325,94 @@ VfResult game_reload(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* e
     return VF_OK;
 }
 
+const char* phase_name(VfPhaseId phase) {
+    switch (phase) {
+    case VF_PHASE_BEGIN_TICK:
+        return "begin_tick";
+    case VF_PHASE_PRE_TICK:
+        return "pre_tick";
+    case VF_PHASE_TICK:
+        return "tick";
+    case VF_PHASE_POST_TICK:
+        return "post_tick";
+    case VF_PHASE_WORLD_UPDATE:
+        return "world_update";
+    case VF_PHASE_END_TICK:
+        return "end_tick";
+    default:
+        return "unknown";
+    }
+}
+
+const char* access_name(u32 access) {
+    switch (access) {
+    case VF_ACCESS_READ:
+        return "read";
+    case VF_ACCESS_WRITE:
+        return "write";
+    case VF_ACCESS_OPTIONAL_READ:
+        return "optional_read";
+    case VF_ACCESS_OPTIONAL_WRITE:
+        return "optional_write";
+    case VF_ACCESS_WITH:
+        return "with";
+    case VF_ACCESS_WITHOUT:
+        return "without";
+    default:
+        return "unknown";
+    }
+}
+
 VfResult systems_list(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* error) {
     if (!check_keys(p, {}, error))
         return VF_ERR_INVALID_ARG;
+    // Execution order: phase by phase, as the scheduler runs them.
     out.begin_array();
-    for (const SystemEntry& s : e.systems.all()) {
-        out.begin_object();
-        out.key("name");
-        out.string(s.name);
-        out.key("phase");
-        out.u64(s.phase);
-        out.key("every_n_ticks");
-        out.u64(s.every_n_ticks);
-        out.key("owner");
-        out.string(s.owner == kOwnerEngine ? "engine" : "game");
-        out.key("enabled");
-        out.boolean(s.enabled);
-        out.end_object();
+    for (VfPhaseId phase = VF_PHASE_BEGIN_TICK; phase <= VF_PHASE_END_TICK; ++phase) {
+        u32 order = 0;
+        for (u32 index : e.systems.schedule(phase)) {
+            const SystemEntry& s = e.systems.all()[index];
+            out.begin_object();
+            out.key("name");
+            out.string(s.name);
+            out.key("phase");
+            out.string(phase_name(s.phase));
+            out.key("order");
+            out.u64(order++);
+            out.key("every_n_ticks");
+            out.u64(s.every_n_ticks);
+            out.key("owner");
+            out.string(s.owner == kOwnerEngine ? "engine" : "game");
+            out.key("enabled");
+            out.boolean(s.enabled);
+            out.key("exclusive");
+            out.boolean((s.flags & VF_SYSTEM_FLAG_EXCLUSIVE) != 0);
+            out.key("terms");
+            out.begin_array();
+            for (const ecs::QueryTerm& t : s.terms) {
+                const ecs::ComponentEntry* c = e.world.component(t.component);
+                out.begin_object();
+                out.key("component");
+                out.string(c ? c->type.name : std::string("?"));
+                out.key("access");
+                out.string(access_name(t.access));
+                out.end_object();
+            }
+            out.end_array();
+            out.key("resources");
+            out.begin_array();
+            for (const VfResourceAccess& ra : s.resources) {
+                const ResourceEntry* r = e.resources.get(ra.resource);
+                out.begin_object();
+                out.key("resource");
+                out.string(r ? r->type.name : std::string("?"));
+                out.key("access");
+                out.string(access_name(ra.access));
+                out.end_object();
+            }
+            out.end_array();
+            out.end_object();
+        }
     }
     out.end_array();
     return VF_OK;
@@ -526,7 +557,9 @@ void register_builtin_commands(VfEngine& e) {
          "Reloads the game module from disk now (state in engine resources survives).", kNoParams,
          game_reload},
         {"systems.list", CmdKind::Query, VF_CMD_FLAG_AI_EXPOSED,
-         "Registered systems with phase, period and owner.", kNoParams, systems_list},
+         "Registered systems in execution order: phase, order, period, owner, component terms and declared "
+         "resources.",
+         kNoParams, systems_list},
         {"mem.stats", CmdKind::Query, VF_CMD_FLAG_AI_EXPOSED, "Live bytes and allocations per memory tag.",
          kNoParams, mem_stats},
         {"resource.list", CmdKind::Query, VF_CMD_FLAG_AI_EXPOSED,
@@ -543,6 +576,7 @@ void register_builtin_commands(VfEngine& e) {
     for (const NativeCommandDesc& d : list) {
         e.commands.add_native(d);
     }
+    register_ecs_commands(e);
 }
 
 } // namespace vf

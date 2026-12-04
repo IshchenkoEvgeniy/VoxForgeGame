@@ -90,10 +90,12 @@ VfResult execute_command(VfEngine& e, std::string_view source, std::string_view 
                          JsonWriter& out, std::string* error);
 
 void register_builtin_commands(VfEngine& e); // builtin.cpp
+void register_ecs_commands(VfEngine& e);     // builtin_ecs.cpp
 
 } // namespace vf
 
 // Opaque contexts from vf_api.h.
 struct VfJsonWriter {
     vf::JsonWriter json;
+    VfEngine* engine = nullptr; // for json_component (component schemas)
 };

@@ -50,6 +50,74 @@
     },
     {
       "cost": "cheap",
+      "doc": "Lists component types (engine and game) with size, tag flag and live entity count; with schema=true also their JSON Schema.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "query",
+      "name": "ecs.components",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "schema": {
+            "default": false,
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Finds entities that have all `with` and none of `without` components, sorted by id. Returns `total` and a page (offset/limit) with the values of `fields` (default: all components).",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "query",
+      "name": "ecs.query",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "fields": {
+            "description": "components whose values to return; default all",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "limit": {
+            "default": 100,
+            "maximum": 10000,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "offset": {
+            "default": 0,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "with": {
+            "description": "required components; empty = every entity",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "without": {
+            "description": "excluded components",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
       "doc": "Stops the engine after the current request (clean shutdown, logs flushed).",
       "flags": [
         "ai_exposed"
@@ -75,6 +143,148 @@
       "params": {
         "additionalProperties": false,
         "properties": {},
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Destroys entities; ids that are not alive are counted, not errors.",
+      "flags": [
+        "ai_exposed",
+        "dev_only",
+        "cheat"
+      ],
+      "kind": "command",
+      "name": "entity.destroy",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "ids": {
+            "items": {
+              "minimum": 1,
+              "type": "integer"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "ids"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "All components of one entity with their values (tags as true).",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "query",
+      "name": "entity.inspect",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "description": "entity id",
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Removes components from an entity.",
+      "flags": [
+        "ai_exposed",
+        "dev_only",
+        "cheat"
+      ],
+      "kind": "command",
+      "name": "entity.remove",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "components": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "id": {
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "components"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Adds components to an entity or changes fields of existing ones (partial update).",
+      "flags": [
+        "ai_exposed",
+        "dev_only",
+        "cheat"
+      ],
+      "kind": "command",
+      "name": "entity.set",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "components": {
+            "description": "{\"<component>\": {<fields to change>}}",
+            "type": "object"
+          },
+          "id": {
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "components"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Creates `count` entities with the given components (missing fields take defaults). Returns their ids.",
+      "flags": [
+        "ai_exposed",
+        "dev_only",
+        "cheat"
+      ],
+      "kind": "command",
+      "name": "entity.spawn",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "components": {
+            "description": "{\"<component>\": {<fields>} | null (defaults) | true (tag)}",
+            "type": "object"
+          },
+          "count": {
+            "default": 1,
+            "maximum": 100000,
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
         "type": "object"
       }
     },
@@ -318,12 +528,27 @@
     },
     {
       "cost": "cheap",
-      "doc": "Registered systems with phase, period and owner.",
+      "doc": "Registered systems in execution order: phase, order, period, owner, component terms and declared resources.",
       "flags": [
         "ai_exposed"
       ],
       "kind": "query",
       "name": "systems.list",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Deterministic hash of the world state (saved components of all entities and game resources). Equal seeds and command journals must give equal hashes.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "query",
+      "name": "world.hash",
       "owner": "engine",
       "params": {
         "additionalProperties": false,

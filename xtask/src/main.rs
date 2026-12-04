@@ -203,6 +203,10 @@ fn host_exe(c: Config) -> PathBuf {
     root().join("build/vs/bin").join(c.cmake_dir()).join("vfhost.exe")
 }
 
+fn engine_tests_exe(c: Config) -> PathBuf {
+    root().join("build/vs/bin").join(c.cmake_dir()).join("vf_engine_tests.exe")
+}
+
 fn layout_dump_exe(c: Config) -> PathBuf {
     root().join("build/vs/bin").join(c.cmake_dir()).join("vf_api_layout_dump.exe")
 }
@@ -370,6 +374,14 @@ fn watch(o: &Opts) -> R {
     }
 }
 
+// ------------------------------------------------------------------------------------------ native tests
+
+fn native_tests() -> R {
+    build_cpp(Config::Dev, Some("vf_engine_tests"))?;
+    step("native engine tests (vf_engine_tests)");
+    exec(Command::new(engine_tests_exe(Config::Dev)).current_dir(root()), "vf_engine_tests")
+}
+
 // ------------------------------------------------------------------------------------------ check-api
 
 fn check_api() -> R {
@@ -466,6 +478,7 @@ fn test(o: &Opts) -> R {
     if !o.game_only {
         step("cargo test (engine)");
         exec(cargo().args(["test", "--workspace", "--exclude", "xtask"]), "cargo test")?;
+        native_tests()?;
         check_api()?;
         run_scenarios(o, &[root().join("scenarios")])?;
         step("generated docs (engine)");
@@ -519,7 +532,8 @@ fn test(o: &Opts) -> R {
 fn scenario(o: &Opts) -> R {
     build(o)?;
     let inputs: Vec<PathBuf> = if !o.positional.is_empty() {
-        o.positional.iter().map(PathBuf::from).collect()
+        // vfctl runs in the game directory: resolve relative paths against the caller's directory.
+        o.positional.iter().map(|p| std::path::absolute(p).unwrap_or_else(|_| PathBuf::from(p))).collect()
     } else {
         let mut v = Vec::new();
         if !o.game_only {

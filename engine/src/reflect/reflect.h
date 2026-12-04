@@ -60,7 +60,7 @@ void write_json_schema(const TypeInfo& type, JsonWriter& out);
 bool same_layout(const TypeInfo& a, const TypeInfo& b);
 
 // Copies fields that exist in both (matched by name or renamed_from, same type and length);
-// everything else gets defaults. Human-readable notes describe what was dropped/added.
+// everything else gets defaults. Human-readable notes (if not NULL) describe what was dropped/added.
 void migrate(const TypeInfo& from, const void* src, const TypeInfo& to, void* dst,
              std::vector<std::string>* notes);
 

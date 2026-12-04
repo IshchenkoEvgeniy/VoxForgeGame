@@ -67,11 +67,11 @@
 |---|---|
 | Жизненный цикл | `engine.status`, `engine.launch(game, world, headless)`, `engine.shutdown`, `game.hot_reload` |
 | Время | `sim.pause`, `sim.resume`, `sim.step(ticks)`, `sim.set_speed`, `sim.run_until(condition, max_ticks)` |
-| Мир (чтение) | `world.get_voxels(box, channel)`, `world.find_voxels(type, box)`, `world.stats`, `world.hash` |
+| Мир (чтение) | `world.get_voxels(box, channel)`, `world.find_voxels(type, box)`, `world.stats`, `world.hash` (✅ пока по ECS и ресурсам) |
 | Мир (правка) | `world.set_voxels`, `world.fill_box`, `world.load_template(name, pos)` |
 | **Текстовое зрение** | `view.ascii_slice(z, rect, layers)`, `view.ascii_column`, `view.legend` |
 | Визуальное зрение | `view.screenshot(camera?, size, overlays)`, `camera.set/look_at/orbit`, `debug.draw_*`, `debug.clear` |
-| ECS | `ecs.query(filter, fields, limit)`, `entity.inspect(id)`, `entity.spawn(prefab, pos)`, `entity.set(id, component, json)`, `entity.destroy` |
+| ECS | ✅ `ecs.components`, `ecs.query(with, without, fields, limit, offset)`, `entity.inspect(id)`, `entity.spawn(components, count)`, `entity.set(id, components)`, `entity.remove(id, components)`, `entity.destroy(ids)`; позже `entity.spawn(prefab, pos)` |
 | Навигация | `nav.path(from, to, profile)` (с визуализацией), `nav.can_reach`, `nav.regions_at` |
 | Диагностика | `log.read(since, level, filter)`, `profiler.frame_stats`, `profiler.capture(frames)`, `mem.stats`, `jobs.stats` |
 | Тесты | `scenario.run(path)`, `replay.record/stop/play`, `state.snapshot/restore` |

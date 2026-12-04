@@ -9,7 +9,39 @@
 |---|---|
 | 0 | ✅ готово (2026-12-03), см. отчёт ниже |
 | 1 | ✅ готово (2026-12-03), см. отчёт ниже; игра вынесена в свой репозиторий (ADR-020) |
-| 2+ | не начато |
+| 2 | в работе (с 2026-12-04): шаги 2.1 «хранилище ECS» и 2.2 «системы с запросами» готовы, см. ниже |
+| 3+ | не начато |
+
+## Фаза 2. ECS и системы — в работе
+План (решения владельца: flecs v4, системы в Rust объявляются билдером без syn, бенчмарк — стенд
+в движке; ADR-021…023):
+- **2.1 Хранилище ECS — ✅ готово.**
+  - flecs 4.1.6 внутри `engine/src/ecs`: реестр компонентов с миграцией layout при hot reload,
+    сущности, командные буферы с временными id и подменой ссылок в полях по схеме, sync
+    point после каждой фазы, `world.hash`.
+  - ABI v0.3 (только добавления): `component_find`; реализованы `component_register`,
+    `entities_spawn/destroy`, `components_set/remove/get`, `json_component`.
+  - Команды: `ecs.components`, `ecs.query`, `entity.inspect/spawn/set/remove/destroy`,
+    `world.hash`.
+  - Rust: `vf::Entity`, `vf::Component`, `App::component`, пакетные
+    `ctx.spawn/spawn_into/set/remove/get/get_into/destroy`.
+  - Проверки: `vf_engine_tests` (нативные тесты, 37 проверок), сценарий `ecs_entities` в
+    движке, сценарий `colonists` в VoxColony; миграция при hot reload с изменённым `Needs`
+    проверена вручную и в нативном тесте.
+- **2.2 Системы с запросами — ✅ готово** (ADR-024).
+  - Cached query flecs на систему, вызов раз на таблицу, опциональные столбцы, фильтры
+    `with`/`without`; запросы пересоздаются после миграции layout.
+  - `every = N` по срезам строк, проверка объявленных ресурсов в `resource_get`, порядок
+    внутри фазы по `run_after`/`run_before` (алгоритм Кана, иначе порядок регистрации).
+  - `systems.list` показывает расписание (`order`), термы и ресурсы.
+  - Rust: `Read/Write/OptRead/OptWrite`, `Iter<Q>` (`entities()`, `with_entities()`), билдер
+    `app.system::<Q>(name, phase)`; старый `App::system(name, phase, every, f)` удалён.
+  - Проверки: `vf_engine_tests` (60 проверок, из них 23 на системы), сценарий `hunger` в
+    VoxColony (в том числе после hot reload).
+- 2.3 Пул задач `jobs/`, граф R/W, параллельный запуск по кускам `grain`, `--threads N`, тест
+  детерминизма 1 поток против N.
+- 2.4 События `Events<T>`.
+- 2.5 `cargo xtask bench` (100k сущностей, 3 системы, тик ≤ 2 мс), `[perf]` в сценариях.
 
 ## Фаза 1. Командный слой и headless — ✅ готово
 **Сделано:**
