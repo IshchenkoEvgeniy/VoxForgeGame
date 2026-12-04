@@ -78,7 +78,7 @@ VfResult SystemRegistry::add(const VfSystemDesc& desc, u32 owner, ecs::World& wo
         return VF_ERR_INVALID_ARG;
     }
     if (desc.mode.len != 0) {
-        *error = prefix + "per-mode systems are not implemented yet (roadmap phase 6)";
+        *error = prefix + "per-mode systems are not implemented yet (roadmap phase 7)";
         return VF_ERR_NOT_IMPLEMENTED;
     }
     if ((desc.term_count > 0 && !desc.terms) || (desc.resource_count > 0 && !desc.resources)) {

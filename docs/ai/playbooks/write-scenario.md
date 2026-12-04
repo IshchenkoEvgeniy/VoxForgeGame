@@ -28,5 +28,5 @@
 7. Запуск: `cargo xtask scenario scenarios/<file>` (с пересборкой) или
    `target/debug/vfctl.exe scenario <file|dir>`; через MCP — `scenario_run`. Отчёт в JSON,
    лог каждого прогона лежит в `build/scenario-logs/<имя>/latest.jsonl`.
-8. Пока не поддерживаются: `[perf]` (игнорируется с пометкой), мир и `view.*` (фаза 3),
+8. Пока не поддерживаются: `[perf]` (игнорируется с пометкой), мир (фаза 4) и `view.*` (фазы 3–4),
    прогон в 1 и N потоках (фаза 2).
