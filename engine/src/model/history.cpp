@@ -118,12 +118,13 @@ u64 HistoryStep::bricks() const {
     return n;
 }
 
-void History::begin(Document& d, std::string_view label, std::string_view source) {
+void History::begin(Document& d, std::string_view label, std::string_view source, std::string_view args) {
     if (m_depth++ > 0) {
         return; // nested: part of the outer step
     }
     m_label = std::string(label);
     m_source = std::string(source);
+    m_args = std::string(args);
     m_meta_before = capture_meta(d);
     m_journals.clear();
 }
@@ -192,6 +193,8 @@ bool History::end(Document& d) {
     step.seq = m_next_seq++;
     step.label = std::move(m_label);
     step.source = std::move(m_source);
+    step.args = std::move(m_args);
+    step.bytes += step.args.size() + step.label.size();
     m_bytes += step.bytes;
     m_steps.push_back(std::move(step));
     m_pos = m_steps.size();

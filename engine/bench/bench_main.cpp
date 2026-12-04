@@ -10,10 +10,14 @@
 //            [--update-baseline]
 #include "api/engine_api.h"
 #include "app/engine.h"
+#include "command/commands.h"
 #include "core/json.h"
+#include "model/file.h"
+#include "model/ops.h"
 #include "platform/platform.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <fstream>
@@ -78,6 +82,11 @@ struct Bench {
     VfEventId ping = 0;
     std::vector<VfEntity> spawned; // churn case: real ids of the entities spawned last tick
     std::vector<VfEntity> fresh;   // churn case: provisional ids (unused after the sync point)
+    // model cases
+    std::vector<std::string> calls; // prepared command params
+    std::string text, bin;          // a saved model
+    u64 model_hash = 0, last_hash = 0;
+    u64 iteration = 0;
 
     explicit Bench(u32 threads) {
         e.jobs.start(threads);
@@ -226,6 +235,52 @@ VfResult sys_churn_collect(VfSystemCtx*, const VfIter* it, void* user) {
     return VF_OK;
 }
 
+void voxel_volume_256(vf::voxel::Volume& v) {
+    using vf::IVec3;
+    vf::model::PrimitiveDesc d;
+    d.shape = vf::model::Shape::Ellipsoid;
+    d.box = {{0, 0, 0}, {255, 255, 255}};
+    vf::u64 changed = 0;
+    std::string error;
+    vf::model::draw_primitive(v, d, vf::model::EditMode::Add, 1, &changed, &error);
+    v.apply_box({{0, 0, 0}, {255, 255, 255}}, true, [](IVec3 p, vf::u16 old) {
+        return old ? static_cast<vf::u16>(1 + ((p.x / 4 + p.y / 4 + p.z / 4) & 7)) : old;
+    });
+    vf::u32 rng = 1;
+    v.apply_box({{100, 100, 0}, {163, 163, 40}}, true, [&](IVec3, vf::u16 old) {
+        rng = rng * 1664525u + 1013904223u;
+        return old ? static_cast<vf::u16>(1 + (rng >> 24) % 30) : old;
+    });
+}
+
+// ---- model cases (editor, chapter 11 budgets) ----
+
+// A 256^3 model as an editor sees it: a solid ellipsoid (uniform bricks inside) with an 8-colour
+// pattern (4-bit paletted bricks), plus a box of noise on one side (8-bit bricks).
+vf::model::Document& model_256(Bench& b) {
+    using namespace vf::model;
+    if (!b.e.commands.find("model.brush")) {
+        vf::register_model_commands(b.e);
+    }
+    Model m = Model::make_default("bench");
+    voxel_volume_256(m.parts[0].volume);
+    for (vf::model::Part& p : m.parts) {
+        p.volume.compact();
+    }
+    return b.e.models.create(std::move(m));
+}
+
+void run_model_command(Bench& b, const char* name, const std::string& json) {
+    yyjson_doc* doc = yyjson_read(json.data(), json.size(), 0);
+    vf::JsonWriter out;
+    std::string error;
+    const VfResult r = vf::execute_command(b.e, "bench", name, yyjson_doc_get_root(doc), out, &error);
+    yyjson_doc_free(doc);
+    if (r != VF_OK) {
+        std::fprintf(stderr, "vf_bench: %s failed: %s\n", name, error.c_str());
+    }
+}
+
 // ---- cases ----
 
 struct Case {
@@ -235,6 +290,10 @@ struct Case {
     std::function<void(Bench&)> setup;
     // Proves the work was done (a fast case that silently skipped its systems would be worthless).
     std::function<bool(Bench&, u64 ticks)> verify;
+    // Operation cases: measured `step` instead of a tick, with their own iteration counts.
+    std::function<void(Bench&)> step = nullptr;
+    u32 iterations = 0; // 0: --ticks
+    u32 warmup = 50;
 };
 
 struct Result {
@@ -283,20 +342,105 @@ std::vector<Case> cases() {
                    sys_churn_collect, VF_SYSTEM_FLAG_MAIN_THREAD); // one task at a time
          },
          [](Bench& b, u64) { return b.e.world.entity_count() == 10000 && b.spawned.size() == 10000; }},
+        {"model.brush_r8_256",
+         "model.brush, sphere radius 8, one stamp on the surface of a 256^3 model through the "
+         "command (params, undo step with zstd delta)",
+         1.0,
+         [](Bench& b) {
+             model_256(b);
+             // 64 points spread over the ellipsoid surface; add red, then paint blue on the next round,
+             // so every application changes voxels.
+             for (int k = 0; k < 64; ++k) {
+                 const double y = 1.0 - 2.0 * (k + 0.5) / 64.0, r = std::sqrt(1.0 - y * y), t = k * 2.39996;
+                 const int px = static_cast<int>(127.5 + 127.0 * r * std::cos(t));
+                 const int py = static_cast<int>(127.5 + 127.0 * y);
+                 const int pz = static_cast<int>(127.5 + 127.0 * r * std::sin(t));
+                 char buf[160];
+                 std::snprintf(buf, sizeof(buf), "{\"points\":[[%d,%d,%d]],\"radius\":8,\"color\":\"red\"}",
+                               px, py, pz);
+                 b.calls.push_back(buf);
+                 std::snprintf(buf, sizeof(buf),
+                               "{\"points\":[[%d,%d,%d]],\"radius\":8,\"color\":\"blue\",\"mode\":\"paint\"}",
+                               px, py, pz);
+                 b.calls.push_back(buf);
+             }
+         },
+         [](Bench& b, u64 runs) {
+             // One undo step per application: every stamp changed voxels and was recorded.
+             const vf::model::Document* d = b.e.models.active();
+             return d && d->history.steps().size() == runs && d->history.evicted() == 0;
+         },
+         [](Bench& b) {
+             const u64 k = b.iteration % 64, round = b.iteration / 64;
+             run_model_command(b, "model.brush", b.calls[k * 2 + (round & 1)]);
+         },
+         1000, 20},
+        {"model.open_256", "parse and decode a saved 256^3 model (.vfmodel.toml + .vfmodel.bin) from memory",
+         100.0,
+         [](Bench& b) {
+             vf::model::Model m = vf::model::Model::make_default("bench");
+             voxel_volume_256(m.parts[0].volume);
+             m.parts[0].volume.compact();
+             b.text = vf::model::model_to_toml(m, 1, "bench.vfmodel.bin");
+             b.bin = vf::model::model_to_bin(m);
+             b.model_hash = m.hash();
+         },
+         [](Bench& b, u64) {
+             vf::model::Model m;
+             u32 active = 0;
+             std::string error;
+             return vf::model::model_from_files(b.text, "bench.vfmodel.toml", b.bin, &m, &active, &error) &&
+                    m.hash() == b.model_hash;
+         },
+         [](Bench& b) {
+             vf::model::Model m;
+             u32 active = 0;
+             std::string error;
+             vf::model::model_from_files(b.text, "bench.vfmodel.toml", b.bin, &m, &active, &error);
+         },
+         20, 2},
+        {"model.save_256", "encode a 256^3 model to .vfmodel.toml + .vfmodel.bin in memory (zstd level 3)",
+         0.0,
+         [](Bench& b) {
+             vf::model::Document& d = model_256(b);
+             b.model_hash = d.model.hash();
+         },
+         [](Bench& b, u64) {
+             vf::model::Model m;
+             u32 active = 0;
+             std::string error;
+             return vf::model::model_from_files(b.text, "bench.vfmodel.toml", b.bin, &m, &active, &error) &&
+                    m.hash() == b.model_hash;
+         },
+         [](Bench& b) {
+             const vf::model::Model& m = b.e.models.active()->model;
+             b.text = vf::model::model_to_toml(m, 1, "bench.vfmodel.bin");
+             b.bin = vf::model::model_to_bin(m);
+         },
+         10, 1},
     };
 }
 
 Result run_case(const Case& c, u32 threads, u32 ticks) {
     Bench b(threads);
     c.setup(b);
-    for (u32 i = 0; i < 50; ++i) { // warm-up: caches, task storage, event buffers
-        b.tick();
+    auto once = [&] {
+        if (c.step) {
+            c.step(b);
+            ++b.iteration;
+        } else {
+            b.tick();
+        }
+    };
+    for (u32 i = 0; i < c.warmup; ++i) { // warm-up: caches, task storage, event buffers
+        once();
     }
+    const u32 n = c.iterations ? c.iterations : ticks;
     std::vector<double> ms;
-    ms.reserve(ticks);
-    for (u32 i = 0; i < ticks; ++i) {
+    ms.reserve(n);
+    for (u32 i = 0; i < n; ++i) {
         const u64 t0 = vf::platform::now_ns();
-        b.tick();
+        once();
         ms.push_back(static_cast<double>(vf::platform::now_ns() - t0) / 1e6);
     }
     std::vector<double> sorted = ms;
@@ -312,7 +456,7 @@ Result run_case(const Case& c, u32 threads, u32 ticks) {
     r.max = sorted.back();
     r.budget = c.budget_ms;
     r.over_budget = c.budget_ms > 0 && r.mean > c.budget_ms;
-    r.verified = c.verify(b, 50 + static_cast<u64>(ticks));
+    r.verified = c.verify(b, c.warmup + static_cast<u64>(n));
     return r;
 }
 

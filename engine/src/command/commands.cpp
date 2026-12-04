@@ -45,6 +45,8 @@ usize edit_distance(std::string_view a, std::string_view b) {
     return prev[b.size()];
 }
 
+} // namespace
+
 std::string params_to_json(yyjson_val* params) {
     if (!params) {
         return "{}";
@@ -58,8 +60,6 @@ std::string params_to_json(yyjson_val* params) {
     std::free(s);
     return out;
 }
-
-} // namespace
 
 const char* cmd_kind_name(CmdKind kind) {
     switch (kind) {

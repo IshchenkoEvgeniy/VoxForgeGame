@@ -1,0 +1,118 @@
+description = "model recipes: run from a file with parameters, every step undoable, record the history back to a recipe that rebuilds the same model.hash; save/open keeps it (E0 exit criterion); bad recipes leave nothing open"
+
+[setup]
+game = "none"
+seed = 1
+
+[[step]]
+cmd = "model.recipe.run"
+args = { file = "scenarios/engine/recipes/stool.recipe.toml" }
+expect = { name = "stool", steps = 7, parts = 2, hash = "8b8d7f020670d7c8" }
+
+# Legs in the corners of the bottom layer.
+[[step]]
+cmd = "model.ascii_slice"
+args = { part = "body", axis = "y", layer = 0 }
+expect = { voxels = 4, rows = ["1......1", "........", "........", "........", "........", "........", "........", "1......1"] }
+
+[[step]]
+cmd = "model.history"
+expect = { count = 7, position = 7, steps = [{ label = "model.fill_box", source = "recipe" }] }
+
+# Parameters change the model.
+[[step]]
+cmd = "model.recipe.run"
+args = { file = "scenarios/engine/recipes/stool.recipe.toml", params = { w = 12, seat = "red" }, name = "stool12" }
+expect = { name = "stool12", hash = "430b93ec2b012ac1" }
+
+[[step]]
+cmd = "model.stats"
+expect = { parts = 2 }
+
+# Undo and redo the last recipe step.
+[[step]]
+cmd = "model.undo"
+expect = { undone = 1 }
+
+[[step]]
+cmd = "model.redo"
+expect = { redone = 1 }
+
+[[step]]
+cmd = "model.hash"
+expect = { hash = "430b93ec2b012ac1" }
+
+# History -> recipe -> the same model.
+[[step]]
+cmd = "model.recipe.record"
+args = { path = "target/scenario-files/stool12.recipe.toml", description = "recorded" }
+expect = { steps = 7, hash = "430b93ec2b012ac1" }
+
+[[step]]
+cmd = "model.recipe.run"
+args = { file = "target/scenario-files/stool12.recipe.toml" }
+expect = { name = "stool12", steps = 7, hash = "430b93ec2b012ac1" }
+
+# E0 exit criterion: built from a recipe, saved, opened again, same hash.
+[[step]]
+cmd = "model.save"
+args = { path = "target/scenario-files/stool12.vfmodel.toml" }
+expect = { hash = "430b93ec2b012ac1" }
+
+[[step]]
+cmd = "model.open"
+args = { path = "target/scenario-files/stool12.vfmodel.toml" }
+expect = { hash = "430b93ec2b012ac1" }
+
+[[step]]
+cmd = "model.recipe.record"
+expect_error = "opened from a file"
+
+[[step]]
+cmd = "model.list"
+expect = { models = { count = 4 } }
+
+# Bad recipes: the error names the line, nothing stays open.
+[[step]]
+cmd = "model.recipe.run"
+args = { file = "scenarios/engine/recipes/stool.recipe.toml", params = { width = 3 } }
+expect_error = "no parameter 'width' (it has: h, legs, seat, w)"
+
+[[step]]
+cmd = "model.recipe.run"
+args = { text = "[[step]]\ncmd = \"model.fill_box\"\nargs = { min = [0, 0, 0], max = [3, 3, 3], color = \"red\" }\n\n[[step]]\ncmd = \"model.fill_box\"\nargs = { min = [0, 0, 0], max = [3, 3, 3], color = \"no_such_colour\" }\n" }
+expect_error = "recipe:5: step 1 (model.fill_box)"
+
+[[step]]
+cmd = "model.recipe.run"
+args = { text = "[[step]]\ncmd = \"model.save\"\n" }
+expect_error = "cannot be a recipe step"
+
+[[step]]
+cmd = "model.list"
+expect = { models = { count = 4 } }
+
+# The brush on its own.
+[[step]]
+cmd = "model.new"
+args = { name = "brush" }
+
+[[step]]
+cmd = "model.brush"
+args = { points = [[0, 0, 0]], radius = 2, color = "red" }
+expect = { changed = 33 }
+
+[[step]]
+cmd = "model.brush"
+args = { points = [[0, 0, 0], [10, 0, 0]], radius = 0, shape = "cube", color = "blue" }
+expect = { changed = 11 }
+
+[[step]]
+cmd = "model.brush"
+args = { points = [[0, 0, 0]], radius = 1, mode = "remove" }
+expect = { changed = 7 }
+
+[[step]]
+cmd = "model.brush"
+args = { points = [] }
+expect_error = "'points' must be an array of 1..4096"

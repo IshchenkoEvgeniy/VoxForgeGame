@@ -74,6 +74,9 @@ pub struct LaunchOptions {
     pub extra_args: Vec<String>,
     /// Pass engine console output (stderr) through to ours. Off: logs only go to files.
     pub inherit_stderr: bool,
+    /// Working directory of the engine (relative file paths in commands resolve against it).
+    /// None: the caller's.
+    pub cwd: Option<PathBuf>,
 }
 
 impl LaunchOptions {
@@ -87,6 +90,7 @@ impl LaunchOptions {
             seed: None,
             extra_args: Vec::new(),
             inherit_stderr: false,
+            cwd: None,
         }
     }
 }
@@ -202,6 +206,9 @@ impl Client {
             cmd.arg("--seed").arg(seed.to_string());
         }
         cmd.args(&opts.extra_args);
+        if let Some(dir) = &opts.cwd {
+            cmd.current_dir(dir);
+        }
         cmd.stdin(Stdio::piped()).stdout(Stdio::piped());
         cmd.stderr(if opts.inherit_stderr { Stdio::inherit() } else { Stdio::null() });
         let mut child = cmd.spawn().map_err(|e| RpcError::transport(format!("cannot start engine: {e}")))?;

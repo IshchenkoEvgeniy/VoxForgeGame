@@ -1,0 +1,31 @@
+# A stool: a seat on four legs and a back rest. Change the parameters with
+# model.recipe.run { file = "...", params = { w = 12 } }.
+description = "stool with a back rest"
+
+[model]
+name = "stool"
+voxel_size = 0.0625
+
+[params]
+w = 8          # seat width and depth
+h = 6          # leg height
+seat = "wood"
+legs = "dark_gray"
+
+[[step]]
+cmd = "model.fill_box"
+args = { min = [0, "=h", 0], max = ["=w - 1", "=h", "=w - 1"], color = "$seat" }
+
+# Four legs in the corners: i = 0..3 picks a corner.
+[[step]]
+repeat = 4
+cmd = "model.fill_box"
+args = { min = ["=(i % 2) * (w - 1)", 0, "=(i // 2) * (w - 1)"], max = ["=(i % 2) * (w - 1)", "=h - 1", "=(i // 2) * (w - 1)"], color = "$legs" }
+
+[[step]]
+cmd = "model.part.add"
+args = { name = "back", offset = [0, "=h + 1", "=w - 1"] }
+
+[[step]]
+cmd = "model.brush"
+args = { points = [[0, 0, 0], ["=w - 1", 0, 0]], radius = 1, shape = "cube", color = "$seat" }

@@ -533,6 +533,82 @@
     },
     {
       "cost": "cheap",
+      "doc": "Brush stroke through points (pencil, eraser, paint brush): a sphere swept along the segments, or a cube of half-size floor(radius) stamped at every voxel step. One point = one stamp.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "command",
+      "name": "model.brush",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "color": {
+            "description": "palette index, palette name, \"empty\" or \"#rrggbb[aa]\" (added to the palette if new)",
+            "type": [
+              "integer",
+              "string"
+            ]
+          },
+          "mode": {
+            "default": "add",
+            "description": "add: write colour; remove: erase; paint: recolour non-empty voxels",
+            "enum": [
+              "add",
+              "remove",
+              "paint"
+            ],
+            "type": "string"
+          },
+          "model": {
+            "description": "model id (default: the active model)",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "part": {
+            "description": "part id or name (default: the active part)",
+            "type": [
+              "integer",
+              "string"
+            ]
+          },
+          "points": {
+            "description": "stroke points [x, y, z]",
+            "items": {
+              "items": {
+                "type": "integer"
+              },
+              "maxItems": 3,
+              "minItems": 3,
+              "type": "array"
+            },
+            "maxItems": 4096,
+            "minItems": 1,
+            "type": "array"
+          },
+          "radius": {
+            "default": 1,
+            "maximum": 64,
+            "minimum": 0,
+            "type": "number"
+          },
+          "shape": {
+            "default": "sphere",
+            "enum": [
+              "sphere",
+              "cube"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "points"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
       "doc": "Closes a model (unsaved changes are lost; the result says if there were any).",
       "flags": [
         "ai_exposed"
@@ -1522,6 +1598,66 @@
               "top",
               "bottom"
             ],
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Turns a model's undo history into a recipe (TOML, plain values): model.recipe.run of it gives the same model.hash. Works for models made by model.new or model.recipe.run; selection operations cannot be recorded yet.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "command",
+      "name": "model.recipe.record",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "description": {
+            "type": "string"
+          },
+          "model": {
+            "description": "model id (default: the active model)",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "path": {
+            "description": "also write the recipe here (.toml)",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Builds a new model from a recipe: TOML with [model] (name, voxel_size, palette), [params] and [[step]] cmd/args/repeat. In args \"$p\" is a parameter, \"=expr\" a number computed from parameters (+ - * / // % min max abs floor ceil round sqrt), \"{expr}\" inside strings is replaced (\"leg_{i}\"); repeat = n runs a step n times with i = 0..n-1. Every step is one undo step. On an error nothing stays open and the error names the line.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "command",
+      "name": "model.recipe.run",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "file": {
+            "description": "recipe .toml (relative to the engine's working directory)",
+            "type": "string"
+          },
+          "name": {
+            "description": "model name (default: [model] name)",
+            "type": "string"
+          },
+          "params": {
+            "description": "overrides of [params]",
+            "type": "object"
+          },
+          "text": {
+            "description": "the recipe itself instead of a file",
             "type": "string"
           }
         },

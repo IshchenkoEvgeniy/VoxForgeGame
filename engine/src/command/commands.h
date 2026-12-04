@@ -84,6 +84,9 @@ class CommandJournal {
     u64 m_seq = 0;
 };
 
+// Params as compact JSON ("{}" for none): the command journal and model history keep them.
+std::string params_to_json(yyjson_val* params);
+
 // Executes `name` with JSON params. Runs on the main thread between ticks. On failure returns the
 // error code and fills *error.
 VfResult execute_command(VfEngine& e, std::string_view source, std::string_view name, yyjson_val* params,

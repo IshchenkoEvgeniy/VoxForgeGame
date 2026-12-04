@@ -214,6 +214,40 @@ u64 draw_line(voxel::Volume& v, IVec3 a, IVec3 b, f32 radius, EditMode mode, u16
     });
 }
 
+u64 brush_stroke(voxel::Volume& v, const IVec3* points, usize count, f32 radius, BrushShape shape,
+                 EditMode mode, u16 color) {
+    u64 changed = 0;
+    if (shape == BrushShape::Sphere) {
+        if (count == 1) {
+            return draw_line(v, points[0], points[0], std::max(radius, 0.5f), mode, color);
+        }
+        for (usize i = 1; i < count; ++i) {
+            changed += draw_line(v, points[i - 1], points[i], std::max(radius, 0.5f), mode, color);
+        }
+        return changed;
+    }
+    const i32 h = std::max(0, static_cast<i32>(std::floor(radius)));
+    auto stamp = [&](IVec3 p) {
+        changed += fill_box(v, {p - IVec3{h, h, h}, p + IVec3{h, h, h}}, mode, color);
+    };
+    // Integer floor((a * (steps - k) + b * k) / steps + 1/2): identical on every machine and
+    // symmetric, so a stroke drawn backwards covers the same voxels.
+    auto lerp = [](i32 a, i32 b, i32 k, i32 steps) {
+        const i64 num = 2 * (static_cast<i64>(a) * (steps - k) + static_cast<i64>(b) * k) + steps;
+        const i64 den = 2 * static_cast<i64>(steps);
+        return static_cast<i32>(num >= 0 ? num / den : -((-num + den - 1) / den));
+    };
+    stamp(points[0]);
+    for (usize i = 1; i < count; ++i) {
+        const IVec3 a = points[i - 1], b = points[i];
+        const i32 steps = std::max({std::abs(b.x - a.x), std::abs(b.y - a.y), std::abs(b.z - a.z)});
+        for (i32 k = 1; k <= steps; ++k) {
+            stamp({lerp(a.x, b.x, k, steps), lerp(a.y, b.y, k, steps), lerp(a.z, b.z, k, steps)});
+        }
+    }
+    return changed;
+}
+
 u64 flood_fill(voxel::Volume& v, IVec3 start, u16 color, const IBox& limit, i32 plane_axis) {
     if (!limit.contains(start)) {
         return 0;

@@ -7,6 +7,7 @@
 #include "model/file.h"
 #include "model/model.h"
 #include "model/ops.h"
+#include "model/recipe.h"
 #include "model/session.h"
 #include "model/vox.h"
 #include "platform/platform.h"
@@ -14,6 +15,7 @@
 #include <algorithm>
 #include <bit>
 #include <cmath>
+#include <cstdlib>
 #include <format>
 #include <yyjson.h>
 
@@ -198,7 +200,7 @@ VfResult recorded(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* erro
     if (!d) {
         return H(e, p, out, error); // reports the error itself
     }
-    d->history.begin(*d, e.command_name, e.command_source);
+    d->history.begin(*d, e.command_name, e.command_source, params_to_json(p));
     const VfResult r = H(e, p, out, error);
     if (d->history.end(*d)) {
         d->dirty = true;
@@ -382,6 +384,7 @@ VfResult model_new(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* err
         m.palette.resize(1);
     }
     Document& d = e.models.create(std::move(m));
+    d.origin_palette = std::string(palette);
     out.begin_object();
     out.key("model");
     out.u64(d.id);
@@ -543,6 +546,7 @@ VfResult model_open(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* er
     d.active_part = active;
     d.path = path;
     d.dirty = false;
+    d.origin = model::Origin::File;
     write_opened(out, d);
     return VF_OK;
 }
@@ -566,6 +570,7 @@ VfResult model_import(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* 
     }
     Document& d = e.models.create(std::move(m));
     d.dirty = true; // not saved as .vfmodel yet; path stays empty
+    d.origin = model::Origin::Import;
     write_opened(out, d);
     return VF_OK;
 }
@@ -601,6 +606,221 @@ VfResult model_export(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* 
     out.u64(shapes);
     out.key("voxels");
     out.u64(d->model.voxel_count());
+    out.end_object();
+    return VF_OK;
+}
+
+// ---- recipes ----
+
+// Commands a recipe may run: edits of its own model and the selection that edits use. File,
+// document, history and clipboard commands are not steps (they reach outside the model).
+constexpr std::string_view kRecipeCommands[] = {
+    "model.palette.set",
+    "model.part.add",
+    "model.part.remove",
+    "model.part.set",
+    "model.set_voxels",
+    "model.fill_box",
+    "model.primitive",
+    "model.line",
+    "model.brush",
+    "model.flood_fill",
+    "model.paint",
+    "model.select",
+    "model.selection.delete",
+    "model.selection.paint",
+    "model.transform_selection",
+};
+// Steps that depend on the selection: model.recipe.record cannot replay them yet (the selection is
+// not in the history, ADR-030).
+constexpr std::string_view kSelectionCommands[] = {"model.selection.delete", "model.selection.paint",
+                                                   "model.transform_selection", "model.paste"};
+
+bool recipe_command_allowed(std::string_view name) {
+    return std::find(std::begin(kRecipeCommands), std::end(kRecipeCommands), name) !=
+           std::end(kRecipeCommands);
+}
+
+constexpr usize kMaxRecipeFile = 16u << 20;
+
+VfResult model_recipe_run(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* error) {
+    if (!check_keys(p, {"file", "text", "params", "name"}, error))
+        return VF_ERR_INVALID_ARG;
+    std::string_view file, text, name;
+    if (!params::get_str(p, "file", &file, error, false) ||
+        !params::get_str(p, "text", &text, error, false) || !params::get_str(p, "name", &name, error, false))
+        return VF_ERR_INVALID_ARG;
+    if (file.empty() == text.empty()) {
+        *error = "give either 'file' (path to a recipe .toml) or 'text' (the recipe itself)";
+        return VF_ERR_INVALID_ARG;
+    }
+    std::string source = "recipe", content;
+    if (!file.empty()) {
+        source = platform::path_absolute(file);
+        if (!platform::file_read_all(source, &content, kMaxRecipeFile, error))
+            return VF_ERR_NOT_FOUND;
+        text = content;
+    }
+    model::Recipe recipe;
+    if (!model::recipe_expand(text, source, params::get(p, "params"), &recipe, error))
+        return VF_ERR_VALIDATION;
+    for (usize i = 0; i < recipe.steps.size(); ++i) {
+        const model::RecipeStep& st = recipe.steps[i];
+        if (!recipe_command_allowed(st.cmd)) {
+            *error =
+                std::format("{}:{}: '{}' cannot be a recipe step (allowed: model.palette.set, model.part.*, "
+                            "model.set_voxels, fill_box, primitive, line, brush, flood_fill, paint, select, "
+                            "selection.delete/paint, transform_selection)",
+                            source, st.line, st.cmd);
+            return VF_ERR_VALIDATION;
+        }
+    }
+
+    Model m = Model::make_default(name.empty() ? std::string_view(recipe.name) : name);
+    m.voxel_size = recipe.voxel_size;
+    if (recipe.palette == "empty") {
+        m.palette.resize(1);
+    }
+    Document& d = e.models.create(std::move(m));
+    d.origin_palette = recipe.palette;
+    const u32 id = d.id;
+    // Every step is an ordinary command (one undo step each, source "recipe"), so the model's
+    // history is the recipe and model.recipe.record gives it back.
+    const std::string saved_source = e.command_source, saved_name = e.command_name;
+    JsonWriter sink;
+    VfResult r = VF_OK;
+    for (usize i = 0; i < recipe.steps.size() && r == VF_OK; ++i) {
+        const model::RecipeStep& st = recipe.steps[i];
+        std::string args = std::format("{{\"model\":{}", id);
+        args += st.args.size() > 2 ? "," + st.args.substr(1) : "}";
+        yyjson_doc* doc = yyjson_read(args.data(), args.size(), 0);
+        const CommandEntry* c = e.commands.find(st.cmd);
+        if (!doc || !c || !c->native) {
+            *error = std::format("internal: step {} cannot be dispatched", i);
+            r = VF_ERR_UNKNOWN;
+        } else {
+            e.command_source = "recipe";
+            e.command_name = st.cmd;
+            sink = JsonWriter();
+            std::string step_error;
+            r = c->native(e, yyjson_doc_get_root(doc), sink, &step_error);
+            if (r != VF_OK) {
+                *error = std::format("{}:{}: step {} ({}): {}", source, st.line, i, st.cmd, step_error);
+            }
+        }
+        yyjson_doc_free(doc);
+    }
+    e.command_source = saved_source;
+    e.command_name = saved_name;
+    if (r != VF_OK) {
+        e.models.close(id); // nothing half-built stays open
+        return r;
+    }
+    Document* built = e.models.find(id);
+    built->dirty = true;
+    out.begin_object();
+    out.key("model");
+    out.u64(id);
+    out.key("name");
+    out.string(built->model.name);
+    out.key("steps");
+    out.u64(recipe.steps.size());
+    out.key("parts");
+    out.u64(built->model.parts.size());
+    out.key("voxels");
+    out.u64(built->model.voxel_count());
+    out.key("hash");
+    out.string(std::format("{:016x}", built->model.hash()));
+    out.end_object();
+    return VF_OK;
+}
+
+// Removes the "model" key from a command's params JSON (a recipe addresses its own model).
+std::string strip_model_key(const std::string& json) {
+    yyjson_doc* doc = yyjson_read(json.data(), json.size(), 0);
+    yyjson_mut_doc* mdoc = doc ? yyjson_doc_mut_copy(doc, nullptr) : nullptr;
+    yyjson_doc_free(doc);
+    if (!mdoc) {
+        return "{}";
+    }
+    yyjson_mut_val* root = yyjson_mut_doc_get_root(mdoc);
+    if (yyjson_mut_is_obj(root)) {
+        yyjson_mut_obj_remove_key(root, "model");
+    }
+    usize len = 0;
+    char* s = yyjson_mut_write(mdoc, 0, &len);
+    std::string result = s ? std::string(s, len) : "{}";
+    std::free(s);
+    yyjson_mut_doc_free(mdoc);
+    return result;
+}
+
+VfResult model_recipe_record(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* error) {
+    if (!check_keys(p, {"model", "path", "description"}, error))
+        return VF_ERR_INVALID_ARG;
+    Document* d = get_doc(e, p, error);
+    if (!d)
+        return VF_ERR_NOT_FOUND;
+    std::string_view path, description;
+    if (!params::get_str(p, "path", &path, error, false) ||
+        !params::get_str(p, "description", &description, error, false))
+        return VF_ERR_INVALID_ARG;
+    if (!path.empty() && !path.ends_with(".toml")) {
+        *error = "'path' must end with .toml (for example \"recipes/chair.recipe.toml\")";
+        return VF_ERR_INVALID_ARG;
+    }
+    if (d->origin != model::Origin::New) {
+        *error = std::format("model {} was {}: a recipe replays only the commands made since model.new or "
+                             "model.recipe.run, and this model has voxels from a file",
+                             d->id,
+                             d->origin == model::Origin::File ? "opened from a file" : "imported from .vox");
+        return VF_ERR_VALIDATION;
+    }
+    if (d->history.evicted() > 0) {
+        *error =
+            std::format("the oldest {} steps of model {} were evicted from the undo history (memory budget): "
+                        "the recipe cannot be complete",
+                        d->history.evicted(), d->id);
+        return VF_ERR_VALIDATION;
+    }
+    model::Recipe recipe;
+    recipe.description = std::string(description);
+    recipe.name = d->model.name;
+    recipe.voxel_size = d->model.voxel_size;
+    recipe.palette = d->origin_palette;
+    const auto& steps = d->history.steps();
+    for (usize i = 0; i < d->history.position(); ++i) {
+        const model::HistoryStep& s = steps[i];
+        const bool selection = std::find(std::begin(kSelectionCommands), std::end(kSelectionCommands),
+                                         s.label) != std::end(kSelectionCommands);
+        if (selection || !recipe_command_allowed(s.label) || s.args.empty()) {
+            *error = std::format(
+                "history step {} ({}) cannot be recorded{}: undo it or rebuild without it", i, s.label,
+                selection ? " yet: it depends on the selection, which the history does not keep" : "");
+            return VF_ERR_VALIDATION;
+        }
+        recipe.steps.push_back({s.label, strip_model_key(s.args), 0});
+    }
+    const std::string text = model::recipe_to_toml(recipe);
+    std::string abs;
+    if (!path.empty()) {
+        abs = platform::path_absolute(path);
+        if (!platform::file_write_atomic(abs, text, error))
+            return VF_ERR_UNKNOWN;
+    }
+    out.begin_object();
+    out.key("steps");
+    out.u64(recipe.steps.size());
+    out.key("hash");
+    out.string(std::format("{:016x}", d->model.hash()));
+    if (!abs.empty()) {
+        out.key("path");
+        out.string(abs);
+    }
+    out.key("bytes");
+    out.u64(text.size());
+    out.key("recipe");
+    out.string(text);
     out.end_object();
     return VF_OK;
 }
@@ -1096,6 +1316,69 @@ VfResult model_line(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* er
                       error))
         return VF_ERR_INVALID_ARG;
     write_edit(out, *d, *part, model::draw_line(part->volume, a, b, radius, mode, color));
+    return VF_OK;
+}
+
+VfResult model_brush(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* error) {
+    if (!check_keys(p, {"model", "part", "points", "radius", "shape", "color", "mode"}, error))
+        return VF_ERR_INVALID_ARG;
+    Document* d = get_doc(e, p, error);
+    if (!d)
+        return VF_ERR_NOT_FOUND;
+    Part* part = get_edit_part(*d, p, error);
+    if (!part)
+        return VF_ERR_INVALID_ARG;
+    yyjson_val* pts = params::get(p, "points");
+    constexpr usize kMaxPoints = 4096;
+    if (!pts || !yyjson_is_arr(pts) || yyjson_arr_size(pts) == 0 || yyjson_arr_size(pts) > kMaxPoints) {
+        *error =
+            std::format("'points' must be an array of 1..{} [x, y, z] (one point = one stamp)", kMaxPoints);
+        return VF_ERR_INVALID_ARG;
+    }
+    std::vector<IVec3> points;
+    points.reserve(yyjson_arr_size(pts));
+    usize idx = 0, max = 0;
+    yyjson_val* it = nullptr;
+    yyjson_arr_foreach(pts, idx, max, it) {
+        IVec3 v;
+        if (!vec3_from(it, &v) || yyjson_arr_size(it) != 3) {
+            *error = std::format("points[{}] must be [x, y, z] with integers in ±{}", idx,
+                                 model::kModelCoordLimit);
+            return VF_ERR_INVALID_ARG;
+        }
+        points.push_back(v);
+    }
+    f32 radius = 1.0f;
+    std::string_view shape_name = "sphere";
+    EditMode mode;
+    u16 color;
+    if (!get_f32(p, "radius", 1.0f, 0.0f, 64.0f, &radius, error) ||
+        !params::get_str(p, "shape", &shape_name, error, false) ||
+        !get_mode_color(*d, p, &mode, &color, error))
+        return VF_ERR_INVALID_ARG;
+    model::BrushShape shape;
+    if (shape_name == "sphere") {
+        shape = model::BrushShape::Sphere;
+    } else if (shape_name == "cube") {
+        shape = model::BrushShape::Cube;
+    } else {
+        *error = "'shape' must be \"sphere\" or \"cube\"";
+        return VF_ERR_INVALID_ARG;
+    }
+    // Every segment is bounded by its own box: the sum of their volumes bounds the work.
+    const i32 r = static_cast<i32>(std::ceil(radius));
+    u64 work = 0;
+    for (usize i = 0; i < points.size(); ++i) {
+        const IVec3 a = points[i == 0 ? 0 : i - 1], b = points[i];
+        work += static_cast<u64>(IBox{min3(a, b) - IVec3{r, r, r}, max3(a, b) + IVec3{r, r, r}}.volume());
+    }
+    if (work > kMaxShapeVoxels) {
+        *error = std::format("brush: the stroke covers {} voxels, the limit is {}: split it", work,
+                             kMaxShapeVoxels);
+        return VF_ERR_INVALID_ARG;
+    }
+    write_edit(out, *d, *part,
+               model::brush_stroke(part->volume, points.data(), points.size(), radius, shape, mode, color));
     return VF_OK;
 }
 
@@ -1864,10 +2147,10 @@ constexpr const char* kNoParams = R"({"type":"object","properties":{},"additiona
     R"j("part":{"type":["integer","string"],"description":"part id or name; default or \"*\": all visible parts"})j"
 #define VF_M_VEC3(name, doc)                                                                                 \
     "\"" name "\":{\"type\":\"array\",\"items\":{\"type\":\"integer\"},\"minItems\":3,\"maxItems\":3,"       \
-              "\"description\":\"" doc "\"}"
+    "\"description\":\"" doc "\"}"
 #define VF_M_COLOR(name)                                                                                     \
     "\"" name "\":{\"type\":[\"integer\",\"string\"],\"description\":\"palette index, palette name, "        \
-              "\\\"empty\\\" or \\\"#rrggbb[aa]\\\" (added to the palette if new)\"}"
+    "\\\"empty\\\" or \\\"#rrggbb[aa]\\\" (added to the palette if new)\"}"
 #define VF_M_MODE                                                                                            \
     R"j("mode":{"type":"string","enum":["add","remove","paint"],"default":"add","description":"add: write colour; remove: erase; paint: recolour non-empty voxels"})j"
 #define VF_M_AXIS(name, def)                                                                                 \
@@ -1876,328 +2159,341 @@ constexpr const char* kNoParams = R"({"type":"object","properties":{},"additiona
 } // namespace
 
 void register_model_commands(VfEngine& e) {
-    const NativeCommandDesc
-        list[] =
-            {
-                {"model.new", CmdKind::Command, kModelEdit,
-                 "Creates a voxel model with one empty part \"body\" and makes it active. Y is up, the model "
-                 "faces +Z; a "
-                 "voxel is a palette index (0 = empty).",
-                 R"j({"type":"object","properties":{"name":{"type":"string","default":"untitled"},"voxel_size":{"type":"number","default":0.0625,"description":"metres per voxel"},"palette":{"type":"string","enum":["default","empty"],"default":"default","description":"default: 32 named colours (red, skin, wood...)"}},"additionalProperties":false})j",
-                 model_new},
-                {"model.close", CmdKind::Command, kModelEdit,
-                 "Closes a model (unsaved changes are lost; the result says if there were any).",
-                 "{\"type\":\"object\",\"properties\":{" VF_M_MODEL "},\"additionalProperties\":false}",
-                 model_close},
-                {"model.activate", CmdKind::Command, kModelEdit,
-                 "Makes a model the default target of model.* commands.",
-                 "{\"type\":\"object\",\"properties\":{" VF_M_MODEL
-                 "},\"required\":[\"model\"],\"additionalProperties\":false}",
-                 model_activate},
-                {"model.list", CmdKind::Query, VF_CMD_FLAG_AI_EXPOSED,
-                 "Open models with parts, voxel counts, path and dirty flag.", kNoParams, model_list},
-                {"model.save", CmdKind::Command, kModelEdit,
-                 "Saves a model as <name>.vfmodel.toml (meta, palette, parts: readable text) plus "
-                 "<name>.vfmodel.bin "
-                 "(voxels, zstd) next to it. Without 'path' saves where it was opened or last saved. Equal "
-                 "models give "
-                 "byte-identical files. Paths are relative to the engine's working directory or absolute.",
-                 "{\"type\":\"object\",\"properties\":{" VF_M_MODEL
-                 ",\"path\":{\"type\":\"string\",\"description\":\"ends with "
-                 ".vfmodel.toml\"}},\"additionalProperties\":false}",
-                 model_save},
-                {"model.open", CmdKind::Command, kModelEdit,
-                 "Opens a .vfmodel.toml (and its .vfmodel.bin) as a new model and makes it active. Errors "
-                 "name the file, "
-                 "line and what to fix. The result has model.hash for checking a save/open round trip.",
-                 R"j({"type":"object","properties":{"path":{"type":"string","description":"ends with .vfmodel.toml"}},"required":["path"],"additionalProperties":false})j",
-                 model_open},
-                {"model.import", CmdKind::Command, kModelEdit,
-                 "Imports a MagicaVoxel .vox as a new model: every shape of the scene becomes a part (name "
-                 "from the "
-                 "scene, translations and rotations applied), palette indices 1..255 and materials kept. "
-                 ".vox is Z-up: "
-                 "engine (x, y, z) = vox (x, z, -y).",
-                 R"j({"type":"object","properties":{"path":{"type":"string","description":"ends with .vox"},"name":{"type":"string","description":"model name (default: the file name)"}},"required":["path"],"additionalProperties":false})j",
-                 model_import},
-                {"model.export", CmdKind::Command, kModelEdit,
-                 "Exports a model to MagicaVoxel .vox: one shape per non-empty part at its place. Fails if "
-                 "the model uses "
-                 "more than 255 colours or a part exceeds 256 voxels along an axis. Lost: palette names, "
-                 "part parents "
-                 "and locks.",
-                 "{\"type\":\"object\",\"properties\":{" VF_M_MODEL
-                 ",\"path\":{\"type\":\"string\",\"description\":\"ends with "
-                 ".vox\"}},\"required\":[\"path\"],\"additionalProperties\":false}",
-                 model_export},
-                {"model.palette.get", CmdKind::Query, VF_CMD_FLAG_AI_EXPOSED,
-                 "Palette entries (index, colour, name, material) from `offset`.",
-                 "{\"type\":\"object\",\"properties\":{" VF_M_MODEL
-                 ",\"offset\":{\"type\":\"integer\",\"minimum\":1,\"default\":1},\"limit\":{\"type\":"
-                 "\"integer\",\"minimum\":1,\"default\":256}},\"additionalProperties\":false}",
-                 model_palette_get},
-                {"model.palette.set", CmdKind::Command, kModelEdit,
-                 "Changes palette entries or appends new ones (no index, or index = size + 1). All entries "
-                 "are validated "
-                 "before any is applied.",
-                 "{\"type\":\"object\",\"properties\":{" VF_M_MODEL
-                 ",\"entries\":{\"type\":\"array\",\"minItems\":1,\"items\":{\"type\":\"object\","
-                 "\"properties\":{\"index\":{\"type\":\"integer\",\"minimum\":1},\"color\":{\"type\":"
-                 "\"string\",\"description\":\"#rrggbb or "
-                 "#rrggbbaa\"},\"name\":{\"type\":\"string\"},\"material\":{\"type\":\"string\",\"enum\":["
-                 "\"diffuse\",\"metal\",\"emissive\",\"glass\"]},\"roughness\":{\"type\":\"number\","
-                 "\"minimum\":0,\"maximum\":1},\"emission\":{\"type\":\"number\",\"minimum\":0}},"
-                 "\"additionalProperties\":false}}},\"required\":[\"entries\"],\"additionalProperties\":"
-                 "false}",
-                 recorded<model_palette_set>},
-                {"model.part.add", CmdKind::Command, kModelEdit,
-                 "Adds an empty part (like a Blender object) and by default makes it the active part.",
-                 "{\"type\":\"object\",\"properties\":{" VF_M_MODEL
-                 ",\"name\":{\"type\":\"string\"},\"parent\":{\"type\":[\"integer\",\"string\"]}," VF_M_VEC3(
-                     "offset",
-                     "translation in voxels") ",\"active\":{\"type\":\"boolean\",\"default\":true}},"
-                                              "\"required\":[\"name\"],\"additionalProperties\":false}",
-                 recorded<model_part_add>},
-                {"model.part.remove", CmdKind::Command, kModelEdit,
-                 "Removes a part with its voxels; its children move to its parent. The last part cannot be "
-                 "removed.",
-                 "{\"type\":\"object\",\"properties\":{" VF_M_MODEL
-                 ",\"part\":{\"type\":[\"integer\",\"string\"]}},\"required\":[\"part\"],"
-                 "\"additionalProperties\":false}",
-                 recorded<model_part_remove>},
-                {"model.part.set", CmdKind::Command, kModelEdit,
-                 "Changes a part: name, parent (0 = root), offset, visible, locked (locked parts refuse "
-                 "edits), active.",
-                 "{\"type\":\"object\",\"properties\":{" VF_M_MODEL
-                 ",\"part\":{\"type\":[\"integer\",\"string\"]},\"name\":{\"type\":\"string\"},\"parent\":{"
-                 "\"type\":[\"integer\",\"string\"]}," VF_M_VEC3(
-                     "offset",
-                     "translation in voxels") ",\"visible\":{\"type\":\"boolean\"},\"locked\":{\"type\":"
-                                              "\"boolean\"},\"active\":{\"type\":\"boolean\"}},\"required\":["
-                                              "\"part\"],\"additionalProperties\":false}",
-                 recorded<model_part_set>},
-                {"model.part.list", CmdKind::Query, VF_CMD_FLAG_AI_EXPOSED,
-                 "Parts with flags, offsets, voxel counts and bounds.",
-                 "{\"type\":\"object\",\"properties\":{" VF_M_MODEL "},\"additionalProperties\":false}",
-                 model_part_list},
-                {"model.set_voxels", CmdKind::Command, kModelEdit,
-                 "Sets single voxels: [x, y, z, color] or [x, y, z] with the top-level colour (colour 0 / "
-                 "\"empty\" erases). "
-                 "Batch: up to 1 000 000 per call.",
-                 "{\"type\":\"object\",\"properties\":{" VF_M_MODEL "," VF_M_PART_EDIT
-                 ",\"voxels\":{\"type\":\"array\",\"items\":{\"type\":\"array\"},\"minItems\":1}," VF_M_COLOR(
-                     "color") "},\"required\":[\"voxels\"],\"additionalProperties\":false}",
-                 recorded<model_set_voxels>},
-                {"model.fill_box", CmdKind::Command, kModelEdit,
-                 "Fills the box min..max (inclusive corners, any order) in the part: add, remove or paint.",
-                 "{\"type\":\"object\",\"properties\":{" VF_M_MODEL "," VF_M_PART_EDIT
-                 "," VF_M_VEC3("min", "corner") "," VF_M_VEC3(
-                     "max",
-                     "opposite corner (inclusive)") "," VF_M_COLOR("color") "," VF_M_MODE
-                                                                            "},\"required\":[\"min\",\"max\"]"
-                                                                            ",\"additionalProperties\":"
-                                                                            "false}",
-                 recorded<model_fill_box>},
-                {"model.primitive", CmdKind::Command, kModelEdit,
-                 "Draws a shape inscribed in the box min..max: box, ellipsoid, cylinder, cone, pyramid, "
-                 "torus (axis for "
-                 "cylinder/cone/pyramid/torus; flip puts the apex at the low end; hollow = shell thickness).",
-                 "{\"type\":\"object\",\"properties\":{" VF_M_MODEL "," VF_M_PART_EDIT
-                 ",\"shape\":{\"type\":\"string\",\"enum\":[\"box\",\"ellipsoid\",\"cylinder\",\"cone\","
-                 "\"pyramid\",\"torus\"]}," VF_M_VEC3("min", "corner") "," VF_M_VEC3(
-                     "max",
-                     "opposite corner (inclusive)") "," VF_M_COLOR("color") "," VF_M_MODE
-                                                                            "," VF_M_AXIS(
-                                                                                "axis",
-                                                                                "y") ",\"flip\":{\"type\":"
-                                                                                     "\"boolean\","
-                                                                                     "\"default\":false},"
-                                                                                     "\"hollow\":{\"type\":"
-                                                                                     "\"integer\","
-                                                                                     "\"minimum\":0,"
-                                                                                     "\"default\":0}},"
-                                                                                     "\"required\":["
-                                                                                     "\"shape\",\"min\","
-                                                                                     "\"max\"],"
-                                                                                     "\"additionalProperties"
-                                                                                     "\":false}",
-                 recorded<model_primitive>},
-                {"model.line", CmdKind::Command, kModelEdit,
-                 "Draws a line from..to: radius 0 is a connected one-voxel line, radius > 0 a capsule.",
-                 "{\"type\":\"object\",\"properties\":{" VF_M_MODEL "," VF_M_PART_EDIT
-                 "," VF_M_VEC3("from", "start voxel") "," VF_M_VEC3(
-                     "to", "end voxel") ",\"radius\":{\"type\":\"number\",\"minimum\":0,\"default\":0}"
-                                        "," VF_M_COLOR("color") "," VF_M_MODE
-                                                                "},\"required\":[\"from\",\"to\"],"
-                                                                "\"additionalProperties\":false}",
-                 recorded<model_line>},
-                {"model.flood_fill", CmdKind::Command, kModelEdit,
-                 "Replaces the 6-connected region of voxels equal to the start voxel by `color` (empty "
-                 "regions too). Limited "
-                 "to min..max, by default the part's bounds grown by one voxel; `plane` keeps the fill in "
-                 "one layer.",
-                 "{\"type\":\"object\",\"properties\":{" VF_M_MODEL "," VF_M_PART_EDIT
-                 "," VF_M_VEC3("start", "seed voxel") "," VF_M_COLOR("color") ",\"plane\":{\"type\":"
-                                                                              "\"string\",\"enum\":[\"x\","
-                                                                              "\"y\",\"z\"],\"description\":"
-                                                                              "\"2D fill in the layer of "
-                                                                              "start\"}," VF_M_VEC3("min", "l"
-                                                                                                           "i"
-                                                                                                           "m"
-                                                                                                           "i"
-                                                                                                           "t"
-                                                                                                           " "
-                                                                                                           "c"
-                                                                                                           "o"
-                                                                                                           "r"
-                                                                                                           "n"
-                                                                                                           "e"
-                                                                                                           "r") "," VF_M_VEC3(
-                                                                                  "max",
-                                                                                  "limit corner") "},"
-                                                                                                  "\"required"
-                                                                                                  "\":["
-                                                                                                  "\"start\","
-                                                                                                  "\"color\"]"
-                                                                                                  ",\"additio"
-                                                                                                  "nalPropert"
-                                                                                                  "ies\":"
-                                                                                                  "false}",
-                 recorded<model_flood_fill>},
-                {"model.paint", CmdKind::Command, kModelEdit,
-                 "Recolours non-empty voxels of the part (only those of colour `from`, if given) inside "
-                 "min..max (default: "
-                 "the whole part).",
-                 "{\"type\":\"object\",\"properties\":{" VF_M_MODEL "," VF_M_PART_EDIT
-                 "," VF_M_COLOR("color") "," VF_M_COLOR("from") "," VF_M_VEC3("min", "corner") "," VF_M_VEC3(
-                     "max", "corner") "},\"required\":[\"color\"],\"additionalProperties\":false}",
-                 recorded<model_paint>},
-                {"model.get_voxels", CmdKind::Query, VF_CMD_FLAG_AI_EXPOSED,
-                 "Voxels of the box min..max (up to 2^20): list of non-empty [x, y, z, color] or dense "
-                 "values.",
-                 "{\"type\":\"object\",\"properties\":{" VF_M_MODEL "," VF_M_PART_VIEW
-                 "," VF_M_VEC3("min", "corner") "," VF_M_VEC3(
-                     "max", "corner") ",\"format\":{\"type\":\"string\",\"enum\":[\"list\",\"dense\"],"
-                                      "\"default\":\"list\"},\"limit\":{\"type\":\"integer\",\"minimum\":1,"
-                                      "\"maximum\":100000,\"default\":10000}},\"required\":[\"min\",\"max\"],"
-                                      "\"additionalProperties\":false}",
-                 model_get_voxels},
-                {"model.hash", CmdKind::Query, VF_CMD_FLAG_AI_EXPOSED,
-                 "Deterministic hash of the model (palette, parts, voxels). Equal commands on equal files "
-                 "give equal hashes.",
-                 "{\"type\":\"object\",\"properties\":{" VF_M_MODEL "},\"additionalProperties\":false}",
-                 model_hash},
-                {"model.stats", CmdKind::Query, VF_CMD_FLAG_AI_EXPOSED,
-                 "Size and content: voxel count, bounds, colours used with counts, bricks, memory, "
-                 "6-connected components "
-                 "(null if the bounds exceed 2^24 voxels).",
-                 "{\"type\":\"object\",\"properties\":{" VF_M_MODEL "," VF_M_PART_VIEW
-                 "},\"additionalProperties\":false}",
-                 model_stats},
-                {"model.ascii_slice", CmdKind::Query, VF_CMD_FLAG_AI_EXPOSED,
-                 "One layer of the model as text: a character per voxel ('.' empty, legend maps characters "
-                 "to colours). Axis "
-                 "z reads like the front view, x like the right view, y like the top view.",
-                 "{\"type\":\"object\",\"properties\":{" VF_M_MODEL "," VF_M_PART_VIEW
-                 "," VF_M_AXIS("axis", "y") ",\"layer\":{\"type\":\"integer\",\"description\":\"coordinate "
-                                            "along axis\"}," VF_M_VEC3("min", "crop corner (default: model "
-                                                                              "bounds)") "," VF_M_VEC3(
-                                                "max", "crop corner") "},\"required\":[\"layer\"],"
-                                                                      "\"additionalProperties\":false}",
-                 model_ascii_slice},
-                {"model.projection", CmdKind::Query, VF_CMD_FLAG_AI_EXPOSED,
-                 "Silhouette of the model from a side as text: the nearest voxel's colour per pixel and its "
-                 "depth.",
-                 "{\"type\":\"object\",\"properties\":{" VF_M_MODEL "," VF_M_PART_VIEW
-                 ",\"view\":{\"type\":\"string\",\"enum\":[\"front\",\"back\",\"left\",\"right\",\"top\","
-                 "\"bottom\"],\"default\":\"front\"}," VF_M_VEC3(
-                     "min",
-                     "crop corner (default: model bounds)") "," VF_M_VEC3("max",
-                                                                          "crop corner") "},"
-                                                                                         "\"additionalPropert"
-                                                                                         "ies\":false}",
-                 model_projection},
-                {"model.undo", CmdKind::Command, kModelEdit,
-                 "Undoes the last `steps` changes of the model (each editing command is one step).",
-                 "{\"type\":\"object\",\"properties\":{" VF_M_MODEL
-                 ",\"steps\":{\"type\":\"integer\",\"minimum\":1,\"default\":1}},\"additionalProperties\":"
-                 "false}",
-                 model_undo},
-                {"model.redo", CmdKind::Command, kModelEdit,
-                 "Redoes `steps` undone changes (a new edit drops them).",
-                 "{\"type\":\"object\",\"properties\":{" VF_M_MODEL
-                 ",\"steps\":{\"type\":\"integer\",\"minimum\":1,\"default\":1}},\"additionalProperties\":"
-                 "false}",
-                 model_redo},
-                {"model.history", CmdKind::Query, VF_CMD_FLAG_AI_EXPOSED,
-                 "Undo history: the newest `limit` steps with command, source, touched bricks and memory; "
-                 "`position` = "
-                 "number of applied steps. Old steps are evicted above the memory budget (512 MB).",
-                 "{\"type\":\"object\",\"properties\":{" VF_M_MODEL
-                 ",\"limit\":{\"type\":\"integer\",\"minimum\":1,\"default\":50}},\"additionalProperties\":"
-                 "false}",
-                 model_history},
-                {"model.select", CmdKind::Command, kModelEdit,
-                 "Selects non-empty voxels of a part (default: the active part): by box (min..max), color "
-                 "(optionally "
-                 "within min..max), wand (connected from start; same_color=false: any colour), all, invert, "
-                 "none. mode: "
-                 "replace, add, subtract, intersect. The selection is not saved and not undone.",
-                 "{\"type\":\"object\",\"properties\":{" VF_M_MODEL "," VF_M_PART_EDIT
-                 ",\"by\":{\"type\":\"string\",\"enum\":[\"box\",\"color\",\"wand\",\"all\",\"invert\","
-                 "\"none\"]},\"mode\":{\"type\":\"string\",\"enum\":[\"replace\",\"add\",\"subtract\","
-                 "\"intersect\"],\"default\":\"replace\"}," VF_M_VEC3("min", "corner") "," VF_M_VEC3(
-                     "max",
-                     "corner") "," VF_M_COLOR("color") "," VF_M_VEC3("start",
-                                                                     "wand seed voxel") ",\"same_color\":{"
-                                                                                        "\"type\":"
-                                                                                        "\"boolean\","
-                                                                                        "\"default\":true}},"
-                                                                                        "\"required\":["
-                                                                                        "\"by\"],"
-                                                                                        "\"additionalProperti"
-                                                                                        "es\":false}",
-                 model_select},
-                {"model.selection", CmdKind::Query, VF_CMD_FLAG_AI_EXPOSED,
-                 "The current selection (made by a person in the editor or by model.select): part, voxel "
-                 "count, bounds, "
-                 "colours.",
-                 "{\"type\":\"object\",\"properties\":{" VF_M_MODEL "},\"additionalProperties\":false}",
-                 model_selection},
-                {"model.selection.delete", CmdKind::Command, kModelEdit, "Erases the selected voxels.",
-                 "{\"type\":\"object\",\"properties\":{" VF_M_MODEL "},\"additionalProperties\":false}",
-                 recorded<model_selection_delete>},
-                {"model.selection.paint", CmdKind::Command, kModelEdit, "Recolours the selected voxels.",
-                 "{\"type\":\"object\",\"properties\":{" VF_M_MODEL
-                 "," VF_M_COLOR("color") "},\"required\":[\"color\"],\"additionalProperties\":false}",
-                 recorded<model_selection_paint>},
-                {"model.transform_selection", CmdKind::Command, kModelEdit,
-                 "Moves the selected voxels: mirror along an axis, rotate by quarter turns (right-hand rule) "
-                 "around the "
-                 "selection centre, then move by an offset; copy=true keeps the originals. The selection "
-                 "follows.",
-                 "{\"type\":\"object\",\"properties\":{" VF_M_MODEL "," VF_M_VEC3(
-                     "move",
-                     "offset in voxels") ",\"rotate\":{\"type\":\"string\",\"enum\":[\"x\",\"y\",\"z\"]},"
+    const NativeCommandDesc list[] = {
+        {"model.new", CmdKind::Command, kModelEdit,
+         "Creates a voxel model with one empty part \"body\" and makes it active. Y is up, the model "
+         "faces +Z; a "
+         "voxel is a palette index (0 = empty).",
+         R"j({"type":"object","properties":{"name":{"type":"string","default":"untitled"},"voxel_size":{"type":"number","default":0.0625,"description":"metres per voxel"},"palette":{"type":"string","enum":["default","empty"],"default":"default","description":"default: 32 named colours (red, skin, wood...)"}},"additionalProperties":false})j",
+         model_new},
+        {"model.close", CmdKind::Command, kModelEdit,
+         "Closes a model (unsaved changes are lost; the result says if there were any).",
+         "{\"type\":\"object\",\"properties\":{" VF_M_MODEL "},\"additionalProperties\":false}", model_close},
+        {"model.activate", CmdKind::Command, kModelEdit,
+         "Makes a model the default target of model.* commands.",
+         "{\"type\":\"object\",\"properties\":{" VF_M_MODEL
+         "},\"required\":[\"model\"],\"additionalProperties\":false}",
+         model_activate},
+        {"model.list", CmdKind::Query, VF_CMD_FLAG_AI_EXPOSED,
+         "Open models with parts, voxel counts, path and dirty flag.", kNoParams, model_list},
+        {"model.save", CmdKind::Command, kModelEdit,
+         "Saves a model as <name>.vfmodel.toml (meta, palette, parts: readable text) plus "
+         "<name>.vfmodel.bin "
+         "(voxels, zstd) next to it. Without 'path' saves where it was opened or last saved. Equal "
+         "models give "
+         "byte-identical files. Paths are relative to the engine's working directory or absolute.",
+         "{\"type\":\"object\",\"properties\":{" VF_M_MODEL
+         ",\"path\":{\"type\":\"string\",\"description\":\"ends with "
+         ".vfmodel.toml\"}},\"additionalProperties\":false}",
+         model_save},
+        {"model.open", CmdKind::Command, kModelEdit,
+         "Opens a .vfmodel.toml (and its .vfmodel.bin) as a new model and makes it active. Errors "
+         "name the file, "
+         "line and what to fix. The result has model.hash for checking a save/open round trip.",
+         R"j({"type":"object","properties":{"path":{"type":"string","description":"ends with .vfmodel.toml"}},"required":["path"],"additionalProperties":false})j",
+         model_open},
+        {"model.import", CmdKind::Command, kModelEdit,
+         "Imports a MagicaVoxel .vox as a new model: every shape of the scene becomes a part (name "
+         "from the "
+         "scene, translations and rotations applied), palette indices 1..255 and materials kept. "
+         ".vox is Z-up: "
+         "engine (x, y, z) = vox (x, z, -y).",
+         R"j({"type":"object","properties":{"path":{"type":"string","description":"ends with .vox"},"name":{"type":"string","description":"model name (default: the file name)"}},"required":["path"],"additionalProperties":false})j",
+         model_import},
+        {"model.export", CmdKind::Command, kModelEdit,
+         "Exports a model to MagicaVoxel .vox: one shape per non-empty part at its place. Fails if "
+         "the model uses "
+         "more than 255 colours or a part exceeds 256 voxels along an axis. Lost: palette names, "
+         "part parents "
+         "and locks.",
+         "{\"type\":\"object\",\"properties\":{" VF_M_MODEL
+         ",\"path\":{\"type\":\"string\",\"description\":\"ends with "
+         ".vox\"}},\"required\":[\"path\"],\"additionalProperties\":false}",
+         model_export},
+        {"model.recipe.run", CmdKind::Command, kModelEdit,
+         "Builds a new model from a recipe: TOML with [model] (name, voxel_size, palette), [params] and "
+         "[[step]] cmd/args/repeat. In args \"$p\" is a parameter, \"=expr\" a number computed from "
+         "parameters (+ - * / // % min max abs floor ceil round sqrt), \"{expr}\" inside strings is "
+         "replaced (\"leg_{i}\"); repeat = n runs a step n times with i = 0..n-1. Every step is one "
+         "undo step. On an error nothing stays open and the error names the line.",
+         R"j({"type":"object","properties":{"file":{"type":"string","description":"recipe .toml (relative to the engine's working directory)"},"text":{"type":"string","description":"the recipe itself instead of a file"},"params":{"type":"object","description":"overrides of [params]"},"name":{"type":"string","description":"model name (default: [model] name)"}},"additionalProperties":false})j",
+         model_recipe_run},
+        {"model.recipe.record", CmdKind::Command, kModelEdit,
+         "Turns a model's undo history into a recipe (TOML, plain values): model.recipe.run of it gives the "
+         "same model.hash. Works for models made by model.new or model.recipe.run; selection operations "
+         "cannot be recorded yet.",
+         "{\"type\":\"object\",\"properties\":{" VF_M_MODEL
+         ",\"path\":{\"type\":\"string\",\"description\":\"also write the recipe here "
+         "(.toml)\"},\"description\":{\"type\":\"string\"}},\"additionalProperties\":false}",
+         model_recipe_record},
+        {"model.palette.get", CmdKind::Query, VF_CMD_FLAG_AI_EXPOSED,
+         "Palette entries (index, colour, name, material) from `offset`.",
+         "{\"type\":\"object\",\"properties\":{" VF_M_MODEL
+         ",\"offset\":{\"type\":\"integer\",\"minimum\":1,\"default\":1},\"limit\":{\"type\":"
+         "\"integer\",\"minimum\":1,\"default\":256}},\"additionalProperties\":false}",
+         model_palette_get},
+        {"model.palette.set", CmdKind::Command, kModelEdit,
+         "Changes palette entries or appends new ones (no index, or index = size + 1). All entries "
+         "are validated "
+         "before any is applied.",
+         "{\"type\":\"object\",\"properties\":{" VF_M_MODEL
+         ",\"entries\":{\"type\":\"array\",\"minItems\":1,\"items\":{\"type\":\"object\","
+         "\"properties\":{\"index\":{\"type\":\"integer\",\"minimum\":1},\"color\":{\"type\":"
+         "\"string\",\"description\":\"#rrggbb or "
+         "#rrggbbaa\"},\"name\":{\"type\":\"string\"},\"material\":{\"type\":\"string\",\"enum\":["
+         "\"diffuse\",\"metal\",\"emissive\",\"glass\"]},\"roughness\":{\"type\":\"number\","
+         "\"minimum\":0,\"maximum\":1},\"emission\":{\"type\":\"number\",\"minimum\":0}},"
+         "\"additionalProperties\":false}}},\"required\":[\"entries\"],\"additionalProperties\":"
+         "false}",
+         recorded<model_palette_set>},
+        {"model.part.add", CmdKind::Command, kModelEdit,
+         "Adds an empty part (like a Blender object) and by default makes it the active part.",
+         "{\"type\":\"object\",\"properties\":{" VF_M_MODEL
+         ",\"name\":{\"type\":\"string\"},\"parent\":{\"type\":[\"integer\",\"string\"]}," VF_M_VEC3(
+             "offset", "translation in voxels") ",\"active\":{\"type\":\"boolean\",\"default\":true}},"
+                                                "\"required\":[\"name\"],\"additionalProperties\":false}",
+         recorded<model_part_add>},
+        {"model.part.remove", CmdKind::Command, kModelEdit,
+         "Removes a part with its voxels; its children move to its parent. The last part cannot be "
+         "removed.",
+         "{\"type\":\"object\",\"properties\":{" VF_M_MODEL
+         ",\"part\":{\"type\":[\"integer\",\"string\"]}},\"required\":[\"part\"],"
+         "\"additionalProperties\":false}",
+         recorded<model_part_remove>},
+        {"model.part.set", CmdKind::Command, kModelEdit,
+         "Changes a part: name, parent (0 = root), offset, visible, locked (locked parts refuse "
+         "edits), active.",
+         "{\"type\":\"object\",\"properties\":{" VF_M_MODEL
+         ",\"part\":{\"type\":[\"integer\",\"string\"]},\"name\":{\"type\":\"string\"},\"parent\":{"
+         "\"type\":[\"integer\",\"string\"]}," VF_M_VEC3(
+             "offset",
+             "translation in voxels") ",\"visible\":{\"type\":\"boolean\"},\"locked\":{\"type\":"
+                                      "\"boolean\"},\"active\":{\"type\":\"boolean\"}},\"required\":["
+                                      "\"part\"],\"additionalProperties\":false}",
+         recorded<model_part_set>},
+        {"model.part.list", CmdKind::Query, VF_CMD_FLAG_AI_EXPOSED,
+         "Parts with flags, offsets, voxel counts and bounds.",
+         "{\"type\":\"object\",\"properties\":{" VF_M_MODEL "},\"additionalProperties\":false}",
+         model_part_list},
+        {"model.set_voxels", CmdKind::Command, kModelEdit,
+         "Sets single voxels: [x, y, z, color] or [x, y, z] with the top-level colour (colour 0 / "
+         "\"empty\" erases). "
+         "Batch: up to 1 000 000 per call.",
+         "{\"type\":\"object\",\"properties\":{" VF_M_MODEL "," VF_M_PART_EDIT
+         ",\"voxels\":{\"type\":\"array\",\"items\":{\"type\":\"array\"},\"minItems\":1}," VF_M_COLOR(
+             "color") "},\"required\":[\"voxels\"],\"additionalProperties\":false}",
+         recorded<model_set_voxels>},
+        {"model.fill_box", CmdKind::Command, kModelEdit,
+         "Fills the box min..max (inclusive corners, any order) in the part: add, remove or paint.",
+         "{\"type\":\"object\",\"properties\":{" VF_M_MODEL "," VF_M_PART_EDIT
+         "," VF_M_VEC3("min", "corner") "," VF_M_VEC3("max", "opposite corner (inclusive)") "," VF_M_COLOR(
+             "color") "," VF_M_MODE "},\"required\":[\"min\",\"max\"]"
+                      ",\"additionalProperties\":"
+                      "false}",
+         recorded<model_fill_box>},
+        {"model.primitive", CmdKind::Command, kModelEdit,
+         "Draws a shape inscribed in the box min..max: box, ellipsoid, cylinder, cone, pyramid, "
+         "torus (axis for "
+         "cylinder/cone/pyramid/torus; flip puts the apex at the low end; hollow = shell thickness).",
+         "{\"type\":\"object\",\"properties\":{" VF_M_MODEL "," VF_M_PART_EDIT
+         ",\"shape\":{\"type\":\"string\",\"enum\":[\"box\",\"ellipsoid\",\"cylinder\",\"cone\","
+         "\"pyramid\",\"torus\"]}," VF_M_VEC3("min", "corner") "," VF_M_VEC3(
+             "max", "opposite corner (inclusive)") "," VF_M_COLOR("color") "," VF_M_MODE
+                                                                           "," VF_M_AXIS(
+                                                                               "axis",
+                                                                               "y") ",\"flip\":{\"type\":"
+                                                                                    "\"boolean\","
+                                                                                    "\"default\":false},"
+                                                                                    "\"hollow\":{\"type\":"
+                                                                                    "\"integer\","
+                                                                                    "\"minimum\":0,"
+                                                                                    "\"default\":0}},"
+                                                                                    "\"required\":["
+                                                                                    "\"shape\",\"min\","
+                                                                                    "\"max\"],"
+                                                                                    "\"additionalProperties"
+                                                                                    "\":false}",
+         recorded<model_primitive>},
+        {"model.line", CmdKind::Command, kModelEdit,
+         "Draws a line from..to: radius 0 is a connected one-voxel line, radius > 0 a capsule.",
+         "{\"type\":\"object\",\"properties\":{" VF_M_MODEL "," VF_M_PART_EDIT
+         "," VF_M_VEC3("from", "start voxel") "," VF_M_VEC3(
+             "to", "end voxel") ",\"radius\":{\"type\":\"number\",\"minimum\":0,\"default\":0}"
+                                "," VF_M_COLOR("color") "," VF_M_MODE "},\"required\":[\"from\",\"to\"],"
+                                                        "\"additionalProperties\":false}",
+         recorded<model_line>},
+        {"model.brush", CmdKind::Command, kModelEdit,
+         "Brush stroke through points (pencil, eraser, paint brush): a sphere swept along the segments, "
+         "or a cube of half-size floor(radius) stamped at every voxel step. One point = one stamp.",
+         "{\"type\":\"object\",\"properties\":{" VF_M_MODEL "," VF_M_PART_EDIT
+         ",\"points\":{\"type\":\"array\",\"minItems\":1,\"maxItems\":4096,\"items\":{\"type\":\"array\","
+         "\"items\":{\"type\":\"integer\"},\"minItems\":3,\"maxItems\":3},\"description\":\"stroke points "
+         "[x, y, z]\"}"
+         ",\"radius\":{\"type\":\"number\",\"minimum\":0,\"maximum\":64,\"default\":1}"
+         ",\"shape\":{\"type\":\"string\",\"enum\":[\"sphere\",\"cube\"],\"default\":\"sphere\"}"
+         "," VF_M_COLOR("color") "," VF_M_MODE "},\"required\":[\"points\"],\"additionalProperties\":false}",
+         recorded<model_brush>},
+        {"model.flood_fill", CmdKind::Command, kModelEdit,
+         "Replaces the 6-connected region of voxels equal to the start voxel by `color` (empty "
+         "regions too). Limited "
+         "to min..max, by default the part's bounds grown by one voxel; `plane` keeps the fill in "
+         "one layer.",
+         "{\"type\":\"object\",\"properties\":{" VF_M_MODEL "," VF_M_PART_EDIT
+         "," VF_M_VEC3("start", "seed voxel") "," VF_M_COLOR(
+             "color") ",\"plane\":{\"type\":"
+                      "\"string\",\"enum\":[\"x\","
+                      "\"y\",\"z\"],\"description\":"
+                      "\"2D fill in the layer of "
+                      "start\"}," VF_M_VEC3("min", "l"
+                                                   "i"
+                                                   "m"
+                                                   "i"
+                                                   "t"
+                                                   " "
+                                                   "c"
+                                                   "o"
+                                                   "r"
+                                                   "n"
+                                                   "e"
+                                                   "r") "," VF_M_VEC3("max", "limit corner") "},"
+                                                                                             "\"required"
+                                                                                             "\":["
+                                                                                             "\"start\","
+                                                                                             "\"color\"]"
+                                                                                             ",\"additio"
+                                                                                             "nalPropert"
+                                                                                             "ies\":"
+                                                                                             "false}",
+         recorded<model_flood_fill>},
+        {"model.paint", CmdKind::Command, kModelEdit,
+         "Recolours non-empty voxels of the part (only those of colour `from`, if given) inside "
+         "min..max (default: "
+         "the whole part).",
+         "{\"type\":\"object\",\"properties\":{" VF_M_MODEL "," VF_M_PART_EDIT
+         "," VF_M_COLOR("color") "," VF_M_COLOR("from") "," VF_M_VEC3("min", "corner") "," VF_M_VEC3(
+             "max", "corner") "},\"required\":[\"color\"],\"additionalProperties\":false}",
+         recorded<model_paint>},
+        {"model.get_voxels", CmdKind::Query, VF_CMD_FLAG_AI_EXPOSED,
+         "Voxels of the box min..max (up to 2^20): list of non-empty [x, y, z, color] or dense "
+         "values.",
+         "{\"type\":\"object\",\"properties\":{" VF_M_MODEL "," VF_M_PART_VIEW
+         "," VF_M_VEC3("min", "corner") "," VF_M_VEC3(
+             "max", "corner") ",\"format\":{\"type\":\"string\",\"enum\":[\"list\",\"dense\"],"
+                              "\"default\":\"list\"},\"limit\":{\"type\":\"integer\",\"minimum\":1,"
+                              "\"maximum\":100000,\"default\":10000}},\"required\":[\"min\",\"max\"],"
+                              "\"additionalProperties\":false}",
+         model_get_voxels},
+        {"model.hash", CmdKind::Query, VF_CMD_FLAG_AI_EXPOSED,
+         "Deterministic hash of the model (palette, parts, voxels). Equal commands on equal files "
+         "give equal hashes.",
+         "{\"type\":\"object\",\"properties\":{" VF_M_MODEL "},\"additionalProperties\":false}", model_hash},
+        {"model.stats", CmdKind::Query, VF_CMD_FLAG_AI_EXPOSED,
+         "Size and content: voxel count, bounds, colours used with counts, bricks, memory, "
+         "6-connected components "
+         "(null if the bounds exceed 2^24 voxels).",
+         "{\"type\":\"object\",\"properties\":{" VF_M_MODEL "," VF_M_PART_VIEW
+         "},\"additionalProperties\":false}",
+         model_stats},
+        {"model.ascii_slice", CmdKind::Query, VF_CMD_FLAG_AI_EXPOSED,
+         "One layer of the model as text: a character per voxel ('.' empty, legend maps characters "
+         "to colours). Axis "
+         "z reads like the front view, x like the right view, y like the top view.",
+         "{\"type\":\"object\",\"properties\":{" VF_M_MODEL "," VF_M_PART_VIEW "," VF_M_AXIS(
+             "axis",
+             "y") ",\"layer\":{\"type\":\"integer\",\"description\":\"coordinate "
+                  "along axis\"}," VF_M_VEC3(
+                      "min", "crop corner (default: model "
+                             "bounds)") "," VF_M_VEC3("max", "crop corner") "},\"required\":[\"layer\"],"
+                                                                            "\"additionalProperties\":false}",
+         model_ascii_slice},
+        {"model.projection", CmdKind::Query, VF_CMD_FLAG_AI_EXPOSED,
+         "Silhouette of the model from a side as text: the nearest voxel's colour per pixel and its "
+         "depth.",
+         "{\"type\":\"object\",\"properties\":{" VF_M_MODEL "," VF_M_PART_VIEW
+         ",\"view\":{\"type\":\"string\",\"enum\":[\"front\",\"back\",\"left\",\"right\",\"top\","
+         "\"bottom\"],\"default\":\"front\"}," VF_M_VEC3(
+             "min", "crop corner (default: model bounds)") "," VF_M_VEC3("max",
+                                                                         "crop corner") "},"
+                                                                                        "\"additionalPropert"
+                                                                                        "ies\":false}",
+         model_projection},
+        {"model.undo", CmdKind::Command, kModelEdit,
+         "Undoes the last `steps` changes of the model (each editing command is one step).",
+         "{\"type\":\"object\",\"properties\":{" VF_M_MODEL
+         ",\"steps\":{\"type\":\"integer\",\"minimum\":1,\"default\":1}},\"additionalProperties\":"
+         "false}",
+         model_undo},
+        {"model.redo", CmdKind::Command, kModelEdit, "Redoes `steps` undone changes (a new edit drops them).",
+         "{\"type\":\"object\",\"properties\":{" VF_M_MODEL
+         ",\"steps\":{\"type\":\"integer\",\"minimum\":1,\"default\":1}},\"additionalProperties\":"
+         "false}",
+         model_redo},
+        {"model.history", CmdKind::Query, VF_CMD_FLAG_AI_EXPOSED,
+         "Undo history: the newest `limit` steps with command, source, touched bricks and memory; "
+         "`position` = "
+         "number of applied steps. Old steps are evicted above the memory budget (512 MB).",
+         "{\"type\":\"object\",\"properties\":{" VF_M_MODEL
+         ",\"limit\":{\"type\":\"integer\",\"minimum\":1,\"default\":50}},\"additionalProperties\":"
+         "false}",
+         model_history},
+        {"model.select", CmdKind::Command, kModelEdit,
+         "Selects non-empty voxels of a part (default: the active part): by box (min..max), color "
+         "(optionally "
+         "within min..max), wand (connected from start; same_color=false: any colour), all, invert, "
+         "none. mode: "
+         "replace, add, subtract, intersect. The selection is not saved and not undone.",
+         "{\"type\":\"object\",\"properties\":{" VF_M_MODEL "," VF_M_PART_EDIT
+         ",\"by\":{\"type\":\"string\",\"enum\":[\"box\",\"color\",\"wand\",\"all\",\"invert\","
+         "\"none\"]},\"mode\":{\"type\":\"string\",\"enum\":[\"replace\",\"add\",\"subtract\","
+         "\"intersect\"],\"default\":\"replace\"}," VF_M_VEC3("min", "corner") "," VF_M_VEC3(
+             "max", "corner") "," VF_M_COLOR("color") "," VF_M_VEC3("start",
+                                                                    "wand seed voxel") ",\"same_color\":{"
+                                                                                       "\"type\":"
+                                                                                       "\"boolean\","
+                                                                                       "\"default\":true}},"
+                                                                                       "\"required\":["
+                                                                                       "\"by\"],"
+                                                                                       "\"additionalProperti"
+                                                                                       "es\":false}",
+         model_select},
+        {"model.selection", CmdKind::Query, VF_CMD_FLAG_AI_EXPOSED,
+         "The current selection (made by a person in the editor or by model.select): part, voxel "
+         "count, bounds, "
+         "colours.",
+         "{\"type\":\"object\",\"properties\":{" VF_M_MODEL "},\"additionalProperties\":false}",
+         model_selection},
+        {"model.selection.delete", CmdKind::Command, kModelEdit, "Erases the selected voxels.",
+         "{\"type\":\"object\",\"properties\":{" VF_M_MODEL "},\"additionalProperties\":false}",
+         recorded<model_selection_delete>},
+        {"model.selection.paint", CmdKind::Command, kModelEdit, "Recolours the selected voxels.",
+         "{\"type\":\"object\",\"properties\":{" VF_M_MODEL
+         "," VF_M_COLOR("color") "},\"required\":[\"color\"],\"additionalProperties\":false}",
+         recorded<model_selection_paint>},
+        {"model.transform_selection", CmdKind::Command, kModelEdit,
+         "Moves the selected voxels: mirror along an axis, rotate by quarter turns (right-hand rule) "
+         "around the "
+         "selection centre, then move by an offset; copy=true keeps the originals. The selection "
+         "follows.",
+         "{\"type\":\"object\",\"properties\":{" VF_M_MODEL "," VF_M_VEC3(
+             "move", "offset in voxels") ",\"rotate\":{\"type\":\"string\",\"enum\":[\"x\",\"y\",\"z\"]},"
                                          "\"turns\":{\"type\":\"integer\",\"minimum\":-3,\"maximum\":3,"
                                          "\"default\":1},\"mirror\":{\"type\":\"string\",\"enum\":[\"x\","
                                          "\"y\",\"z\"]},\"copy\":{\"type\":\"boolean\",\"default\":false}},"
                                          "\"additionalProperties\":false}",
-                 recorded<model_transform_selection>},
-                {"model.copy", CmdKind::Command, kModelEdit,
-                 "Copies the selected voxels with their colours to the clipboard (shared by all open "
-                 "models).",
-                 "{\"type\":\"object\",\"properties\":{" VF_M_MODEL "},\"additionalProperties\":false}",
-                 model_copy},
-                {"model.paste", CmdKind::Command, kModelEdit,
-                 "Pastes the clipboard into a part at `at` (default: where it was copied from), maps colours "
-                 "to the "
-                 "palette and selects the pasted voxels.",
-                 "{\"type\":\"object\",\"properties\":{" VF_M_MODEL "," VF_M_PART_EDIT "," VF_M_VEC3(
-                     "at", "position of the clipboard's min corner, part-local") "},\"additionalProperties\":"
-                                                                                 "false}",
-                 recorded<model_paste>},
-            };
+         recorded<model_transform_selection>},
+        {"model.copy", CmdKind::Command, kModelEdit,
+         "Copies the selected voxels with their colours to the clipboard (shared by all open "
+         "models).",
+         "{\"type\":\"object\",\"properties\":{" VF_M_MODEL "},\"additionalProperties\":false}", model_copy},
+        {"model.paste", CmdKind::Command, kModelEdit,
+         "Pastes the clipboard into a part at `at` (default: where it was copied from), maps colours "
+         "to the "
+         "palette and selects the pasted voxels.",
+         "{\"type\":\"object\",\"properties\":{" VF_M_MODEL "," VF_M_PART_EDIT "," VF_M_VEC3(
+             "at", "position of the clipboard's min corner, part-local") "},\"additionalProperties\":"
+                                                                         "false}",
+         recorded<model_paste>},
+    };
     for (const NativeCommandDesc& d : list) {
         e.commands.add_native(d);
     }

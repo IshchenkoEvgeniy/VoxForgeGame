@@ -4,14 +4,17 @@
 #include "core/compress.h"
 #include "model/file.h"
 #include "model/ops.h"
+#include "model/recipe.h"
 #include "model/vox.h"
 #include "platform/platform.h"
 #include "test.h"
 #include "voxel/brick_io.h"
 
 #include <cstdio>
+#include <cstring>
 #include <string>
 #include <vector>
+#include <yyjson.h>
 
 using namespace vf;
 using namespace vf::model;
@@ -457,10 +460,154 @@ void vox_tests(test::Runner& t) {
     }
 }
 
+// Expands a recipe and returns the args of step `i` (or the error).
+std::string step_args(const std::string& text, usize i, const char* overrides = nullptr) {
+    yyjson_doc* doc = overrides ? yyjson_read(overrides, std::strlen(overrides), 0) : nullptr;
+    Recipe r;
+    std::string err;
+    const bool ok = recipe_expand(text, "r.toml", doc ? yyjson_doc_get_root(doc) : nullptr, &r, &err);
+    yyjson_doc_free(doc);
+    if (!ok) {
+        return "ERROR " + err;
+    }
+    return i < r.steps.size() ? r.steps[i].cmd + " " + r.steps[i].args : "NO STEP";
+}
+
+void recipe_tests(test::Runner& t) {
+    t.begin("recipe: parameters, expressions, repeat, interpolation");
+    {
+        const std::string text =
+            "[params]\nw = 8\nh = 2.5\nc = \"wood\"\nhollow = true\n"
+            "[[step]]\ncmd = \"model.fill_box\"\n"
+            "args = { min = [0, \"=-w // 3\", \"=7 % -3\"], max = [\"=w*2 - 1\", \"=h * 2\", "
+            "\"=round(h)\"], color = \"$c\", flag = \"$hollow\", n = \"part_{w}_{c}_{{x}}\" }\n"
+            "[[step]]\ncmd = \"model.part.add\"\nrepeat = \"=floor(w / 4)\"\n"
+            "args = { name = \"leg_{i}\", offset = [\"=i * (w - 1)\", \"=max(1, sqrt(16), i)\", 0] }\n";
+        VF_CHECK(t, step_args(text, 0) == "model.fill_box {\"color\":\"wood\",\"flag\":true,\"max\":[15,5,3],"
+                                          "\"min\":[0,-3,-2],\"n\":\"part_8_wood_{x}\"}");
+        VF_CHECK(t, step_args(text, 2) == "model.part.add {\"name\":\"leg_1\",\"offset\":[7,4,0]}");
+        VF_CHECK(t, step_args(text, 3) == "NO STEP");
+        // Overrides: numbers stay numbers, a float makes "=w*2-1" a float.
+        VF_CHECK(t, step_args(text, 0, "{\"w\": 4, \"c\": \"red\"}")
+                        .starts_with("model.fill_box {\"color\":\"red\",\"flag\":true,\"max\":[7,5,3]"));
+        VF_CHECK(t, step_args(text, 0, "{\"w\": 4.5}").find("\"max\":[8.0,") != std::string::npos ||
+                        step_args(text, 0, "{\"w\": 4.5}").find("\"max\":[8,") != std::string::npos);
+        VF_CHECK(t, step_args(text, 3, "{\"w\": 12}") ==
+                        "model.part.add {\"name\":\"leg_2\",\"offset\":[22,4,0]}");
+    }
+
+    t.begin("recipe: errors name the line and say what to fix");
+    {
+        struct Case {
+            const char* text;
+            const char* overrides;
+            const char* expect;
+        };
+        const Case cases[] = {
+            {"[[step]]\ncmd = \"model.fill_box\"\nargs = { max = \"=w + 1\" }\n", nullptr,
+             "r.toml:3: in \"w + 1\": unknown name 'w'"},
+            {"[[step]]\ncmd = \"model.fill_box\"\nargs = { max = \"=1 / 0\" }\n", nullptr,
+             "division by zero"},
+            {"[[step]]\ncmd = \"model.fill_box\"\nargs = { max = \"=(1 + 2\" }\n", nullptr, "missing ')'"},
+            {"[[step]]\ncmd = \"model.fill_box\"\nargs = { max = \"=sin(1)\" }\n", nullptr,
+             "unknown function 'sin'"},
+            {"[[step]]\ncmd = \"model.fill_box\"\nargs = { a = \"$nope\" }\n", nullptr,
+             "unknown parameter 'nope'"},
+            {"[[step]]\ncmd = \"model.fill_box\"\nargs = { a = \"x{1\" }\n", nullptr, "unclosed '{'"},
+            {"[[step]]\ncmd = \"model.fill_box\"\nargs = { model = 1 }\n", nullptr, "remove 'model'"},
+            {"[[step]]\ncmd = \"model.fill_box\"\nrepeat = 20000\n", nullptr, "it must be in 0..10000"},
+            {"[[step]]\ncmd = \"model.fill_box\"\nrepet = 2\n", nullptr, "unknown key 'repet'"},
+            {"[params]\ni = 1\n[[step]]\ncmd = \"model.fill_box\"\n", nullptr, "not 'i'"},
+            {"[params]\nw = 1\n[[step]]\ncmd = \"model.fill_box\"\n", "{\"v\": 2}",
+             "has no parameter 'v' (it has: w)"},
+            {"[params]\nw = 1\n[[step]]\ncmd = \"model.fill_box\"\n", "{\"w\": \"big\"}",
+             "'w' must be a number"},
+            {"[model]\npalette = \"rgb\"\n[[step]]\ncmd = \"model.fill_box\"\n", nullptr,
+             "'palette' must be"},
+            {"description = \"x\"\n", nullptr, "at least one [[step]]"},
+            {"[[step]\ncmd = 1\n", nullptr, "TOML syntax error"},
+        };
+        for (const Case& c : cases) {
+            const std::string got = step_args(c.text, 0, c.overrides);
+            const bool ok = got.starts_with("ERROR r.toml") || (c.overrides && got.starts_with("ERROR "));
+            VF_CHECK(t, ok && got.find(c.expect) != std::string::npos);
+            if (!ok || got.find(c.expect) == std::string::npos) {
+                std::fprintf(stderr, "  note: expected '%s', got: %s\n", c.expect, got.c_str());
+            }
+        }
+    }
+
+    t.begin("recipe: recipe_to_toml reads back to the same steps (literal $, =, braces)");
+    {
+        Recipe r;
+        r.name = "q \"x\"";
+        r.voxel_size = 0.25f;
+        r.palette = "empty";
+        r.steps.push_back({"model.part.add", "{\"name\":\"$money\",\"offset\":[1,-2,3]}", 0});
+        r.steps.push_back({"model.palette.set",
+                           "{\"entries\":[{\"color\":\"#ff0000\",\"name\":\"=eq {a}\","
+                           "\"roughness\":0.25,\"emission\":2.0}]}",
+                           0});
+        r.steps.push_back({"model.fill_box", "{}", 0});
+        r.steps.push_back(
+            {"model.line",
+             "{\"from\":[0,0,0],\"to\":[3,3,3],\"radius\":1.5,\"mode\":\"add\",\"weird key\":true}", 0});
+        const std::string text = recipe_to_toml(r);
+        Recipe back;
+        std::string err;
+        VF_CHECK(t, recipe_expand(text, "rec.toml", nullptr, &back, &err));
+        if (!err.empty()) {
+            std::fprintf(stderr, "  note: %s\n%s\n", err.c_str(), text.c_str());
+        }
+        VF_CHECK(t, back.name == r.name && back.voxel_size == 0.25f && back.palette == "empty" &&
+                        back.steps.size() == 4);
+        for (usize i = 0; i < r.steps.size() && i < back.steps.size(); ++i) {
+            // Key order is TOML's (sorted); compare parsed JSON.
+            yyjson_doc* a = yyjson_read(r.steps[i].args.data(), r.steps[i].args.size(), 0);
+            yyjson_doc* b = yyjson_read(back.steps[i].args.data(), back.steps[i].args.size(), 0);
+            const bool same = a && b && yyjson_equals(yyjson_doc_get_root(a), yyjson_doc_get_root(b));
+            VF_CHECK(t, same && back.steps[i].cmd == r.steps[i].cmd);
+            if (!same) {
+                std::fprintf(stderr, "  note: %s != %s\n", r.steps[i].args.c_str(),
+                             back.steps[i].args.c_str());
+            }
+            yyjson_doc_free(a);
+            yyjson_doc_free(b);
+        }
+    }
+
+    t.begin("brush: sphere and cube strokes, single stamps, modes");
+    {
+        voxel::Volume v;
+        const IVec3 one[] = {{0, 0, 0}};
+        VF_CHECK(t, brush_stroke(v, one, 1, 0.0f, BrushShape::Sphere, EditMode::Add, 3) ==
+                        1); // radius < 0.5: one voxel
+        VF_CHECK(t, brush_stroke(v, one, 1, 2.0f, BrushShape::Sphere, EditMode::Add, 3) == 33 - 1);
+        VF_CHECK(t, v.count() == 33); // |p|^2 <= 4: 1 + 6 + 12 + 8 + 6
+        VF_CHECK(t, brush_stroke(v, one, 1, 2.0f, BrushShape::Sphere, EditMode::Add, 3) == 0);
+        VF_CHECK(t, brush_stroke(v, one, 1, 1.0f, BrushShape::Sphere, EditMode::Paint, 4) == 7);
+        VF_CHECK(t, brush_stroke(v, one, 1, 9.0f, BrushShape::Sphere, EditMode::Remove, 0) == 33 &&
+                        v.count() == 0);
+        // Cube stroke: half-size 1 stamped along a diagonal, rounding is symmetric.
+        const IVec3 seg[] = {{0, 0, 0}, {4, 2, 0}};
+        voxel::Volume c;
+        brush_stroke(c, seg, 2, 1.0f, BrushShape::Cube, EditMode::Add, 5);
+        VF_CHECK(t, c.get({-1, -1, -1}) == 5 && c.get({5, 3, 1}) == 5 && c.get({5, -1, 0}) == 0 &&
+                        c.get({-1, 3, 0}) == 0);
+        voxel::Volume back;
+        const IVec3 rev[] = {{4, 2, 0}, {0, 0, 0}};
+        brush_stroke(back, rev, 2, 1.0f, BrushShape::Cube, EditMode::Add, 5);
+        u64 h1 = 0, h2 = 0;
+        VF_CHECK(t, c.hash() == back.hash() && c.count() == back.count());
+        (void)h1;
+        (void)h2;
+    }
+}
 } // namespace
 
 void run_file_tests(test::Runner& t) {
     brick_io_tests(t);
     vfmodel_tests(t);
     vox_tests(t);
+    recipe_tests(t);
 }

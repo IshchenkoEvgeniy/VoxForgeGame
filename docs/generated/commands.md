@@ -24,6 +24,7 @@
 | [`mem.stats`](#memstats) | query | engine | Live bytes and allocations per memory tag. |
 | [`model.activate`](#modelactivate) | command | engine | Makes a model the default target of model.* commands. |
 | [`model.ascii_slice`](#modelascii_slice) | query | engine | One layer of the model as text: a character per voxel ('.' empty, legend maps characters to colours). Axis z reads like the front view, x like the right view, y like the top view. |
+| [`model.brush`](#modelbrush) | command | engine | Brush stroke through points (pencil, eraser, paint brush): a sphere swept along the segments, or a cube of half-size floor(radius) stamped at every voxel step. One point = one stamp. |
 | [`model.close`](#modelclose) | command | engine | Closes a model (unsaved changes are lost; the result says if there were any). |
 | [`model.copy`](#modelcopy) | command | engine | Copies the selected voxels with their colours to the clipboard (shared by all open models). |
 | [`model.export`](#modelexport) | command | engine | Exports a model to MagicaVoxel .vox: one shape per non-empty part at its place. Fails if the model uses more than 255 colours or a part exceeds 256 voxels along an axis. Lost: palette names, part parents and locks. |
@@ -47,6 +48,8 @@
 | [`model.paste`](#modelpaste) | command | engine | Pastes the clipboard into a part at `at` (default: where it was copied from), maps colours to the palette and selects the pasted voxels. |
 | [`model.primitive`](#modelprimitive) | command | engine | Draws a shape inscribed in the box min..max: box, ellipsoid, cylinder, cone, pyramid, torus (axis for cylinder/cone/pyramid/torus; flip puts the apex at the low end; hollow = shell thickness). |
 | [`model.projection`](#modelprojection) | query | engine | Silhouette of the model from a side as text: the nearest voxel's colour per pixel and its depth. |
+| [`model.recipe.record`](#modelreciperecord) | command | engine | Turns a model's undo history into a recipe (TOML, plain values): model.recipe.run of it gives the same model.hash. Works for models made by model.new or model.recipe.run; selection operations cannot be recorded yet. |
+| [`model.recipe.run`](#modelreciperun) | command | engine | Builds a new model from a recipe: TOML with [model] (name, voxel_size, palette), [params] and [[step]] cmd/args/repeat. In args "$p" is a parameter, "=expr" a number computed from parameters (+ - * / // % min max abs floor ceil round sqrt), "{expr}" inside strings is replaced ("leg_{i}"); repeat = n runs a step n times with i = 0..n-1. Every step is one undo step. On an error nothing stays open and the error names the line. |
 | [`model.redo`](#modelredo) | command | engine | Redoes `steps` undone changes (a new edit drops them). |
 | [`model.save`](#modelsave) | command | engine | Saves a model as <name>.vfmodel.toml (meta, palette, parts: readable text) plus <name>.vfmodel.bin (voxels, zstd) next to it. Without 'path' saves where it was opened or last saved. Equal models give byte-identical files. Paths are relative to the engine's working directory or absolute. |
 | [`model.select`](#modelselect) | command | engine | Selects non-empty voxels of a part (default: the active part): by box (min..max), color (optionally within min..max), wand (connected from start; same_color=false: any colour), all, invert, none. mode: replace, add, subtract, intersect. The selection is not saved and not undone. |
@@ -269,6 +272,22 @@ One layer of the model as text: a character per voxel ('.' empty, legend maps ch
 | `min` | array of integer | — | crop corner (default: model bounds) |
 | `model` | integer ≥ 1 | — | model id (default: the active model) |
 | `part` | any | — | part id or name; default or "*": all visible parts |
+
+## `model.brush`
+
+Brush stroke through points (pencil, eraser, paint brush): a sphere swept along the segments, or a cube of half-size floor(radius) stamped at every voxel step. One point = one stamp.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `color` | any | — | palette index, palette name, "empty" or "#rrggbb[aa]" (added to the palette if new) |
+| `mode` | "add" / "remove" / "paint" | `"add"` | add: write colour; remove: erase; paint: recolour non-empty voxels |
+| `model` | integer ≥ 1 | — | model id (default: the active model) |
+| `part` | any | — | part id or name (default: the active part) |
+| `points` | array of array of integer | **обязателен** | stroke points [x, y, z] |
+| `radius` | number 0..64 | `1` |  |
+| `shape` | "sphere" / "cube" | `"sphere"` |  |
 
 ## `model.close`
 
@@ -559,6 +578,31 @@ Silhouette of the model from a side as text: the nearest voxel's colour per pixe
 | `model` | integer ≥ 1 | — | model id (default: the active model) |
 | `part` | any | — | part id or name; default or "*": all visible parts |
 | `view` | "front" / "back" / "left" / "right" / "top" / "bottom" | `"front"` |  |
+
+## `model.recipe.record`
+
+Turns a model's undo history into a recipe (TOML, plain values): model.recipe.run of it gives the same model.hash. Works for models made by model.new or model.recipe.run; selection operations cannot be recorded yet.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `description` | string | — |  |
+| `model` | integer ≥ 1 | — | model id (default: the active model) |
+| `path` | string | — | also write the recipe here (.toml) |
+
+## `model.recipe.run`
+
+Builds a new model from a recipe: TOML with [model] (name, voxel_size, palette), [params] and [[step]] cmd/args/repeat. In args "$p" is a parameter, "=expr" a number computed from parameters (+ - * / // % min max abs floor ceil round sqrt), "{expr}" inside strings is replaced ("leg_{i}"); repeat = n runs a step n times with i = 0..n-1. Every step is one undo step. On an error nothing stays open and the error names the line.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `file` | string | — | recipe .toml (relative to the engine's working directory) |
+| `name` | string | — | model name (default: [model] name) |
+| `params` | object | — | overrides of [params] |
+| `text` | string | — | the recipe itself instead of a file |
 
 ## `model.redo`
 

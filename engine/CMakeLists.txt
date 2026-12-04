@@ -24,6 +24,7 @@ add_library(vfengine_lib STATIC
     src/model/selection.cpp
     src/model/file.cpp
     src/model/vox.cpp
+    src/model/recipe.cpp
     src/app/args.cpp
     src/app/engine.cpp
     src/app/game_module.cpp

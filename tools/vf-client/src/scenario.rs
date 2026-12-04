@@ -135,6 +135,8 @@ fn run_inner(
     let game = setup["game"].as_str().unwrap_or("none");
     let mut opts = LaunchOptions::new(engine_root, crate::resolve_game(project, game), project);
     opts.log_dir = log_dir.to_path_buf();
+    // Relative paths in a scenario (model files, recipes) mean: from the root of its project.
+    opts.cwd = Some(project.to_path_buf());
     opts.seed = setup["seed"].as_u64();
     opts.extra_args = setup["args"]
         .as_array()
