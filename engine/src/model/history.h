@@ -40,14 +40,12 @@ ModelMeta capture_meta(const Document& d);
 // created empty (their voxels come back from brick deltas).
 void restore_meta(Document& d, const ModelMeta& meta);
 
-struct BrickDelta {
-    u64 key;
-    bool before_exists, after_exists;
-    voxel::Brick before, after;
-};
+// Brick deltas of one part in one step, packed into a zstd frame (ADR-031): per brick u64 key,
+// u8 flags (1 = existed before, 2 = exists after), then the bricks (voxel/brick_io.h) that exist.
 struct PartDelta {
     u32 part;
-    std::vector<BrickDelta> bricks;
+    u32 bricks;
+    std::string packed;
 };
 
 struct HistoryStep {

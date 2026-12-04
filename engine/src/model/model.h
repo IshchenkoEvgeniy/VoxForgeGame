@@ -27,14 +27,14 @@ struct PaletteEntry {
     std::string name; // unique if not empty; commands may refer to a colour by name
 };
 
-constexpr u32 kMaxPalette = 65535; // indices 1..65534; 0 is the empty voxel
+constexpr u32 kMaxPalette = 65535;        // indices 1..65534; 0 is the empty voxel
 constexpr i32 kModelCoordLimit = 1 << 20; // model voxels lie in [-2^20, 2^20) on each axis
 
 struct Part {
     u32 id = 0;
     std::string name;
-    u32 parent = 0;   // part id, 0 = root
-    IVec3 offset{};   // integer translation in voxels (free transforms come with E2)
+    u32 parent = 0; // part id, 0 = root
+    IVec3 offset{}; // integer translation in voxels (free transforms come with E2)
     bool visible = true;
     bool locked = false; // locked parts reject edits
     voxel::Volume volume;

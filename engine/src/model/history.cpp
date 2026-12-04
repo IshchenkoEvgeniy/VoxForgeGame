@@ -1,7 +1,10 @@
 #include "model/history.h"
 
 #include "core/assert.h"
+#include "core/bytes.h"
+#include "core/compress.h"
 #include "model/session.h"
+#include "voxel/brick_io.h"
 
 #include <algorithm>
 
@@ -78,10 +81,39 @@ void restore_meta(Document& d, const ModelMeta& meta) {
     m.parts = std::move(parts);
 }
 
+namespace {
+
+// Unpacks a part delta and puts the "before" (undo) or "after" (redo) bricks back.
+void apply_delta(Part& part, const PartDelta& pd, bool undo) {
+    std::string raw, error;
+    const bool ok = compress::zstd_decompress(pd.packed, usize{1} << 34, &raw, &error);
+    VF_ASSERT(ok, "history delta does not decompress");
+    if (!ok) {
+        return;
+    }
+    std::vector<u16> scratch(voxel::kBrickVolume);
+    ByteReader r(raw);
+    for (u32 i = 0; i < pd.bricks; ++i) {
+        const u64 key = r.get<u64>();
+        const u8 flags = r.get<u8>();
+        voxel::Brick before, after;
+        if ((flags & 1) && !voxel::read_brick(r, &before, scratch.data(), &error)) {
+            break;
+        }
+        if ((flags & 2) && !voxel::read_brick(r, &after, scratch.data(), &error)) {
+            break;
+        }
+        // One entry per brick in a step (the journal keeps the first write), so order does not matter.
+        part.volume.put_brick(voxel::brick_from_key(key), undo ? std::move(before) : std::move(after));
+    }
+    VF_ASSERT(r.ok() && r.remaining() == 0, "history delta is corrupt");
+}
+} // namespace
+
 u64 HistoryStep::bricks() const {
     u64 n = 0;
     for (const PartDelta& p : parts) {
-        n += p.bricks.size();
+        n += p.bricks;
     }
     return n;
 }
@@ -115,7 +147,8 @@ bool History::end(Document& d) {
         if (part) {
             part->volume.attach_journal(nullptr);
         }
-        PartDelta delta{id, {}};
+        PartDelta delta{id, 0, {}};
+        ByteWriter w;
         for (voxel::BrickJournal::Entry& e : journal.entries) {
             const voxel::Brick* now = part ? part->volume.find_brick(voxel::brick_from_key(e.key)) : nullptr;
             if (!e.existed && !now) {
@@ -124,11 +157,19 @@ bool History::end(Document& d) {
             if (e.existed && now && e.before.same_content(*now)) {
                 continue; // written but unchanged (e.g. a fill with the colour already there)
             }
-            BrickDelta bd{e.key, e.existed, now != nullptr, std::move(e.before), now ? *now : voxel::Brick{}};
-            step.bytes += sizeof(BrickDelta) + bd.before.memory_bytes() + bd.after.memory_bytes();
-            delta.bricks.push_back(std::move(bd));
+            w.put<u64>(e.key);
+            w.put<u8>(static_cast<u8>((e.existed ? 1 : 0) | (now ? 2 : 0)));
+            if (e.existed) {
+                voxel::write_brick(e.before, w);
+            }
+            if (now) {
+                voxel::write_brick(*now, w);
+            }
+            ++delta.bricks;
         }
-        if (!delta.bricks.empty()) {
+        if (delta.bricks > 0) {
+            delta.packed = compress::zstd_compress(w.buffer(), compress::kLevelFast);
+            step.bytes += sizeof(PartDelta) + delta.packed.size();
             step.parts.push_back(std::move(delta));
         }
     }
@@ -182,9 +223,7 @@ bool History::undo(Document& d) {
     }
     for (const PartDelta& pd : s.parts) {
         if (Part* part = d.model.find_part(pd.part)) {
-            for (auto it = pd.bricks.rbegin(); it != pd.bricks.rend(); ++it) {
-                part->volume.put_brick(voxel::brick_from_key(it->key), it->before_exists ? it->before : voxel::Brick{});
-            }
+            apply_delta(*part, pd, true);
         }
     }
     return true;
@@ -200,9 +239,7 @@ bool History::redo(Document& d) {
     }
     for (const PartDelta& pd : s.parts) {
         if (Part* part = d.model.find_part(pd.part)) {
-            for (const BrickDelta& b : pd.bricks) {
-                part->volume.put_brick(voxel::brick_from_key(b.key), b.after_exists ? b.after : voxel::Brick{});
-            }
+            apply_delta(*part, pd, false);
         }
     }
     return true;

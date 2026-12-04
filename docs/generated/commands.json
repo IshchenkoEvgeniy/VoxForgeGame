@@ -575,6 +575,34 @@
     },
     {
       "cost": "cheap",
+      "doc": "Exports a model to MagicaVoxel .vox: one shape per non-empty part at its place. Fails if the model uses more than 255 colours or a part exceeds 256 voxels along an axis. Lost: palette names, part parents and locks.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "command",
+      "name": "model.export",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "model": {
+            "description": "model id (default: the active model)",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "path": {
+            "description": "ends with .vox",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
       "doc": "Fills the box min..max (inclusive corners, any order) in the part: add, remove or paint.",
       "flags": [
         "ai_exposed"
@@ -828,6 +856,33 @@
     },
     {
       "cost": "cheap",
+      "doc": "Imports a MagicaVoxel .vox as a new model: every shape of the scene becomes a part (name from the scene, translations and rotations applied), palette indices 1..255 and materials kept. .vox is Z-up: engine (x, y, z) = vox (x, z, -y).",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "command",
+      "name": "model.import",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "description": "model name (default: the file name)",
+            "type": "string"
+          },
+          "path": {
+            "description": "ends with .vox",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
       "doc": "Draws a line from..to: radius 0 is a connected one-voxel line, radius > 0 a capsule.",
       "flags": [
         "ai_exposed"
@@ -944,6 +999,29 @@
             "type": "number"
           }
         },
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Opens a .vfmodel.toml (and its .vfmodel.bin) as a new model and makes it active. Errors name the file, line and what to fix. The result has model.hash for checking a save/open round trip.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "command",
+      "name": "model.open",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "path": {
+            "description": "ends with .vfmodel.toml",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path"
+        ],
         "type": "object"
       }
     },
@@ -1471,6 +1549,31 @@
             "default": 1,
             "minimum": 1,
             "type": "integer"
+          }
+        },
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Saves a model as <name>.vfmodel.toml (meta, palette, parts: readable text) plus <name>.vfmodel.bin (voxels, zstd) next to it. Without 'path' saves where it was opened or last saved. Equal models give byte-identical files. Paths are relative to the engine's working directory or absolute.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "command",
+      "name": "model.save",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "model": {
+            "description": "model id (default: the active model)",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "path": {
+            "description": "ends with .vfmodel.toml",
+            "type": "string"
           }
         },
         "type": "object"

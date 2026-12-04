@@ -10,8 +10,8 @@
 ## Модули (фаза 3, в работе)
 | Модуль | Слой | Назначение |
 |---|---|---|
-| `src/core` | L0 | типы, `IVec3`/`IBox` (`math.h`), assert, лог JSONL (`VF_INFO` …) + кольцевой буфер для `log.read`, память с тегами, интернированные строки, `JsonWriter`, Tracy-макросы |
-| `src/platform` | L1 | Win32: время, процесс, dll, файлы; TCP на localhost и криптослучайные байты (`net_win32.cpp`); окно и ввод на SDL3 (`window_sdl.cpp`) |
+| `src/core` | L0 | типы, `IVec3`/`IBox` (`math.h`), `ByteWriter`/`ByteReader` (`bytes.h`), zstd (`compress.h`), assert, лог JSONL (`VF_INFO` …) + кольцевой буфер для `log.read`, память с тегами, интернированные строки, `JsonWriter`, Tracy-макросы |
+| `src/platform` | L1 | Win32: время, процесс, dll, файлы (атомарная запись `file_write_atomic`); TCP на localhost и криптослучайные байты (`net_win32.cpp`); окно и ввод на SDL3 (`window_sdl.cpp`) |
 | `src/reflect` | L2 | копии схем `VfTypeDesc` в памяти движка; JSON ⇄ struct; JSON Schema; миграция по именам полей |
 | `src/ecs` | L2 | сущности и компоненты поверх flecs (`World`): реестр компонентов с миграцией layout, запросы по таблицам, хэш мира; командные буферы с временными id (`CommandBuffer`) |
 | `src/voxel` | L2 | палитровые кирпичи 32³ (Uniform / Paletted 1–8 бит / Raw16), разреженный объём, журнал кирпичей для undo |

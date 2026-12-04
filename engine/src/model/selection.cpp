@@ -18,8 +18,8 @@ constexpr i32 half_trunc(i32 a) {
 }
 
 bool in_model_range(IVec3 p) {
-    return p.x >= -kModelCoordLimit && p.x < kModelCoordLimit && p.y >= -kModelCoordLimit && p.y < kModelCoordLimit &&
-           p.z >= -kModelCoordLimit && p.z < kModelCoordLimit;
+    return p.x >= -kModelCoordLimit && p.x < kModelCoordLimit && p.y >= -kModelCoordLimit &&
+           p.y < kModelCoordLimit && p.z >= -kModelCoordLimit && p.z < kModelCoordLimit;
 }
 
 } // namespace
@@ -188,7 +188,8 @@ bool transform_selected(Part& part, Selection* sel, const SelTransform& t, u64* 
     for (IVec3& r : q) {
         r = r + new_min;
         if (!in_model_range(r)) {
-            *error = std::format("the transformed selection would leave the coordinate range ±{}", kModelCoordLimit);
+            *error = std::format("the transformed selection would leave the coordinate range ±{}",
+                                 kModelCoordLimit);
             return false;
         }
     }
@@ -248,7 +249,8 @@ void copy_selected(const Model& m, const Part& part, const Selection& sel, Clipb
     out->origin = bounds.min + part.offset;
 }
 
-bool paste(Model& m, Part& part, const Clipboard& clip, IVec3 at, Selection* sel, u64* changed, std::string* error) {
+bool paste(Model& m, Part& part, const Clipboard& clip, IVec3 at, Selection* sel, u64* changed,
+           std::string* error) {
     *changed = 0;
     for (const IVec3 r : clip.pos) {
         if (!in_model_range(at + r)) {

@@ -79,7 +79,8 @@ struct Picture {
 // A slice at `layer` of the model region `box` (only the two picture axes of `box` are used).
 void slice_picture(const Model& m, const Part* only, i32 axis, i32 layer, const IBox& box, Picture* out);
 // Silhouette with depth: the first non-empty voxel along the view direction for each pixel.
-void projection_picture(const Model& m, const Part* only, const ViewAxes& axes, const IBox& box, Picture* out);
+void projection_picture(const Model& m, const Part* only, const ViewAxes& axes, const IBox& box,
+                        Picture* out);
 
 // Voxel counts per palette index (65536 entries) of one volume.
 void color_counts(const voxel::Volume& v, std::vector<u64>* counts);

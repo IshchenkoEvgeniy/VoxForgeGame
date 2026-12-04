@@ -60,3 +60,34 @@ target_compile_definitions(vf_flecs
 if(MSVC)
     target_compile_options(vf_flecs PRIVATE /W0 /utf-8 /fp:precise)
 endif()
+
+# ---- zstd: compression of model files and undo deltas (ADR-026) ---------------------------------
+set(ZSTD_BUILD_PROGRAMS OFF CACHE BOOL "" FORCE)
+set(ZSTD_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(ZSTD_BUILD_SHARED OFF CACHE BOOL "" FORCE)
+set(ZSTD_BUILD_STATIC ON CACHE BOOL "" FORCE)
+set(ZSTD_LEGACY_SUPPORT OFF CACHE BOOL "" FORCE)
+set(ZSTD_MULTITHREAD_SUPPORT OFF CACHE BOOL "" FORCE) # threads only from the engine pool (golden rule 10)
+FetchContent_Declare(zstd
+    URL https://github.com/facebook/zstd/releases/download/v1.5.7/zstd-1.5.7.tar.gz
+    URL_HASH SHA256=eb33e51f49a15e023950cd7825ca74a4a2b43db8354825ac24fc1b7ee09e6fa3
+    SOURCE_SUBDIR build/cmake
+    SYSTEM
+)
+FetchContent_MakeAvailable(zstd)
+add_library(vf_zstd INTERFACE)
+target_link_libraries(vf_zstd INTERFACE libzstd_static)
+target_include_directories(vf_zstd SYSTEM INTERFACE ${zstd_SOURCE_DIR}/lib)
+
+# ---- toml++: model files and recipes (owner decision 2026-12-04, ADR-031) -----------------------
+# Header-only, without exceptions (the engine builds with /EHs-c-). Included by one .cpp only.
+FetchContent_Declare(tomlplusplus
+    URL https://github.com/marzer/tomlplusplus/archive/refs/tags/v3.4.0.tar.gz
+    URL_HASH SHA256=8517f65938a4faae9ccf8ebb36631a38c1cadfb5efa85d9a72e15b9e97d25155
+    SOURCE_SUBDIR do-not-build # header-only: skip its CMakeLists
+    SYSTEM
+)
+FetchContent_MakeAvailable(tomlplusplus)
+add_library(vf_tomlpp INTERFACE)
+target_include_directories(vf_tomlpp SYSTEM INTERFACE ${tomlplusplus_SOURCE_DIR}/include)
+target_compile_definitions(vf_tomlpp INTERFACE TOML_EXCEPTIONS=0 TOML_ENABLE_FORMATTERS=0)

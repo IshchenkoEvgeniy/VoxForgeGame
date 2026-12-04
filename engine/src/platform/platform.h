@@ -34,7 +34,13 @@ bool file_delete(std::string_view path);
 bool file_is_readable_exclusive(std::string_view path); // false while a writer (linker) holds it
 bool dir_create_all(std::string_view path);
 bool dir_remove_empty(std::string_view path); // removes the directory only if it is empty
-std::string temp_dir();                       // with trailing separator
+// Whole-file read; fails on files larger than `max_bytes`.
+bool file_read_all(std::string_view path, std::string* out, usize max_bytes, std::string* error);
+// Writes `data` to `path` atomically: a temporary file next to it, then a replace. A crash leaves
+// either the old or the new file, never a torn one. Creates missing parent directories.
+bool file_write_atomic(std::string_view path, std::string_view data, std::string* error);
+std::string path_parent(std::string_view path); // without trailing separator; "" if none
+std::string temp_dir();                         // with trailing separator
 std::string path_absolute(std::string_view path);
 std::string path_filename_stem(std::string_view path);
 

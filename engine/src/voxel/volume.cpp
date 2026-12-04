@@ -110,7 +110,8 @@ void Volume::read_box(const IBox& box, u16* out) const {
                 for (i32 y = part.min.y; y <= part.max.y; ++y) {
                     for (i32 z = part.min.z; z <= part.max.z; ++z) {
                         u16* dst = out + static_cast<usize>(y - box.min.y) * layer +
-                                   static_cast<usize>(z - box.min.z) * row + static_cast<usize>(part.min.x - box.min.x);
+                                   static_cast<usize>(z - box.min.z) * row +
+                                   static_cast<usize>(part.min.x - box.min.x);
                         if (it == m_bricks.end()) {
                             std::fill(dst, dst + (part.max.x - part.min.x + 1), u16{0});
                             continue;
@@ -149,7 +150,8 @@ IBox Volume::bounds() const {
             for (u32 z = 0; z < kBrickSize; ++z) {
                 for (u32 x = 0; x < kBrickSize; ++x) {
                     if (b.get(local_index(x, y, z)) != 0) {
-                        local_box.extend(IVec3{static_cast<i32>(x), static_cast<i32>(y), static_cast<i32>(z)});
+                        local_box.extend(
+                            IVec3{static_cast<i32>(x), static_cast<i32>(y), static_cast<i32>(z)});
                     }
                 }
             }

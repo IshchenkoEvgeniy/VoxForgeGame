@@ -1,5 +1,6 @@
 #include "platform/platform.h"
 
+#include <algorithm>
 #include <atomic>
 // Win32 headers need this order: windows.h first.
 // clang-format off
@@ -185,6 +186,72 @@ bool dir_create_all(std::string_view path) {
 
 bool dir_remove_empty(std::string_view path) {
     return RemoveDirectoryW(widen(path).c_str()) != 0;
+}
+
+bool file_read_all(std::string_view path, std::string* out, usize max_bytes, std::string* error) {
+    HANDLE h = CreateFileW(widen(path).c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
+                           FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (h == INVALID_HANDLE_VALUE) {
+        *error = std::string("cannot open '") + std::string(path) + "': " + last_error_message();
+        return false;
+    }
+    LARGE_INTEGER size{};
+    if (!GetFileSizeEx(h, &size) || static_cast<u64>(size.QuadPart) > max_bytes) {
+        *error = std::string("'") + std::string(path) + "' is too large or unreadable";
+        CloseHandle(h);
+        return false;
+    }
+    out->resize(static_cast<usize>(size.QuadPart));
+    usize done = 0;
+    while (done < out->size()) {
+        DWORD got = 0;
+        const DWORD chunk = static_cast<DWORD>(std::min<usize>(out->size() - done, 1u << 30));
+        if (!ReadFile(h, out->data() + done, chunk, &got, nullptr) || got == 0) {
+            *error = std::string("read error in '") + std::string(path) + "': " + last_error_message();
+            CloseHandle(h);
+            return false;
+        }
+        done += got;
+    }
+    CloseHandle(h);
+    return true;
+}
+
+std::string path_parent(std::string_view path) {
+    const usize slash = path.find_last_of("\\/");
+    return slash == std::string_view::npos ? std::string() : std::string(path.substr(0, slash));
+}
+
+bool file_write_atomic(std::string_view path, std::string_view data, std::string* error) {
+    const std::string parent = path_parent(path);
+    if (!parent.empty() && !dir_create_all(parent)) {
+        *error = "cannot create directory '" + parent + "': " + last_error_message();
+        return false;
+    }
+    const std::string tmp = std::string(path) + ".tmp";
+    HANDLE h = CreateFileW(widen(tmp).c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS,
+                           FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (h == INVALID_HANDLE_VALUE) {
+        *error = "cannot create '" + tmp + "': " + last_error_message();
+        return false;
+    }
+    usize done = 0;
+    bool ok = true;
+    while (done < data.size() && ok) {
+        DWORD put = 0;
+        const DWORD chunk = static_cast<DWORD>(std::min<usize>(data.size() - done, 1u << 30));
+        ok = WriteFile(h, data.data() + done, chunk, &put, nullptr) && put > 0;
+        done += put;
+    }
+    ok = ok && FlushFileBuffers(h);
+    CloseHandle(h);
+    if (!ok || !MoveFileExW(widen(tmp).c_str(), widen(path).c_str(),
+                            MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+        *error = "cannot write '" + std::string(path) + "': " + last_error_message();
+        DeleteFileW(widen(tmp).c_str());
+        return false;
+    }
+    return true;
 }
 
 std::string temp_dir() {

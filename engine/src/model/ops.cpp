@@ -148,9 +148,10 @@ bool draw_primitive(voxel::Volume& v, const PrimitiveDesc& d, EditMode mode, u16
                     std::string* error) {
     const ShapeTest test(d);
     if (d.shape == Shape::Torus && test.torus_ring < 0.0) {
-        *error = std::format("torus: the box is too thin for the ring: along {} it is {} voxels, so the box must "
-                             "be at least {} voxels wide on the other two axes",
-                             axis_letter(d.axis), test.torus_tube * 2, test.torus_tube * 4);
+        *error =
+            std::format("torus: the box is too thin for the ring: along {} it is {} voxels, so the box must "
+                        "be at least {} voxels wide on the other two axes",
+                        axis_letter(d.axis), test.torus_tube * 2, test.torus_tube * 4);
         return false;
     }
     if (d.shape == Shape::Box && d.hollow <= 0) {
@@ -200,7 +201,8 @@ u64 draw_line(voxel::Volume& v, IVec3 a, IVec3 b, f32 radius, EditMode mode, u16
     const f64 len2 = ab[0] * ab[0] + ab[1] * ab[1] + ab[2] * ab[2];
     const f64 r2 = static_cast<f64>(radius) * radius;
     return v.apply_box(box, mode != EditMode::Add, [&](IVec3 p, u16 old) {
-        const f64 ap[3] = {static_cast<f64>(p.x - a.x), static_cast<f64>(p.y - a.y), static_cast<f64>(p.z - a.z)};
+        const f64 ap[3] = {static_cast<f64>(p.x - a.x), static_cast<f64>(p.y - a.y),
+                           static_cast<f64>(p.z - a.z)};
         f64 t = len2 > 0 ? (ap[0] * ab[0] + ap[1] * ab[1] + ap[2] * ab[2]) / len2 : 0.0;
         t = std::clamp(t, 0.0, 1.0);
         f64 dist2 = 0;
@@ -244,12 +246,14 @@ u64 flood_fill(voxel::Volume& v, IVec3 start, u16 color, const IBox& limit, i32 
 }
 
 u64 replace_color(voxel::Volume& v, const IBox& box, u16 from, u16 to) {
-    return v.apply_box(box, true, [&](IVec3, u16 old) { return old != 0 && (from == 0 || old == from) ? to : old; });
+    return v.apply_box(box, true,
+                       [&](IVec3, u16 old) { return old != 0 && (from == 0 || old == from) ? to : old; });
 }
 
 usize region_index(const IBox& box, IVec3 p) {
     const IVec3 s = box.size();
-    return static_cast<usize>(p.x - box.min.x) + static_cast<usize>(p.z - box.min.z) * static_cast<usize>(s.x) +
+    return static_cast<usize>(p.x - box.min.x) +
+           static_cast<usize>(p.z - box.min.z) * static_cast<usize>(s.x) +
            static_cast<usize>(p.y - box.min.y) * static_cast<usize>(s.x) * static_cast<usize>(s.z);
 }
 
@@ -349,7 +353,8 @@ void slice_picture(const Model& m, const Part* only, i32 axis, i32 layer, const 
     read_region(m, only, b, &data);
     for (i32 r = 0; r < out->height; ++r) {
         for (i32 c = 0; c < out->width; ++c) {
-            out->color[static_cast<usize>(r) * out->width + c] = data[region_index(b, pixel_point(a, b, c, r, layer))];
+            out->color[static_cast<usize>(r) * out->width + c] =
+                data[region_index(b, pixel_point(a, b, c, r, layer))];
         }
     }
 }
@@ -429,8 +434,9 @@ i64 count_components(const Model& m, const Part* only, const IBox& box, u64 max_
             stack.pop_back();
             ++size;
             const i64 x = j % sx, z = (j / sx) % s.z, y = j / sxz;
-            const i64 nbr[6] = {x > 0 ? j - 1 : -1,        x + 1 < s.x ? j + 1 : -1,     z > 0 ? j - sx : -1,
-                                z + 1 < s.z ? j + sx : -1, y > 0 ? j - sxz : -1,          y + 1 < s.y ? j + sxz : -1};
+            const i64 nbr[6] = {x > 0 ? j - 1 : -1,   x + 1 < s.x ? j + 1 : -1,
+                                z > 0 ? j - sx : -1,  z + 1 < s.z ? j + sx : -1,
+                                y > 0 ? j - sxz : -1, y + 1 < s.y ? j + sxz : -1};
             for (const i64 n : nbr) {
                 if (n >= 0 && data[static_cast<usize>(n)] != 0) {
                     data[static_cast<usize>(n)] = 0;

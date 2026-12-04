@@ -14,14 +14,14 @@ struct NamedColor {
 // The default palette of a new model: a gray ramp, hues, earth and skin tones. Agents and people
 // refer to these by name ("red", "skin"); games replace the palette from their content.
 constexpr NamedColor kDefaultPalette[] = {
-    {"white", 0xF2F2F2},      {"light_gray", 0xBFBFBF}, {"gray", 0x8C8C8C},       {"dark_gray", 0x595959},
-    {"charcoal", 0x333333},   {"black", 0x141414},      {"red", 0xD63A2F},        {"dark_red", 0x8A1F1A},
-    {"orange", 0xE8822A},     {"yellow", 0xF2D13D},     {"gold", 0xC9A227},       {"lime", 0x8CCF3F},
-    {"green", 0x3E9C3A},      {"dark_green", 0x24592A}, {"teal", 0x2A9D8F},       {"cyan", 0x4CC9E0},
-    {"sky", 0x7FB8F0},        {"blue", 0x2F5FD0},       {"dark_blue", 0x1D2F73},  {"indigo", 0x4B3BA8},
-    {"purple", 0x8044B8},     {"magenta", 0xC23FA6},    {"pink", 0xF09AB8},       {"skin", 0xE8B48F},
-    {"skin_dark", 0x9C6B4A},  {"tan", 0xC9A878},        {"brown", 0x7A4E2D},      {"dark_brown", 0x4A2E1A},
-    {"wood", 0x9E7044},       {"stone", 0x7D7A73},      {"sand", 0xDCC896},       {"grass", 0x5E9B3A},
+    {"white", 0xF2F2F2},     {"light_gray", 0xBFBFBF}, {"gray", 0x8C8C8C},      {"dark_gray", 0x595959},
+    {"charcoal", 0x333333},  {"black", 0x141414},      {"red", 0xD63A2F},       {"dark_red", 0x8A1F1A},
+    {"orange", 0xE8822A},    {"yellow", 0xF2D13D},     {"gold", 0xC9A227},      {"lime", 0x8CCF3F},
+    {"green", 0x3E9C3A},     {"dark_green", 0x24592A}, {"teal", 0x2A9D8F},      {"cyan", 0x4CC9E0},
+    {"sky", 0x7FB8F0},       {"blue", 0x2F5FD0},       {"dark_blue", 0x1D2F73}, {"indigo", 0x4B3BA8},
+    {"purple", 0x8044B8},    {"magenta", 0xC23FA6},    {"pink", 0xF09AB8},      {"skin", 0xE8B48F},
+    {"skin_dark", 0x9C6B4A}, {"tan", 0xC9A878},        {"brown", 0x7A4E2D},     {"dark_brown", 0x4A2E1A},
+    {"wood", 0x9E7044},      {"stone", 0x7D7A73},      {"sand", 0xDCC896},      {"grass", 0x5E9B3A},
 };
 
 u64 mix(u64 h, u64 v) {

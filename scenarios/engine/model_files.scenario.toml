@@ -1,0 +1,135 @@
+description = "model files: save as .vfmodel.toml + .vfmodel.bin, close, open with the same model.hash; .vox export and import keep the voxels, parts and colours; bad paths give hints"
+
+[setup]
+game = "none"
+seed = 1
+
+# Files go to target/ (ignored by git); paths are relative to the engine's working directory.
+
+[[step]]
+cmd = "model.new"
+args = { name = "crate" }
+
+[[step]]
+cmd = "model.primitive"
+args = { shape = "box", min = [0, 0, 0], max = [11, 7, 9], color = "wood", hollow = 1 }
+
+[[step]]
+cmd = "model.fill_box"
+args = { min = [3, 2, 0], max = [8, 5, 0], color = "#ffcc00" }
+
+[[step]]
+cmd = "model.palette.set"
+args = { entries = [{ index = 7, material = "metal", roughness = 0.3 }] }
+
+[[step]]
+cmd = "model.part.add"
+args = { name = "lid", offset = [0, 8, 0] }
+
+[[step]]
+cmd = "model.fill_box"
+args = { min = [0, 0, 0], max = [11, 0, 9], color = 7 }
+
+[[step]]
+cmd = "model.hash"
+expect = { hash = "8e81f69a5670d16a", voxels_min = 1 }
+
+# ---- .vfmodel: save, close, open ----
+
+[[step]]
+cmd = "model.save"
+expect_error = "never been saved"
+
+[[step]]
+cmd = "model.save"
+args = { path = "target/scenario-files/crate.toml" }
+expect_error = ".vfmodel.toml"
+
+[[step]]
+cmd = "model.save"
+args = { path = "target/scenario-files/crate.vfmodel.toml" }
+expect = { hash = "8e81f69a5670d16a", toml_bytes_min = 100, bin_bytes_min = 20 }
+
+[[step]]
+cmd = "model.list"
+expect = { models = [{ name = "crate", parts = 2, dirty = false }] }
+
+[[step]]
+cmd = "model.close"
+expect = { unsaved_changes = false }
+
+[[step]]
+cmd = "model.open"
+args = { path = "target/scenario-files/crate.vfmodel.toml" }
+expect = { name = "crate", parts = 2, hash = "8e81f69a5670d16a" }
+
+[[step]]
+cmd = "model.palette.get"
+args = { offset = 7, limit = 1 }
+expect = { entries = [{ index = 7, material = "metal" }] }
+
+# An edit marks the model dirty; saving without a path goes to the file it came from.
+[[step]]
+cmd = "model.set_voxels"
+args = { voxels = [[20, 0, 0, "red"]] }
+
+[[step]]
+cmd = "model.list"
+expect = { models = [{ dirty = true }] }
+
+[[step]]
+cmd = "model.save"
+expect = { hash = "0adac99ebdc7f68f" }
+
+[[step]]
+cmd = "model.undo"
+
+[[step]]
+cmd = "model.hash"
+expect = { hash = "8e81f69a5670d16a" }
+
+[[step]]
+cmd = "model.open"
+args = { path = "target/scenario-files/missing.vfmodel.toml" }
+expect_error = "cannot open"
+
+# ---- .vox: export, import, export again ----
+
+[[step]]
+cmd = "model.export"
+args = { path = "target/scenario-files/crate.vfmodel.toml" }
+expect_error = "must end with .vox"
+
+[[step]]
+cmd = "model.export"
+args = { path = "target/scenario-files/crate.vox" }
+expect = { shapes = 2 }
+
+[[step]]
+cmd = "model.import"
+args = { path = "target/scenario-files/crate.vox", name = "crate_vox" }
+expect = { name = "crate_vox", parts = 2, hash = "2dbe6f3fdb5f4568" }
+
+[[step]]
+cmd = "model.part.list"
+expect = { parts = [{ name = "body" }, { name = "lid" }] }
+
+[[step]]
+cmd = "model.palette.get"
+args = { offset = 7, limit = 1 }
+expect = { entries = [{ index = 7, material = "metal" }] }
+
+[[step]]
+cmd = "model.export"
+args = { path = "target/scenario-files/crate2.vox" }
+
+[[step]]
+cmd = "model.import"
+# Same name: model.hash includes it. The second trip gives the same model.
+args = { path = "target/scenario-files/crate2.vox", name = "crate_vox" }
+expect = { hash = "2dbe6f3fdb5f4568" }
+
+[[step]]
+cmd = "model.import"
+args = { path = "target/scenario-files/crate.vfmodel.toml" }
+expect_error = "reads MagicaVoxel .vox"
