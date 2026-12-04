@@ -12,10 +12,12 @@ add_library(vfengine_lib STATIC
     src/reflect/reflect.cpp
     src/ecs/world.cpp
     src/ecs/command_buffer.cpp
+    src/jobs/pool.cpp
     src/app/args.cpp
     src/app/engine.cpp
     src/app/game_module.cpp
     src/app/resources.cpp
+    src/app/events.cpp
     src/app/systems.cpp
     src/command/builtin.cpp
     src/command/builtin_ecs.cpp
@@ -38,9 +40,15 @@ target_link_libraries(vfengine PRIVATE vfengine_lib)
 vf_set_compile_options(vfengine)
 
 # Native unit tests of engine modules (`cargo xtask test` runs them).
-add_executable(vf_engine_tests tests/engine_tests.cpp tests/ecs_tests.cpp tests/systems_tests.cpp)
+add_executable(vf_engine_tests tests/engine_tests.cpp tests/ecs_tests.cpp tests/systems_tests.cpp tests/jobs_tests.cpp
+    tests/events_tests.cpp)
 target_link_libraries(vf_engine_tests PRIVATE vfengine_lib)
 vf_set_compile_options(vf_engine_tests)
+
+# Benchmark stand (`cargo xtask bench`): phase 2 exit criterion and regressions vs bench/baseline.json.
+add_executable(vf_bench bench/bench_main.cpp)
+target_link_libraries(vf_bench PRIVATE vfengine_lib)
+vf_set_compile_options(vf_bench)
 
 # Prints sizeof/alignof/offsetof of every vf_api.h struct; `cargo xtask check-api` compares it
 # with the Rust bindings in rust/vf-sys.

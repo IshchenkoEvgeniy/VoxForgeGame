@@ -37,6 +37,7 @@ bool GameModule::load(VfEngine& engine, std::string_view path, std::string* erro
         return false;
     }
     if (!call_init(engine, module, false, error)) {
+        engine.jobs.wait_idle(); // jobs spawned by init run code of this dll
         close(module);
         return false;
     }
@@ -54,6 +55,7 @@ void GameModule::unload(VfEngine& engine) {
     }
     engine.systems.remove_owner(kOwnerGame, engine.world);
     engine.commands.remove_owner(kOwnerGame);
+    engine.jobs.wait_idle(); // background jobs of the game run code of this dll
     close(m_current);
     m_current = {};
     platform::dir_remove_empty(m_copy_dir);
@@ -144,9 +146,11 @@ bool GameModule::reload(VfEngine& engine, std::string* error) {
         }
         engine.systems.remove_owner(kOwnerGame, engine.world);
         engine.commands.remove_owner(kOwnerGame);
+        engine.jobs.wait_idle(); // background jobs of the game run code of this dll
         close(m_current);
     }
     if (!call_init(engine, next, true, error)) {
+        engine.jobs.wait_idle();
         close(next);
         m_current = {};
         return false;

@@ -7,6 +7,10 @@
 #include <string>
 #include <vector>
 
+namespace vf::reflect {
+struct TypeInfo;
+}
+
 namespace vf::ecs {
 
 class World;
@@ -45,6 +49,10 @@ class CommandBuffer {
     // flush are skipped (counted in skipped()).
     void flush();
     u64 skipped() const { return m_skipped; }
+
+    // After flush: replaces provisional ids of this buffer in VF_FIELD_ENTITY fields of `n` values
+    // of `type` with the real ids (ids of other buffers become 0). Used for events of the task.
+    void resolve_entity_fields(const reflect::TypeInfo& type, u8* values, u32 n) const;
 
   private:
     enum class OpKind : u8 { Spawn, Destroy, Set, Remove };

@@ -190,6 +190,10 @@ int main(void) {
     F(VfEngineApi, resource_find);
     F(VfEngineApi, error_set);
     F(VfEngineApi, component_find);
+    F(VfEngineApi, event_register);
+    F(VfEngineApi, event_find);
+    F(VfEngineApi, events_send);
+    F(VfEngineApi, events_read);
 
     S(VfSimTime);
     F(VfSimTime, tick);
@@ -256,6 +260,7 @@ int main(void) {
     K(VF_ACCESS_OPTIONAL_WRITE);
     K(VF_ACCESS_WITH);
     K(VF_ACCESS_WITHOUT);
+    K(VF_ACCESS_LOOKUP);
     K(VF_SYSTEM_FLAG_MAIN_THREAD);
     K(VF_SYSTEM_FLAG_EXCLUSIVE);
     K(VF_SYSTEM_FLAG_VOXEL_READ);

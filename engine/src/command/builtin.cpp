@@ -95,6 +95,8 @@ VfResult engine_status(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string*
     out.u64(e.world.components().size());
     out.key("entities");
     out.u64(e.world.entity_count());
+    out.key("threads");
+    out.u64(e.jobs.thread_count());
     out.key("resources");
     out.u64(e.resources.all().size());
     out.key("log_dir");
@@ -291,6 +293,46 @@ VfResult sim_step(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* erro
     return VF_OK;
 }
 
+// Wall-clock tick durations since the last reset (at most the last TickTimes::kCapacity ticks).
+VfResult profiler_tick_stats(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* error) {
+    if (!check_keys(p, {"reset"}, error))
+        return VF_ERR_INVALID_ARG;
+    bool reset = false;
+    if (!params::get_bool(p, "reset", false, &reset, error))
+        return VF_ERR_INVALID_ARG;
+    const TickTimes& t = e.tick_times;
+    const usize n = static_cast<usize>(std::min<u64>(t.count, TickTimes::kCapacity));
+    std::vector<float> v(t.ms, t.ms + n);
+    std::sort(v.begin(), v.end());
+    double sum = 0;
+    for (float x : v) {
+        sum += x;
+    }
+    auto pct = [&](double q) {
+        return n == 0 ? 0.0 : static_cast<double>(v[static_cast<usize>(q * (n - 1) + 0.5)]);
+    };
+    out.begin_object();
+    out.key("ticks");
+    out.u64(t.count);
+    out.key("sampled");
+    out.u64(n);
+    out.key("mean_ms");
+    out.f64(n == 0 ? 0.0 : sum / static_cast<double>(n));
+    out.key("p50_ms");
+    out.f64(pct(0.50));
+    out.key("p99_ms");
+    out.f64(pct(0.99));
+    out.key("max_ms");
+    out.f64(n == 0 ? 0.0 : static_cast<double>(v.back()));
+    out.key("threads");
+    out.u64(e.jobs.thread_count());
+    out.end_object();
+    if (reset) {
+        e.tick_times.count = 0;
+    }
+    return VF_OK;
+}
+
 VfResult sim_set_speed(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* error) {
     if (!check_keys(p, {"speed"}, error))
         return VF_ERR_INVALID_ARG;
@@ -358,6 +400,8 @@ const char* access_name(u32 access) {
         return "with";
     case VF_ACCESS_WITHOUT:
         return "without";
+    case VF_ACCESS_LOOKUP:
+        return "lookup";
     default:
         return "unknown";
     }
@@ -379,6 +423,8 @@ VfResult systems_list(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* 
             out.string(phase_name(s.phase));
             out.key("order");
             out.u64(order++);
+            out.key("wave");
+            out.u64(s.wave);
             out.key("every_n_ticks");
             out.u64(s.every_n_ticks);
             out.key("owner");
@@ -549,6 +595,12 @@ void register_builtin_commands(VfEngine& e) {
          "Pauses the simulation and runs exactly `ticks` ticks now; returns when they are done.",
          R"({"type":"object","properties":{"ticks":{"type":"integer","minimum":1,"maximum":100000,"default":1}},"additionalProperties":false})",
          sim_step},
+        {"profiler.tick_stats", CmdKind::Query, VF_CMD_FLAG_AI_EXPOSED,
+         "Wall-clock tick durations since the last reset (the last 4096 ticks at most): mean, p50, p99 "
+         "and max in ms. reset=true starts a new window after reading. Profiling only: logic never "
+         "sees wall time.",
+         R"({"type":"object","properties":{"reset":{"type":"boolean","default":false}},"additionalProperties":false})",
+         profiler_tick_stats},
         {"sim.set_speed", CmdKind::Control, VF_CMD_FLAG_AI_EXPOSED,
          "Sets the real-time speed multiplier (1 = tick_rate ticks per second). Ignored with --fast.",
          R"({"type":"object","properties":{"speed":{"type":"number","minimum":0.1,"maximum":64}},"required":["speed"],"additionalProperties":false})",

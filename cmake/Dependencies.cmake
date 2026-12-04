@@ -54,7 +54,7 @@ FetchContent_MakeAvailable(flecs)
 add_library(vf_flecs STATIC ${flecs_SOURCE_DIR}/distr/flecs.c)
 target_include_directories(vf_flecs SYSTEM PUBLIC ${flecs_SOURCE_DIR}/distr)
 target_compile_definitions(vf_flecs
-    PUBLIC  FLECS_CUSTOM_BUILD FLECS_OS_API_IMPL
+    PUBLIC  FLECS_CUSTOM_BUILD FLECS_OS_API_IMPL $<$<CONFIG:Debug>:FLECS_LOG> # Debug: assert messages
     PRIVATE $<$<CONFIG:Debug>:FLECS_DEBUG>
 )
 if(MSVC)

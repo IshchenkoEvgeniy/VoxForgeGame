@@ -1,6 +1,7 @@
 #pragma once
 
 #include "app/args.h"
+#include "app/events.h"
 #include "app/game_module.h"
 #include "app/resources.h"
 #include "app/systems.h"
@@ -8,6 +9,7 @@
 #include "core/types.h"
 #include "ecs/command_buffer.h"
 #include "ecs/world.h"
+#include "jobs/pool.h"
 #include "rpc/server.h"
 
 #include <deque>
@@ -18,9 +20,16 @@ struct Window;
 }
 
 namespace vf {
-struct PendingCommand {
-    std::string name;
-    std::string args_json;
+// Wall-clock durations of recent ticks for profiler.tick_stats and scenario [perf] checks.
+// Profiling only: simulation logic never reads it (determinism).
+struct TickTimes {
+    static constexpr u32 kCapacity = 4096;
+    float ms[kCapacity] = {};
+    u64 count = 0; // ticks recorded since the last reset (the ring keeps the last kCapacity)
+    void push(float v) {
+        ms[count % kCapacity] = v;
+        ++count;
+    }
 };
 } // namespace vf
 
@@ -30,10 +39,11 @@ struct VfEngine {
     vf::LaunchArgs args;
     vf::SystemRegistry systems;
     vf::ResourceRegistry resources;
+    vf::EventRegistry events;
     vf::ecs::World world;
     vf::ecs::CommandBuffer command_buffer; // commands: direct mode (main thread, between ticks)
-    vf::ecs::CommandBuffer phase_buffer;   // systems of the running phase; flushed after it
     vf::CommandRegistry commands;
+    vf::jobs::Pool jobs; // tick systems and background jobs (docs/architecture/07)
     vf::CommandJournal journal;
     vf::GameModule game;
     vf::rpc::Server rpc;
@@ -43,6 +53,7 @@ struct VfEngine {
     float dt = 1.0f / 30.0f;
     vf::u64 world_seed = 0x5EED'0000'0000'0001ull;
     vf::u64 start_ns = 0;
+    vf::TickTimes tick_times;
 
     bool paused = false;
     float speed = 1.0f; // real-time multiplier (ignored with --fast)

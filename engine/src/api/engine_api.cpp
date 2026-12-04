@@ -42,6 +42,11 @@ VfStr api_last_error(VfEngine*) {
 
 void api_log(VfEngine*, uint32_t level, VfStr module, VfStr file, uint32_t line, VfStr msg) {
     const auto lvl = static_cast<log::Level>(std::min<uint32_t>(level, VF_LOG_ERROR));
+    if (SystemTask* t = current_task()) { // written after the wave, in task order (deterministic)
+        t->logs.push_back(SystemTask::LogRecord{static_cast<u32>(lvl), std::string(to_view(module)),
+                                                std::string(to_view(file)), std::string(to_view(msg)), line});
+        return;
+    }
     log::write(lvl, to_view(module), to_view(file), line, to_view(msg));
 }
 
@@ -216,6 +221,108 @@ VfResult api_component_find(VfEngine* e, VfStr name, uint32_t expected_size, VfC
     return VF_OK;
 }
 
+// ---- events (v0.5) ----
+
+VfResult api_event_register(VfEngine* e, const VfTypeDesc* desc, uint32_t capacity, VfEventId* out_id) {
+    if (!e || !desc) {
+        return fail(VF_ERR_INVALID_ARG, "event_register: engine and desc must not be NULL");
+    }
+    if (!e->registration_open) {
+        return fail(VF_ERR_WRONG_PHASE,
+                    "event_register: events can only be registered inside VfGameApi::init");
+    }
+    std::string error;
+    const VfResult r = e->events.add(*desc, capacity, out_id, &error);
+    return r == VF_OK ? VF_OK : fail(r, "event_register: " + error);
+}
+
+VfResult api_event_find(VfEngine* e, VfStr name, uint32_t expected_size, VfEventId* out_id) {
+    if (!e || !out_id) {
+        return fail(VF_ERR_INVALID_ARG, "event_find: engine and out_id must not be NULL");
+    }
+    const EventChannel* c = e->events.find(to_view(name));
+    if (!c) {
+        return fail(VF_ERR_NOT_FOUND, "event_find: no event '" + std::string(to_view(name)) +
+                                          "' (register it in Game::init with app.event)");
+    }
+    if (c->type.size != expected_size) {
+        return fail(VF_ERR_SCHEMA_MISMATCH, "event_find: '" + c->type.name + "' has size " +
+                                                std::to_string(c->type.size) + ", caller expects " +
+                                                std::to_string(expected_size));
+    }
+    *out_id = c->id;
+    return VF_OK;
+}
+
+EventChannel* find_event(const char* fn, VfSystemCtx* ctx, VfEventId id) {
+    EventChannel* c = ctx->engine->events.get(id);
+    if (!c) {
+        fail(VF_ERR_INVALID_HANDLE, std::string(fn) + ": unknown event id " + std::to_string(id));
+    }
+    return c;
+}
+
+VfResult api_events_send(VfSystemCtx* ctx, VfEventId id, const void* data, uint32_t n) {
+    if (!ctx || !ctx->engine) {
+        return fail(VF_ERR_INVALID_ARG, "events_send: ctx must be a live system or command context");
+    }
+    EventChannel* c = find_event("events_send", ctx, id);
+    if (!c) {
+        return VF_ERR_INVALID_HANDLE;
+    }
+    if (n == 0) {
+        return VF_OK;
+    }
+    if (!data && c->type.size > 0) {
+        return fail(VF_ERR_INVALID_ARG, "events_send: data must not be NULL");
+    }
+    const usize bytes = static_cast<usize>(n) * c->type.size;
+    if (ctx->system) {
+        // A system: keep the events in the task until the sync point (merged in task order).
+        SystemTask* t = current_task();
+        if (!t || &t->ctx != ctx) {
+            return fail(VF_ERR_WRONG_PHASE, "events_send: the system context is used outside its call");
+        }
+        u64 pending = n;
+        for (const SystemTask::EventRecord& r : t->events) {
+            pending += r.id == id ? r.n : 0;
+        }
+        if (pending > c->capacity) {
+            return fail(VF_ERR_BUFFER_TOO_SMALL, "events_send: more than " + std::to_string(c->capacity) +
+                                                     " '" + c->type.name +
+                                                     "' events from one task (capacity per tick)");
+        }
+        const usize offset = t->event_data.size();
+        if (bytes > 0) {
+            const auto* src = static_cast<const u8*>(data);
+            t->event_data.insert(t->event_data.end(), src, src + bytes);
+        }
+        t->events.push_back(SystemTask::EventRecord{id, n, offset});
+        return VF_OK;
+    }
+    // A command (main thread, between phases): merge right away, as its own generation.
+    ctx->engine->events.begin_merge(ctx->engine->tick);
+    const u32 taken = ctx->engine->events.append(*c, data, n);
+    ctx->engine->events.end_merge();
+    return taken == n
+               ? VF_OK
+               : fail(VF_ERR_BUFFER_TOO_SMALL, "events_send: '" + c->type.name + "' is over capacity (" +
+                                                   std::to_string(c->capacity) + " per tick)");
+}
+
+VfResult api_events_read(VfSystemCtx* ctx, VfEventId id, const void** out_data, uint32_t* out_count) {
+    if (!ctx || !ctx->engine || !out_data || !out_count) {
+        return fail(VF_ERR_INVALID_ARG, "events_read: ctx, out_data and out_count must not be NULL");
+    }
+    const EventChannel* c = find_event("events_read", ctx, id);
+    if (!c) {
+        return VF_ERR_INVALID_HANDLE;
+    }
+    // Systems see what was merged after their previous run; commands see everything retained.
+    const u64 after = ctx->system ? ctx->system->events_after : 0;
+    *out_data = ctx->engine->events.read(*c, after, out_count);
+    return VF_OK;
+}
 // Common checks of the entity calls (context, batch size, entity array).
 VfResult check_batch(const char* fn, VfSystemCtx* ctx, const void* entities, uint32_t n) {
     if (!ctx || !ctx->cmds) {
@@ -339,6 +446,14 @@ VfResult api_components_get(VfSystemCtx* ctx, VfComponentId comp, const VfEntity
         return fail(VF_ERR_INVALID_ARG,
                     "components_get: out_present (and out_data for '" + c->type.name + "') must not be NULL");
     }
+    // Data a parallel system writes in place may only be read by systems that declared it (then
+    // the scheduler never runs them together). Tags carry no data: their presence changes only at
+    // sync points, so reading them is always safe.
+    if (const SystemEntry* s = ctx->system;
+        s && !c->tag && !(s->flags & VF_SYSTEM_FLAG_EXCLUSIVE) && !s->can_read(comp)) {
+        return fail(VF_ERR_WRONG_PHASE, "components_get: system '" + s->name + "' did not declare '" +
+                                            c->type.name + "' (add Read/Write or a lookup term)");
+    }
     // Reads the state as of the last sync point; buffered changes of this phase are not visible.
     const ecs::World& w = ctx->engine->world;
     for (uint32_t i = 0; i < n; ++i) {
@@ -390,6 +505,16 @@ VfResult api_command_register(VfEngine* e, const VfCommandDesc* desc) {
 }
 
 VfResult queue_command(VfEngine* e, std::string name, std::string args_json) {
+    if (SystemTask* t = current_task()) {
+        // From a system task: kept in the task and queued at the sync point in task order, so the
+        // order of commands does not depend on threads.
+        if (t->submitted.size() >= kMaxPendingCommands) {
+            return fail(VF_ERR_OUT_OF_MEMORY, "command_submit: too many commands from one system call (" +
+                                                  std::to_string(kMaxPendingCommands) + ")");
+        }
+        t->submitted.push_back(PendingCommand{std::move(name), std::move(args_json)});
+        return VF_OK;
+    }
     if (e->pending_commands.size() >= kMaxPendingCommands) {
         return fail(VF_ERR_OUT_OF_MEMORY, "command_submit: pending command queue is full (" +
                                               std::to_string(kMaxPendingCommands) + ")");
@@ -483,6 +608,30 @@ uint64_t api_ctx_rng_u64(VfSystemCtx* ctx, uint32_t stream) {
     return splitmix64(h ^ ctx->rng_counter++);
 }
 
+// ---- jobs ----
+
+VfJobHandle api_job_spawn(VfEngine* e, uint32_t priority, VfJobFn fn, void* user) {
+    if (!e || !fn) {
+        fail(VF_ERR_INVALID_ARG, "job_spawn: engine and fn must not be NULL");
+        return 0;
+    }
+    return e->jobs.spawn(priority, fn, user);
+}
+
+void api_job_wait(VfEngine* e, VfJobHandle h) {
+    if (e) {
+        e->jobs.wait(h);
+    }
+}
+
+void api_parallel_for(VfSystemCtx* ctx, uint32_t count, uint32_t grain, VfParallelForFn fn, void* user) {
+    if (!ctx || !fn) {
+        fail(VF_ERR_INVALID_ARG, "parallel_for: ctx and fn must not be NULL");
+        return;
+    }
+    ctx->engine->jobs.parallel_for(count, grain, fn, user);
+}
+
 VfEngineApi make_api() {
     VfEngineApi a{}; // every entry not set below stays NULL = not implemented yet
     a.struct_size = sizeof(VfEngineApi);
@@ -508,6 +657,9 @@ VfEngineApi make_api() {
     a.component_register = api_component_register;
 
     a.ctx_rng_u64 = api_ctx_rng_u64;
+    a.job_spawn = api_job_spawn;
+    a.job_wait = api_job_wait;
+    a.parallel_for = api_parallel_for;
     a.resource_get = api_resource_get;
 
     a.entities_spawn = api_entities_spawn;
@@ -538,6 +690,12 @@ VfEngineApi make_api() {
 
     // v0.3
     a.component_find = api_component_find;
+
+    // v0.5
+    a.event_register = api_event_register;
+    a.event_find = api_event_find;
+    a.events_send = api_events_send;
+    a.events_read = api_events_read;
     return a;
 }
 

@@ -29,6 +29,8 @@ commands:
   test         engine checks (cargo test, check-api, engine scenarios, docs/generated) and checks
                with the game (smoke/hot reload/determinism, RPC over TCP, game scenarios)
   check-api    compare vf_api.h layout (C compiler) with rust/vf-sys (sizes, offsets, constants)
+  bench        benchmark stand (engine/bench): budgets and regressions vs bench/baseline.json;
+               cargo xtask bench -- --update-baseline | --filter <s> | --ticks N | --threads N
   fmt          format Rust (rustfmt) and C++ (clang-format, if installed)
   lint         clippy with -D warnings
   scenario     build, then run scenario tests: cargo xtask scenario [file|dir ...]
@@ -41,6 +43,7 @@ options:
   --no-game                      engine only: no game is built, run or tested
   --game-only                    test/scenario/dump-api: only the game's part (used by game repos)
   --headless                     run without a window (run/watch)
+  --perf                         scenario: fail on [perf] tick-time limits (test does it on the 4-thread run)
 ";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -86,6 +89,8 @@ struct Opts {
     no_game: bool,
     game_only: bool,
     headless: bool,
+    /// scenario: fail on [perf] tick-time limits.
+    perf: bool,
     passthrough: Vec<String>,
     positional: Vec<String>,
 }
@@ -118,6 +123,7 @@ fn main() -> ExitCode {
         "watch" => watch(&opts),
         "test" => test(&opts),
         "check-api" => check_api(),
+        "bench" => bench(&opts),
         "fmt" => fmt(),
         "lint" => lint(),
         "scenario" => scenario(&opts),
@@ -144,6 +150,7 @@ fn parse_opts(args: &[String]) -> Result<Opts, String> {
         no_game: false,
         game_only: false,
         headless: false,
+        perf: false,
         passthrough: vec![],
         positional: vec![],
     };
@@ -163,6 +170,7 @@ fn parse_opts(args: &[String]) -> Result<Opts, String> {
             "--no-game" => o.no_game = true,
             "--game-only" => o.game_only = true,
             "--headless" => o.headless = true,
+            "--perf" => o.perf = true,
             "--" => {
                 o.passthrough = args[i + 1..].to_vec();
                 break;
@@ -382,6 +390,30 @@ fn native_tests() -> R {
     exec(Command::new(engine_tests_exe(Config::Dev)).current_dir(root()), "vf_engine_tests")
 }
 
+// ------------------------------------------------------------------------------------------ bench
+
+/// Builds and runs the benchmark stand (engine/bench). The report goes to target/bench/latest.json
+/// and is compared with bench/baseline.json: a case over its budget or more than 10% slower than
+/// the baseline fails. `cargo xtask bench -- --update-baseline` rewrites the baseline; other
+/// vf_bench options (--filter, --ticks, --threads) pass through after `--` too.
+fn bench(o: &Opts) -> R {
+    let c = if o.config == Config::Debug { Config::Dev } else { o.config };
+    build_cpp(c, Some("vf_bench"))?;
+    step("benchmarks (vf_bench)");
+    let out_dir = root().join("target/bench");
+    fs::create_dir_all(&out_dir).map_err(|e| e.to_string())?;
+    let exe = root().join("build/vs/bin").join(c.cmake_dir()).join("vf_bench.exe");
+    exec(
+        Command::new(exe)
+            .current_dir(root())
+            .arg("--out")
+            .arg(out_dir.join("latest.json"))
+            .arg("--baseline")
+            .arg(root().join("bench/baseline.json"))
+            .args(&o.passthrough),
+        "vf_bench",
+    )
+}
 // ------------------------------------------------------------------------------------------ check-api
 
 fn check_api() -> R {
@@ -518,7 +550,7 @@ fn test(o: &Opts) -> R {
     println!("  [ok] identical game log output in two runs ({} records)", records.len());
 
     rpc_smoke(o)?;
-    run_scenarios(o, &[game.join("scenarios")])?;
+    scenarios_threads_determinism(o, &game.join("scenarios"))?;
     if game.join("docs/generated").is_dir() {
         step("generated docs (game)");
         check_generated_docs(&Opts { game_only: true, ..o.clone() })?;
@@ -552,9 +584,53 @@ fn run_scenarios(o: &Opts, inputs: &[PathBuf]) -> R {
     let mut cmd = Command::new(vfctl_exe(o.config));
     cmd.current_dir(o.game_dir.as_deref().unwrap_or(&root()))
         .arg("scenario")
+        .args(if o.perf { &["--perf"][..] } else { &[][..] })
         .args(inputs)
         .stdout(Stdio::null()); // summary on stderr
     exec(&mut cmd, "scenarios")
+}
+
+/// Runs the scenarios in `dir` with 1 and with 4 threads: both runs must pass and every scenario
+/// must end with the same `world.hash` (phase 2 exit criterion: determinism 1 vs N threads).
+fn scenarios_threads_determinism(o: &Opts, dir: &Path) -> R {
+    let run = |threads: u32| -> Result<Vec<(String, String)>, String> {
+        step(&format!("scenarios ({threads} thread{})", if threads == 1 { "" } else { "s" }));
+        let out = Command::new(vfctl_exe(o.config))
+            .current_dir(o.game_dir.as_deref().unwrap_or(&root()))
+            .args(["scenario", "--threads", &threads.to_string()])
+            .args(if threads > 1 { &["--perf"][..] } else { &[][..] }) // [perf] limits: on the N-thread run
+            .arg(dir)
+            .stdout(Stdio::null())
+            .output()
+            .map_err(|e| format!("cannot run vfctl: {e}"))?;
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        eprint!("{stderr}");
+        if !out.status.success() {
+            return Err(format!("scenarios failed with {threads} thread(s)"));
+        }
+        // "PASS <name> (<ms> ms, tick <n>, hash <hex>)"
+        Ok(stderr
+            .lines()
+            .filter_map(|l| {
+                let rest = l.strip_prefix("PASS ")?;
+                let name = rest.split(' ').next()?.to_owned();
+                let hash = rest.rsplit("hash ").next()?.trim_end_matches(')').to_owned();
+                Some((name, hash))
+            })
+            .collect())
+    };
+    let one = run(1)?;
+    let many = run(4)?;
+    step("determinism: 1 thread vs 4 threads => identical world.hash per scenario");
+    if one.is_empty() || one != many {
+        let mut msg = String::from("world.hash differs between 1 and 4 threads:\n");
+        for ((name, a), (_, b)) in one.iter().zip(many.iter()) {
+            msg += &format!("  {name}: {a} vs {b}\n");
+        }
+        return Err(msg);
+    }
+    println!("  [ok] {} scenarios, identical world.hash with 1 and 4 threads", one.len());
+    Ok(())
 }
 
 /// Writes `commands.{md,json}`: the engine's commands into the engine's docs/generated, or with

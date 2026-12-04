@@ -4,6 +4,7 @@
 #include "app/engine.h"
 #include "test.h"
 
+#include <atomic>
 #include <cstddef>
 #include <cstring>
 #include <string>
@@ -13,6 +14,7 @@ namespace {
 
 using vf::u32;
 using vf::u64;
+using vf::u8;
 
 constexpr VfStr lit(const char* s) {
     return VfStr{s, std::char_traits<char>::length(s)};
@@ -41,10 +43,13 @@ struct Fixture {
     VfComponentId counter = 0, bonus = 0, tag = 0, dead = 0;
     VfResourceId stats = 0;
     std::vector<std::string> log; // system names in call order
+    u32 grain = 0;                // for systems added next
+    std::atomic<u32> denied{0}, peeked{0};
+    VfEntity first = 0;
 
-    Fixture() {
+    explicit Fixture(u32 threads = 1) {
+        e.jobs.start(threads);
         e.command_buffer.reset(&e.world, 0, true);
-        e.phase_buffer.reset(&e.world, 0, false);
         std::string error;
         const VfTypeDesc c = type("t:counter", sizeof(Counter), kCounterFields, 1);
         const VfTypeDesc b = type("t:bonus", sizeof(Counter), kCounterFields, 1);
@@ -90,6 +95,7 @@ struct Fixture {
         d.run_after_count = static_cast<u32>(after.size());
         d.run_before = before.data();
         d.run_before_count = static_cast<u32>(before.size());
+        d.grain = grain;
         d.fn = fn;
         d.user = this;
         std::string local;
@@ -99,7 +105,6 @@ struct Fixture {
     void tick() {
         ++e.tick;
         e.systems.run_phase(e, VF_PHASE_TICK, e.tick, e.dt);
-        e.phase_buffer.flush();
     }
 
     u64 sum(VfComponentId comp) const {
@@ -275,6 +280,122 @@ void migration_keeps_queries(vf::test::Runner& t) {
     VF_CHECK(t, calls > 0 && values == 4 + 2 * 10); // migrated by name
 }
 
+// ---- parallel scheduling ----
+
+// counter += 1 + rng % 7 + bonus (optional). Many tasks with a small grain.
+VfResult grow(VfSystemCtx* ctx, const VfIter* it, void*) {
+    const VfEngineApi* api = vf::api::engine_api();
+    auto* c = static_cast<Counter*>(it->columns[0]);
+    const auto* b = static_cast<const Counter*>(it->columns[1]);
+    for (u32 i = 0; i < it->count; ++i) {
+        c[i].value += 1 + static_cast<u32>(api->ctx_rng_u64(ctx, 0) % 7) + (b ? b[i].value : 0);
+    }
+    return VF_OK;
+}
+
+// Spawns a child next to some rows and destroys old rows: buffered, provisional ids per task.
+VfResult spawner(VfSystemCtx* ctx, const VfIter* it, void* user) {
+    const VfEngineApi* api = vf::api::engine_api();
+    const auto* c = static_cast<const Counter*>(it->columns[0]);
+    for (u32 i = 0; i < it->count; ++i) {
+        if (c[i].value % 13 == 5) {
+            const Counter v{c[i].value + 1};
+            const VfComponentId comps[] = {fx(user).counter};
+            const void* data[] = {&v};
+            VfEntity out = 0;
+            api->entities_spawn(ctx, comps, 1, data, 1, &out);
+        } else if (c[i].value > 300) {
+            api->entities_destroy(ctx, &it->entities[i], 1);
+        }
+    }
+    return VF_OK;
+}
+
+VfResult decay(VfSystemCtx*, const VfIter* it, void*) {
+    auto* b = static_cast<Counter*>(it->columns[0]);
+    for (u32 i = 0; i < it->count; ++i) {
+        b[i].value = b[i].value > 0 ? b[i].value - 1 : 0;
+    }
+    return VF_OK;
+}
+
+VfResult stats_tick(VfSystemCtx* ctx, const VfIter* it, void* user) {
+    void* p = nullptr;
+    if (vf::api::engine_api()->resource_get(ctx, fx(user).stats, &p) == VF_OK) {
+        static_cast<Counter*>(p)->value += static_cast<u32>(it->tick);
+    }
+    return VF_OK;
+}
+
+// Reads a component of another entity: allowed with a lookup term, refused without one.
+VfResult peek(VfSystemCtx* ctx, const VfIter*, void* user) {
+    Fixture& f = fx(user);
+    Counter v{};
+    u8 present = 0;
+    const VfResult r = vf::api::engine_api()->components_get(ctx, f.counter, &f.first, &v, &present, 1);
+    (r == VF_OK ? f.peeked : f.denied).fetch_add(1);
+    return VF_OK;
+}
+
+void build_world(Fixture& f) {
+    f.spawn(3000);
+    const vf::ecs::ComponentEntry* with[] = {f.e.world.component(f.counter)};
+    f.e.world.each_table(with, 1, nullptr, 0, [&](const VfEntity* ents, u32, void* const*) {
+        if (f.first == 0) {
+            f.first = ents[0];
+        }
+    });
+    f.grain = 64;
+    f.add("t:grow", {{f.counter, VF_ACCESS_WRITE}, {f.bonus, VF_ACCESS_OPTIONAL_READ}}, grow);
+    f.add("t:stats", {}, stats_tick, 1, {{f.stats, VF_ACCESS_WRITE}});
+    f.add("t:spawner", {{f.counter, VF_ACCESS_READ}}, spawner);
+    f.add("t:decay", {{f.bonus, VF_ACCESS_WRITE}}, decay);
+    f.add("t:peek", {{f.counter, VF_ACCESS_LOOKUP}}, peek);
+    f.add("t:sneaky", {}, peek); // no declaration: components_get must fail
+}
+
+const vf::SystemEntry* find_system(const Fixture& f, const char* name) {
+    for (const vf::SystemEntry& s : f.e.systems.all()) {
+        if (s.name == name) {
+            return &s;
+        }
+    }
+    return nullptr;
+}
+
+void waves(vf::test::Runner& t) {
+    t.begin("systems: conflicting systems get later waves, the rest share one");
+    Fixture f;
+    build_world(f);
+    f.e.systems.schedule(VF_PHASE_TICK);
+    VF_CHECK(t, find_system(f, "t:grow")->wave == 0);
+    VF_CHECK(t, find_system(f, "t:stats")->wave == 0);   // resource only: no conflict with grow
+    VF_CHECK(t, find_system(f, "t:spawner")->wave == 1); // reads what grow writes
+    VF_CHECK(t, find_system(f, "t:decay")->wave == 1);   // writes what grow reads
+    VF_CHECK(t, find_system(f, "t:peek")->wave == 1);    // lookup of what grow writes
+    VF_CHECK(t, find_system(f, "t:sneaky")->wave == 0);
+    f.tick();
+    VF_CHECK(t, f.peeked.load() == 1 && f.denied.load() == 1);
+}
+
+void threads_do_not_change_results(vf::test::Runner& t) {
+    t.begin("systems: 1, 4 and 8 threads give the same world hash (rng, spawn, destroy, waves)");
+    u64 hashes[3] = {};
+    u64 counts[3] = {};
+    const u32 threads[3] = {1, 4, 8};
+    for (int k = 0; k < 3; ++k) {
+        Fixture f(threads[k]);
+        build_world(f);
+        for (int i = 0; i < 20; ++i) {
+            f.tick();
+        }
+        hashes[k] = f.e.world.hash();
+        counts[k] = f.e.world.entity_count();
+    }
+    VF_CHECK(t, counts[0] > 3000); // the spawner really spawned
+    VF_CHECK(t, hashes[0] == hashes[1] && hashes[0] == hashes[2]);
+    VF_CHECK(t, counts[0] == counts[1] && counts[0] == counts[2]);
+}
 } // namespace
 
 void run_systems_tests(vf::test::Runner& t) {
@@ -284,4 +405,6 @@ void run_systems_tests(vf::test::Runner& t) {
     resources_declared(t);
     rejected(t);
     migration_keeps_queries(t);
+    waves(t);
+    threads_do_not_change_results(t);
 }

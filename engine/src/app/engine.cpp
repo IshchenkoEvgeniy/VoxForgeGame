@@ -299,16 +299,17 @@ int run_loop(VfEngine& e) {
 
 void run_tick(VfEngine& e) {
     VF_PROFILE_SCOPE("tick");
+    const u64 t0 = platform::now_ns(); // profiling only (profiler.tick_stats)
     ++e.tick;
     log::set_tick(e.tick);
     update_time_resource(e);
+    e.events.begin_tick(e.tick); // events live two ticks
     apply_pending_commands(e);
     for (VfPhaseId phase : kPhases) {
+        // Includes the sync point: structural changes of the phase become visible to the next one.
         e.systems.run_phase(e, phase, e.tick, e.dt);
-        // Sync point: structural changes of the phase become visible to the next one.
-        VF_PROFILE_SCOPE("sync");
-        e.phase_buffer.flush();
     }
+    e.tick_times.push(static_cast<float>(static_cast<double>(platform::now_ns() - t0) / 1e6));
 
     // Tick boundary: the only place where the game module may be swapped. Never while a command
     // (e.g. sim.step) is running: it may hold references into the registries.
@@ -371,7 +372,7 @@ int engine_run() {
 
     register_engine_resources(e);
     e.command_buffer.reset(&e.world, 0, true);
-    e.phase_buffer.reset(&e.world, 0, false);
+    e.jobs.start(args.threads != 0 ? args.threads : jobs::Pool::default_thread_count());
     update_time_resource(e);
     register_builtin_commands(e);
     if (!e.journal.open(args.log_dir)) {

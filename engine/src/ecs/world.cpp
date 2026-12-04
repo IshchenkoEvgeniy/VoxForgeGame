@@ -144,6 +144,7 @@ void World::migrate_component(ComponentEntry& entry, reflect::TypeInfo&& type) {
         ComponentEntry old_entry;
         old_entry.fid = old_fid;
         old_entry.tag = old_tag;
+        old_entry.type.size = old_type.size; // ecs_field_w_size checks it in debug builds
         const ComponentEntry* with[] = {&old_entry};
         each_table(with, 1, nullptr, 0, [&](const VfEntity* ents, u32 count, void* const* columns) {
             entities.insert(entities.end(), ents, ents + count);

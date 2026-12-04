@@ -87,6 +87,30 @@ impl App {
         })
     }
 
+    /// Registers an event type. `capacity` bounds events per tick (0 = 1024); extra events are
+    /// dropped with a warning. Events are transient: after a hot reload with a changed layout
+    /// the retained ones are dropped, never migrated.
+    pub fn event<E: crate::Event>(&mut self, capacity: u32) -> Result<()> {
+        let api = crate::engine::api().ok_or_else(|| Error::not_implemented("engine connection"))?;
+        let register = api.event_register.ok_or_else(|| Error::not_implemented("event_register"))?;
+        let desc = E::type_desc();
+        // SAFETY: the derive macro builds `desc.name` from a string literal ('static UTF-8).
+        let name = unsafe { desc.name.as_str() };
+        if name != E::NAME {
+            return Err(Error::new(
+                sys::VF_ERR_INVALID_ARG,
+                format!(
+                    "event schema is named '{name}' but Event::NAME is '{}': add #[vf(name = \"{}\")]",
+                    E::NAME,
+                    E::NAME
+                ),
+            ));
+        }
+        let mut id = 0;
+        // SAFETY: `desc` is 'static; the engine deep-copies it.
+        Error::check(unsafe { register(crate::engine::engine(), desc, capacity, &mut id) })
+    }
+
     /// Registers a component type. On hot reload existing values stay in the engine; if the struct
     /// changed, every value is migrated field by field (matched by name, see `renamed_from`).
     pub fn component<C: Component>(&mut self) -> Result<()> {
@@ -274,6 +298,14 @@ impl<Q: Query> SystemBuilder<'_, Q> {
     /// Only entities that do not have component `C`.
     pub fn without<C: Component>(mut self) -> Self {
         self.filters.push((crate::ecs::component_id::<C>, sys::VF_ACCESS_WITHOUT));
+        self
+    }
+
+    /// Declares reading component `C` of any entity with `ctx.get` / `ctx.get_into` (no column,
+    /// no filter). Columns of the query are readable without it. Undeclared reads fail: they
+    /// would race with systems that write `C` in parallel.
+    pub fn lookup<C: Component>(mut self) -> Self {
+        self.filters.push((crate::ecs::component_id::<C>, sys::VF_ACCESS_LOOKUP));
         self
     }
 

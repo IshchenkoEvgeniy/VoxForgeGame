@@ -49,6 +49,19 @@ pub struct Report {
     pub failures: Vec<String>,
     pub notes: Vec<String>,
     pub log_dir: String,
+    /// `world.hash` at the end of the run (compare runs with different `--threads`).
+    pub world_hash: Option<String>,
+    /// profiler.tick_stats over the steps, when the scenario has `[perf]`.
+    pub perf: Option<Value>,
+}
+
+/// Overrides for a scenario run.
+#[derive(Debug, Default, Clone)]
+pub struct RunOptions {
+    /// `--threads N` for vfhost (after the scenario's own `args`, so it wins).
+    pub threads: Option<u32>,
+    /// Fail on `[perf]` thresholds (otherwise they are only reported).
+    pub perf: bool,
 }
 
 impl Report {
@@ -61,6 +74,8 @@ impl Report {
             "failures": self.failures,
             "notes": self.notes,
             "log_dir": self.log_dir,
+            "world_hash": self.world_hash,
+            "perf": self.perf,
         })
     }
 }
@@ -68,6 +83,11 @@ impl Report {
 /// Runs one scenario file. `engine_root` locates vfhost; the game, logs and relative paths
 /// belong to the project (repository) containing the scenario file.
 pub fn run_file(engine_root: &Path, path: &Path) -> Report {
+    run_file_with(engine_root, path, &RunOptions::default())
+}
+
+/// [`run_file`] with overrides.
+pub fn run_file_with(engine_root: &Path, path: &Path, run: &RunOptions) -> Report {
     let project = crate::project_root(path.parent().unwrap_or(Path::new(".")));
     let name =
         path.file_name().and_then(|n| n.to_str()).unwrap_or("scenario").trim_end_matches(".scenario.toml");
@@ -81,9 +101,11 @@ pub fn run_file(engine_root: &Path, path: &Path) -> Report {
         failures: Vec::new(),
         notes: Vec::new(),
         log_dir: log_dir.display().to_string(),
+        world_hash: None,
+        perf: None,
     };
     let start = Instant::now();
-    if let Err(e) = run_inner(engine_root, &project, path, &log_dir, &mut report) {
+    if let Err(e) = run_inner(engine_root, &project, path, &log_dir, run, &mut report) {
         report.failures.push(e);
     }
     report.ms = start.elapsed().as_secs_f64() * 1000.0;
@@ -96,6 +118,7 @@ fn run_inner(
     project: &Path,
     path: &Path,
     log_dir: &Path,
+    run: &RunOptions,
     report: &mut Report,
 ) -> Result<(), String> {
     let text = std::fs::read_to_string(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
@@ -108,9 +131,6 @@ fn run_inner(
             return Err(format!("unknown top-level key '{key}'"));
         }
     }
-    if doc.get("perf").is_some() {
-        report.notes.push("[perf] is not supported yet (roadmap phase 2): ignored".into());
-    }
     let setup = doc.get("setup").cloned().unwrap_or(json!({}));
     let game = setup["game"].as_str().unwrap_or("none");
     let mut opts = LaunchOptions::new(engine_root, crate::resolve_game(project, game), project);
@@ -121,6 +141,10 @@ fn run_inner(
         .map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_owned)).collect())
         .unwrap_or_default();
     opts.extra_args.push("--no-hot-reload".into());
+    if let Some(n) = run.threads {
+        opts.extra_args.push("--threads".into());
+        opts.extra_args.push(n.to_string());
+    }
 
     let mut client = Client::launch(&opts).map_err(|e| format!("launch: {e}"))?;
 
@@ -131,11 +155,19 @@ fn run_inner(
             .map_err(|e| format!("setup.commands[{i}] {cmd}: {e}"))?;
     }
 
+    if doc.get("perf").is_some() {
+        // [perf] measures only the steps, not the launch and setup.
+        client.call("profiler.tick_stats", json!({ "reset": true })).map_err(|e| format!("[perf]: {e}"))?;
+    }
     for (i, step) in doc["step"].as_array().cloned().unwrap_or_default().iter().enumerate() {
         if let Err(e) = run_step(&mut client, step) {
             report.failures.push(format!("step[{i}]: {e}"));
             break; // later steps usually depend on earlier ones
         }
+    }
+
+    if let Some(perf) = doc.get("perf") {
+        check_perf(&mut client, perf, run.perf, report)?;
     }
 
     if report.failures.is_empty() {
@@ -154,6 +186,8 @@ fn run_inner(
     }
 
     report.tick = client.call("sim.status", json!({})).ok().and_then(|v| v["tick"].as_u64()).unwrap_or(0);
+    report.world_hash =
+        client.call("world.hash", json!({})).ok().and_then(|v| v["hash"].as_str().map(str::to_owned));
     let allow_errors = doc["options"]["allow_errors"].as_bool().unwrap_or(false);
     if !allow_errors && let Ok(v) = client.call("log.read", json!({ "level": "error", "limit": 5 })) {
         for r in v["records"].as_array().cloned().unwrap_or_default() {
@@ -216,6 +250,40 @@ fn check_error(cmd: &str, e: &RpcError, want: &Value) -> Result<(), String> {
     let want = want.as_str().ok_or("expect_error must be a string")?;
     let text = e.to_string();
     if text.contains(want) { Ok(()) } else { Err(format!("{cmd}: error '{text}' does not contain '{want}'")) }
+}
+
+/// `[perf]`: thresholds on the wall-clock tick time of the scenario's steps (profiler.tick_stats).
+/// Enforced only with `RunOptions::perf` (`vfctl scenario --perf`); otherwise the measurement is
+/// a note, so that ordinary runs on a busy machine do not fail on timing.
+fn check_perf(client: &mut Client, perf: &Value, enforce: bool, report: &mut Report) -> Result<(), String> {
+    const KEYS: [(&str, &str); 3] =
+        [("max_tick_ms_mean", "mean_ms"), ("max_tick_ms_p99", "p99_ms"), ("max_tick_ms_max", "max_ms")];
+    let table = perf.as_object().ok_or("[perf] must be a table")?;
+    for key in table.keys() {
+        if !KEYS.iter().any(|(k, _)| k == key) {
+            return Err(format!(
+                "[perf]: unknown key '{key}' (known: max_tick_ms_mean, max_tick_ms_p99, max_tick_ms_max)"
+            ));
+        }
+    }
+    let stats = client.call("profiler.tick_stats", json!({})).map_err(|e| format!("[perf]: {e}"))?;
+    let mut summary = Vec::new();
+    for (key, field) in KEYS {
+        let Some(limit) = table.get(key) else { continue };
+        let limit = limit.as_f64().ok_or(format!("[perf] {key} must be a number"))?;
+        let value = stats[field].as_f64().unwrap_or(0.0);
+        summary.push(format!("{field} {value:.3} (limit {limit})"));
+        if value > limit && enforce {
+            report.failures.push(format!(
+                "[perf] {key}: tick {field} = {value:.3} ms > {limit} ms over {} ticks with {} threads",
+                stats["sampled"], stats["threads"]
+            ));
+        }
+    }
+    let mode = if enforce { "enforced" } else { "measured, enforced with --perf" };
+    report.notes.push(format!("[perf] {}: {}", mode, summary.join(", ")));
+    report.perf = Some(stats);
+    Ok(())
 }
 
 /// Subset match of `expected` against `actual`. Err describes the first mismatch with a path.

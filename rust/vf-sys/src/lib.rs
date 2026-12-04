@@ -31,6 +31,7 @@ pub type VfPhaseId = u32;
 pub type VfChannelId = u32;
 pub type VfVoxelState = u32;
 pub type VfStringId = u32;
+pub type VfEventId = u32;
 pub type VfTick = u64;
 pub type VfJobHandle = u64;
 pub type VfResult = u32;
@@ -96,7 +97,7 @@ pub struct VfIBox {
 // ===================================================================================== constants
 
 pub const VF_ABI_MAJOR: u32 = 0;
-pub const VF_ABI_MINOR: u32 = 3;
+pub const VF_ABI_MINOR: u32 = 5;
 
 pub const VF_OK: VfResult = 0;
 pub const VF_ERR_UNKNOWN: VfResult = 1;
@@ -147,6 +148,8 @@ pub const VF_ACCESS_OPTIONAL_READ: u32 = 3;
 pub const VF_ACCESS_OPTIONAL_WRITE: u32 = 4;
 pub const VF_ACCESS_WITH: u32 = 5;
 pub const VF_ACCESS_WITHOUT: u32 = 6;
+/// v0.4: random access via `components_get`; no column, no filter.
+pub const VF_ACCESS_LOOKUP: u32 = 7;
 
 pub const VF_SYSTEM_FLAG_MAIN_THREAD: u32 = 0x1;
 pub const VF_SYSTEM_FLAG_EXCLUSIVE: u32 = 0x2;
@@ -492,6 +495,12 @@ pub struct VfEngineApi {
 
     // --- v0.3 ---
     pub component_find: Option<unsafe extern "C" fn(E, VfStr, u32, *mut VfComponentId) -> VfResult>,
+
+    // --- v0.5 ---
+    pub event_register: Option<unsafe extern "C" fn(E, *const VfTypeDesc, u32, *mut VfEventId) -> VfResult>,
+    pub event_find: Option<unsafe extern "C" fn(E, VfStr, u32, *mut VfEventId) -> VfResult>,
+    pub events_send: Option<unsafe extern "C" fn(Ctx, VfEventId, *const c_void, u32) -> VfResult>,
+    pub events_read: Option<unsafe extern "C" fn(Ctx, VfEventId, *mut *const c_void, *mut u32) -> VfResult>,
 }
 
 // ===================================================================================== game API
@@ -674,7 +683,11 @@ pub mod layout {
                 mode_register,
                 resource_find,
                 error_set,
-                component_find
+                component_find,
+                event_register,
+                event_find,
+                events_send,
+                events_read
             }
         );
         s!(o, VfSimTime { tick, dt, speed, paused, tick_rate });
@@ -732,7 +745,8 @@ pub mod layout {
             VF_ACCESS_OPTIONAL_READ,
             VF_ACCESS_OPTIONAL_WRITE,
             VF_ACCESS_WITH,
-            VF_ACCESS_WITHOUT
+            VF_ACCESS_WITHOUT,
+            VF_ACCESS_LOOKUP
         );
         k!(
             o,

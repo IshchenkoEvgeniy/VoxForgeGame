@@ -26,6 +26,7 @@ const char* usage() {
            "  --force-reload-every <n>  reload the game module every n ticks (testing)\n"
            "  --paused                  start paused (advance with the sim.step command)\n"
            "  --seed <n>                world seed (default 0x5EED000000000001)\n"
+           "  --threads <n>             threads for systems and jobs incl. main (default: cores - 1)\n"
            "  --rpc <off|stdio|port>    JSON-RPC control server; port 0 = any free port\n"
            "                            (default: 0 in dev builds, off in release)\n"
            "  --rpc-file <path>         where the TCP port and token are written (default .vf/rpc.json)\n"
@@ -92,6 +93,14 @@ bool parse_args(const std::vector<std::string>& argv, LaunchArgs* out, std::stri
             out->hot_reload = false;
         } else if (a == "--force-reload-every") {
             if (!number("--force-reload-every", &out->force_reload_every)) {
+                return false;
+            }
+        } else if (a == "--threads") {
+            if (!number("--threads", &out->threads)) {
+                return false;
+            }
+            if (out->threads == 0 || out->threads > 64) {
+                *error = "--threads must be in 1..64 (omit it for cores - 1)";
                 return false;
             }
         } else if (a == "--paused") {

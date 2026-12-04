@@ -21,6 +21,9 @@ void Runner::check(bool ok, const char* expr, const char* file, int line) {
 } // namespace vf::test
 
 int main() {
+    // Unbuffered: an assert (ours or flecs') aborts the process, and its message must not be lost.
+    std::setvbuf(stdout, nullptr, _IONBF, 0);
+    std::setvbuf(stderr, nullptr, _IONBF, 0);
     vf::log::Config config;
     config.dir = "target/vf-test-logs/engine-tests";
     config.console = false;
@@ -28,7 +31,9 @@ int main() {
 
     vf::test::Runner t;
     run_ecs_tests(t);
+    run_jobs_tests(t);
     run_systems_tests(t);
+    run_events_tests(t);
 
     vf::log::shutdown();
     std::printf("%d checks, %d failures\n", t.checks, t.failures);
