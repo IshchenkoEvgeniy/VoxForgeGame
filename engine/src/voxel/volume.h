@@ -91,6 +91,14 @@ class Volume {
     void attach_journal(BrickJournal* journal) { m_journal = journal; }
     BrickJournal* journal() const { return m_journal; }
 
+    // Change tracking for renderers (the viewport remeshes only changed bricks, chapter 11): while
+    // on, every brick written (or created, removed, replaced) is remembered until take_changes.
+    // Turning it on counts every stored brick as changed. Bounded by the number of bricks.
+    void track_changes(bool on);
+    bool tracking_changes() const { return m_track_changes; }
+    // Keys of the changed bricks in key order; the set is emptied.
+    void take_changes(std::vector<u64>* out);
+
   private:
     Brick& brick_for_write(u64 key);
     void after_write(u64 key, Brick& b, u32 nonzero_before);
@@ -98,6 +106,8 @@ class Volume {
     std::unordered_map<u64, Brick> m_bricks; // never iterated for results: see sorted_bricks
     u64 m_count = 0;
     BrickJournal* m_journal = nullptr;
+    std::unordered_set<u64> m_changed; // see track_changes
+    bool m_track_changes = false;
 };
 
 template <class F> u64 Volume::apply_box(const IBox& box, bool skip_empty, F&& fn) {

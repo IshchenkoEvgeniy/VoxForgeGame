@@ -37,6 +37,8 @@ int main() {
     run_voxel_tests(t);
     run_model_tests(t);
     run_file_tests(t);
+    run_mesh_tests(t);
+    run_raycast_tests(t);
 
     vf::log::shutdown();
     std::printf("%d checks, %d failures\n", t.checks, t.failures);

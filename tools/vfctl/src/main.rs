@@ -308,12 +308,21 @@ fn scenarios(args: &[String]) -> Result<ExitCode, String> {
         let r = scenario::run_file_with(&engine, f, &run);
         eprintln!(
             "{} {} ({:.0} ms, tick {}, hash {})",
-            if r.pass { "PASS" } else { "FAIL" },
+            if r.skipped.is_some() {
+                "SKIP"
+            } else if r.pass {
+                "PASS"
+            } else {
+                "FAIL"
+            },
             r.name,
             r.ms,
             r.tick,
             r.world_hash.as_deref().unwrap_or("-")
         );
+        if let Some(why) = &r.skipped {
+            eprintln!("     skipped: {why}");
+        }
         for failure in &r.failures {
             eprintln!("     {failure}");
         }

@@ -20,6 +20,7 @@
 | [`events.read`](#eventsread) | query | engine | The newest retained events of a channel (events live two ticks), oldest first, each with the tick it was sent in. |
 | [`events.send`](#eventssend) | command | engine | Sends events as if a system had sent them (missing fields take defaults). Systems see them in their next run. |
 | [`game.reload`](#gamereload) | control | engine | Reloads the game module from disk now (state in engine resources survives). |
+| [`gpu.info`](#gpuinfo) | query | engine | The GPU in use (a discrete one is preferred): name, type, driver, Vulkan version, validation layers. Headless, the first call starts an offscreen GPU device. |
 | [`log.read`](#logread) | query | engine | Reads recent log records (newest `limit` matching, oldest first). Poll with since_seq = previous next_seq. |
 | [`mem.stats`](#memstats) | query | engine | Live bytes and allocations per memory tag. |
 | [`model.activate`](#modelactivate) | command | engine | Makes a model the default target of model.* commands. |
@@ -60,6 +61,7 @@
 | [`model.stats`](#modelstats) | query | engine | Size and content: voxel count, bounds, colours used with counts, bricks, memory, 6-connected components (null if the bounds exceed 2^24 voxels). |
 | [`model.transform_selection`](#modeltransform_selection) | command | engine | Moves the selected voxels: mirror along an axis, rotate by quarter turns (right-hand rule) around the selection centre, then move by an offset; copy=true keeps the originals. The selection follows. |
 | [`model.undo`](#modelundo) | command | engine | Undoes the last `steps` changes of the model (each editing command is one step). |
+| [`profiler.frame_stats`](#profilerframe_stats) | query | engine | Rendering statistics: frames drawn, frame interval (mean, p99, fps; window only), CPU time to update meshes and record the last frame, its GPU time, draw calls and quads drawn, and the model's meshes (bricks, quads, bricks meshed last frame, pending, mesh time, GPU arena use). |
 | [`profiler.tick_stats`](#profilertick_stats) | query | engine | Wall-clock tick durations since the last reset (the last 4096 ticks at most): mean, p50, p99 and max in ms. reset=true starts a new window after reading. Profiling only: logic never sees wall time. |
 | [`resource.get`](#resourceget) | query | engine | Reads a resource as JSON; with schema=true also returns its JSON Schema. |
 | [`resource.list`](#resourcelist) | query | engine | Lists world resources (engine and game singletons). |
@@ -70,6 +72,11 @@
 | [`sim.status`](#simstatus) | query | engine | Simulation state: tick, paused, speed, tick rate. |
 | [`sim.step`](#simstep) | control | engine | Pauses the simulation and runs exactly `ticks` ticks now; returns when they are done. |
 | [`systems.list`](#systemslist) | query | engine | Registered systems in execution order: phase, order, period, owner, component terms and declared resources. |
+| [`view.camera`](#viewcamera) | control | engine | Reads or moves the viewport camera (orbit camera, Blender-style; units are model voxels, Y up, the model faces +Z). view: front\|back\|right\|left\|top\|bottom\|three_quarter\|three_quarter_back sets the direction; frame=true fits the active model; target, yaw and pitch (degrees; yaw 0 looks at the front, pitch > 0 from above), distance and ortho set the rest. Returns the camera. The viewport fits each model once when it is first shown. |
+| [`view.clip`](#viewclip) | control | engine | Section view: shows only voxels inside a box (min, max: model voxels, inclusive) or one layer (axis x\|y\|z, default y, and layer), so the inside of a model can be seen and picked; off=true shows everything. Only the view changes, never the model. Without params returns the current clip. |
+| [`view.options`](#viewoptions) | control | engine | Viewport overlays: grid (floor grid and axes, X red, Z blue) and ao (voxel ambient occlusion). Without params returns the current values. |
+| [`view.pick`](#viewpick) | query | engine | The voxel under a pixel of the viewport (x, y from the top-left; the viewport is the window, or 1280x720 headless, or width x height) or along a ray (origin, direction in model voxels): voxel, the face normal it was hit through, place (the empty cell in front of that face, where a new voxel would go), part and colour. Hidden parts and voxels outside view.clip are skipped. |
+| [`view.screenshot`](#viewscreenshot) | query | engine | Renders the active model offscreen (works headless) to a PNG file: view=current (the viewport camera; default), a named view fitted to the model (front, back, right, left, top, bottom, three_quarter, three_quarter_back) or turntable4 (front, right, back, left from 30 degrees above, tiled 2x2). width/height per view (default 512); grid overrides the overlay. The viewport camera is not moved. |
 | [`world.hash`](#worldhash) | query | engine | Deterministic hash of the world state (saved components of all entities and game resources). Equal seeds and command journals must give equal hashes. |
 
 ## `cmd.describe`
@@ -223,6 +230,14 @@ Sends events as if a system had sent them (missing fields take defaults). System
 Reloads the game module from disk now (state in engine resources survives).
 
 Вид: control · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+Без параметров.
+
+## `gpu.info`
+
+The GPU in use (a discrete one is preferred): name, type, driver, Vulkan version, validation layers. Headless, the first call starts an offscreen GPU device.
+
+Вид: query · владелец: engine · стоимость: cheap · флаги: ai_exposed
 
 Без параметров.
 
@@ -725,6 +740,14 @@ Undoes the last `steps` changes of the model (each editing command is one step).
 | `model` | integer ≥ 1 | — | model id (default: the active model) |
 | `steps` | integer ≥ 1 | `1` |  |
 
+## `profiler.frame_stats`
+
+Rendering statistics: frames drawn, frame interval (mean, p99, fps; window only), CPU time to update meshes and record the last frame, its GPU time, draw calls and quads drawn, and the model's meshes (bricks, quads, bricks meshed last frame, pending, mesh time, GPU arena use).
+
+Вид: query · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+Без параметров.
+
 ## `profiler.tick_stats`
 
 Wall-clock tick durations since the last reset (the last 4096 ticks at most): mean, p50, p99 and max in ms. reset=true starts a new window after reading. Profiling only: logic never sees wall time.
@@ -816,6 +839,76 @@ Registered systems in execution order: phase, order, period, owner, component te
 Вид: query · владелец: engine · стоимость: cheap · флаги: ai_exposed
 
 Без параметров.
+
+## `view.camera`
+
+Reads or moves the viewport camera (orbit camera, Blender-style; units are model voxels, Y up, the model faces +Z). view: front|back|right|left|top|bottom|three_quarter|three_quarter_back sets the direction; frame=true fits the active model; target, yaw and pitch (degrees; yaw 0 looks at the front, pitch > 0 from above), distance and ortho set the rest. Returns the camera. The viewport fits each model once when it is first shown.
+
+Вид: control · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `distance` | number ≥ 0.5 | — |  |
+| `frame` | boolean | — |  |
+| `ortho` | boolean | — |  |
+| `pitch` | number -90..90 | — |  |
+| `target` | array of number | — |  |
+| `view` | "front" / "back" / "right" / "left" / "top" / "bottom" / "three_quarter" / "three_quarter_back" | — |  |
+| `yaw` | number | — |  |
+
+## `view.clip`
+
+Section view: shows only voxels inside a box (min, max: model voxels, inclusive) or one layer (axis x|y|z, default y, and layer), so the inside of a model can be seen and picked; off=true shows everything. Only the view changes, never the model. Without params returns the current clip.
+
+Вид: control · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `axis` | "x" / "y" / "z" | — |  |
+| `layer` | integer | — |  |
+| `max` | array of integer | — |  |
+| `min` | array of integer | — |  |
+| `off` | boolean | — |  |
+
+## `view.options`
+
+Viewport overlays: grid (floor grid and axes, X red, Z blue) and ao (voxel ambient occlusion). Without params returns the current values.
+
+Вид: control · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `ao` | boolean | — |  |
+| `grid` | boolean | — |  |
+
+## `view.pick`
+
+The voxel under a pixel of the viewport (x, y from the top-left; the viewport is the window, or 1280x720 headless, or width x height) or along a ray (origin, direction in model voxels): voxel, the face normal it was hit through, place (the empty cell in front of that face, where a new voxel would go), part and colour. Hidden parts and voxels outside view.clip are skipped.
+
+Вид: query · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `direction` | array of number | — |  |
+| `height` | integer ≥ 1 | — |  |
+| `origin` | array of number | — |  |
+| `width` | integer ≥ 1 | — |  |
+| `x` | number | — |  |
+| `y` | number | — |  |
+
+## `view.screenshot`
+
+Renders the active model offscreen (works headless) to a PNG file: view=current (the viewport camera; default), a named view fitted to the model (front, back, right, left, top, bottom, three_quarter, three_quarter_back) or turntable4 (front, right, back, left from 30 degrees above, tiled 2x2). width/height per view (default 512); grid overrides the overlay. The viewport camera is not moved.
+
+Вид: query · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `grid` | boolean | — |  |
+| `height` | integer 16..4096 | `512` |  |
+| `path` | string | **обязателен** |  |
+| `view` | "current" / "turntable4" / "front" / "back" / "right" / "left" / "top" / "bottom" / "three_quarter" / "three_quarter_back" | — |  |
+| `width` | integer 16..4096 | `512` |  |
 
 ## `world.hash`
 

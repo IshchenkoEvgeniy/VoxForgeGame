@@ -8,6 +8,7 @@
 #include "platform/net.h"
 #include "platform/platform.h"
 #include "platform/window.h"
+#include "render/renderer.h"
 
 #include <cmath>
 #include <cstddef>
@@ -23,6 +24,11 @@ namespace {
 constexpr int kMaxTicksPerFrame = 8;          // beyond this the game slows down instead of spiralling
 constexpr usize kMaxRpcRequestsPerFrame = 64; // bounded work per loop iteration (golden rule 6)
 constexpr u64 kRpcPollNs = 2'000'000ull;      // headless: wake at least this often to answer RPC
+#if defined(VF_DEV)
+constexpr bool kGpuValidation = true; // Vulkan validation layers, when the Vulkan SDK is installed
+#else
+constexpr bool kGpuValidation = false;
+#endif
 
 constexpr VfPhaseId kPhases[] = {VF_PHASE_BEGIN_TICK, VF_PHASE_PRE_TICK,     VF_PHASE_TICK,
                                  VF_PHASE_POST_TICK,  VF_PHASE_WORLD_UPDATE, VF_PHASE_END_TICK};
@@ -202,6 +208,32 @@ bool start_rpc(VfEngine& e, std::string* error) {
     return true;
 }
 
+// --editor [file]: the model to edit becomes the active document (opened like model.open or
+// model.import would, so the command journal shows it).
+bool start_editor(VfEngine& e, std::string* error) {
+    const std::string& file = e.args.editor_file;
+    const bool vox = file.size() > 4 && file.compare(file.size() - 4, 4, ".vox") == 0;
+    const char* command = file.empty() ? "model.new" : vox ? "model.import" : "model.open";
+    JsonWriter params;
+    params.begin_object();
+    if (!file.empty()) {
+        params.key("path");
+        params.string(file);
+    }
+    params.end_object();
+    const std::string& text = params.str();
+    yyjson_doc* doc = yyjson_read(text.data(), text.size(), 0);
+    JsonWriter out;
+    const VfResult r = execute_command(e, "editor", command, yyjson_doc_get_root(doc), out, error);
+    yyjson_doc_free(doc);
+    if (r != VF_OK) {
+        *error = std::format("--editor: {} failed: {}", command, *error);
+        return false;
+    }
+    VF_INFO("editor", "editing {}", file.empty() ? std::string("a new model") : file);
+    return true;
+}
+
 void stop_rpc(VfEngine& e) {
     if (e.args.rpc == LaunchArgs::RpcMode::Tcp && e.rpc.port() != 0) {
         std::error_code ec;
@@ -219,6 +251,7 @@ int run_loop(VfEngine& e) {
     u64 accumulator = 0;
     u64 title_time = start;
     u64 title_tick = 0;
+    u64 title_frames = 0;
 
     while (!e.quit) {
         if (platform::interrupt_requested()) {
@@ -228,6 +261,12 @@ int run_loop(VfEngine& e) {
         if (e.window) {
             platform::WindowEvents events;
             platform::window_poll(e.window, &events);
+            if (events.resized) {
+                e.renderer->resized();
+            }
+            if (e.renderer->ready()) {
+                viewport_input(e, events, static_cast<f32>(e.renderer->height()));
+            }
             if (events.quit_requested) {
                 VF_INFO("engine", "window closed");
                 break;
@@ -267,16 +306,25 @@ int run_loop(VfEngine& e) {
 
         if (e.window) {
             VF_PROFILE_SCOPE("present");
-            const float pulse = 0.5f + 0.5f * std::sin(static_cast<float>(e.tick) * 0.05f);
-            platform::window_present_placeholder(e.window, 0.08f, 0.10f + 0.04f * pulse,
-                                                 0.14f + 0.06f * pulse);
+            render::Scene scene = viewport_scene(e);
+            if (!e.renderer->frame(scene)) {
+                platform::sleep_ns(kRpcPollNs); // minimised: nothing to draw, don't spin
+            }
             const u64 t = platform::now_ns();
             if (t - title_time >= 500'000'000ull) {
                 const double tps =
                     static_cast<double>(e.tick - title_tick) / (static_cast<double>(t - title_time) / 1e9);
-                const std::string title = std::format("VoxForge — {} — tick {} — {:.1f} TPS{}",
-                                                      e.game.loaded() ? e.game.name() : "no game", e.tick,
-                                                      tps, e.paused ? " — paused" : "");
+                const u64 frames = e.renderer->stats().frames;
+                const double fps =
+                    static_cast<double>(frames - title_frames) / (static_cast<double>(t - title_time) / 1e9);
+                title_frames = frames;
+                const model::Document* doc = e.models.active();
+                const std::string title =
+                    e.args.editor && doc ? std::format("VoxForge editor — {}{} — {:.0f} FPS", doc->model.name,
+                                                       doc->dirty ? "*" : "", fps)
+                                         : std::format("VoxForge — {} — tick {} — {:.1f} TPS — {:.0f} FPS{}",
+                                                       e.game.loaded() ? e.game.name() : "no game", e.tick,
+                                                       tps, fps, e.paused ? " — paused" : "");
                 platform::window_set_title(e.window, title.c_str());
                 title_time = t;
                 title_tick = e.tick;
@@ -386,6 +434,14 @@ int engine_run() {
             VF_ERROR("engine", "cannot create window: {}", error);
             exit_code = 2;
         }
+        if (e.window) {
+            e.renderer = new render::Renderer();
+            if (!e.renderer->init_window(e.window, &e.jobs, kGpuValidation, &error)) {
+                VF_ERROR("render", "{}. The windowed engine needs Vulkan 1.3; use --headless without a GPU",
+                         error);
+                exit_code = 2;
+            }
+        }
     }
     if (exit_code == 0) {
         if (args.game_path.empty()) {
@@ -400,6 +456,10 @@ int engine_run() {
         VF_ERROR("rpc", "cannot start RPC server: {}", error);
         exit_code = 2;
     }
+    if (exit_code == 0 && e.args.editor && !start_editor(e, &error)) {
+        VF_ERROR("editor", "{}", error);
+        exit_code = 2;
+    }
     if (exit_code == 0) {
         exit_code = run_loop(e);
     }
@@ -407,6 +467,8 @@ int engine_run() {
     stop_rpc(e);
     e.game.unload(e);
     e.journal.close();
+    delete e.renderer; // before the window: the swapchain and surface belong to it
+    e.renderer = nullptr;
     if (e.window) {
         platform::window_destroy(e.window);
         e.window = nullptr;

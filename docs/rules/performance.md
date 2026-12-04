@@ -65,10 +65,11 @@ CPU-бюджеты симуляции от пресета не зависят.
   обновите её.
 - Кейсы сейчас: `ecs.tick_100k_3sys` (критерий выхода фазы 2, бюджет 2 мс),
   `model.brush_r8_256` (бюджет 1 мс), `model.open_256` (бюджет 100 мс), `model.save_256`,
+  `mesh.brick_256` (мешинг кирпича 32³ с соседями, бюджет 0.15 мс),
   `events.10k_per_tick`, `ecs.churn_10k`. Новая горячая функция получает кейс (правило 8).
 - `cargo xtask scenario --perf` — сценарии с порогами `[perf]` (`max_tick_ms_mean`, `_p99`,
   `_max`). `cargo xtask test` проверяет их на прогоне с 4 потоками.
 - `profiler.tick_stats` — время тика (mean, p50, p99, max) с последнего сброса.
-- RPC `profiler.frame_stats` / `profiler.capture` — для ИИ.
+- `profiler.frame_stats` — кадры вьюпорта: FPS, время кадра (mean, p99), CPU и GPU на кадр, квады, мешинг. `profiler.capture` — позже.
 - Tracy — для человека.
 - Регрессия больше 10% на бенчмарке без обоснования блокирует мерж.

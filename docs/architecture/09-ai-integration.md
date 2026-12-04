@@ -134,7 +134,8 @@ max_tick_ms_p99 = 4.0
 ```
 - **Реализовано в фазе 1** (мира ещё нет): `[setup]` (`game`, `seed`, `args`, `commands`),
   `[[step]]` (`run_ticks`; `run_until = {query, args, expect, max_ticks, every}`;
-  `cmd` + `args` + `expect` / `expect_error`), `[[assert]]`, `[options] allow_errors`.
+  `cmd` + `args` + `expect` / `expect_error`), `[[assert]]`, `[options] allow_errors`,
+  `[options] requires = ["gpu"]` (без видеокарты сценарий пропускается: SKIP, не FAIL).
   `expect` сравнивает по подмножеству и понимает суффиксы `_min`/`_max` и `count*` для
   массивов. Ошибка в логе движка роняет сценарий. Раннер — `tools/vf-client/src/scenario.rs`.
   Пути и игра считаются от проекта, в котором лежит сценарий (ADR-020): сценарии игры живут

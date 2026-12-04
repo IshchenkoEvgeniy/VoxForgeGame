@@ -12,6 +12,7 @@
 #include "app/engine.h"
 #include "command/commands.h"
 #include "core/json.h"
+#include "mesh/mesher.h"
 #include "model/file.h"
 #include "model/ops.h"
 #include "platform/platform.h"
@@ -22,6 +23,7 @@
 #include <cstring>
 #include <fstream>
 #include <functional>
+#include <memory>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -87,6 +89,12 @@ struct Bench {
     std::string text, bin;          // a saved model
     u64 model_hash = 0, last_hash = 0;
     u64 iteration = 0;
+    // mesher case
+    vf::voxel::Volume volume;
+    std::vector<vf::IVec3> bricks;
+    std::unique_ptr<vf::mesh::Scratch> scratch;
+    std::unique_ptr<vf::mesh::BrickMesh> mesh;
+    u64 quads = 0;
 
     explicit Bench(u32 threads) {
         e.jobs.start(threads);
@@ -399,6 +407,30 @@ std::vector<Case> cases() {
              vf::model::model_from_files(b.text, "bench.vfmodel.toml", b.bin, &m, &active, &error);
          },
          20, 2},
+        {"mesh.brick_256",
+         "binary greedy mesh of one 32^3 brick of the 256^3 model (gather with borders + mesh), "
+         "cycling over the bricks that have faces",
+         0.15,
+         [](Bench& b) {
+             voxel_volume_256(b.volume);
+             b.scratch = std::make_unique<vf::mesh::Scratch>();
+             b.mesh = std::make_unique<vf::mesh::BrickMesh>();
+             for (const vf::IVec3 br : b.volume.sorted_bricks()) {
+                 vf::mesh::gather(b.volume, br, b.scratch.get());
+                 vf::mesh::mesh_brick(b.scratch.get(), b.mesh.get());
+                 if (!b.mesh->empty()) {
+                     b.bricks.push_back(br);
+                 }
+             }
+         },
+         [](Bench& b, u64 runs) { return !b.bricks.empty() && b.quads >= runs; },
+         [](Bench& b) {
+             const vf::IVec3 br = b.bricks[b.iteration % b.bricks.size()];
+             vf::mesh::gather(b.volume, br, b.scratch.get());
+             vf::mesh::mesh_brick(b.scratch.get(), b.mesh.get());
+             b.quads += b.mesh->quads.size();
+         },
+         2000, 50},
         {"model.save_256", "encode a 256^3 model to .vfmodel.toml + .vfmodel.bin in memory (zstd level 3)",
          0.0,
          [](Bench& b) {

@@ -24,6 +24,9 @@ u16 Volume::get(IVec3 p) const {
 
 Brick& Volume::brick_for_write(u64 key) {
     auto it = m_bricks.find(key);
+    if (m_track_changes) {
+        m_changed.insert(key);
+    }
     if (m_journal && m_journal->touched.insert(key).second) {
         if (it != m_bricks.end()) {
             m_journal->entries.push_back({key, true, it->second});
@@ -179,6 +182,11 @@ void Volume::compact() {
 }
 
 void Volume::clear() {
+    if (m_track_changes) {
+        for (const auto& [key, b] : m_bricks) {
+            m_changed.insert(key);
+        }
+    }
     m_bricks.clear();
     m_count = 0;
 }
@@ -209,6 +217,26 @@ std::vector<IVec3> Volume::sorted_bricks() const {
         out.push_back(brick_from_key(k));
     }
     return out;
+}
+
+} // namespace vf::voxel
+
+namespace vf::voxel {
+
+void Volume::track_changes(bool on) {
+    m_track_changes = on;
+    m_changed.clear();
+    if (on) {
+        for (const auto& [key, b] : m_bricks) {
+            m_changed.insert(key);
+        }
+    }
+}
+
+void Volume::take_changes(std::vector<u64>* out) {
+    out->assign(m_changed.begin(), m_changed.end());
+    std::sort(out->begin(), out->end());
+    m_changed.clear();
 }
 
 } // namespace vf::voxel

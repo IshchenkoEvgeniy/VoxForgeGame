@@ -5,6 +5,7 @@
 #include "app/game_module.h"
 #include "app/resources.h"
 #include "app/systems.h"
+#include "app/viewport.h"
 #include "command/commands.h"
 #include "core/types.h"
 #include "ecs/command_buffer.h"
@@ -18,6 +19,9 @@
 
 namespace vf::platform {
 struct Window;
+}
+namespace vf::render {
+class Renderer;
 }
 
 namespace vf {
@@ -52,6 +56,9 @@ struct VfEngine {
     vf::GameModule game;
     vf::rpc::Server rpc;
     vf::platform::Window* window = nullptr;
+    // Windowed: the viewport renderer. Headless: created on first GPU use (gpu.info, screenshots).
+    vf::render::Renderer* renderer = nullptr;
+    vf::ViewState view; // camera and overlays of the model viewport (window and screenshots)
 
     vf::u64 tick = 0;
     float dt = 1.0f / 30.0f;

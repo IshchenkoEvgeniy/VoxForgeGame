@@ -69,8 +69,11 @@ ECS (фаза 2): `ecs.components`, `ecs.query`, `entity.inspect/spawn/set/remov
 выделение `model.select/selection`, `model.selection.delete/paint`, `model.transform_selection`,
 `model.copy/paste`, кисть `model.brush`, файлы `model.save/open` (`.vfmodel.toml` + `.vfmodel.bin`), `.vox` через
 `model.import/export`, рецепты `model.recipe.run/record`.
-Профилирование: `profiler.tick_stats` (время тика). Появятся позже (см. `docs/roadmap.md`):
-`world.*` (воксели), `view.*`, `profiler.frame_stats`, реплеи.
+Вьюпорт (фаза 3, E1): `vfhost --editor [file]` — окно редактора с моделью; `view.camera`,
+`view.options`, `view.clip` (секущий бокс, срез по слою), `view.pick` (воксель под пикселем),
+`view.screenshot` (PNG, в том числе headless и `turntable4` — 4 ракурса), `gpu.info`.
+Профилирование: `profiler.tick_stats` (время тика), `profiler.frame_stats` (кадры вьюпорта).
+Появятся позже (см. `docs/roadmap.md`): `world.*` (воксели мира), реплеи.
 Если команды ещё нет, так и скажите: полный список существующих — `cmd.list`.
 
 ## Как проверять свою работу в движке
@@ -83,9 +86,10 @@ ECS (фаза 2): `ecs.components`, `ecs.query`, `entity.inspect/spawn/set/remov
 - **Сценарий** — главный способ доказать, что механика работает
   (`docs/ai/playbooks/write-scenario.md`). Каждая новая механика или команда получает сценарий.
 - Логи: `logs/latest.jsonl` или `log.read`; журнал команд `logs/commands.jsonl`.
-- Уже есть: `ecs.query`, `entity.inspect`, `world.hash`. Целевые инструменты следующих фаз: `world.get_voxels`,
-  `view.ascii_slice` (дёшево, точно) → `view.screenshot`, `debug.draw_*`,
-  `profiler.frame_stats`, `replay.play` + `state.snapshot`.
+- Уже есть: `ecs.query`, `entity.inspect`, `world.hash`, для моделей `model.ascii_slice` → `view.screenshot`
+  (картинку можно открыть и посмотреть), `profiler.frame_stats`. Целевые инструменты следующих фаз: `world.get_voxels`,
+  `view.ascii_slice` для мира, `debug.draw_*`,
+  `replay.play` + `state.snapshot`.
 
 ## Определение готовности
 Сборка без предупреждений · `cargo xtask test` зелёный · сценарий для новой механики ·

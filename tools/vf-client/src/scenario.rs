@@ -29,6 +29,7 @@
 //!
 //! [options]
 //! allow_errors = false            # fail if the engine logged an error
+//! requires = ["gpu"]              # skip (not fail) when the engine has no Vulkan GPU (view.screenshot)
 //! ```
 //!
 //! `expect` is a subset match: objects need only the listed keys, arrays need each listed element
@@ -51,6 +52,8 @@ pub struct Report {
     pub log_dir: String,
     /// `world.hash` at the end of the run (compare runs with different `--threads`).
     pub world_hash: Option<String>,
+    /// Why the scenario did not run (`[options] requires` not met); it then counts as passed.
+    pub skipped: Option<String>,
     /// profiler.tick_stats over the steps, when the scenario has `[perf]`.
     pub perf: Option<Value>,
 }
@@ -76,6 +79,7 @@ impl Report {
             "log_dir": self.log_dir,
             "world_hash": self.world_hash,
             "perf": self.perf,
+            "skipped": self.skipped,
         })
     }
 }
@@ -103,6 +107,7 @@ pub fn run_file_with(engine_root: &Path, path: &Path, run: &RunOptions) -> Repor
         log_dir: log_dir.display().to_string(),
         world_hash: None,
         perf: None,
+        skipped: None,
     };
     let start = Instant::now();
     if let Err(e) = run_inner(engine_root, &project, path, &log_dir, run, &mut report) {
@@ -149,6 +154,22 @@ fn run_inner(
     }
 
     let mut client = Client::launch(&opts).map_err(|e| format!("launch: {e}"))?;
+
+    // [options] requires: capabilities of the machine; without them the scenario is skipped.
+    for need in doc["options"]["requires"].as_array().cloned().unwrap_or_default() {
+        match need.as_str() {
+            Some("gpu") => {
+                if let Err(e) = client.call("gpu.info", json!({})) {
+                    report.skipped = Some(format!("needs a Vulkan GPU: {e}"));
+                    client.close();
+                    return Ok(());
+                }
+            }
+            other => {
+                return Err(format!("[options] requires: unknown capability {other:?} (known: \"gpu\")"));
+            }
+        }
+    }
 
     for (i, c) in setup["commands"].as_array().cloned().unwrap_or_default().iter().enumerate() {
         let cmd = c["cmd"].as_str().ok_or(format!("setup.commands[{i}]: missing 'cmd'"))?;

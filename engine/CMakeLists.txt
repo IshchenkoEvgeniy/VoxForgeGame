@@ -17,6 +17,8 @@ add_library(vfengine_lib STATIC
     src/voxel/brick.cpp
     src/voxel/volume.cpp
     src/voxel/brick_io.cpp
+    src/voxel/raycast.cpp
+    src/mesh/mesher.cpp
     src/model/model.cpp
     src/model/ops.cpp
     src/model/session.cpp
@@ -25,15 +27,22 @@ add_library(vfengine_lib STATIC
     src/model/file.cpp
     src/model/vox.cpp
     src/model/recipe.cpp
+    src/render/gpu.cpp
+    src/render/renderer.cpp
+    src/render/buffer.cpp
+    src/render/camera.cpp
+    src/render/model_meshes.cpp
     src/app/args.cpp
     src/app/engine.cpp
     src/app/game_module.cpp
     src/app/resources.cpp
     src/app/events.cpp
     src/app/systems.cpp
+    src/app/viewport.cpp
     src/command/builtin.cpp
     src/command/builtin_ecs.cpp
     src/command/builtin_model.cpp
+    src/command/builtin_view.cpp
     src/command/commands.cpp
     src/command/params.cpp
     src/rpc/server.cpp
@@ -44,7 +53,8 @@ target_include_directories(vfengine_lib
            ${CMAKE_CURRENT_SOURCE_DIR}/src
 )
 target_compile_definitions(vfengine_lib PUBLIC VF_ENGINE_BUILD WIN32_LEAN_AND_MEAN NOMINMAX)
-target_link_libraries(vfengine_lib PUBLIC SDL3::SDL3-static Tracy::TracyClient yyjson vf_flecs vf_zstd vf_tomlpp)
+target_link_libraries(vfengine_lib PUBLIC SDL3::SDL3-static Tracy::TracyClient yyjson vf_flecs vf_zstd vf_tomlpp vf_vulkan vf_stb)
+vf_add_shaders(vfengine_lib DIR ${CMAKE_CURRENT_SOURCE_DIR}/shaders SOURCES background.slang model.slang grid.slang)
 vf_set_compile_options(vfengine_lib)
 
 add_library(vfengine SHARED src/api/entry.cpp)
@@ -54,7 +64,7 @@ vf_set_compile_options(vfengine)
 
 # Native unit tests of engine modules (`cargo xtask test` runs them).
 add_executable(vf_engine_tests tests/engine_tests.cpp tests/ecs_tests.cpp tests/systems_tests.cpp tests/jobs_tests.cpp
-    tests/events_tests.cpp tests/voxel_tests.cpp tests/model_tests.cpp tests/file_tests.cpp)
+    tests/events_tests.cpp tests/voxel_tests.cpp tests/model_tests.cpp tests/file_tests.cpp tests/mesh_tests.cpp)
 target_link_libraries(vf_engine_tests PRIVATE vfengine_lib)
 vf_set_compile_options(vf_engine_tests)
 
