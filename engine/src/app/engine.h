@@ -19,6 +19,20 @@ namespace vf::platform {
 struct Window;
 }
 
+namespace vf {
+// Wall-clock durations of recent ticks for profiler.tick_stats and scenario [perf] checks.
+// Profiling only: simulation logic never reads it (determinism).
+struct TickTimes {
+    static constexpr u32 kCapacity = 4096;
+    float ms[kCapacity] = {};
+    u64 count = 0; // ticks recorded since the last reset (the ring keeps the last kCapacity)
+    void push(float v) {
+        ms[count % kCapacity] = v;
+        ++count;
+    }
+};
+} // namespace vf
+
 // The engine instance. Declared opaque in vf_api.h; defined here in the global namespace.
 // No globals: everything an engine needs hangs off this struct (principle P8).
 struct VfEngine {
@@ -39,6 +53,7 @@ struct VfEngine {
     float dt = 1.0f / 30.0f;
     vf::u64 world_seed = 0x5EED'0000'0000'0001ull;
     vf::u64 start_ns = 0;
+    vf::TickTimes tick_times;
 
     bool paused = false;
     float speed = 1.0f; // real-time multiplier (ignored with --fast)

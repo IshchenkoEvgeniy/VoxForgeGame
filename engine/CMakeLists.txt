@@ -45,6 +45,11 @@ add_executable(vf_engine_tests tests/engine_tests.cpp tests/ecs_tests.cpp tests/
 target_link_libraries(vf_engine_tests PRIVATE vfengine_lib)
 vf_set_compile_options(vf_engine_tests)
 
+# Benchmark stand (`cargo xtask bench`): phase 2 exit criterion and regressions vs bench/baseline.json.
+add_executable(vf_bench bench/bench_main.cpp)
+target_link_libraries(vf_bench PRIVATE vfengine_lib)
+vf_set_compile_options(vf_bench)
+
 # Prints sizeof/alignof/offsetof of every vf_api.h struct; `cargo xtask check-api` compares it
 # with the Rust bindings in rust/vf-sys.
 add_executable(vf_api_layout_dump tests/api_layout_dump.c)

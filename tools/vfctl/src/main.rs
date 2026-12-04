@@ -32,7 +32,8 @@ Start an engine in the background (window unless --headless; RPC on a free port)
   launch [--game <game>] [--headless] [--paused] [--config dev|debug|release] [-- vfhost args]
 
 Run scenario tests in fresh headless engines (JSON report, exit 1 on failure):
-  scenario [--threads N] <file.scenario.toml | dir>...   (--threads overrides vfhost threads;
+  scenario [--threads N] [--perf] <file.scenario.toml | dir>...   (--threads overrides vfhost threads;
+                                                       --perf fails on [perf] tick-time limits;
                                                        the summary line ends with world.hash)
 
 Generate the command reference (commands.{md,json}):
@@ -279,7 +280,10 @@ fn scenarios(args: &[String]) -> Result<ExitCode, String> {
     let mut paths = Vec::new();
     let mut i = 0;
     while i < args.len() {
-        if args[i] == "--threads" {
+        if args[i] == "--perf" {
+            run.perf = true;
+            i += 1;
+        } else if args[i] == "--threads" {
             let v = args.get(i + 1).ok_or("--threads requires a value")?;
             run.threads = Some(v.parse().map_err(|_| format!("--threads: invalid number '{v}'"))?);
             i += 2;

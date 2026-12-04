@@ -1,0 +1,481 @@
+// vf_bench — engine benchmark stand (`cargo xtask bench`, docs/rules/performance.md).
+//
+// Each case builds an engine without a game, registers components, events and systems through the
+// same VfEngineApi / VfSystemDesc a game uses (C function pointers stand in for Rust trampolines),
+// runs warm-up ticks and then measures the wall time of every tick (all six phases with their sync
+// points). Results go to stdout and, with --out, to JSON; with --baseline a case more than 10%
+// slower than the baseline fails, and so does a case over its budget.
+//
+//   vf_bench [--filter <substr>] [--ticks N] [--threads N] [--out <json>] [--baseline <json>]
+//            [--update-baseline]
+#include "api/engine_api.h"
+#include "app/engine.h"
+#include "core/json.h"
+#include "platform/platform.h"
+
+#include <algorithm>
+#include <cstdio>
+#include <cstring>
+#include <fstream>
+#include <functional>
+#include <sstream>
+#include <string>
+#include <vector>
+#include <yyjson.h>
+
+namespace {
+
+using vf::u32;
+using vf::u64;
+
+constexpr VfStr lit(const char* s) {
+    return VfStr{s, std::char_traits<char>::length(s)};
+}
+
+const VfEngineApi& api() {
+    return *vf::api::engine_api();
+}
+
+struct Vec3f {
+    float x, y, z;
+};
+struct Health {
+    float value;
+};
+struct Ping {
+    VfEntity who;
+    u32 value;
+    u32 pad;
+};
+
+const VfFieldDesc kVecFields[] = {
+    {lit("x"), VF_FIELD_F32, 0, 1, 0, {}, {}, {}, nullptr, nullptr},
+    {lit("y"), VF_FIELD_F32, 4, 1, 0, {}, {}, {}, nullptr, nullptr},
+    {lit("z"), VF_FIELD_F32, 8, 1, 0, {}, {}, {}, nullptr, nullptr},
+};
+const VfFieldDesc kHealthFields[] = {{lit("value"), VF_FIELD_F32, 0, 1, 0, {}, {}, {}, nullptr, nullptr}};
+const VfFieldDesc kPingFields[] = {
+    {lit("who"), VF_FIELD_ENTITY, 0, 1, 0, {}, {}, {}, nullptr, nullptr},
+    {lit("value"), VF_FIELD_U32, 8, 1, 0, {}, {}, {}, nullptr, nullptr},
+};
+
+VfTypeDesc type(const char* name, u32 size, u32 align, const VfFieldDesc* fields, u32 count) {
+    VfTypeDesc d{};
+    d.struct_size = sizeof(VfTypeDesc);
+    d.name = lit(name);
+    d.version = 1;
+    d.size = size;
+    d.align = align;
+    d.fields = fields;
+    d.field_count = count;
+    return d;
+}
+
+// One engine for one case.
+struct Bench {
+    VfEngine e;
+    VfComponentId pos = 0, vel = 0, health = 0;
+    VfEventId ping = 0;
+    std::vector<VfEntity> spawned; // churn case: real ids of the entities spawned last tick
+    std::vector<VfEntity> fresh;   // churn case: provisional ids (unused after the sync point)
+
+    explicit Bench(u32 threads) {
+        e.jobs.start(threads);
+        e.command_buffer.reset(&e.world, 0, true);
+        std::string error;
+        const VfTypeDesc p = type("b:pos", sizeof(Vec3f), 4, kVecFields, 3);
+        const VfTypeDesc v = type("b:vel", sizeof(Vec3f), 4, kVecFields, 3);
+        const VfTypeDesc h = type("b:health", sizeof(Health), 4, kHealthFields, 1);
+        e.world.register_component(p, &pos, &error);
+        e.world.register_component(v, &vel, &error);
+        e.world.register_component(h, &health, &error);
+        e.registration_open = true;
+        const VfTypeDesc ev = type("b:ping", sizeof(Ping), 8, kPingFields, 2);
+        api().event_register(&e, &ev, 20000, &ping);
+        e.registration_open = false;
+    }
+
+    void spawn(u32 n) {
+        const vf::ecs::ComponentEntry* comps[] = {e.world.component(pos), e.world.component(vel),
+                                                  e.world.component(health)};
+        for (u32 i = 0; i < n; ++i) {
+            const float f = static_cast<float>(i % 1000);
+            const Vec3f p{f, 0, -f}, v{1.0f, 0.5f, -0.25f};
+            const Health h{100.0f};
+            const void* data[] = {&p, &v, &h};
+            VfEntity id = 0;
+            e.world.create_with(1, comps, data, 3, &id);
+        }
+    }
+
+    void add(const char* name, VfPhaseId phase, std::vector<VfTermDesc> terms, VfSystemFn fn, u32 flags = 0) {
+        VfSystemDesc d{};
+        d.struct_size = sizeof(VfSystemDesc);
+        d.name = lit(name);
+        d.phase = phase;
+        d.terms = terms.data();
+        d.term_count = static_cast<u32>(terms.size());
+        d.every_n_ticks = 1;
+        d.flags = flags;
+        d.fn = fn;
+        d.user = this;
+        std::string error;
+        if (e.systems.add(d, vf::kOwnerGame, e.world, e.resources, nullptr, &error) != VF_OK) {
+            std::fprintf(stderr, "vf_bench: system %s rejected: %s\n", name, error.c_str());
+        }
+    }
+
+    void tick() {
+        ++e.tick;
+        e.events.begin_tick(e.tick);
+        for (VfPhaseId phase = VF_PHASE_BEGIN_TICK; phase <= VF_PHASE_END_TICK; ++phase) {
+            e.systems.run_phase(e, phase, e.tick, e.dt);
+        }
+    }
+};
+
+Bench& bench(void* user) {
+    return *static_cast<Bench*>(user);
+}
+
+// ---- systems ----
+
+VfResult sys_move(VfSystemCtx*, const VfIter* it, void*) { // Write<pos>, Read<vel>
+    auto* p = static_cast<Vec3f*>(it->columns[0]);
+    const auto* v = static_cast<const Vec3f*>(it->columns[1]);
+    for (u32 i = 0; i < it->count; ++i) {
+        p[i].x += v[i].x * it->dt;
+        p[i].y += v[i].y * it->dt;
+        p[i].z += v[i].z * it->dt;
+    }
+    return VF_OK;
+}
+
+VfResult sys_drag(VfSystemCtx*, const VfIter* it, void*) { // Write<vel>
+    auto* v = static_cast<Vec3f*>(it->columns[0]);
+    for (u32 i = 0; i < it->count; ++i) {
+        v[i].x *= 0.999f;
+        v[i].y *= 0.999f;
+        v[i].z *= 0.999f;
+    }
+    return VF_OK;
+}
+
+VfResult sys_decay(VfSystemCtx*, const VfIter* it, void*) { // Write<health>
+    auto* h = static_cast<Health*>(it->columns[0]);
+    for (u32 i = 0; i < it->count; ++i) {
+        h[i].value = h[i].value > 0.01f ? h[i].value - 0.01f : 100.0f;
+    }
+    return VF_OK;
+}
+
+// Every 10th entity sends a ping (batched per call).
+VfResult sys_send_pings(VfSystemCtx* ctx, const VfIter* it, void* user) {
+    Ping buf[128];
+    u32 n = 0;
+    for (u32 i = 0; i < it->count; i += 10) {
+        buf[n++] = Ping{it->entities[i], i, 0};
+        if (n == 128) {
+            if (const VfResult r = api().events_send(ctx, bench(user).ping, buf, n); r != VF_OK) {
+                return r;
+            }
+            n = 0;
+        }
+    }
+    return n > 0 ? api().events_send(ctx, bench(user).ping, buf, n) : VF_OK;
+}
+
+VfResult sys_read_pings(VfSystemCtx* ctx, const VfIter*, void* user) {
+    const void* data = nullptr;
+    u32 n = 0;
+    if (const VfResult r = api().events_read(ctx, bench(user).ping, &data, &n); r != VF_OK) {
+        return r;
+    }
+    u64 sum = 0;
+    for (u32 i = 0; i < n; ++i) {
+        sum += static_cast<const Ping*>(data)[i].value;
+    }
+    return sum == ~0ull ? VF_ERR_UNKNOWN : VF_OK; // keep the loop
+}
+
+// Destroys last tick's entities and spawns 10k new ones (structural changes via the buffer).
+VfResult sys_churn(VfSystemCtx* ctx, const VfIter*, void* user) {
+    Bench& b = bench(user);
+    if (!b.spawned.empty()) {
+        if (const VfResult r =
+                api().entities_destroy(ctx, b.spawned.data(), static_cast<u32>(b.spawned.size()));
+            r != VF_OK) {
+            return r;
+        }
+    }
+    b.spawned.clear(); // refilled with the real ids by b:collect after the sync point
+    b.fresh.resize(10000);
+    const VfComponentId comps[] = {b.pos, b.vel};
+    if (const VfResult r = api().entities_spawn(ctx, comps, 2, nullptr, 10000, b.fresh.data()); r != VF_OK) {
+        return r;
+    }
+    return VF_OK;
+}
+
+// Provisional ids become real at the sync point: re-read them from the world after the tick.
+VfResult sys_churn_collect(VfSystemCtx*, const VfIter* it, void* user) {
+    Bench& b = bench(user);
+    for (u32 i = 0; i < it->count; ++i) {
+        b.spawned.push_back(it->entities[i]);
+    }
+    return VF_OK;
+}
+
+// ---- cases ----
+
+struct Case {
+    const char* name;
+    const char* what;
+    double budget_ms; // 0 = no budget
+    std::function<void(Bench&)> setup;
+    // Proves the work was done (a fast case that silently skipped its systems would be worthless).
+    std::function<bool(Bench&, u64 ticks)> verify;
+};
+
+struct Result {
+    std::string name;
+    double mean = 0, p50 = 0, p99 = 0, max = 0, budget = 0, baseline = 0;
+    bool over_budget = false, regression = false, verified = false;
+};
+
+std::vector<Case> cases() {
+    return {
+        {"ecs.tick_100k_3sys", "100k entities (pos, vel, health), 3 systems: move, drag, decay", 2.0,
+         [](Bench& b) {
+             b.spawn(100000);
+             b.add("b:move", VF_PHASE_TICK, {{b.pos, VF_ACCESS_WRITE}, {b.vel, VF_ACCESS_READ}}, sys_move);
+             b.add("b:drag", VF_PHASE_TICK, {{b.vel, VF_ACCESS_WRITE}}, sys_drag);
+             b.add("b:decay", VF_PHASE_TICK, {{b.health, VF_ACCESS_WRITE}}, sys_decay);
+         },
+         [](Bench& b, u64 ticks) {
+             // Every entity moved by v * dt per tick (v shrinks by drag); x started at i % 1000.
+             double sum = 0;
+             const vf::ecs::ComponentEntry* with[] = {b.e.world.component(b.pos)};
+             b.e.world.each_table(with, 1, nullptr, 0, [&](const VfEntity*, u32 n, void* const* cols) {
+                 for (u32 i = 0; i < n; ++i) {
+                     sum += static_cast<const Vec3f*>(cols[0])[i].x;
+                 }
+             });
+             const double start = 100.0 * 499.5 * 1000.0;
+             return sum > start + 100000.0 * ticks * b.e.dt * 0.5;
+         }},
+        {"events.10k_per_tick", "100k entities, ~10k events per tick sent in Tick, read in PostTick", 0.0,
+         [](Bench& b) {
+             b.spawn(100000);
+             b.add("b:send", VF_PHASE_TICK, {{b.pos, VF_ACCESS_READ}}, sys_send_pings);
+             b.add("b:read", VF_PHASE_POST_TICK, {}, sys_read_pings);
+         },
+         [](Bench& b, u64 ticks) {
+             const vf::EventChannel* c = b.e.events.get(b.ping);
+             // Every 10th row of every task chunk: a little over 10k per tick, the same every tick.
+             return c->sent_this_tick >= 10000 && c->sent_total == ticks * c->sent_this_tick &&
+                    c->dropped_total == 0;
+         }},
+        {"ecs.churn_10k", "spawn 10k and destroy 10k entities per tick through the command buffer", 0.0,
+         [](Bench& b) {
+             b.add("b:churn", VF_PHASE_TICK, {}, sys_churn);
+             b.add("b:collect", VF_PHASE_POST_TICK, {{b.pos, VF_ACCESS_READ}, {b.health, VF_ACCESS_WITHOUT}},
+                   sys_churn_collect, VF_SYSTEM_FLAG_MAIN_THREAD); // one task at a time
+         },
+         [](Bench& b, u64) { return b.e.world.entity_count() == 10000 && b.spawned.size() == 10000; }},
+    };
+}
+
+Result run_case(const Case& c, u32 threads, u32 ticks) {
+    Bench b(threads);
+    c.setup(b);
+    for (u32 i = 0; i < 50; ++i) { // warm-up: caches, task storage, event buffers
+        b.tick();
+    }
+    std::vector<double> ms;
+    ms.reserve(ticks);
+    for (u32 i = 0; i < ticks; ++i) {
+        const u64 t0 = vf::platform::now_ns();
+        b.tick();
+        ms.push_back(static_cast<double>(vf::platform::now_ns() - t0) / 1e6);
+    }
+    std::vector<double> sorted = ms;
+    std::sort(sorted.begin(), sorted.end());
+    Result r;
+    r.name = c.name;
+    for (double v : ms) {
+        r.mean += v;
+    }
+    r.mean /= static_cast<double>(ms.size());
+    r.p50 = sorted[sorted.size() / 2];
+    r.p99 = sorted[static_cast<size_t>(0.99 * static_cast<double>(sorted.size() - 1) + 0.5)];
+    r.max = sorted.back();
+    r.budget = c.budget_ms;
+    r.over_budget = c.budget_ms > 0 && r.mean > c.budget_ms;
+    r.verified = c.verify(b, 50 + static_cast<u64>(ticks));
+    return r;
+}
+
+bool read_file(const std::string& path, std::string* out) {
+    std::ifstream f(path, std::ios::binary);
+    if (!f) {
+        return false;
+    }
+    std::stringstream ss;
+    ss << f.rdbuf();
+    *out = ss.str();
+    return true;
+}
+
+// Baseline file: {"cases": [{"name": "...", "p50_ms": 1.23}, ...]}. The median is compared: it is
+// far less noisy than the mean on a desktop machine.
+double baseline_p50(yyjson_val* root, const std::string& name) {
+    yyjson_val* arr = yyjson_obj_get(root, "cases");
+    size_t idx, max;
+    yyjson_val* c;
+    yyjson_arr_foreach(arr, idx, max, c) {
+        yyjson_val* n = yyjson_obj_get(c, "name");
+        yyjson_val* m = yyjson_obj_get(c, "p50_ms");
+        if (n && m && yyjson_is_str(n) && name == yyjson_get_str(n) && yyjson_is_num(m)) {
+            return yyjson_get_num(m);
+        }
+    }
+    return 0;
+}
+
+} // namespace
+
+int main(int argc, char** argv) {
+    std::string filter, out_path, baseline_path;
+    u32 ticks = 500;
+    u32 threads = vf::jobs::Pool::default_thread_count();
+    bool update_baseline = false;
+    for (int i = 1; i < argc; ++i) {
+        const std::string a = argv[i];
+        auto value = [&]() -> std::string {
+            if (i + 1 >= argc) {
+                std::fprintf(stderr, "vf_bench: %s requires a value\n", a.c_str());
+                std::exit(2);
+            }
+            return argv[++i];
+        };
+        if (a == "--filter") {
+            filter = value();
+        } else if (a == "--ticks") {
+            ticks = static_cast<u32>(std::max(10, std::atoi(value().c_str())));
+        } else if (a == "--threads") {
+            threads = static_cast<u32>(std::clamp(std::atoi(value().c_str()), 1, 64));
+        } else if (a == "--out") {
+            out_path = value();
+        } else if (a == "--baseline") {
+            baseline_path = value();
+        } else if (a == "--update-baseline") {
+            update_baseline = true;
+        } else {
+            std::fprintf(stderr, "usage: vf_bench [--filter s] [--ticks N] [--threads N] [--out f.json] "
+                                 "[--baseline f.json] [--update-baseline]\n");
+            return 2;
+        }
+    }
+
+    yyjson_doc* base_doc = nullptr;
+    std::string base_text;
+    if (!baseline_path.empty() && !update_baseline && read_file(baseline_path, &base_text)) {
+        base_doc = yyjson_read(base_text.data(), base_text.size(), 0);
+    }
+
+    std::printf("vf_bench: %u threads, %u ticks per case (after 50 warm-up ticks)\n", threads, ticks);
+    std::printf("%-22s %9s %9s %9s %9s %9s  %s\n", "case", "mean ms", "p50", "p99", "max", "budget",
+                "status");
+    std::vector<Result> results;
+    bool ok = true;
+    for (const Case& c : cases()) {
+        if (!filter.empty() && std::string(c.name).find(filter) == std::string::npos) {
+            continue;
+        }
+        Result r = run_case(c, threads, ticks);
+        if (base_doc) {
+            r.baseline = baseline_p50(yyjson_doc_get_root(base_doc), r.name);
+            // A suspected regression is measured twice more; the best median counts (noise only
+            // ever makes a run slower).
+            for (int retry = 0; retry < 2 && r.baseline > 0 && r.p50 > r.baseline * 1.10; ++retry) {
+                Result again = run_case(c, threads, ticks);
+                if (again.p50 < r.p50) {
+                    r = again;
+                }
+                r.baseline = baseline_p50(yyjson_doc_get_root(base_doc), r.name);
+            }
+            r.regression = r.baseline > 0 && r.p50 > r.baseline * 1.10;
+        }
+        std::string status = !r.verified     ? "WRONG RESULT"
+                             : r.over_budget ? "OVER BUDGET"
+                             : r.regression  ? "REGRESSION"
+                                             : "ok";
+        if (r.baseline > 0) {
+            char buf[64];
+            std::snprintf(buf, sizeof(buf), " (baseline p50 %.3f, %+.0f%%)", r.baseline,
+                          (r.p50 / r.baseline - 1.0) * 100.0);
+            status += buf;
+        }
+        char budget[16] = "-";
+        if (r.budget > 0) {
+            std::snprintf(budget, sizeof(budget), "%.2f", r.budget);
+        }
+        std::printf("%-22s %9.3f %9.3f %9.3f %9.3f %9s  %s\n", r.name.c_str(), r.mean, r.p50, r.p99, r.max,
+                    budget, status.c_str());
+        std::printf("  %s\n", c.what);
+        ok &= r.verified && !r.over_budget && !r.regression;
+        results.push_back(r);
+    }
+    if (base_doc) {
+        yyjson_doc_free(base_doc);
+    }
+
+    vf::JsonWriter w;
+    w.begin_object();
+    w.key("threads");
+    w.u64(threads);
+    w.key("ticks");
+    w.u64(ticks);
+    w.key("cases");
+    w.begin_array();
+    for (const Result& r : results) {
+        w.begin_object();
+        w.key("name");
+        w.string(r.name);
+        w.key("mean_ms");
+        w.f64(r.mean);
+        w.key("p50_ms");
+        w.f64(r.p50);
+        w.key("p99_ms");
+        w.f64(r.p99);
+        w.key("max_ms");
+        w.f64(r.max);
+        if (r.budget > 0) {
+            w.key("budget_ms");
+            w.f64(r.budget);
+        }
+        w.key("pass");
+        w.boolean(r.verified && !r.over_budget && !r.regression);
+        w.end_object();
+    }
+    w.end_array();
+    w.end_object();
+    auto write = [&](const std::string& path) {
+        std::ofstream f(path, std::ios::binary);
+        f << w.str() << "\n";
+        return static_cast<bool>(f);
+    };
+    if (!out_path.empty() && !write(out_path)) {
+        std::fprintf(stderr, "vf_bench: cannot write %s\n", out_path.c_str());
+        return 1;
+    }
+    if (update_baseline && !baseline_path.empty()) {
+        if (!write(baseline_path)) {
+            std::fprintf(stderr, "vf_bench: cannot write %s\n", baseline_path.c_str());
+            return 1;
+        }
+        std::printf("baseline written: %s\n", baseline_path.c_str());
+    }
+    return ok ? 0 : 1;
+}

@@ -447,6 +447,26 @@
     },
     {
       "cost": "cheap",
+      "doc": "Wall-clock tick durations since the last reset (the last 4096 ticks at most): mean, p50, p99 and max in ms. reset=true starts a new window after reading. Profiling only: logic never sees wall time.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "query",
+      "name": "profiler.tick_stats",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "reset": {
+            "default": false,
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
       "doc": "Reads a resource as JSON; with schema=true also returns its JSON Schema.",
       "flags": [
         "ai_exposed"

@@ -20,6 +20,7 @@
 | `src/app` | L5 | главный цикл (пауза, скорость, `run_tick`), аргументы, реестры систем, ресурсов и каналов событий (`events.*`), загрузка и горячая перезагрузка игры |
 | `src/api` | L6 | реализация таблицы `VfEngineApi`, экспорт `vf_engine_run` |
 | `tests/api_layout_dump.c` | — | дамп layout'а ABI для `cargo xtask check-api` |
+| `bench/` | — | стенд `vf_bench` для `cargo xtask bench`: кейсы через `VfEngineApi`, проверка результата, сравнение с `bench/baseline.json` |
 | `tests/engine_tests.cpp`, `tests/*_tests.cpp` | — | нативные тесты модулей (`vf_engine_tests`, мини-раннер `tests/test.h`); их запускает `cargo xtask test` |
 
 ## Инварианты

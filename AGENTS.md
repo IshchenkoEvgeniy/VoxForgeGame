@@ -39,7 +39,7 @@ VoxForge — воксельный движок на C++20 (`engine/`) для и�
 - Удаление тестов или сценариев, ослабление порогов производительности.
 
 ## Команды
-Работают сейчас (фаза 2):
+Работают сейчас (фаза 2 завершена):
 ```
 cargo xtask build [--config dev|debug|release]
 cargo xtask run [--headless] [-- <аргументы vfhost>]      # с игрой из --game-dir (см. ниже)
@@ -50,6 +50,8 @@ cargo xtask test                       # всё: сборка, cargo test, на�
 cargo xtask scenario [файл|папка ...]  # сценарии движка и игры (*.scenario.toml)
 cargo xtask dump-api                   # docs/generated/commands.{md,json}: команды движка
 cargo xtask check-api                  # vf_api.h (C) против rust/vf-sys
+cargo xtask bench [-- --update-baseline]  # стенд engine/bench: бюджеты и регрессии против bench/baseline.json
+cargo xtask scenario --perf [...]      # сценарии с проверкой порогов [perf]
 cargo xtask fmt && cargo xtask lint
 target/debug/vfctl.exe help            # CLI к движку: status, call, list, describe, step, log, launch
 build/vs/bin/RelWithDebInfo/vfhost.exe --help   # --headless, --paused, --rpc, --seed, --threads, --max-ticks ...
@@ -61,7 +63,8 @@ target/debug/vfctl.exe scenario --threads 1 <файл>  # сценарий с з
 MCP-сервер `vf-mcp` подключается через `.mcp.json` (нужна сборка: `cargo xtask build`).
 ECS (фаза 2): `ecs.components`, `ecs.query`, `entity.inspect/spawn/set/remove/destroy`, `world.hash`,
 `systems.list`, события `events.list/read/send`.
-Появятся позже (см. `docs/roadmap.md`): `bench`, `world.*` (воксели), `view.*`, реплеи.
+Профилирование: `profiler.tick_stats` (время тика). Появятся позже (см. `docs/roadmap.md`):
+`world.*` (воксели), `view.*`, `profiler.frame_stats`, реплеи.
 Если команды ещё нет, так и скажите: полный список существующих — `cmd.list`.
 
 ## Как проверять свою работу в движке

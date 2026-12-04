@@ -140,6 +140,11 @@ max_tick_ms_p99 = 4.0
   Пути и игра считаются от проекта, в котором лежит сценарий (ADR-020): сценарии игры живут
   в её репозитории, `game` по умолчанию `"none"`.
   Рецепт: `docs/ai/playbooks/write-scenario.md`.
+- **Реализовано в фазе 2.5:** `[perf]` с ключами `max_tick_ms_mean`, `max_tick_ms_p99`,
+  `max_tick_ms_max` — пороги времени тика (по стене) за шаги сценария, без запуска и
+  подготовки. Порог проверяется с `vfctl scenario --perf` (`cargo xtask scenario --perf`;
+  `cargo xtask test` делает это на прогоне с 4 потоками), иначе замер попадает в `notes`.
+  Замер берётся из `profiler.tick_stats`, в отчёте поле `perf`.
 - `cargo xtask scenario <path|all>` выдаёт JSON-отчёт: pass/fail, на каком тике
   упало, хэш мира, перцентили времени тика. При падении автоматически сохраняются
   реплей, ASCII-срез и скриншот (если есть GPU).
@@ -158,7 +163,10 @@ max_tick_ms_p99 = 4.0
   'core:granit' не найден. Похожие: core:granite, core:granite_bricks».
 - `profiler.frame_stats` выдаёт JSON: время фаз и систем (p50/p95/p99), длины очередей,
   память по тегам, число чанков по стадиям. Агенту не нужен Tracy GUI.
-- Бенчмарки (`cargo xtask bench`) пишут JSON и сравнивают с базой (`bench/baseline.json`).
+- Бенчмарки (`cargo xtask bench`, стенд `engine/bench`, фаза 2.5) пишут JSON в
+  `target/bench/latest.json` и сравнивают медиану тика с базой (`bench/baseline.json`; кейс,
+  медленнее базы больше чем на 10%, перемеряется дважды, засчитывается лучший прогон).
+  `profiler.tick_stats` уже есть: mean, p50, p99 и max времени тика с последнего сброса.
   Регрессия больше порога роняет CI.
 
 ## 5. Документация для агента
