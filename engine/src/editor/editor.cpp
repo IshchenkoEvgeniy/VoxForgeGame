@@ -198,7 +198,10 @@ void Editor::frame(VfEngine& e, const platform::WindowEvents& ev) {
     unsaved_modal(e);
     notifications();
     hotkeys(e, ev);
-    tool_hotkeys(e, ev);
+    object_hotkeys(e, ev);
+    if (!m_object_mode && m_modal == kModalNone) {
+        tool_hotkeys(e, ev);
+    }
     add_menu(e);
 
     // The viewport: the central area between the panels, in drawable pixels.
@@ -230,8 +233,11 @@ void Editor::frame(VfEngine& e, const platform::WindowEvents& ev) {
     if (!over_view) {
         view_ev.wheel = 0;
     }
-    if (io.WantTextInput) {
-        view_ev.key_count = 0;
+    if (io.WantTextInput || m_modal != kModalNone) {
+        view_ev.key_count = 0; // a modal transform owns the keys (digits, X/Y/Z, Enter, Esc)
+    }
+    if (m_modal != kModalNone) {
+        view_ev.left = view_ev.right = false; // and the buttons: LMB confirms, RMB cancels
     }
     viewport_input(e, view_ev, static_cast<f32>(e.view.rect_h));
     if (over_view) {
@@ -239,8 +245,15 @@ void Editor::frame(VfEngine& e, const platform::WindowEvents& ev) {
     } else {
         m_hover = ViewportHit{};
     }
-    tool_input(e, ev, over_view);
-    tool_overlay(e);
+    platform::WindowEvents tool_ev = ev;
+    if (m_modal == kModalNone && axis_gizmo(e, ev, over_view)) {
+        tool_ev.left_pressed = false; // the click went to the gizmo
+    }
+    if (!object_input(e, tool_ev, over_view)) {
+        tool_input(e, tool_ev, over_view);
+        tool_overlay(e);
+    }
+    object_overlay(e);
     last_op_panel(e);
 
     m_ui.end_frame();

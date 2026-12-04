@@ -154,6 +154,7 @@ render::Scene viewport_scene(VfEngine& e) {
     s.doc = d ? d->id : 0;
     s.grid = e.view.grid;
     s.ao = e.view.ao;
+    s.xray = e.view.xray;
     s.clip = e.view.clip;
     s.clip_min = e.view.clip_box.min;
     s.clip_max = e.view.clip_box.max;

@@ -483,4 +483,209 @@ i64 count_components(const Model& m, const Part* only, const IBox& box, u64 max_
     return components;
 }
 
+// ---- volume transform (Object mode R / S) ----
+
+namespace {
+
+struct Vec3f {
+    f32 x, y, z;
+};
+
+// Quarter turns of `degrees` if it is a multiple of 90 (else -1).
+i32 quarter_turns(f32 degrees) {
+    const f32 q = std::round(degrees / 90.0f);
+    if (std::abs(degrees - q * 90.0f) > 1e-4f) {
+        return -1;
+    }
+    return ((static_cast<i32>(q) % 4) + 4) % 4;
+}
+
+// One quarter turn around `axis`, right-hand rule.
+IVec3 turn(IVec3 p, i32 axis) {
+    switch (axis) {
+    case 0:
+        return {p.x, -p.z, p.y};
+    case 1:
+        return {p.z, p.y, -p.x};
+    default:
+        return {-p.y, p.x, p.z};
+    }
+}
+
+IVec3 exact_map(IVec3 p, const VolumeTransform& t, i32 turns) {
+    if (t.mirror_axis == 0) {
+        p.x = -1 - p.x;
+    } else if (t.mirror_axis == 1) {
+        p.y = -1 - p.y;
+    } else if (t.mirror_axis == 2) {
+        p.z = -1 - p.z;
+    }
+    for (i32 i = 0; i < turns; ++i) {
+        p = turn(p, t.axis);
+    }
+    return p;
+}
+
+bool in_coord_range(const IBox& b) {
+    const i32 lo = -kModelCoordLimit, hi = kModelCoordLimit - 1;
+    return b.min.x >= lo && b.min.y >= lo && b.min.z >= lo && b.max.x <= hi && b.max.y <= hi && b.max.z <= hi;
+}
+
+u64 bricks_of(const IBox& b) {
+    auto n = [](i32 lo, i32 hi) { return static_cast<u64>((hi >> 5) - (lo >> 5) + 1); };
+    return n(b.min.x, b.max.x) * n(b.min.y, b.max.y) * n(b.min.z, b.max.z);
+}
+
+struct Mat3 {
+    f32 m[3][3];
+    Vec3f operator*(Vec3f v) const {
+        return {m[0][0] * v.x + m[0][1] * v.y + m[0][2] * v.z, m[1][0] * v.x + m[1][1] * v.y + m[1][2] * v.z,
+                m[2][0] * v.x + m[2][1] * v.y + m[2][2] * v.z};
+    }
+};
+
+} // namespace
+
+bool is_exact(const VolumeTransform& t) {
+    return t.scale[0] == 1 && t.scale[1] == 1 && t.scale[2] == 1 && quarter_turns(t.degrees) >= 0;
+}
+
+bool transform_volume(const voxel::Volume& src, const VolumeTransform& t, u64 max_bricks, voxel::Volume* out,
+                      std::string* error) {
+    out->clear();
+    const IBox sb = src.bounds();
+    if (sb.empty()) {
+        return true;
+    }
+    for (const f32 s : t.scale) {
+        if (!(std::abs(s) >= 1.0f / 64.0f && std::abs(s) <= 64.0f)) {
+            *error = "scale must be within 1/64..64 on every axis (negative values mirror)";
+            return false;
+        }
+    }
+    std::vector<u16> values(voxel::kBrickVolume);
+    if (is_exact(t)) {
+        const i32 turns = quarter_turns(t.degrees);
+        // Map the corners, then shift so the bounds stay centred (rounded toward zero, as in
+        // transform_selected: a turn and its inverse shift by opposite amounts).
+        const IVec3 a = exact_map(sb.min, t, turns), b = exact_map(sb.max, t, turns);
+        IBox nb{{std::min(a.x, b.x), std::min(a.y, b.y), std::min(a.z, b.z)},
+                {std::max(a.x, b.x), std::max(a.y, b.y), std::max(a.z, b.z)}};
+        const IVec3 shift{((sb.min.x + sb.max.x) - (nb.min.x + nb.max.x)) / 2,
+                          ((sb.min.y + sb.max.y) - (nb.min.y + nb.max.y)) / 2,
+                          ((sb.min.z + sb.max.z) - (nb.min.z + nb.max.z)) / 2};
+        nb = {nb.min + shift, nb.max + shift};
+        if (!in_coord_range(nb)) {
+            *error = "the transformed part would leave the model coordinate range";
+            return false;
+        }
+        for (const IVec3 bc : src.sorted_bricks()) {
+            src.find_brick(bc)->decode(values.data());
+            const IVec3 base{bc.x * voxel::kBrickSize, bc.y * voxel::kBrickSize, bc.z * voxel::kBrickSize};
+            for (u32 i = 0; i < voxel::kBrickVolume; ++i) {
+                if (values[i] != 0) {
+                    const IVec3 p = base + IVec3{static_cast<i32>(i & 31), static_cast<i32>(i >> 10),
+                                                 static_cast<i32>((i >> 5) & 31)};
+                    out->set(exact_map(p, t, turns) + shift, values[i]);
+                }
+            }
+        }
+        return true;
+    }
+
+    // Resampling: forward A = R * S * M around the centre c; each output voxel centre is mapped
+    // back with the inverse and takes the source voxel it lands in.
+    const f32 rad = t.degrees * 3.14159265358979f / 180.0f;
+    const f32 cs = std::cos(rad), sn = std::sin(rad);
+    Mat3 r{};
+    const i32 u = (t.axis + 1) % 3, v = (t.axis + 2) % 3; // (u, v) rotates u towards v
+    r.m[t.axis][t.axis] = 1;
+    r.m[u][u] = cs;
+    r.m[u][v] = -sn;
+    r.m[v][u] = sn;
+    r.m[v][v] = cs;
+    f32 s[3] = {t.scale[0], t.scale[1], t.scale[2]};
+    if (t.mirror_axis >= 0) {
+        s[t.mirror_axis] = -s[t.mirror_axis];
+    }
+    Mat3 fwd{}, inv{};
+    for (i32 i = 0; i < 3; ++i) {
+        for (i32 j = 0; j < 3; ++j) {
+            fwd.m[i][j] = r.m[i][j] * s[j];
+            inv.m[i][j] = r.m[j][i] / s[i]; // (R S)^-1 = S^-1 R^T
+        }
+    }
+    const Vec3f c{(static_cast<f32>(sb.min.x) + static_cast<f32>(sb.max.x) + 1) * 0.5f,
+                  (static_cast<f32>(sb.min.y) + static_cast<f32>(sb.max.y) + 1) * 0.5f,
+                  (static_cast<f32>(sb.min.z) + static_cast<f32>(sb.max.z) + 1) * 0.5f};
+    Vec3f lo{1e30f, 1e30f, 1e30f}, hi{-1e30f, -1e30f, -1e30f};
+    for (u32 k = 0; k < 8; ++k) {
+        const Vec3f corner{static_cast<f32>((k & 1) ? sb.max.x + 1 : sb.min.x),
+                           static_cast<f32>((k & 2) ? sb.max.y + 1 : sb.min.y),
+                           static_cast<f32>((k & 4) ? sb.max.z + 1 : sb.min.z)};
+        const Vec3f y = fwd * Vec3f{corner.x - c.x, corner.y - c.y, corner.z - c.z};
+        lo = {std::min(lo.x, y.x + c.x), std::min(lo.y, y.y + c.y), std::min(lo.z, y.z + c.z)};
+        hi = {std::max(hi.x, y.x + c.x), std::max(hi.y, y.y + c.y), std::max(hi.z, y.z + c.z)};
+    }
+    auto flo = [](f32 x) { return static_cast<i32>(std::floor(x + 1e-4f)); };
+    auto cei = [](f32 x) { return static_cast<i32>(std::ceil(x - 1e-4f)) - 1; };
+    const IBox nb{{flo(lo.x), flo(lo.y), flo(lo.z)}, {cei(hi.x), cei(hi.y), cei(hi.z)}};
+    if (std::abs(lo.x) > 1e7f || std::abs(hi.x) > 1e7f || std::abs(lo.y) > 1e7f || std::abs(hi.y) > 1e7f ||
+        std::abs(lo.z) > 1e7f || std::abs(hi.z) > 1e7f || !in_coord_range(nb)) {
+        *error = "the transformed part would leave the model coordinate range";
+        return false;
+    }
+    if (bricks_of(nb) > max_bricks) {
+        *error =
+            std::format("the transformed part would span {} bricks (limit {}): scale it in smaller steps",
+                        bricks_of(nb), max_bricks);
+        return false;
+    }
+    for (i32 by = nb.min.y >> 5; by <= nb.max.y >> 5; ++by) {
+        for (i32 bz = nb.min.z >> 5; bz <= nb.max.z >> 5; ++bz) {
+            for (i32 bx = nb.min.x >> 5; bx <= nb.max.x >> 5; ++bx) {
+                const IVec3 base{bx * 32, by * 32, bz * 32};
+                // Skip output bricks whose preimage misses the source bounds.
+                Vec3f plo{1e30f, 1e30f, 1e30f}, phi{-1e30f, -1e30f, -1e30f};
+                for (u32 k = 0; k < 8; ++k) {
+                    const Vec3f corner{static_cast<f32>(base.x + ((k & 1) ? 32 : 0)) - c.x,
+                                       static_cast<f32>(base.y + ((k & 2) ? 32 : 0)) - c.y,
+                                       static_cast<f32>(base.z + ((k & 4) ? 32 : 0)) - c.z};
+                    const Vec3f x = inv * corner;
+                    plo = {std::min(plo.x, x.x + c.x), std::min(plo.y, x.y + c.y),
+                           std::min(plo.z, x.z + c.z)};
+                    phi = {std::max(phi.x, x.x + c.x), std::max(phi.y, x.y + c.y),
+                           std::max(phi.z, x.z + c.z)};
+                }
+                if (phi.x < static_cast<f32>(sb.min.x) || plo.x > static_cast<f32>(sb.max.x + 1) ||
+                    phi.y < static_cast<f32>(sb.min.y) || plo.y > static_cast<f32>(sb.max.y + 1) ||
+                    phi.z < static_cast<f32>(sb.min.z) || plo.z > static_cast<f32>(sb.max.z + 1)) {
+                    continue;
+                }
+                for (i32 y = 0; y < 32; ++y) {
+                    for (i32 z = 0; z < 32; ++z) {
+                        for (i32 x = 0; x < 32; ++x) {
+                            const IVec3 q = base + IVec3{x, y, z};
+                            const Vec3f d{static_cast<f32>(q.x) + 0.5f - c.x,
+                                          static_cast<f32>(q.y) + 0.5f - c.y,
+                                          static_cast<f32>(q.z) + 0.5f - c.z};
+                            const Vec3f pf = inv * d;
+                            const IVec3 p{static_cast<i32>(std::floor(pf.x + c.x)),
+                                          static_cast<i32>(std::floor(pf.y + c.y)),
+                                          static_cast<i32>(std::floor(pf.z + c.z))};
+                            if (p.x < sb.min.x || p.y < sb.min.y || p.z < sb.min.z || p.x > sb.max.x ||
+                                p.y > sb.max.y || p.z > sb.max.z) {
+                                continue;
+                            }
+                            if (const u16 val = src.get(p); val != 0) {
+                                out->set(q, val);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    return true;
+}
 } // namespace vf::model

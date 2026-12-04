@@ -1369,6 +1369,85 @@
     },
     {
       "cost": "cheap",
+      "doc": "Copies a part (default: the active part) with its voxels into a new part, moved by `offset`; the copy becomes active. Name defaults to the next free \"<name>.001\".",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "command",
+      "name": "model.part.duplicate",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "model": {
+            "description": "model id (default: the active model)",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "offset": {
+            "description": "move the copy by [x, y, z] voxels",
+            "items": {
+              "type": "integer"
+            },
+            "maxItems": 3,
+            "minItems": 3,
+            "type": "array"
+          },
+          "part": {
+            "type": [
+              "integer",
+              "string"
+            ]
+          }
+        },
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Merges `parts` into `into` (default: the active part) keeping every voxel where it is in the model, then removes them (Blender Ctrl+J); voxels of later parts win where they overlap.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "command",
+      "name": "model.part.join",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "into": {
+            "type": [
+              "integer",
+              "string"
+            ]
+          },
+          "model": {
+            "description": "model id (default: the active model)",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "parts": {
+            "items": {
+              "type": [
+                "integer",
+                "string"
+              ]
+            },
+            "minItems": 1,
+            "type": "array"
+          }
+        },
+        "required": [
+          "parts"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
       "doc": "Parts with flags, offsets, voxel counts and bounds.",
       "flags": [
         "ai_exposed"
@@ -1415,6 +1494,30 @@
         "required": [
           "part"
         ],
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Moves the selected voxels out of their part into a new part at the same place (Blender P); the new part becomes active and keeps the selection.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "command",
+      "name": "model.part.separate",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "model": {
+            "description": "model id (default: the active model)",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
         "type": "object"
       }
     },
@@ -1472,6 +1575,65 @@
         "required": [
           "part"
         ],
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Bakes a transform into a part's voxels around the centre of its bounds: mirror, then scale, then rotate by `degrees` around `axis` (right-hand rule). Quarter turns and mirrors at scale 1 are exact; other angles and scales resample with the nearest voxel (`exact` in the result).",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "command",
+      "name": "model.part.transform",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "axis": {
+            "default": "y",
+            "enum": [
+              "x",
+              "y",
+              "z"
+            ],
+            "type": "string"
+          },
+          "degrees": {
+            "default": 0,
+            "type": "number"
+          },
+          "mirror": {
+            "enum": [
+              "x",
+              "y",
+              "z"
+            ],
+            "type": "string"
+          },
+          "model": {
+            "description": "model id (default: the active model)",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "part": {
+            "description": "part id or name (default: the active part)",
+            "type": [
+              "integer",
+              "string"
+            ]
+          },
+          "scale": {
+            "description": "factor or [sx, sy, sz], 1/64..64",
+            "items": {
+              "type": "number"
+            },
+            "type": [
+              "number",
+              "array"
+            ]
+          }
+        },
         "type": "object"
       }
     },
@@ -2448,7 +2610,7 @@
     },
     {
       "cost": "cheap",
-      "doc": "Viewport overlays: grid (floor grid and axes, X red, Z blue) and ao (voxel ambient occlusion). Without params returns the current values.",
+      "doc": "Viewport overlays: grid (floor grid and axes, X red, Z blue), ao (voxel ambient occlusion), xray (the model see-through, selections visible behind it) and selection (tint the selected voxels). Without params returns the current values.",
       "flags": [
         "ai_exposed"
       ],
@@ -2462,6 +2624,12 @@
             "type": "boolean"
           },
           "grid": {
+            "type": "boolean"
+          },
+          "selection": {
+            "type": "boolean"
+          },
+          "xray": {
             "type": "boolean"
           }
         },

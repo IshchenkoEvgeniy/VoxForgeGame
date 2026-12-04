@@ -80,6 +80,23 @@ class Editor {
     void paste(VfEngine& e);
     const char* tool_hint() const;
 
+    // Object mode and modal transforms (object.cpp, E2.3).
+    void object_hotkeys(VfEngine& e, const platform::WindowEvents& ev);
+    bool object_input(VfEngine& e, const platform::WindowEvents& ev, bool over_view); // true: consumed
+    void object_overlay(VfEngine& e);
+    void object_panel(VfEngine& e);
+    bool axis_gizmo(VfEngine& e, const platform::WindowEvents& ev, bool over_view); // true: clicked
+    void begin_modal(VfEngine& e, u8 kind, const platform::WindowEvents& ev);
+    void update_modal(VfEngine& e, const platform::WindowEvents& ev);
+    void end_modal(VfEngine& e, bool confirm);
+    void set_mode(VfEngine& e, bool object);
+    void select_part(VfEngine& e, u32 part, bool add);
+    void hide_parts(VfEngine& e, int how); // 0 selected, 1 others, 2 show all
+    void delete_parts(VfEngine& e);
+    void join_parts(VfEngine& e);
+    void apply_part_transform(VfEngine& e, const std::string& params);
+    std::vector<u32> selected_parts(const VfEngine& e) const;
+
     void new_model(VfEngine& e);
     void open_dialog(bool import_vox);
     void save(VfEngine& e, u32 doc, bool save_as);
@@ -133,6 +150,28 @@ class Editor {
     f32 m_drag_x0 = 0, m_drag_y0 = 0, m_drag_x1 = 0, m_drag_y1 = 0; // view pixels
     std::vector<f32> m_lasso;                                       // x, y pairs, view pixels
     IVec3 m_face_normal{}; // normal of the last face selection (Alt+E extrudes along it)
+
+    // Object mode (Tab): parts are picked and transformed whole; Edit mode: voxels and the tools.
+    bool m_object_mode = false;
+    std::vector<u32> m_part_sel; // Object mode: selected parts of m_part_sel_doc (editor state)
+    u32 m_part_sel_doc = 0;
+    // Modal transform G / R / S (Blender): the mouse drives it, X/Y/Z constrain the axis, digits
+    // type the value, LMB or Enter confirm, RMB or Esc cancel. Moves run inside a history group.
+    enum ModalKind : u8 { kModalNone, kModalMove, kModalRotate, kModalScale };
+    u8 m_modal = kModalNone;
+    bool m_modal_edit = false; // moving the voxel selection (Edit mode) instead of parts
+    i32 m_modal_axis = -1;     // -1: free (move in the view plane; rotate around the view axis)
+    std::string m_modal_number;
+    f32 m_modal_x0 = 0, m_modal_y0 = 0; // view pixels where it started
+    render::Vec3 m_modal_pivot{};       // model coordinates
+    IVec3 m_modal_applied{};            // move: delta already applied
+    usize m_modal_history = 0;          // history position before it started
+    u32 m_modal_doc = 0;
+    f32 m_modal_degrees = 0, m_modal_scale = 1;         // current value of R / S
+    std::vector<std::pair<u32, IVec3>> m_modal_offsets; // move: parts and their offsets at the start
+    IBox m_modal_box{};                                 // R / S preview: the box being transformed
+    i32 m_xf_axis = 1;                                  // Object panel: exact transform of the active part
+    f32 m_xf_degrees = 90, m_xf_scale = 2;
 
     // Shift+A primitive and its "last operation" panel: changing a value redoes the primitive.
     struct LastPrimitive {

@@ -25,6 +25,7 @@ struct ViewState {
     bool grid = true;
     bool ao = true;
     bool selection = true; // tint the selected voxels
+    bool xray = false;     // the model see-through (Alt+Z)
     bool clip = false;     // show only clip_box (MagicaVoxel-style section)
     IBox clip_box{};
     u32 framed_doc = 0; // the document the camera was last fitted to (fitted once, on first sight)

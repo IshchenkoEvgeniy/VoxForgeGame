@@ -94,4 +94,21 @@ void color_counts(const voxel::Volume& v, std::vector<u64>* counts);
 // if the box is larger than `max_voxels` (not computed).
 i64 count_components(const Model& m, const Part* only, const IBox& box, u64 max_voxels, u64* largest);
 
+// Transform of a whole volume, baked into its voxels (Object mode R / S, ADR-036): mirror, then
+// scale, then rotate around `axis` by `degrees` (right-hand rule), around the centre of the
+// volume's bounds. Quarter turns and mirrors at scale 1 move voxels exactly (integer math, the
+// bounds stay centred like transform_selected); any other angle or scale resamples with the
+// nearest voxel (each output voxel takes the source voxel under its centre).
+struct VolumeTransform {
+    i32 axis = 1;
+    f32 degrees = 0;
+    f32 scale[3] = {1, 1, 1};
+    i32 mirror_axis = -1; // -1: none
+};
+// True when the transform moves voxels without resampling.
+bool is_exact(const VolumeTransform& t);
+// Writes the result into `out` (cleared first). Fails without output if the result leaves the
+// coordinate range or its box exceeds `max_bricks` bricks.
+bool transform_volume(const voxel::Volume& src, const VolumeTransform& t, u64 max_bricks, voxel::Volume* out,
+                      std::string* error);
 } // namespace vf::model

@@ -220,16 +220,22 @@ VfResult view_camera(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* e
 // ---- view.options / view.clip ----
 
 VfResult view_options(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* error) {
-    if (!params::check_keys(p, {"grid", "ao"}, error))
+    if (!params::check_keys(p, {"grid", "ao", "xray", "selection"}, error))
         return VF_ERR_INVALID_ARG;
     if (!params::get_bool(p, "grid", e.view.grid, &e.view.grid, error) ||
-        !params::get_bool(p, "ao", e.view.ao, &e.view.ao, error))
+        !params::get_bool(p, "ao", e.view.ao, &e.view.ao, error) ||
+        !params::get_bool(p, "xray", e.view.xray, &e.view.xray, error) ||
+        !params::get_bool(p, "selection", e.view.selection, &e.view.selection, error))
         return VF_ERR_INVALID_ARG;
     out.begin_object();
     out.key("grid");
     out.boolean(e.view.grid);
     out.key("ao");
     out.boolean(e.view.ao);
+    out.key("xray");
+    out.boolean(e.view.xray);
+    out.key("selection");
+    out.boolean(e.view.selection);
     out.end_object();
     return VF_OK;
 }
@@ -590,9 +596,10 @@ void register_view_commands(VfEngine& e) {
          R"({"type":"object","properties":{"view":{"type":"string","enum":["front","back","right","left","top","bottom","three_quarter","three_quarter_back"]},"frame":{"type":"boolean"},"target":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3},"yaw":{"type":"number"},"pitch":{"type":"number","minimum":-90,"maximum":90},"distance":{"type":"number","minimum":0.5},"ortho":{"type":"boolean"}},"additionalProperties":false})",
          view_camera},
         {"view.options", CmdKind::Control, VF_CMD_FLAG_AI_EXPOSED,
-         "Viewport overlays: grid (floor grid and axes, X red, Z blue) and ao (voxel ambient occlusion). "
+         "Viewport overlays: grid (floor grid and axes, X red, Z blue), ao (voxel ambient occlusion), xray "
+         "(the model see-through, selections visible behind it) and selection (tint the selected voxels). "
          "Without params returns the current values.",
-         R"({"type":"object","properties":{"grid":{"type":"boolean"},"ao":{"type":"boolean"}},"additionalProperties":false})",
+         R"({"type":"object","properties":{"grid":{"type":"boolean"},"ao":{"type":"boolean"},"xray":{"type":"boolean"},"selection":{"type":"boolean"}},"additionalProperties":false})",
          view_options},
         {"view.clip", CmdKind::Control, VF_CMD_FLAG_AI_EXPOSED,
          "Section view: shows only voxels inside a box (min, max: model voxels, inclusive) or one layer "

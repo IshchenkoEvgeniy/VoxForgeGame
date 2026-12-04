@@ -623,6 +623,10 @@ constexpr std::string_view kRecipeCommands[] = {
     "model.part.add",
     "model.part.remove",
     "model.part.set",
+    "model.part.duplicate",
+    "model.part.separate",
+    "model.part.join",
+    "model.part.transform",
     "model.set_voxels",
     "model.fill_box",
     "model.primitive",
@@ -638,7 +642,8 @@ constexpr std::string_view kRecipeCommands[] = {
 // Steps that depend on the selection: model.recipe.record cannot replay them yet (the selection is
 // not in the history, ADR-030).
 constexpr std::string_view kSelectionCommands[] = {"model.selection.delete", "model.selection.paint",
-                                                   "model.transform_selection", "model.paste"};
+                                                   "model.transform_selection", "model.paste",
+                                                   "model.part.separate"};
 
 bool recipe_command_allowed(std::string_view name) {
     return std::find(std::begin(kRecipeCommands), std::end(kRecipeCommands), name) !=
@@ -1065,6 +1070,274 @@ VfResult model_part_add(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string
     out.u64(added.id);
     out.key("active");
     out.u64(d->active_part);
+    out.end_object();
+    return VF_OK;
+}
+
+// "body" -> "body.001", "body.001" -> "body.002" (Blender naming), the first name not taken.
+std::string unique_part_name(const Model& m, std::string_view base) {
+    if (base.size() > 4 && base[base.size() - 4] == '.' &&
+        std::all_of(base.end() - 3, base.end(), [](char c) { return c >= '0' && c <= '9'; })) {
+        base.remove_suffix(4);
+    }
+    for (u32 n = 1;; ++n) {
+        std::string name = std::format("{}.{:03}", base, n);
+        if (std::none_of(m.parts.begin(), m.parts.end(), [&](const Part& p) { return p.name == name; })) {
+            return name;
+        }
+    }
+}
+
+// A new part after the last one, tracked for undo; returns its id (pointers into parts move).
+u32 add_part_like(Document& d, const Part& like, std::string name) {
+    Part part;
+    part.id = d.model.next_part_id++;
+    part.name = std::move(name);
+    part.parent = like.parent;
+    part.offset = like.offset;
+    const u32 id = part.id;
+    d.model.parts.push_back(std::move(part));
+    if (d.history.recording()) {
+        d.history.track(d.model.parts.back());
+    }
+    return id;
+}
+
+void write_new_part(JsonWriter& out, Document& d, u32 id) {
+    const Part* p = d.model.find_part(id);
+    out.begin_object();
+    out.key("part");
+    out.u64(id);
+    out.key("name");
+    out.string(p ? p->name : "");
+    out.key("voxels");
+    out.u64(p ? p->volume.count() : 0);
+    out.key("active");
+    out.u64(d.active_part);
+    out.end_object();
+}
+
+VfResult model_part_duplicate(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* error) {
+    if (!check_keys(p, {"model", "part", "name", "offset"}, error))
+        return VF_ERR_INVALID_ARG;
+    Document* d = get_doc(e, p, error);
+    if (!d)
+        return VF_ERR_NOT_FOUND;
+    yyjson_val* pv = params::get(p, "part");
+    Part* src = pv ? part_from(*d, pv, error) : d->model.find_part(d->active_part);
+    if (!src) {
+        if (!pv) {
+            *error = "the model has no active part";
+        }
+        return VF_ERR_NOT_FOUND;
+    }
+    std::string_view name;
+    IVec3 move{};
+    if (!params::get_str(p, "name", &name, error, false) || !get_vec3(p, "offset", &move, error, false))
+        return VF_ERR_INVALID_ARG;
+    const std::string new_name = name.empty() ? unique_part_name(d->model, src->name) : std::string(name);
+    if (!check_part_name(d->model, new_name, nullptr, error))
+        return VF_ERR_INVALID_ARG;
+    const u32 src_id = src->id;
+    const u32 id = add_part_like(*d, *src, new_name);
+    src = d->model.find_part(src_id);
+    Part* dup = d->model.find_part(id);
+    for (const IVec3 b : src->volume.sorted_bricks()) {
+        dup->volume.put_brick(b, *src->volume.find_brick(b));
+    }
+    dup->offset = src->offset + move;
+    dup->visible = src->visible;
+    d->active_part = id;
+    d->dirty = true;
+    write_new_part(out, *d, id);
+    return VF_OK;
+}
+
+VfResult model_part_separate(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* error) {
+    if (!check_keys(p, {"model", "name"}, error))
+        return VF_ERR_INVALID_ARG;
+    Document* d = get_doc(e, p, error);
+    if (!d)
+        return VF_ERR_NOT_FOUND;
+    Part* src = get_selection_part(*d, error);
+    std::string_view name;
+    if (!src || !params::get_str(p, "name", &name, error, false))
+        return VF_ERR_INVALID_ARG;
+    const std::string new_name = name.empty() ? unique_part_name(d->model, src->name) : std::string(name);
+    if (!check_part_name(d->model, new_name, nullptr, error))
+        return VF_ERR_INVALID_ARG;
+    const u32 src_id = src->id;
+    const u32 id = add_part_like(*d, *src, new_name);
+    src = d->model.find_part(src_id);
+    Part* sep = d->model.find_part(id);
+    model::for_each_selected(d->selection.mask, [&](IVec3 q) {
+        const u16 v = src->volume.get(q);
+        if (v != 0) {
+            sep->volume.set(q, v);
+            src->volume.set(q, 0);
+        }
+    });
+    d->selection.part = id; // the selection follows the voxels into the new part
+    d->active_part = id;
+    d->dirty = true;
+    write_new_part(out, *d, id);
+    return VF_OK;
+}
+
+VfResult model_part_join(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* error) {
+    if (!check_keys(p, {"model", "parts", "into"}, error))
+        return VF_ERR_INVALID_ARG;
+    Document* d = get_doc(e, p, error);
+    if (!d)
+        return VF_ERR_NOT_FOUND;
+    yyjson_val* iv = params::get(p, "into");
+    Part* into = iv ? part_from(*d, iv, error) : d->model.find_part(d->active_part);
+    if (!into)
+        return VF_ERR_NOT_FOUND;
+    if (into->locked) {
+        *error = std::format("part '{}' is locked", into->name);
+        return VF_ERR_INVALID_ARG;
+    }
+    yyjson_val* arr = params::get(p, "parts");
+    if (!arr || !yyjson_is_arr(arr) || yyjson_arr_size(arr) == 0 || yyjson_arr_size(arr) > 4096) {
+        *error = "'parts' must be a non-empty array of part ids or names to join into 'into'";
+        return VF_ERR_INVALID_ARG;
+    }
+    std::vector<u32> ids;
+    usize i, n;
+    yyjson_val* v;
+    yyjson_arr_foreach(arr, i, n, v) {
+        Part* part = part_from(*d, v, error);
+        if (!part)
+            return VF_ERR_NOT_FOUND;
+        if (part->id == into->id || std::find(ids.begin(), ids.end(), part->id) != ids.end()) {
+            continue;
+        }
+        if (part->locked) {
+            *error = std::format("part '{}' is locked", part->name);
+            return VF_ERR_INVALID_ARG;
+        }
+        ids.push_back(part->id);
+    }
+    // Check the range first: nothing changes if a voxel would not fit.
+    const IVec3 io = into->offset;
+    for (const u32 id : ids) {
+        const Part* part = d->model.find_part(id);
+        const IBox b = part->volume.bounds();
+        if (b.empty()) {
+            continue;
+        }
+        const IVec3 lo = b.min + part->offset - io, hi = b.max + part->offset - io;
+        if (!voxel::in_range(lo) || !voxel::in_range(hi)) {
+            *error = std::format("part '{}' is too far from '{}' to join", part->name, into->name);
+            return VF_ERR_INVALID_ARG;
+        }
+    }
+    if (d->history.recording()) {
+        d->history.track(*into);
+    }
+    const u32 into_id = into->id;
+    u64 moved = 0;
+    for (const u32 id : ids) {
+        Part* part = d->model.find_part(id);
+        Part* dst = d->model.find_part(into_id);
+        if (d->history.recording()) {
+            d->history.track(*part);
+        }
+        const IVec3 delta = part->offset - dst->offset;
+        part->volume.visit_box(part->volume.bounds(), [&](IVec3 q, u16 val) {
+            if (val != 0) {
+                dst->volume.set(q + delta, val);
+                ++moved;
+            }
+        });
+        for (const IVec3 b : part->volume.sorted_bricks()) {
+            part->volume.put_brick(b, voxel::Brick{});
+        }
+        if (d->selection.part == id) {
+            d->selection.clear();
+        }
+        for (Part& c : d->model.parts) {
+            if (c.parent == id) {
+                c.parent = into_id;
+            }
+        }
+        std::erase_if(d->model.parts, [&](const Part& x) { return x.id == id; });
+    }
+    d->active_part = into_id;
+    d->dirty = true;
+    out.begin_object();
+    out.key("part");
+    out.u64(into_id);
+    out.key("joined");
+    out.u64(ids.size());
+    out.key("voxels_moved");
+    out.u64(moved);
+    out.end_object();
+    return VF_OK;
+}
+
+VfResult model_part_transform(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* error) {
+    if (!check_keys(p, {"model", "part", "axis", "degrees", "scale", "mirror"}, error))
+        return VF_ERR_INVALID_ARG;
+    Document* d = get_doc(e, p, error);
+    if (!d)
+        return VF_ERR_NOT_FOUND;
+    model::VolumeTransform t;
+    if (!get_axis(p, "axis", 1, &t.axis, error) || !get_axis(p, "mirror", -1, &t.mirror_axis, error))
+        return VF_ERR_INVALID_ARG;
+    if (yyjson_val* dv = params::get(p, "degrees")) {
+        if (!yyjson_is_num(dv) || std::abs(yyjson_get_num(dv)) > 1e6) {
+            *error = "'degrees' must be a number";
+            return VF_ERR_INVALID_ARG;
+        }
+        t.degrees = static_cast<f32>(yyjson_get_num(dv));
+    }
+    if (yyjson_val* sv = params::get(p, "scale")) {
+        if (yyjson_is_num(sv)) {
+            t.scale[0] = t.scale[1] = t.scale[2] = static_cast<f32>(yyjson_get_num(sv));
+        } else if (yyjson_is_arr(sv) && yyjson_arr_size(sv) == 3 && yyjson_is_num(yyjson_arr_get(sv, 0)) &&
+                   yyjson_is_num(yyjson_arr_get(sv, 1)) && yyjson_is_num(yyjson_arr_get(sv, 2))) {
+            for (usize k = 0; k < 3; ++k) {
+                t.scale[k] = static_cast<f32>(yyjson_get_num(yyjson_arr_get(sv, k)));
+            }
+        } else {
+            *error = "'scale' must be a number or [sx, sy, sz]";
+            return VF_ERR_INVALID_ARG;
+        }
+    }
+    voxel::Volume result;
+    {
+        // Read the part before tracking it: a failed transform must not touch the history.
+        yyjson_val* pv = params::get(p, "part");
+        const Part* src = pv ? part_from(*d, pv, error) : d->model.find_part(d->active_part);
+        if (!src)
+            return VF_ERR_NOT_FOUND;
+        if (!model::transform_volume(src->volume, t, kMaxBoxBricks, &result, error))
+            return VF_ERR_INVALID_ARG;
+    }
+    Part* part = get_edit_part(*d, p, error);
+    if (!part)
+        return VF_ERR_INVALID_ARG;
+    for (const IVec3 b : part->volume.sorted_bricks()) {
+        part->volume.put_brick(b, voxel::Brick{});
+    }
+    for (const IVec3 b : result.sorted_bricks()) {
+        part->volume.put_brick(b, *result.find_brick(b));
+    }
+    if (d->selection.part == part->id) {
+        d->selection.clear(); // the selected positions no longer mean the same voxels
+    }
+    d->dirty = true;
+    out.begin_object();
+    out.key("part");
+    out.string(part->name);
+    out.key("exact");
+    out.boolean(model::is_exact(t));
+    out.key("voxels");
+    out.u64(part->volume.count());
+    out.key("bounds");
+    write_box(out, part->volume.bounds());
     out.end_object();
     return VF_OK;
 }
@@ -2422,6 +2695,39 @@ void register_model_commands(VfEngine& e) {
          ",\"part\":{\"type\":[\"integer\",\"string\"]}},\"required\":[\"part\"],"
          "\"additionalProperties\":false}",
          recorded<model_part_remove>},
+        {"model.part.duplicate", CmdKind::Command, kModelEdit,
+         "Copies a part (default: the active part) with its voxels into a new part, moved by `offset`; "
+         "the copy becomes active. Name defaults to the next free \"<name>.001\".",
+         "{\"type\":\"object\",\"properties\":{" VF_M_MODEL
+         ",\"part\":{\"type\":[\"integer\",\"string\"]},\"name\":{\"type\":\"string\"}," VF_M_VEC3(
+             "offset", "move the copy by [x, y, z] voxels") "},\"additionalProperties\":false}",
+         recorded<model_part_duplicate>},
+        {"model.part.separate", CmdKind::Command, kModelEdit,
+         "Moves the selected voxels out of their part into a new part at the same place (Blender P); "
+         "the new part becomes active and keeps the selection.",
+         "{\"type\":\"object\",\"properties\":{" VF_M_MODEL
+         ",\"name\":{\"type\":\"string\"}},\"additionalProperties\":false}",
+         recorded<model_part_separate>},
+        {"model.part.join", CmdKind::Command, kModelEdit,
+         "Merges `parts` into `into` (default: the active part) keeping every voxel where it is in the "
+         "model, then removes them (Blender Ctrl+J); voxels of later parts win where they overlap.",
+         "{\"type\":\"object\",\"properties\":{" VF_M_MODEL
+         ",\"parts\":{\"type\":\"array\",\"items\":{\"type\":[\"integer\",\"string\"]},\"minItems\":1},"
+         "\"into\":{\"type\":[\"integer\",\"string\"]}},\"required\":[\"parts\"],\"additionalProperties\":"
+         "false}",
+         recorded<model_part_join>},
+        {"model.part.transform", CmdKind::Command, kModelEdit,
+         "Bakes a transform into a part's voxels around the centre of its bounds: mirror, then scale, "
+         "then rotate by `degrees` around `axis` (right-hand rule). Quarter turns and mirrors at scale 1 "
+         "are exact; other angles and scales resample with the nearest voxel (`exact` in the result).",
+         "{\"type\":\"object\",\"properties\":{" VF_M_MODEL "," VF_M_PART_EDIT
+         ",\"axis\":{\"type\":\"string\",\"enum\":[\"x\",\"y\",\"z\"],\"default\":\"y\"},"
+         "\"degrees\":{\"type\":\"number\",\"default\":0},"
+         "\"scale\":{\"type\":[\"number\",\"array\"],\"items\":{\"type\":\"number\"},\"description\":"
+         "\"factor "
+         "or [sx, sy, sz], 1/64..64\"},"
+         "\"mirror\":{\"type\":\"string\",\"enum\":[\"x\",\"y\",\"z\"]}},\"additionalProperties\":false}",
+         recorded<model_part_transform>},
         {"model.part.set", CmdKind::Command, kModelEdit,
          "Changes a part: name, parent (0 = root), offset, visible, locked (locked parts refuse "
          "edits), active.",

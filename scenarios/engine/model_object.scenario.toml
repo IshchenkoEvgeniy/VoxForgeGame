@@ -1,0 +1,134 @@
+description = "Object mode as commands: duplicate, transform baked into voxels (exact quarter turns, resampled scale and angles), join, separate, undo of each, recipe of part commands, X-Ray view option"
+
+[setup]
+game = "none"
+seed = 1
+
+[[step]]
+cmd = "model.new"
+args = { name = "obj" }
+
+[[step]]
+cmd = "model.fill_box"
+args = { min = [0, 0, 0], max = [5, 2, 1], color = "stone" }
+expect = { changed = 36 }
+
+# ---- duplicate: Blender names, the copy becomes active ----
+
+[[step]]
+cmd = "model.part.duplicate"
+expect = { name = "body.001", voxels = 36, active = 2 }
+
+[[step]]
+cmd = "model.part.duplicate"
+args = { part = "body.001", offset = [10, 0, 0] }
+expect = { name = "body.002", voxels = 36 }
+
+[[step]]
+cmd = "model.part.duplicate"
+args = { name = "body" }
+expect_error = "already exists"
+
+# ---- transform ----
+
+# A quarter turn around Y is exact: 6 x 3 x 2 becomes 2 x 3 x 6 around the same centre.
+[[step]]
+cmd = "model.part.transform"
+args = { part = "body.001", degrees = 90 }
+expect = { exact = true, voxels = 36, bounds = { min = [2, 0, -2], max = [3, 2, 3] } }
+
+# Scale 2 resamples: every voxel becomes 2 x 2 x 2.
+[[step]]
+cmd = "model.part.transform"
+args = { part = "body.002", scale = 2 }
+expect = { exact = false, voxels = 288 }
+
+[[step]]
+cmd = "model.part.transform"
+args = { part = "body.002", scale = 0 }
+expect_error = "1/64..64"
+
+[[step]]
+cmd = "model.part.transform"
+args = { part = "body.002", axis = "z", degrees = 30 }
+expect = { exact = false, voxels = 280 }
+
+[[step]]
+cmd = "model.hash"
+expect = { voxels = 352 }
+
+# ---- the recipe of part commands rebuilds the same model ----
+
+[[step]]
+cmd = "model.hash"
+expect = { hash = "bf5d3cc9609968c4" }
+
+[[step]]
+cmd = "model.recipe.record"
+expect = { hash = "bf5d3cc9609968c4" }
+
+# ---- join keeps voxels where they are in the model ----
+
+[[step]]
+cmd = "model.part.set"
+args = { part = "body.002", locked = true }
+
+[[step]]
+cmd = "model.part.join"
+args = { parts = ["body.001", "body.002"], into = "body" }
+expect_error = "locked"
+
+[[step]]
+cmd = "model.part.set"
+args = { part = "body.002", locked = false }
+
+[[step]]
+cmd = "model.part.join"
+args = { parts = ["body.001", "body.002"], into = "body" }
+expect = { joined = 2, part = 1, voxels_moved = 316 }
+
+[[step]]
+cmd = "model.part.list"
+expect = { active = 1, parts = [{ name = "body", voxels = 340, bounds = { min = [0, -4, -2], max = [19, 5, 3] } }] }
+
+# ---- separate: the selected voxels move to a new part, the selection follows ----
+
+[[step]]
+cmd = "model.select"
+args = { part = "body", by = "box", min = [0, 0, 0], max = [2, 2, 1] }
+expect = { count = 18 }
+
+[[step]]
+cmd = "model.part.separate"
+expect = { name = "body.001", voxels = 18, active = 4 }
+
+[[step]]
+cmd = "model.selection"
+expect = { part = "body.001", count = 18 }
+
+[[step]]
+cmd = "model.hash"
+expect = { voxels = 340 }
+
+# A recipe cannot replay separate: it depends on the selection.
+[[step]]
+cmd = "model.recipe.record"
+expect_error = "depends on the selection"
+
+# ---- undo: separate, then join ----
+
+[[step]]
+cmd = "model.undo"
+args = { steps = 2 }
+expect = { undone = 2 }
+
+[[step]]
+cmd = "model.hash"
+expect = { hash = "bf5d3cc9609968c4", voxels = 352 }
+
+# ---- view ----
+
+[[step]]
+cmd = "view.options"
+args = { xray = true }
+expect = { xray = true }

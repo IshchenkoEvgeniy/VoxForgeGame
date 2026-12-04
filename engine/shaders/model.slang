@@ -91,8 +91,8 @@ float ambient_occlusion(float3 local, uint face) {
     return lerp(bottom, top, fv) / 3.0;
 }
 
-[shader("fragment")]
-float4 fs_main(VsOut i) : SV_Target {
+// Solid shading of one fragment (shared by the opaque and the X-Ray passes).
+float3 shade(VsOut i) {
     FrameData f = *push.frame;
     if (f.clip_min.w != 0) {
         const int3 v = int3(floor(i.world - kNormal[i.face] * 0.5));
@@ -111,7 +111,18 @@ float4 fs_main(VsOut i) : SV_Target {
         ao = 0.45 + 0.55 * ambient_occlusion(i.local, i.face);
     }
     const float3 light = 0.75 * key + 0.2 * fill + (0.18 + 0.12 * sky) * ao;
-    return float4(albedo * light * lerp(1.0, ao, 0.5), 1.0);
+    return albedo * light * lerp(1.0, ao, 0.5);
+}
+
+[shader("fragment")]
+float4 fs_main(VsOut i) : SV_Target {
+    return float4(shade(i), 1.0);
+}
+
+// X-Ray: the model see-through, blended without depth writes (order-dependent, a preview).
+[shader("fragment")]
+float4 fs_xray(VsOut i) : SV_Target {
+    return float4(shade(i), 0.45);
 }
 
 // Selection highlight: the selection mask meshed like a part and drawn over the model with an

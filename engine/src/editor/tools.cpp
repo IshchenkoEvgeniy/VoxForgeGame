@@ -34,8 +34,8 @@ struct ToolInfo {
 constexpr ToolInfo kTools[] = {
     {"Pencil", "B", "LMB: draw  Ctrl+LMB: pick colour  [ ]: size"},
     {"Eraser", "E", "LMB: erase  [ ]: size"},
-    {"Paint", "R", "LMB: recolour  Ctrl+LMB: pick colour  [ ]: size"},
-    {"Fill", "G", "LMB: recolour the region  Shift+LMB: fill the empty area in front of the face"},
+    {"Paint", "V", "LMB: recolour  Ctrl+LMB: pick colour  [ ]: size"},
+    {"Fill", "K", "LMB: recolour the region  Shift+LMB: fill the empty area in front of the face"},
     {"Eyedropper", "I", "LMB: pick the colour under the cursor"},
     {"Box select", "M", "Drag: select in a rectangle  Click: face  Shift: add  Ctrl: subtract"},
     {"Lasso select", "Q", "Drag: select in a freehand outline  Shift: add  Ctrl: subtract"},
@@ -96,6 +96,13 @@ void draw_box(const VfEngine& e, const ViewProjector& proj, IVec3 min, IVec3 max
 } // namespace
 
 const char* Editor::tool_hint() const {
+    if (m_modal != kModalNone) {
+        return tr("X/Y/Z: axis  digits: value  Ctrl: fine steps  LMB/Enter: apply  RMB/Esc: cancel");
+    }
+    if (m_object_mode) {
+        return tr("Object: LMB select  Shift: add  G/R/S move/rotate/scale  Shift+D duplicate  Ctrl+J join  "
+                  "H hide  Alt+H show  X delete  Tab: Edit");
+    }
     return tr(kTools[static_cast<u32>(m_tool)].hint);
 }
 
@@ -245,6 +252,37 @@ void Editor::tools_panel(VfEngine& e) {
         return;
     }
     const f32 w = ImGui::GetContentRegionAvail().x;
+    // Mode switch (Tab), like Blender's Edit / Object mode.
+    const f32 half = (w - ImGui::GetStyle().ItemSpacing.x) * 0.5f;
+    for (int m = 0; m < 2; ++m) {
+        if (m == 1) {
+            ImGui::SameLine();
+        }
+        const bool on = m_object_mode == (m == 1);
+        if (on) {
+            ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
+        }
+        if (ImGui::Button(m == 0 ? tr("Edit Mode") : tr("Object Mode"), ImVec2(half, 0)) && !on) {
+            set_mode(e, m == 1);
+        }
+        if (on) {
+            ImGui::PopStyleColor();
+        }
+    }
+    if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("%s", tr("Tab: switch between Edit (voxels) and Object (whole parts)"));
+    }
+    ImGui::Separator();
+    if (m_object_mode) {
+        object_panel(e);
+        ImGui::Separator();
+        bool xray = e.view.xray;
+        if (ImGui::Checkbox(tr("X-Ray (Alt+Z)"), &xray)) {
+            run(e, "view.options", std::format("{{\"xray\":{}}}", xray ? "true" : "false"));
+        }
+        ImGui::End();
+        return;
+    }
     for (u32 i = 0; i < static_cast<u32>(Tool::Count); ++i) {
         if (i == static_cast<u32>(Tool::SelectBox)) {
             ImGui::Separator();
@@ -353,10 +391,7 @@ void Editor::tool_hotkeys(VfEngine& e, const platform::WindowEvents& ev) {
                 tool(Tool::Eraser);
             }
             break;
-        case platform::Key::R:
-            tool(Tool::Paint);
-            break;
-        case platform::Key::G:
+        case platform::Key::K:
             tool(Tool::Fill);
             break;
         case platform::Key::I:
@@ -419,8 +454,10 @@ void Editor::tool_hotkeys(VfEngine& e, const platform::WindowEvents& ev) {
             }
             break;
         case platform::Key::V:
-            if (ctrl && d) {
+            if (ctrl && !shift && !alt && d) {
                 paste(e);
+            } else if (!ctrl && !shift && !alt) {
+                tool(Tool::Paint);
             }
             break;
         case platform::Key::F9:

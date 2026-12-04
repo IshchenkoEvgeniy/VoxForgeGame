@@ -35,6 +35,7 @@ struct Scene {
     u32 doc = 0;                   // document id: a different id drops the cached meshes
     bool grid = true;
     bool ao = true;
+    bool xray = false; // the model drawn see-through, without depth (selections show behind it)
     bool clip = false; // show only voxels in [clip_min, clip_max] (model coordinates)
     IVec3 clip_min{}, clip_max{};
     f32 background_top[3] = {0.24f, 0.24f, 0.26f}; // sRGB
@@ -166,6 +167,7 @@ class Renderer {
     VkPipeline m_model_pipeline = VK_NULL_HANDLE;
     VkPipeline m_grid_pipeline = VK_NULL_HANDLE;
     VkPipeline m_select_pipeline = VK_NULL_HANDLE;
+    VkPipeline m_xray_pipeline = VK_NULL_HANDLE;
 
     ModelMeshes m_meshes;
     ModelMeshes m_selection_meshes; // the selection mask (Scene::selection)

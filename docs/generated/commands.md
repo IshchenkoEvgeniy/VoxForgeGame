@@ -45,9 +45,13 @@
 | [`model.palette.get`](#modelpaletteget) | query | engine | Palette entries (index, colour, name, material) from `offset`. |
 | [`model.palette.set`](#modelpaletteset) | command | engine | Changes palette entries or appends new ones (no index, or index = size + 1). All entries are validated before any is applied. |
 | [`model.part.add`](#modelpartadd) | command | engine | Adds an empty part (like a Blender object) and by default makes it the active part. |
+| [`model.part.duplicate`](#modelpartduplicate) | command | engine | Copies a part (default: the active part) with its voxels into a new part, moved by `offset`; the copy becomes active. Name defaults to the next free "<name>.001". |
+| [`model.part.join`](#modelpartjoin) | command | engine | Merges `parts` into `into` (default: the active part) keeping every voxel where it is in the model, then removes them (Blender Ctrl+J); voxels of later parts win where they overlap. |
 | [`model.part.list`](#modelpartlist) | query | engine | Parts with flags, offsets, voxel counts and bounds. |
 | [`model.part.remove`](#modelpartremove) | command | engine | Removes a part with its voxels; its children move to its parent. The last part cannot be removed. |
+| [`model.part.separate`](#modelpartseparate) | command | engine | Moves the selected voxels out of their part into a new part at the same place (Blender P); the new part becomes active and keeps the selection. |
 | [`model.part.set`](#modelpartset) | command | engine | Changes a part: name, parent (0 = root), offset, visible, locked (locked parts refuse edits), active. |
+| [`model.part.transform`](#modelparttransform) | command | engine | Bakes a transform into a part's voxels around the centre of its bounds: mirror, then scale, then rotate by `degrees` around `axis` (right-hand rule). Quarter turns and mirrors at scale 1 are exact; other angles and scales resample with the nearest voxel (`exact` in the result). |
 | [`model.paste`](#modelpaste) | command | engine | Pastes the clipboard into a part at `at` (default: where it was copied from), maps colours to the palette and selects the pasted voxels. |
 | [`model.primitive`](#modelprimitive) | command | engine | Draws a shape inscribed in the box min..max: box, ellipsoid, cylinder, cone, pyramid, torus (axis for cylinder/cone/pyramid/torus; flip puts the apex at the low end; hollow = shell thickness). |
 | [`model.projection`](#modelprojection) | query | engine | Silhouette of the model from a side as text: the nearest voxel's colour per pixel and its depth. |
@@ -76,7 +80,7 @@
 | [`systems.list`](#systemslist) | query | engine | Registered systems in execution order: phase, order, period, owner, component terms and declared resources. |
 | [`view.camera`](#viewcamera) | control | engine | Reads or moves the viewport camera (orbit camera, Blender-style; units are model voxels, Y up, the model faces +Z). view: front\|back\|right\|left\|top\|bottom\|three_quarter\|three_quarter_back sets the direction; frame=true fits the active model; target, yaw and pitch (degrees; yaw 0 looks at the front, pitch > 0 from above), distance and ortho set the rest. Returns the camera. The viewport fits each model once when it is first shown. |
 | [`view.clip`](#viewclip) | control | engine | Section view: shows only voxels inside a box (min, max: model voxels, inclusive) or one layer (axis x\|y\|z, default y, and layer), so the inside of a model can be seen and picked; off=true shows everything. Only the view changes, never the model. Without params returns the current clip. |
-| [`view.options`](#viewoptions) | control | engine | Viewport overlays: grid (floor grid and axes, X red, Z blue) and ao (voxel ambient occlusion). Without params returns the current values. |
+| [`view.options`](#viewoptions) | control | engine | Viewport overlays: grid (floor grid and axes, X red, Z blue), ao (voxel ambient occlusion), xray (the model see-through, selections visible behind it) and selection (tint the selected voxels). Without params returns the current values. |
 | [`view.pick`](#viewpick) | query | engine | The voxel under a pixel of the viewport (x, y from the top-left; the viewport is the window, or 1280x720 headless, or width x height) or along a ray (origin, direction in model voxels): voxel, the face normal it was hit through, place (the empty cell in front of that face, where a new voxel would go), part and colour. Hidden parts and voxels outside view.clip are skipped. |
 | [`view.screenshot`](#viewscreenshot) | query | engine | Renders the active model offscreen (works headless) to a PNG file: view=current (the viewport camera; default), a named view fitted to the model (front, back, right, left, top, bottom, three_quarter, three_quarter_back) or turntable4 (front, right, back, left from 30 degrees above, tiled 2x2). width/height per view (default 512); grid overrides the overlay. The viewport camera is not moved. window=true instead captures the editor window as it looks (viewport and interface panels; windowed engine only). |
 | [`world.hash`](#worldhash) | query | engine | Deterministic hash of the world state (saved components of all entities and game resources). Equal seeds and command journals must give equal hashes. |
@@ -534,6 +538,31 @@ Adds an empty part (like a Blender object) and by default makes it the active pa
 | `offset` | array of integer | — | translation in voxels |
 | `parent` | any | — |  |
 
+## `model.part.duplicate`
+
+Copies a part (default: the active part) with its voxels into a new part, moved by `offset`; the copy becomes active. Name defaults to the next free "<name>.001".
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `model` | integer ≥ 1 | — | model id (default: the active model) |
+| `name` | string | — |  |
+| `offset` | array of integer | — | move the copy by [x, y, z] voxels |
+| `part` | any | — |  |
+
+## `model.part.join`
+
+Merges `parts` into `into` (default: the active part) keeping every voxel where it is in the model, then removes them (Blender Ctrl+J); voxels of later parts win where they overlap.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `into` | any | — |  |
+| `model` | integer ≥ 1 | — | model id (default: the active model) |
+| `parts` | array of any | **обязателен** |  |
+
 ## `model.part.list`
 
 Parts with flags, offsets, voxel counts and bounds.
@@ -555,6 +584,17 @@ Removes a part with its voxels; its children move to its parent. The last part c
 | `model` | integer ≥ 1 | — | model id (default: the active model) |
 | `part` | any | **обязателен** |  |
 
+## `model.part.separate`
+
+Moves the selected voxels out of their part into a new part at the same place (Blender P); the new part becomes active and keeps the selection.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `model` | integer ≥ 1 | — | model id (default: the active model) |
+| `name` | string | — |  |
+
 ## `model.part.set`
 
 Changes a part: name, parent (0 = root), offset, visible, locked (locked parts refuse edits), active.
@@ -571,6 +611,21 @@ Changes a part: name, parent (0 = root), offset, visible, locked (locked parts r
 | `parent` | any | — |  |
 | `part` | any | **обязателен** |  |
 | `visible` | boolean | — |  |
+
+## `model.part.transform`
+
+Bakes a transform into a part's voxels around the centre of its bounds: mirror, then scale, then rotate by `degrees` around `axis` (right-hand rule). Quarter turns and mirrors at scale 1 are exact; other angles and scales resample with the nearest voxel (`exact` in the result).
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `axis` | "x" / "y" / "z" | `"y"` |  |
+| `degrees` | number | `0` |  |
+| `mirror` | "x" / "y" / "z" | — |  |
+| `model` | integer ≥ 1 | — | model id (default: the active model) |
+| `part` | any | — | part id or name (default: the active part) |
+| `scale` | any | — | factor or [sx, sy, sz], 1/64..64 |
 
 ## `model.paste`
 
@@ -898,7 +953,7 @@ Section view: shows only voxels inside a box (min, max: model voxels, inclusive)
 
 ## `view.options`
 
-Viewport overlays: grid (floor grid and axes, X red, Z blue) and ao (voxel ambient occlusion). Without params returns the current values.
+Viewport overlays: grid (floor grid and axes, X red, Z blue), ao (voxel ambient occlusion), xray (the model see-through, selections visible behind it) and selection (tint the selected voxels). Without params returns the current values.
 
 Вид: control · владелец: engine · стоимость: cheap · флаги: ai_exposed
 
@@ -906,6 +961,8 @@ Viewport overlays: grid (floor grid and axes, X red, Z blue) and ao (voxel ambie
 |---|---|---|---|
 | `ao` | boolean | — |  |
 | `grid` | boolean | — |  |
+| `selection` | boolean | — |  |
+| `xray` | boolean | — |  |
 
 ## `view.pick`
 

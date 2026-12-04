@@ -153,6 +153,35 @@ constexpr Entry kRussian[] = {
     {"Add", "Добавить"},
     {"Remove", "Удалить"},
     {"Use the current colour", "Взять текущий цвет"},
+    // Object mode (E2.3)
+    {"Edit Mode", "Воксели"},
+    {"Object Mode", "Объекты"},
+    {"Tab: switch between Edit (voxels) and Object (whole parts)",
+     "Tab: переключение между правкой вокселей и частями целиком"},
+    {"X-Ray (Alt+Z)", "Рентген (Alt+Z)"},
+    {"Duplicate", "Дублировать"},
+    {"Join", "Объединить"},
+    {"Hide", "Скрыть"},
+    {"Show all", "Показать все"},
+    {"Transform the active part", "Преобразовать активную часть"},
+    {"Move", "Перемещение"},
+    {"Rotate", "Повернуть"},
+    {"Scale", "Масштаб"},
+    {"Mirror", "Отразить"},
+    {"A model keeps at least one part", "В модели должна остаться хотя бы одна часть"},
+    {"Join: Shift+click the parts to join into the active one",
+     "Объединение: Shift+клик по частям, которые влить в активную"},
+    {"Select voxels first, or press Tab for Object mode",
+     "Сначала выделите воксели или нажмите Tab для режима объектов"},
+    {"Scale works on whole parts: press Tab for Object mode",
+     "Масштаб работает с частями целиком: нажмите Tab для режима объектов"},
+    {"The part is empty", "Часть пуста"},
+    {"X/Y/Z: axis  digits: value  Ctrl: fine steps  LMB/Enter: apply  RMB/Esc: cancel",
+     "X/Y/Z: ось  цифры: значение  Ctrl: мелкий шаг  ЛКМ/Enter: применить  ПКМ/Esc: отмена"},
+    {"Object: LMB select  Shift: add  G/R/S move/rotate/scale  Shift+D duplicate  Ctrl+J join  "
+     "H hide  Alt+H show  X delete  Tab: Edit",
+     "Объекты: ЛКМ выбор  Shift: добавить  G/R/S двигать/вращать/масштаб  Shift+D дубль  Ctrl+J "
+     "объединить  H скрыть  Alt+H показать  X удалить  Tab: воксели"},
 };
 
 } // namespace

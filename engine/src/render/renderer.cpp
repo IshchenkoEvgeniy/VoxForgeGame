@@ -375,6 +375,11 @@ bool Renderer::create_pipelines(std::string* error) {
          {VK_NULL_HANDLE, true, false, true, false, "fs_select", true},
          &m_select_pipeline,
          "selection"},
+        {shaders::k_model,
+         shaders::k_model_size,
+         {VK_NULL_HANDLE, true, false, true, false, "fs_xray", false},
+         &m_xray_pipeline,
+         "x-ray"},
     };
     for (const Item& it : items) {
         PipelineDesc d = it.desc;
@@ -394,7 +399,8 @@ bool Renderer::create_pipelines(std::string* error) {
 }
 
 void Renderer::destroy_pipelines() {
-    for (VkPipeline* p : {&m_bg_pipeline, &m_model_pipeline, &m_grid_pipeline, &m_select_pipeline}) {
+    for (VkPipeline* p :
+         {&m_bg_pipeline, &m_model_pipeline, &m_grid_pipeline, &m_select_pipeline, &m_xray_pipeline}) {
         if (*p != VK_NULL_HANDLE) {
             vkDestroyPipeline(m_gpu.device(), *p, nullptr);
             *p = VK_NULL_HANDLE;
@@ -592,14 +598,22 @@ void Renderer::record_scene(Frame& f, Scene& scene, VkImage color, VkImageView c
             }
         }
     };
-    draw_meshes(m_meshes, m_model_pipeline);
-    draw_meshes(m_selection_meshes, m_select_pipeline);
-
-    if (scene.grid) {
+    auto draw_grid = [&] {
+        if (!scene.grid) {
+            return;
+        }
         const u64 frame_address = f.frame_data.address;
         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_grid_pipeline);
         vkCmdPushConstants(cmd, m_layout, kStages, 0, sizeof(frame_address), &frame_address);
         vkCmdDraw(cmd, 3, 1, 0, 0);
+    };
+    if (scene.xray) { // the see-through model writes no depth: the grid goes under it
+        draw_grid();
+    }
+    draw_meshes(m_meshes, scene.xray ? m_xray_pipeline : m_model_pipeline);
+    draw_meshes(m_selection_meshes, m_select_pipeline);
+    if (!scene.xray) {
+        draw_grid();
     }
     vkCmdEndRendering(cmd);
     if (m_timestamps != VK_NULL_HANDLE) {
