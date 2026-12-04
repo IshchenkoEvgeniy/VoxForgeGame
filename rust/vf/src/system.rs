@@ -1,13 +1,16 @@
 //! Systems: game logic the engine scheduler calls in tick phases.
 //!
-//! ABI v0.2 supports systems without component terms (called once per matching tick). Component
-//! queries (`Iter<(Write<A>, Read<B>)>`) and the `#[system]` macro arrive in roadmap phase 2.
+//! Systems are declared with the builder [`App::system`](crate::App::system) (ADR-023): the query
+//! type `Q` gives the columns and their read/write access, the builder adds filters, declared
+//! resources, period and ordering. See [`crate::query`].
 
 use core::ffi::c_void;
 use core::marker::PhantomData;
 use vf_sys as sys;
 
 use crate::command::Command;
+use crate::ecs::{Bundle, Component, Entity};
+use crate::query::{Iter, Query};
 use crate::schema::Schema;
 use crate::{Error, Result};
 
@@ -111,6 +114,66 @@ impl SysCtx<'_> {
         Ok(ptr.cast::<R>())
     }
 
+    // ---- entities (one boundary call per batch) ----
+
+    /// Creates one entity per row of the column tuple, e.g. `ctx.spawn((&pos[..], &vel[..]))`.
+    /// In a system the changes apply at the sync point after the phase and the returned ids are
+    /// provisional until then (see [`Entity`]); in a command they apply at once.
+    pub fn spawn<B: Bundle>(&mut self, bundle: B) -> Result<Vec<Entity>> {
+        let mut ids = [0; crate::ecs::MAX_BUNDLE];
+        let mut data = [core::ptr::null(); crate::ecs::MAX_BUNDLE];
+        let (_, len) = bundle.columns(&mut ids, &mut data)?;
+        let mut out = vec![Entity::NULL; len];
+        crate::ecs::spawn_into(self.raw, &bundle, &mut out)?;
+        Ok(out)
+    }
+
+    /// Like [`spawn`](Self::spawn) without allocating: `out.len()` entities are created (with `()`
+    /// as the bundle, `out.len()` empty entities).
+    pub fn spawn_into<B: Bundle>(&mut self, bundle: B, out: &mut [Entity]) -> Result<()> {
+        crate::ecs::spawn_into(self.raw, &bundle, out)
+    }
+
+    /// Destroys entities. Already dead ones are ignored.
+    pub fn destroy(&mut self, entities: &[Entity]) -> Result<()> {
+        crate::ecs::destroy(self.raw, entities)
+    }
+
+    /// Adds or overwrites component `C` on each entity (`values[i]` goes to `entities[i]`).
+    pub fn set<C: Component>(&mut self, entities: &[Entity], values: &[C]) -> Result<()> {
+        crate::ecs::set(self.raw, entities, values)
+    }
+
+    /// Removes component `C` from each entity (no-op where it is absent).
+    pub fn remove<C: Component>(&mut self, entities: &[Entity]) -> Result<()> {
+        crate::ecs::remove::<C>(self.raw, entities)
+    }
+
+    /// Reads `C` of each entity as of the last sync point. Dead entities and entities without `C`
+    /// give `present[i] == false` (and a zeroed `out[i]`).
+    pub fn get_into<C: Component>(
+        &self,
+        entities: &[Entity],
+        out: &mut [C],
+        present: &mut [bool],
+    ) -> Result<()> {
+        crate::ecs::get_into(self.raw, entities, out, present)
+    }
+
+    /// Allocating form of [`get_into`](Self::get_into).
+    pub fn get<C: Component>(&self, entities: &[Entity]) -> Result<Vec<Option<C>>> {
+        let mut out: Vec<C> = Vec::with_capacity(entities.len());
+        let mut present = vec![false; entities.len()];
+        // SAFETY: C is a schema'd plain-data struct: all-zero bytes are a valid value of every
+        // field type the engine supports, and get_into overwrites every element anyway.
+        unsafe {
+            core::ptr::write_bytes(out.as_mut_ptr(), 0, entities.len());
+            out.set_len(entities.len());
+        }
+        self.get_into(entities, &mut out, &mut present)?;
+        Ok(out.into_iter().zip(present).map(|(v, p)| p.then_some(v)).collect())
+    }
+
     /// Queues a command; the engine applies it at the start of the next tick (and journals it).
     pub fn submit<C: Command + Schema>(&mut self, cmd: &C) -> Result<()> {
         let api = crate::engine::api().ok_or_else(|| Error::not_implemented("engine connection"))?;
@@ -122,20 +185,26 @@ impl SysCtx<'_> {
     }
 }
 
-/// A system function. Returning `Err` logs the error; panicking disables the system.
-pub type SystemFn = fn(&mut SysCtx) -> Result<()>;
+/// A system function over query `Q`. Called once per matching table (or row slice); for `Q = ()`
+/// once per tick. Returning `Err` logs the error; panicking disables the system until reload.
+pub type SystemFn<Q> = for<'c, 'i> fn(&mut SysCtx<'c>, Iter<'i, Q>) -> Result<()>;
 
-pub(crate) unsafe extern "C" fn system_trampoline(
+pub(crate) unsafe extern "C" fn system_trampoline<Q: Query>(
     ctx: *mut sys::VfSystemCtx,
     iter: *const sys::VfIter,
     user: *mut c_void,
 ) -> sys::VfResult {
-    // SAFETY: `user` was produced from a `SystemFn` in `App::system` during this module's init; the
-    // engine drops all registrations before unloading the module, so the code is still loaded.
-    let f: SystemFn = unsafe { core::mem::transmute::<*mut c_void, SystemFn>(user) };
+    // SAFETY: `user` was produced from a `SystemFn<Q>` in `SystemBuilder::run` during this module's
+    // init; the engine drops all registrations before unloading the module, so the code is loaded.
+    let f: SystemFn<Q> = unsafe { core::mem::transmute::<*mut c_void, SystemFn<Q>>(user) };
     // SAFETY: the engine passes a valid iterator for the duration of the call.
     let Some(iter) = (unsafe { iter.as_ref() }) else {
         return sys::VF_ERR_INVALID_ARG;
     };
-    crate::game::guard(|| f(&mut SysCtx::new(ctx, iter.tick, iter.dt)))
+    if iter.count > 0 && iter.column_count as usize != Q::LEN {
+        return sys::VF_ERR_SCHEMA_MISMATCH; // registration and query disagree: never fetch blindly
+    }
+    // SAFETY: the iterator has Q::LEN columns (checked above) laid out as Q's terms were registered.
+    let rows = unsafe { Iter::<Q>::new(iter) };
+    crate::game::guard(|| f(&mut SysCtx::new(ctx, iter.tick, iter.dt), rows))
 }

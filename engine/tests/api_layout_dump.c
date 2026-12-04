@@ -189,6 +189,7 @@ int main(void) {
     F(VfEngineApi, mode_register);
     F(VfEngineApi, resource_find);
     F(VfEngineApi, error_set);
+    F(VfEngineApi, component_find);
 
     S(VfSimTime);
     F(VfSimTime, tick);

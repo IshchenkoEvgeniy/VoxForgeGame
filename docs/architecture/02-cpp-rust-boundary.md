@@ -52,26 +52,44 @@ VF_GAME_EXPORT const VfGameApi* vf_game_entry(uint32_t abi_major, uint32_t abi_m
 - **Миграция при смене layout компонента:** движок копирует поля по имени и типу,
   новые поля заполняет значениями по умолчанию, удалённые выбрасывает с предупреждением.
 
-Компонент в Rust:
+Компонент в Rust (реализовано в фазе 2):
 
 ```rust
-#[derive(Component, Clone, Copy, Default)]
+/// Basic needs: 0 = satisfied, 1 = critical.
+#[derive(Clone, Copy, Default, vf::Schema)]
 #[repr(C)]
-#[vf(name = "mygame:needs", version = 2)]
+#[vf(name = "mygame:needs")]
 pub struct Needs {
-    pub hunger: f32,          // 0..1
-    pub rest: f32,
+    pub hunger: f32,
+    #[vf(renamed_from = "rest")]
+    pub fatigue: f32,
     #[vf(default = 0.5)]
     pub mood: f32,
-    pub last_meal: Tick,      // newtype над u64, есть в схеме
-    pub favorite_food: ItemTypeId, // типизированный id реестра
+    pub target: vf::Entity,   // ссылка на сущность: хендл с поколением
 }
+impl vf::Component for Needs { const NAME: &'static str = "mygame:needs"; }
+
+/// Тег: структура без полей, хранится только факт наличия.
+#[derive(Clone, Copy, Default, vf::Schema)]
+#[repr(C)]
+#[vf(name = "mygame:colonist")]
+pub struct Colonist {}
+impl vf::Component for Colonist { const NAME: &'static str = "mygame:colonist"; }
+
+// Game::init:   app.component::<Needs>()?; app.component::<Colonist>()?;
+// система/команда (каждый вызов пакетный):
+//   let ids = ctx.spawn((&needs[..], &tags[..]))?;
+//   ctx.set(&ids, &new_needs)?; ctx.remove::<Colonist>(&ids)?; ctx.destroy(&ids)?;
+//   let current: Vec<Option<Needs>> = ctx.get(&ids)?;
 ```
 
-Требования к компоненту: `#[repr(C)]`, `Copy`, только POD-поля и хендлы движка, без
-`Box`, `Vec`, `String`, `&` и указателей. Derive-макрос генерирует `VfComponentDesc`
-(имя, размер, выравнивание, поля со смещениями и типами) и проверяет требования при
-компиляции.
+Требования к компоненту: `#[repr(C)]`, `Copy`, только поля, у которых есть
+`vf::schema::FieldType` (числа, `bool`, `StringId`, `Entity`, векторы, массивы фиксированной
+длины), без `Box`, `Vec`, `String`, `&` и указателей. `#[derive(vf::Schema)]` генерирует
+`VfTypeDesc` (имя, размер, выравнивание, поля со смещениями и типами). Движок копирует его в
+свой реестр компонентов (`engine/src/ecs`), и `VfComponentId` переживает hot reload.
+`ctx.get` читает состояние на момент последнего sync point. Структурные изменения в системах
+буферизуются (глава 03, «Командные буферы»).
 
 Rust-кэши (например, временный `HashMap` внутри системы) допустимы, но должны быть
 **восстанавливаемыми**: после перезагрузки их нет, система строит их заново.
@@ -82,31 +100,51 @@ Rust-кэши (например, временный `HashMap` внутри си�
 Движок вызывает Rust **один раз на архетипную таблицу**, а не на сущность:
 
 ```rust
-#[system(phase = Tick, every = 10)]   // раз в 10 тиков, нагрузка размазана по сущностям
-fn hunger(it: Iter<(Write<Needs>, Read<Metabolism>)>, time: Res<SimTime>) {
-    for (needs, meta) in it {          // внутри обычный Rust-цикл по срезам &mut [Needs]
-        needs.hunger = (needs.hunger + meta.rate * time.dt * 10.0).min(1.0);
+// Game::init — билдер без макросов (ADR-023): тип запроса задаёт столбцы и доступ R/W.
+app.system::<(Write<Needs>, Read<Metabolism>)>("mygame:hunger", Phase::Tick)
+    .every(10)                 // каждый тик 1/10 строк каждой таблицы: нагрузка ровная
+    .with::<Colonist>()        // фильтры без данных: with / without
+    .res_mut::<Stats>()        // ресурсы объявляются, иначе resource_get откажет
+    .after("mygame:eat")       // явный порядок внутри фазы
+    .run(hunger)?;
+
+fn hunger(ctx: &mut SysCtx, rows: Iter<(Write<Needs>, Read<Metabolism>)>) -> vf::Result<()> {
+    let dt = ctx.dt() * 10.0;  // каждая сущность посещается раз в 10 тиков
+    for (needs, meta) in rows { // обычный Rust-цикл по столбцам таблицы, без копий
+        needs.hunger = (needs.hunger + meta.rate * dt).min(1.0);
     }
+    Ok(())
 }
 ```
+Термы: `Read<C>` → `&C`, `Write<C>` → `&mut C`, `OptRead<C>` / `OptWrite<C>` → `Option<..>`
+(сущности без `C` тоже подходят). Запрос — один терм, кортеж до 8 термов или `()` (система без
+сущностей, вызывается раз в тик или раз в `every` тиков). `rows.entities()` и
+`rows.with_entities()` дают сущности строк. Теги в столбцах запрещены (у них нет данных):
+только `.with::<Tag>()`. Компонент не может встретиться в запросе дважды (иначе было бы два
+`&mut` на одни данные).
 
 Под капотом:
 ```
  Движок (C++)                          Rust (game dll)
- scheduler ─ для каждой таблицы ─▶ extern "C" fn sys_trampoline(ctx, iter*)
-                                       ├─ catch_unwind
-                                       ├─ строит &mut [Needs], &[Metabolism]
+ scheduler ─ для каждой таблицы ─▶ extern "C" fn system_trampoline::<Q>(ctx, iter*)
+   (cached query flecs,                ├─ проверка column_count == Q::LEN
+    срез строк при every=N)            ├─ catch_unwind
+                                       ├─ Iter<Q>: &mut Needs, &Metabolism по строкам
                                        │  из iter->columns[i] (без копий)
                                        └─ вызывает пользовательскую fn
 ```
 - `VfIter` содержит `count`, указатель на массив `VfEntity` и `columns[]`, то есть
   указатели на начало столбцов. Rust видит обычные срезы, и компилятор
   автовекторизует цикл.
-- Декларация `Read`/`Write` задаёт граф зависимостей, по которому планировщик
-  запускает системы параллельно (две системы, пишущие `Needs`, не идут одновременно).
+- Декларация `Read`/`Write` и ресурсов задаёт граф зависимостей, по которому планировщик
+  запустит системы параллельно (шаг 2.3; две системы, пишущие `Needs`, не идут одновременно).
+  Пока системы фазы идут последовательно в детерминированном порядке (глава 07, «Граф систем»).
+- Ресурс доступен системе, только если он объявлен (`.res` / `.res_mut`), кроме `core:*`
+  (только чтение) и систем с `.exclusive()`. Иначе `resource_get` вернёт `VF_ERR_WRONG_PHASE`
+  с объяснением.
 - Структурные изменения (создать или удалить сущность, добавить компонент, правка
-  вокселей) внутри системы делаются только через `Commands` (командный буфер) и
-  применяются в sync point.
+  вокселей) внутри системы идут через командный буфер (`ctx.spawn/set/remove/destroy`) и
+  применяются в sync point после фазы (глава 03, «Командные буферы»).
 
 ## Команды, ресурсы и схемы (реализовано в фазе 1)
 

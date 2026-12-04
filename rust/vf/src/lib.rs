@@ -11,7 +11,7 @@
 //!     const NAME: &'static str = "my_game";
 //!     const VERSION: &'static str = env!("CARGO_PKG_VERSION");
 //!     fn init(app: &mut vf::App, reload: bool) -> vf::Result<()> {
-//!         app.system("my_game:hello", vf::Phase::Tick, 30, |ctx| {
+//!         app.system::<()>("my_game:hello", vf::Phase::Tick).every(30).run(|ctx, _rows| {
 //!             vf::info!("tick {}", ctx.tick());
 //!             Ok(())
 //!         })
@@ -21,17 +21,22 @@
 //! ```
 
 pub mod command;
+pub mod ecs;
 mod engine;
 mod error;
 pub mod game;
 pub mod log;
 pub mod profile;
+pub mod query;
 pub mod schema;
 mod system;
 
 pub use command::{CmdCtx, Command, CommandKind, JsonOut};
+pub use ecs::{Bundle, Component, Entity};
 pub use error::{Error, Result};
+pub use game::SystemBuilder;
 pub use game::{App, Game};
+pub use query::{Iter, OptRead, OptWrite, Query, Read, Write};
 pub use schema::{DVec3, IBox, IVec3, Schema, StringId, Vec3};
 pub use system::{Phase, Resource, SimTime, SysCtx, SystemFn};
 pub use vf_macros::Schema;

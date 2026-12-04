@@ -1,0 +1,56 @@
+description = "entity.* and ecs.* without a game: spawn, query, inspect, destroy, strict errors, world.hash"
+
+[setup]
+game = "none"
+seed = 1
+
+[[step]]
+cmd = "entity.spawn"
+args = { count = 5 }
+expect = { ids = { count = 5 } }
+
+[[step]]
+cmd = "ecs.query"
+args = { limit = 2 }
+expect = { total = 5, offset = 0, entities = { count = 2 } }
+
+[[step]]
+cmd = "entity.spawn"
+args = { components = { "nope:missing" = {} } }
+expect_error = "unknown component 'nope:missing'"
+
+[[step]]
+cmd = "ecs.query"
+args = { with = ["nope:missing"] }
+expect_error = "unknown component"
+
+[[step]]
+cmd = "ecs.query"
+args = { limit = 0 }
+expect_error = "limit"
+
+# Id 1 belongs to the storage internals, never to the game: it must not be reachable.
+[[step]]
+cmd = "entity.inspect"
+args = { id = 1 }
+expect_error = "not alive"
+
+[[step]]
+cmd = "entity.destroy"
+args = { ids = [1, 2] }
+expect = { destroyed = 0, not_alive = 2 }
+
+[[step]]
+run_ticks = 10
+
+[[assert]]
+query = "engine.status"
+expect = { entities = 5, components = 0 }
+
+[[assert]]
+query = "ecs.components"
+expect = { count = 0 }
+
+[[assert]]
+query = "world.hash"
+expect = { tick = 10, entities = 5 }

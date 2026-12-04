@@ -1,4 +1,6 @@
-add_library(vfengine SHARED
+# Engine code is built once as a static library: vfengine.dll is a thin wrapper that exports
+# vf_engine_run, and the native tests and benchmarks link the same objects.
+add_library(vfengine_lib STATIC
     src/core/assert.cpp
     src/core/json.cpp
     src/core/log.cpp
@@ -8,24 +10,37 @@ add_library(vfengine SHARED
     src/platform/platform_win32.cpp
     src/platform/window_sdl.cpp
     src/reflect/reflect.cpp
+    src/ecs/world.cpp
+    src/ecs/command_buffer.cpp
     src/app/args.cpp
     src/app/engine.cpp
     src/app/game_module.cpp
     src/app/resources.cpp
     src/app/systems.cpp
     src/command/builtin.cpp
+    src/command/builtin_ecs.cpp
     src/command/commands.cpp
+    src/command/params.cpp
     src/rpc/server.cpp
     src/api/engine_api.cpp
-    src/api/entry.cpp
 )
-target_include_directories(vfengine
-    PUBLIC  ${CMAKE_CURRENT_SOURCE_DIR}/include
-    PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src
+target_include_directories(vfengine_lib
+    PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include
+           ${CMAKE_CURRENT_SOURCE_DIR}/src
 )
-target_compile_definitions(vfengine PRIVATE VF_ENGINE_BUILD WIN32_LEAN_AND_MEAN NOMINMAX)
-target_link_libraries(vfengine PRIVATE SDL3::SDL3-static Tracy::TracyClient yyjson)
+target_compile_definitions(vfengine_lib PUBLIC VF_ENGINE_BUILD WIN32_LEAN_AND_MEAN NOMINMAX)
+target_link_libraries(vfengine_lib PUBLIC SDL3::SDL3-static Tracy::TracyClient yyjson vf_flecs)
+vf_set_compile_options(vfengine_lib)
+
+add_library(vfengine SHARED src/api/entry.cpp)
+target_include_directories(vfengine PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
+target_link_libraries(vfengine PRIVATE vfengine_lib)
 vf_set_compile_options(vfengine)
+
+# Native unit tests of engine modules (`cargo xtask test` runs them).
+add_executable(vf_engine_tests tests/engine_tests.cpp tests/ecs_tests.cpp tests/systems_tests.cpp)
+target_link_libraries(vf_engine_tests PRIVATE vfengine_lib)
+vf_set_compile_options(vf_engine_tests)
 
 # Prints sizeof/alignof/offsetof of every vf_api.h struct; `cargo xtask check-api` compares it
 # with the Rust bindings in rust/vf-sys.

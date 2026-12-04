@@ -259,12 +259,14 @@ VfResult execute_command(VfEngine& e, std::string_view source, std::string_view 
             ctx.sys.engine = &e;
             ctx.sys.rng_key = std::hash<std::string_view>{}(cmd_name);
             ctx.sys.tick = e.tick;
+            ctx.sys.cmds = &e.command_buffer; // direct mode: changes are visible immediately
             api::set_last_error("");
             if (c->validate) {
                 r = c->validate(&ctx, args, c->user);
             }
             if (r == VF_OK) {
                 VfJsonWriter w;
+                w.engine = &e;
                 r = c->apply(&ctx, args, &w, c->user);
                 if (r == VF_OK) {
                     if (w.json.empty()) {

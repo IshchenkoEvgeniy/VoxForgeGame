@@ -33,6 +33,7 @@ class ResourceRegistry {
 
     ResourceEntry* find(std::string_view name);
     ResourceEntry* get(VfResourceId id);
+    const ResourceEntry* get(VfResourceId id) const;
     const std::vector<ResourceEntry*>& all() const { return m_entries; }
 
   private:

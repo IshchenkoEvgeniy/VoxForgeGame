@@ -13,8 +13,10 @@
 - Компоненты: `#[derive(Component)] #[repr(C)]`, `Copy`, только POD и типы `vf`
   (`Entity`, `StringId`, `Tick`, `IVec3`, id реестров). Строки — `StringId`,
   списки — сущности-дети или связи.
-- Системы — свободные функции с атрибутом `#[system(...)]`. Доступ объявляется в
-  сигнатуре (`Read`, `Write`, `Res`, `ResMut`, `Commands`, `Voxels`).
+- Системы — свободные функции `fn(&mut SysCtx, Iter<Q>) -> vf::Result<()>`, объявляются
+  билдером `app.system::<Q>(name, phase)` (ADR-023). Доступ к компонентам задаёт тип запроса
+  (`Read`, `Write`, `OptRead`, `OptWrite`), к ресурсам — `.res` / `.res_mut`. Атрибута
+  `#[system]` нет.
 - Изменение мира извне системы (UI, ввод) только через команды (`impl vf::Command`).
 - Никаких своих потоков, `rayon`, `tokio` в игре. Параллелизм — `vf::jobs`.
 - Случайность только `ctx.rng(stream)`. Время только `SimTime`. Никакого `Instant::now()`
@@ -27,11 +29,17 @@
 - Ошибки: `Result<_, vf::Error>`. `unwrap()`/`expect()` в игровом коде только с
   комментарием, почему невозможно. Паника ловится движком, но отключает систему.
 
-### Что из этого уже есть (фаза 1)
+### Что из этого уже есть (фазы 1–2)
 Пример целиком: `game/src/lib.rs` в репозитории VoxColony.
-- **Системы** — `fn(&mut vf::SysCtx) -> vf::Result<()>`, регистрация
-  `app.system("ns:name", Phase::Tick, every_n_ticks, f)`. Компонентных запросов и
-  `#[system]` пока нет (фаза 2).
+- **Системы** — `app.system::<(Write<A>, Read<B>)>("ns:name", Phase::Tick)` и цепочка
+  `.every(n)`, `.with::<C>()`, `.without::<C>()`, `.res::<R>()`, `.res_mut::<R>()`,
+  `.after("ns:x")`, `.before("ns:y")`, `.exclusive()`, `.grain(rows)`, затем `.run(f)`.
+  `f: fn(&mut SysCtx, Iter<Q>) -> vf::Result<()>` вызывается раз на таблицу. `Q = ()` —
+  система без сущностей. Ресурс, не объявленный в `.res`/`.res_mut`, недоступен (кроме
+  `core:*`). Пример запроса — в главе 02, «Системы».
+- **Компоненты** — схема + `impl vf::Component { const NAME }`, регистрация
+  `app.component::<T>()`. Тег — структура без полей. Структурные изменения из системы:
+  `ctx.spawn/set/remove/destroy` (применяются после фазы).
 - **Схема** — `#[derive(Clone, Copy, vf::Schema)]` + `#[repr(C)]`. Поля: числа, `bool`,
   `StringId`, `IVec3`/`Vec3`/`DVec3`/`IBox`, массивы `[T; N]`. Атрибуты: `#[vf(name = "...")]`
   на структуре, `#[vf(default = <const expr>)]` и `#[vf(renamed_from = "old")]` на полях.

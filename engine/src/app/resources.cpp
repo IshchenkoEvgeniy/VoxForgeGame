@@ -68,6 +68,10 @@ ResourceEntry* ResourceRegistry::find(std::string_view name) {
     return nullptr;
 }
 
+const ResourceEntry* ResourceRegistry::get(VfResourceId id) const {
+    return id >= 1 && id <= m_entries.size() ? m_entries[id - 1] : nullptr;
+}
+
 ResourceEntry* ResourceRegistry::get(VfResourceId id) {
     return id >= 1 && id <= m_entries.size() ? m_entries[id - 1] : nullptr;
 }

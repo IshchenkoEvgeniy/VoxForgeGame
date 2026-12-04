@@ -1,0 +1,23 @@
+#pragma once
+
+// Minimal native test runner (no third-party framework): `cargo xtask test` runs vf_engine_tests.
+// Usage: void my_tests(vf::test::Runner& t) { VF_CHECK(t, 1 + 1 == 2); }
+
+namespace vf::test {
+
+struct Runner {
+    const char* current = "";
+    int checks = 0;
+    int failures = 0;
+
+    void begin(const char* name);
+    void check(bool ok, const char* expr, const char* file, int line);
+};
+
+} // namespace vf::test
+
+#define VF_CHECK(runner, cond) (runner).check(static_cast<bool>(cond), #cond, __FILE__, __LINE__)
+
+// Test groups, defined in *_tests.cpp and run by engine_tests.cpp.
+void run_ecs_tests(vf::test::Runner& t);
+void run_systems_tests(vf::test::Runner& t);

@@ -39,12 +39,12 @@ VoxForge — воксельный движок на C++20 (`engine/`) для и�
 - Удаление тестов или сценариев, ослабление порогов производительности.
 
 ## Команды
-Работают сейчас (фаза 1):
+Работают сейчас (фаза 2):
 ```
 cargo xtask build [--config dev|debug|release]
 cargo xtask run [--headless] [-- <аргументы vfhost>]      # с игрой из --game-dir (см. ниже)
 cargo xtask watch                      # движок + пересборка игры при правке → hot reload
-cargo xtask test                       # всё: сборка, cargo test, check-api, сценарии движка,
+cargo xtask test                       # всё: сборка, cargo test, нативные тесты (vf_engine_tests), check-api, сценарии движка,
                                        # docs/generated + с игрой: hot reload, детерминизм, RPC,
                                        # сценарии игры
 cargo xtask scenario [файл|папка ...]  # сценарии движка и игры (*.scenario.toml)
@@ -58,7 +58,8 @@ build/vs/bin/RelWithDebInfo/vfhost.exe --help   # --headless, --paused, --rpc, -
 только движок. Инструменты (`vfctl`, `vf-mcp`, сценарии) работают в текущем Cargo workspace
 (движок или репозиторий игры), игру берут из `--game <имя|путь>` или `VF_GAME`.
 MCP-сервер `vf-mcp` подключается через `.mcp.json` (нужна сборка: `cargo xtask build`).
-Появятся позже (см. `docs/roadmap.md`): `bench`, `world.*`, `view.*`, `ecs.*`, реплеи.
+ECS (фаза 2): `ecs.components`, `ecs.query`, `entity.inspect/spawn/set/remove/destroy`, `world.hash`.
+Появятся позже (см. `docs/roadmap.md`): `bench`, `world.*` (воксели), `view.*`, реплеи.
 Если команды ещё нет, так и скажите: полный список существующих — `cmd.list`.
 
 ## Как проверять свою работу в движке
@@ -71,7 +72,7 @@ MCP-сервер `vf-mcp` подключается через `.mcp.json` (ну�
 - **Сценарий** — главный способ доказать, что механика работает
   (`docs/ai/playbooks/write-scenario.md`). Каждая новая механика или команда получает сценарий.
 - Логи: `logs/latest.jsonl` или `log.read`; журнал команд `logs/commands.jsonl`.
-- Целевые инструменты следующих фаз: `world.get_voxels`, `ecs.query`, `entity.inspect`,
+- Уже есть: `ecs.query`, `entity.inspect`, `world.hash`. Целевые инструменты следующих фаз: `world.get_voxels`,
   `view.ascii_slice` (дёшево, точно) → `view.screenshot`, `debug.draw_*`,
   `profiler.frame_stats`, `replay.play` + `state.snapshot`.
 

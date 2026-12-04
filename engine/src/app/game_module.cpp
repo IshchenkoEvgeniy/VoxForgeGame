@@ -52,7 +52,7 @@ void GameModule::unload(VfEngine& engine) {
     if (m_current.api->shutdown) {
         m_current.api->shutdown(&engine);
     }
-    engine.systems.remove_owner(kOwnerGame);
+    engine.systems.remove_owner(kOwnerGame, engine.world);
     engine.commands.remove_owner(kOwnerGame);
     close(m_current);
     m_current = {};
@@ -109,7 +109,7 @@ bool GameModule::call_init(VfEngine& engine, Loaded& module, bool is_reload, std
     const VfResult r = module.api->init(&engine, api::engine_api(), is_reload);
     engine.registration_open = false;
     if (r != VF_OK) {
-        engine.systems.remove_owner(kOwnerGame);
+        engine.systems.remove_owner(kOwnerGame, engine.world);
         engine.commands.remove_owner(kOwnerGame);
         const std::string detail = api::last_error_copy();
         *error = "game '" + m_name + "' init failed with " + api::result_name(r) +
@@ -142,7 +142,7 @@ bool GameModule::reload(VfEngine& engine, std::string* error) {
         if (m_current.api->before_reload) {
             m_current.api->before_reload(&engine);
         }
-        engine.systems.remove_owner(kOwnerGame);
+        engine.systems.remove_owner(kOwnerGame, engine.world);
         engine.commands.remove_owner(kOwnerGame);
         close(m_current);
     }

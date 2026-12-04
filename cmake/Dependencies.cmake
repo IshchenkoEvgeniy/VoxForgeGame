@@ -39,3 +39,24 @@ FetchContent_Declare(yyjson
     SYSTEM
 )
 FetchContent_MakeAvailable(yyjson)
+
+# ---- flecs: ECS storage and queries (ADR-003, ADR-021) ---------------------------------------
+# Only the amalgamated distr/flecs.c is compiled, into our own static target: no addons (custom
+# build), no flecs pipeline or threads — the engine has its own scheduler. SOURCE_SUBDIR points at
+# a directory without CMakeLists.txt, so MakeAvailable only downloads the sources.
+FetchContent_Declare(flecs
+    URL https://github.com/SanderMertens/flecs/archive/refs/tags/v4.1.6.tar.gz
+    URL_HASH SHA256=29ccf56961b7ffbd38cce2227a06c0722c7df464422e86619a65ee37bb31bae7
+    SOURCE_SUBDIR distr
+    SYSTEM
+)
+FetchContent_MakeAvailable(flecs)
+add_library(vf_flecs STATIC ${flecs_SOURCE_DIR}/distr/flecs.c)
+target_include_directories(vf_flecs SYSTEM PUBLIC ${flecs_SOURCE_DIR}/distr)
+target_compile_definitions(vf_flecs
+    PUBLIC  FLECS_CUSTOM_BUILD FLECS_OS_API_IMPL
+    PRIVATE $<$<CONFIG:Debug>:FLECS_DEBUG>
+)
+if(MSVC)
+    target_compile_options(vf_flecs PRIVATE /W0 /utf-8 /fp:precise)
+endif()
