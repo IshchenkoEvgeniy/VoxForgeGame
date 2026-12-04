@@ -3,7 +3,7 @@
 #include <string>
 
 // Window + input events (SDL3). Phase 0 draws a placeholder clear colour; the Vulkan renderer
-// (roadmap phase 4) will take over the surface.
+// (roadmap phase 3, editor stage E1) will take over the surface.
 namespace vf::platform {
 
 struct Window;
