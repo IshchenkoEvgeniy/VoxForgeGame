@@ -630,6 +630,7 @@ void register_builtin_commands(VfEngine& e) {
     }
     register_ecs_commands(e);
     register_model_commands(e);
+    register_view_commands(e);
 }
 
 } // namespace vf

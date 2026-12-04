@@ -1,0 +1,67 @@
+description = "view.camera, view.clip and view.pick: the voxel under a pixel or a ray, sections hide voxels (no GPU needed)"
+
+[setup]
+commands = [
+    { cmd = "model.new", args = { name = "cube" } },
+    { cmd = "model.fill_box", args = { min = [0, 0, 0], max = [16, 16, 16], color = "red" } },
+    { cmd = "model.fill_box", args = { min = [4, 4, 4], max = [12, 12, 12], color = "blue" } },
+]
+
+# Front view fitted to the cube: the centre pixel looks along -Z through its middle.
+[[step]]
+cmd = "view.camera"
+args = { view = "front", frame = true }
+expect = { target = [8.5, 8.5, 8.5], yaw = 0, pitch = 0, ortho = false }
+
+[[step]]
+cmd = "view.pick"
+args = { x = 640, y = 360 }
+expect = { hit = true, voxel = [8, 8, 16], normal = [0, 0, 1], place = [8, 8, 17], part = "body", hex = "#d63a2f", color_name = "red" }
+
+# A pixel off the cube misses.
+[[step]]
+cmd = "view.pick"
+args = { x = 2, y = 2 }
+expect = { hit = false }
+
+# A ray from above.
+[[step]]
+cmd = "view.pick"
+args = { origin = [8.5, 40, 8.5], direction = [0, -1, 0] }
+expect = { hit = true, voxel = [8, 16, 8], normal = [0, 1, 0], distance_min = 22.9, distance_max = 23.1 }
+
+# A section through z = 10: the pick goes through to the inner blue box.
+[[step]]
+cmd = "view.clip"
+args = { axis = "z", layer = 10 }
+expect = { clip = true, min = [-1048576, -1048576, 10], max = [1048575, 1048575, 10] }
+
+[[step]]
+cmd = "view.pick"
+args = { x = 640, y = 360 }
+expect = { hit = true, voxel = [8, 8, 10], color_name = "blue" }
+
+[[step]]
+cmd = "view.clip"
+args = { off = true }
+expect = { clip = false }
+
+[[step]]
+cmd = "view.clip"
+args = { off = true, layer = 3 }
+expect_error = "give one of"
+
+[[step]]
+cmd = "view.camera"
+args = { view = "sideways" }
+expect_error = "'view' must be"
+
+# Hidden parts are not picked.
+[[step]]
+cmd = "model.part.set"
+args = { part = "body", visible = false }
+
+[[step]]
+cmd = "view.pick"
+args = { x = 640, y = 360 }
+expect = { hit = false }

@@ -386,6 +386,21 @@
     },
     {
       "cost": "cheap",
+      "doc": "The GPU in use (a discrete one is preferred): name, type, driver, Vulkan version, validation layers. Headless, the first call starts an offscreen GPU device.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "query",
+      "name": "gpu.info",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
       "doc": "Reads recent log records (newest `limit` matching, oldest first). Poll with since_seq = previous next_seq.",
       "flags": [
         "ai_exposed"
@@ -2035,6 +2050,21 @@
     },
     {
       "cost": "cheap",
+      "doc": "Rendering statistics: frames drawn, frame interval (mean, p99, fps; window only), CPU time to update meshes and record the last frame, its GPU time, draw calls and quads drawn, and the model's meshes (bricks, quads, bricks meshed last frame, pending, mesh time, GPU arena use).",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "query",
+      "name": "profiler.frame_stats",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
       "doc": "Wall-clock tick durations since the last reset (the last 4096 ticks at most): mean, p50, p99 and max in ms. reset=true starts a new window after reading. Profiling only: logic never sees wall time.",
       "flags": [
         "ai_exposed"
@@ -2227,6 +2257,227 @@
       "params": {
         "additionalProperties": false,
         "properties": {},
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Reads or moves the viewport camera (orbit camera, Blender-style; units are model voxels, Y up, the model faces +Z). view: front|back|right|left|top|bottom|three_quarter|three_quarter_back sets the direction; frame=true fits the active model; target, yaw and pitch (degrees; yaw 0 looks at the front, pitch > 0 from above), distance and ortho set the rest. Returns the camera. The viewport fits each model once when it is first shown.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "control",
+      "name": "view.camera",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "distance": {
+            "minimum": 0.5,
+            "type": "number"
+          },
+          "frame": {
+            "type": "boolean"
+          },
+          "ortho": {
+            "type": "boolean"
+          },
+          "pitch": {
+            "maximum": 90,
+            "minimum": -90,
+            "type": "number"
+          },
+          "target": {
+            "items": {
+              "type": "number"
+            },
+            "maxItems": 3,
+            "minItems": 3,
+            "type": "array"
+          },
+          "view": {
+            "enum": [
+              "front",
+              "back",
+              "right",
+              "left",
+              "top",
+              "bottom",
+              "three_quarter",
+              "three_quarter_back"
+            ],
+            "type": "string"
+          },
+          "yaw": {
+            "type": "number"
+          }
+        },
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Section view: shows only voxels inside a box (min, max: model voxels, inclusive) or one layer (axis x|y|z, default y, and layer), so the inside of a model can be seen and picked; off=true shows everything. Only the view changes, never the model. Without params returns the current clip.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "control",
+      "name": "view.clip",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "axis": {
+            "enum": [
+              "x",
+              "y",
+              "z"
+            ],
+            "type": "string"
+          },
+          "layer": {
+            "type": "integer"
+          },
+          "max": {
+            "items": {
+              "type": "integer"
+            },
+            "maxItems": 3,
+            "minItems": 3,
+            "type": "array"
+          },
+          "min": {
+            "items": {
+              "type": "integer"
+            },
+            "maxItems": 3,
+            "minItems": 3,
+            "type": "array"
+          },
+          "off": {
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Viewport overlays: grid (floor grid and axes, X red, Z blue) and ao (voxel ambient occlusion). Without params returns the current values.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "control",
+      "name": "view.options",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "ao": {
+            "type": "boolean"
+          },
+          "grid": {
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "The voxel under a pixel of the viewport (x, y from the top-left; the viewport is the window, or 1280x720 headless, or width x height) or along a ray (origin, direction in model voxels): voxel, the face normal it was hit through, place (the empty cell in front of that face, where a new voxel would go), part and colour. Hidden parts and voxels outside view.clip are skipped.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "query",
+      "name": "view.pick",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "direction": {
+            "items": {
+              "type": "number"
+            },
+            "maxItems": 3,
+            "minItems": 3,
+            "type": "array"
+          },
+          "height": {
+            "minimum": 1,
+            "type": "integer"
+          },
+          "origin": {
+            "items": {
+              "type": "number"
+            },
+            "maxItems": 3,
+            "minItems": 3,
+            "type": "array"
+          },
+          "width": {
+            "minimum": 1,
+            "type": "integer"
+          },
+          "x": {
+            "type": "number"
+          },
+          "y": {
+            "type": "number"
+          }
+        },
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Renders the active model offscreen (works headless) to a PNG file: view=current (the viewport camera; default), a named view fitted to the model (front, back, right, left, top, bottom, three_quarter, three_quarter_back) or turntable4 (front, right, back, left from 30 degrees above, tiled 2x2). width/height per view (default 512); grid overrides the overlay. The viewport camera is not moved.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "query",
+      "name": "view.screenshot",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "grid": {
+            "type": "boolean"
+          },
+          "height": {
+            "default": 512,
+            "maximum": 4096,
+            "minimum": 16,
+            "type": "integer"
+          },
+          "path": {
+            "type": "string"
+          },
+          "view": {
+            "enum": [
+              "current",
+              "turntable4",
+              "front",
+              "back",
+              "right",
+              "left",
+              "top",
+              "bottom",
+              "three_quarter",
+              "three_quarter_back"
+            ],
+            "type": "string"
+          },
+          "width": {
+            "default": 512,
+            "maximum": 4096,
+            "minimum": 16,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "path"
+        ],
         "type": "object"
       }
     },

@@ -1,0 +1,151 @@
+#pragma once
+
+#include "core/math.h"
+#include "core/types.h"
+#include "render/buffer.h"
+#include "render/camera.h"
+#include "render/gpu.h"
+#include "render/model_meshes.h"
+
+#include <string>
+#include <vector>
+
+namespace vf::platform {
+struct Window;
+}
+namespace vf::jobs {
+class Pool;
+}
+namespace vf::model {
+struct Model;
+}
+
+// The renderer of the editor viewport (phase 3, E1; docs/architecture/05-rendering.md,
+// 11-voxel-editor.md). In E1 it records and submits on the main thread (ADR-033); the render
+// thread with a frame snapshot comes with the world renderer. The same scene goes to the window
+// (swapchain) or to an offscreen image (view.screenshot, also headless).
+namespace vf::render {
+
+constexpr u32 kFramesInFlight = 2;
+
+// What to draw. The model's meshes are brought up to date by the call (changed bricks only).
+struct Scene {
+    OrbitCamera camera;
+    model::Model* model = nullptr; // nullptr: background and grid only
+    u32 doc = 0;                   // document id: a different id drops the cached meshes
+    bool grid = true;
+    bool ao = true;
+    bool clip = false; // show only voxels in [clip_min, clip_max] (model coordinates)
+    IVec3 clip_min{}, clip_max{};
+    f32 background_top[3] = {0.24f, 0.24f, 0.26f}; // sRGB
+    f32 background_bottom[3] = {0.11f, 0.11f, 0.12f};
+};
+
+struct FrameStats {
+    u64 frames = 0;      // frames drawn (window and offscreen)
+    f64 cpu_ms = 0;      // last frame: CPU time to update meshes and record
+    f64 gpu_ms = 0;      // last completed frame: GPU time (timestamps), 0 if unsupported
+    u32 draws = 0;       // last frame: draw calls of the model
+    u64 quads_drawn = 0; // last frame: quads in those draws (after face-group culling)
+    MeshStats mesh;      // the model's meshes
+};
+
+class Renderer {
+  public:
+    Renderer() = default;
+    Renderer(const Renderer&) = delete;
+    Renderer& operator=(const Renderer&) = delete;
+    ~Renderer() { shutdown(); }
+
+    // A window with a swapchain (vsync). `pool` meshes changed bricks.
+    bool init_window(platform::Window* window, jobs::Pool* pool, bool validation, std::string* error);
+    // No window (headless): offscreen rendering only (screenshots).
+    bool init_offscreen(jobs::Pool* pool, bool validation, std::string* error);
+    void shutdown();
+
+    // Draws and presents one frame. Returns false if nothing was drawn (minimised window).
+    bool frame(Scene& scene);
+    // Renders the scene into a width × height image and reads it back as RGBA8 (sRGB), top row first.
+    bool render_offscreen(Scene& scene, u32 width, u32 height, std::vector<u8>* rgba, std::string* error);
+    // The window changed size: the swapchain is rebuilt before the next frame.
+    void resized() { m_swapchain_dirty = true; }
+
+    bool ready() const { return m_gpu.ready(); }
+    const GpuInfo& info() const { return m_gpu.info(); }
+    const FrameStats& stats() const { return m_stats; }
+    // Intervals between presented frames (window only): the last kIntervals, in ms.
+    static constexpr u32 kIntervals = 256;
+    u32 interval_count() const { return m_interval_count < kIntervals ? m_interval_count : kIntervals; }
+    const f32* intervals() const { return m_intervals; }
+    u32 width() const { return m_extent.width; }
+    u32 height() const { return m_extent.height; }
+
+  private:
+    struct Image {
+        VkImage image = VK_NULL_HANDLE;
+        VmaAllocation allocation = VK_NULL_HANDLE;
+        VkImageView view = VK_NULL_HANDLE;
+        VkExtent2D extent{};
+    };
+    struct Frame {
+        VkCommandPool pool = VK_NULL_HANDLE;
+        VkCommandBuffer cmd = VK_NULL_HANDLE;
+        VkFence done = VK_NULL_HANDLE;
+        VkSemaphore acquired = VK_NULL_HANDLE;
+        HostBuffer frame_data; // FrameData of this slot
+        HostBuffer palette;    // RGBA8 per palette index
+        u64 palette_hash = 0;
+        u64 frame_index = 0; // frame last recorded in this slot
+        bool timed = false;  // has timestamps to read
+    };
+
+    bool init_common(std::string* error);
+    bool create_swapchain(std::string* error);
+    void destroy_swapchain();
+    bool create_image(Image* img, VkFormat format, VkExtent2D extent, VkImageUsageFlags usage,
+                      VkImageAspectFlags aspect, std::string* error);
+    void destroy_image(Image* img);
+    bool create_frames(std::string* error);
+    bool create_pipelines(std::string* error);
+    void destroy_pipelines();
+    // Waits for the slot's previous use, then begins its command buffer.
+    Frame& begin_slot();
+    void record_scene(Frame& f, Scene& scene, VkImage color, VkImageView color_view, const Image& depth,
+                      VkExtent2D extent);
+
+    platform::Window* m_window = nullptr;
+    jobs::Pool* m_pool = nullptr;
+    Gpu m_gpu;
+    VkSurfaceKHR m_surface = VK_NULL_HANDLE;
+    VkFormat m_color_format = VK_FORMAT_B8G8R8A8_SRGB; // swapchain format, also used offscreen
+    static constexpr VkFormat kDepthFormat = VK_FORMAT_D32_SFLOAT;
+
+    VkSwapchainKHR m_swapchain = VK_NULL_HANDLE;
+    VkExtent2D m_extent{};
+    std::vector<VkImage> m_images;
+    std::vector<VkImageView> m_views;
+    std::vector<VkSemaphore> m_render_done; // per swapchain image: present waits on it
+    Image m_depth;
+    bool m_swapchain_dirty = false;
+
+    Image m_off_color, m_off_depth; // offscreen target, kept between screenshots
+    HostBuffer m_readback;
+
+    Frame m_frames[kFramesInFlight];
+    u64 m_frame_count = 0; // frames recorded
+    VkQueryPool m_timestamps = VK_NULL_HANDLE;
+    f32 m_timestamp_period = 0; // ns per tick; 0 = no timestamps
+
+    VkPipelineLayout m_layout = VK_NULL_HANDLE;
+    VkPipeline m_bg_pipeline = VK_NULL_HANDLE;
+    VkPipeline m_model_pipeline = VK_NULL_HANDLE;
+    VkPipeline m_grid_pipeline = VK_NULL_HANDLE;
+
+    ModelMeshes m_meshes;
+    FrameStats m_stats;
+    f32 m_intervals[kIntervals] = {};
+    u32 m_interval_count = 0;
+    u64 m_last_present_ns = 0;
+};
+
+} // namespace vf::render

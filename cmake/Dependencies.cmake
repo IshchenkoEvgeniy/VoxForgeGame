@@ -91,3 +91,71 @@ FetchContent_MakeAvailable(tomlplusplus)
 add_library(vf_tomlpp INTERFACE)
 target_include_directories(vf_tomlpp SYSTEM INTERFACE ${tomlplusplus_SOURCE_DIR}/include)
 target_compile_definitions(vf_tomlpp INTERFACE TOML_EXCEPTIONS=0 TOML_ENABLE_FORMATTERS=0)
+
+# ---- Vulkan: headers, loader (volk), memory (VMA), init (vk-bootstrap); ADR-004, ADR-026, ADR-033 ----
+# The engine links no Vulkan SDK: volk loads vulkan-1.dll (installed with the GPU driver) at runtime.
+FetchContent_Declare(vulkan_headers
+    URL https://github.com/KhronosGroup/Vulkan-Headers/archive/refs/tags/vulkan-sdk-1.4.363.0.tar.gz
+    URL_HASH SHA256=4a078be12bef21cfebc09d878b77a63cff9d68f899254a0b00d0e37ef73e7f7e
+    SOURCE_SUBDIR do-not-build
+    SYSTEM
+)
+FetchContent_Declare(volk
+    URL https://github.com/zeux/volk/archive/refs/tags/vulkan-sdk-1.4.363.0.tar.gz
+    URL_HASH SHA256=1547d8d74395d4048fb3f4a6313da56db626e89b55db238d0d7e8944c8a645f3
+    SOURCE_SUBDIR do-not-build
+    SYSTEM
+)
+FetchContent_Declare(vma
+    URL https://github.com/GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator/archive/refs/tags/v3.5.0.tar.gz
+    URL_HASH SHA256=c5f3db848fca9cb9726b41f256cc3007773321fa92a86d1e0902e66474e8a9e3
+    SOURCE_SUBDIR do-not-build
+    SYSTEM
+)
+FetchContent_Declare(vk_bootstrap
+    URL https://github.com/charles-lunarg/vk-bootstrap/archive/refs/tags/v1.4.363.tar.gz
+    URL_HASH SHA256=11927b43a5c5d64646982b273d6436d2243acaa2da8834f7ba382060431155fe
+    SOURCE_SUBDIR do-not-build
+    SYSTEM
+)
+FetchContent_MakeAvailable(vulkan_headers volk vma vk_bootstrap)
+
+# One static library: volk + vk-bootstrap compiled here, VMA's implementation in render/vma.cpp.
+add_library(vf_vulkan STATIC ${volk_SOURCE_DIR}/volk.c ${vk_bootstrap_SOURCE_DIR}/src/VkBootstrap.cpp
+    ${PROJECT_SOURCE_DIR}/engine/src/render/vma_impl.cpp)
+target_include_directories(vf_vulkan SYSTEM PUBLIC
+    ${vulkan_headers_SOURCE_DIR}/include ${volk_SOURCE_DIR} ${vma_SOURCE_DIR}/include ${vk_bootstrap_SOURCE_DIR}/src)
+target_compile_definitions(vf_vulkan PUBLIC VK_NO_PROTOTYPES
+    VMA_STATIC_VULKAN_FUNCTIONS=0 VMA_DYNAMIC_VULKAN_FUNCTIONS=1)
+if(MSVC)
+    # Same STL settings as the engine (no exceptions): vk-bootstrap passes std::vector across.
+    target_compile_options(vf_vulkan PRIVATE /W0 /utf-8 /EHs-c-)
+    target_compile_definitions(vf_vulkan PRIVATE _HAS_EXCEPTIONS=0)
+endif()
+
+# ---- Slang: shader compiler, a build tool only (owner decision 2026-12-04, ADR-033) -------------
+# slangc compiles engine/shaders/*.slang to SPIR-V at build time; the SPIR-V is embedded in the
+# engine. Nothing of Slang ships with the engine.
+FetchContent_Declare(slang
+    URL https://github.com/shader-slang/slang/releases/download/v2026.23.1/slang-2026.23.1-windows-x86_64.zip
+    URL_HASH SHA256=88957ecbd51e0c45f6eab1c884138dc8a8f77a7f6b8963c9f01931a12e2eca43
+    SOURCE_SUBDIR do-not-build
+)
+FetchContent_MakeAvailable(slang)
+set(VF_SLANGC ${slang_SOURCE_DIR}/bin/slangc.exe CACHE INTERNAL "")
+
+# ---- stb: PNG writing for view.screenshot (stb_image_write v1.19; ADR-026) ------------------------
+# Public domain, header-only; no releases upstream, so a commit is pinned.
+FetchContent_Declare(stb
+    URL https://github.com/nothings/stb/archive/6b5799bae8a1fe3792691ef4b72ae26434c3e799.tar.gz
+    URL_HASH SHA256=87e9ecd2d2e0cb8fa35bf5a93ea6ca3999595ea4f0a4738ed1aac0a34cbd4da9
+    SOURCE_SUBDIR do-not-build
+    SYSTEM
+)
+FetchContent_MakeAvailable(stb)
+add_library(vf_stb STATIC ${PROJECT_SOURCE_DIR}/engine/src/render/stb_impl.cpp)
+target_include_directories(vf_stb SYSTEM PUBLIC ${stb_SOURCE_DIR})
+if(MSVC)
+    target_compile_options(vf_stb PRIVATE /W0 /utf-8 /EHs-c-)
+    target_compile_definitions(vf_stb PRIVATE _HAS_EXCEPTIONS=0 _CRT_SECURE_NO_WARNINGS)
+endif()

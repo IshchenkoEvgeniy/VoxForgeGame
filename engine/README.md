@@ -14,12 +14,14 @@
 | `src/platform` | L1 | Win32: время, процесс, dll, файлы (атомарная запись `file_write_atomic`); TCP на localhost и криптослучайные байты (`net_win32.cpp`); окно и ввод на SDL3 (`window_sdl.cpp`) |
 | `src/reflect` | L2 | копии схем `VfTypeDesc` в памяти движка; JSON ⇄ struct; JSON Schema; миграция по именам полей |
 | `src/ecs` | L2 | сущности и компоненты поверх flecs (`World`): реестр компонентов с миграцией layout, запросы по таблицам, хэш мира; командные буферы с временными id (`CommandBuffer`) |
-| `src/voxel` | L2 | палитровые кирпичи 32³ (Uniform / Paletted 1–8 бит / Raw16), разреженный объём, журнал кирпичей для undo |
+| `src/voxel` | L2 | палитровые кирпичи 32³ (Uniform / Paletted 1–8 бит / Raw16), разреженный объём, журнал кирпичей для undo, учёт изменённых кирпичей для рендера, raycast (DDA) |
+| `src/mesh` | L2 | binary greedy мешер кирпича 32³ с соседями: квады по 8 байт и биты занятости 34³ для AO (глава 05, фаза 3 E1) |
+| `src/render` | L3 | Vulkan 1.3 (volk, VMA, vk-bootstrap, без SDK): устройство, swapchain, offscreen, арена мешей модели, орбитальная камера; шейдеры Slang в `engine/shaders/` встраиваются как SPIR-V (ADR-033) |
 | `src/model` | L2 | документ воксельной модели (палитра, части), операции правки, ASCII-срезы и проекции, сессия открытых моделей (`VfEngine::models`), фаза 3 |
 | `src/jobs` | L1 | пул потоков: ограниченные lock-free очереди по приоритетам, fork-join `parallel_for`, фоновые задачи (ADR-027) |
-| `src/command` | L5 | реестр команд и запросов, их выполнение, журнал `commands.jsonl`, встроенные команды (`builtin.cpp`, ECS — `builtin_ecs.cpp`, модели — `builtin_model.cpp`), разбор параметров (`params.h`) |
+| `src/command` | L5 | реестр команд и запросов, их выполнение, журнал `commands.jsonl`, встроенные команды (`builtin.cpp`, ECS — `builtin_ecs.cpp`, модели — `builtin_model.cpp`, вьюпорт и GPU — `builtin_view.cpp`), разбор параметров (`params.h`) |
 | `src/rpc` | L5 | JSON-RPC 2.0 сервер: TCP 127.0.0.1 с токеном или stdio (ADR-016) |
-| `src/app` | L5 | главный цикл (пауза, скорость, `run_tick`), аргументы, реестры систем, ресурсов и каналов событий (`events.*`), загрузка и горячая перезагрузка игры |
+| `src/app` | L5 | главный цикл (пауза, скорость, `run_tick`), аргументы, реестры систем, ресурсов и каналов событий (`events.*`), загрузка и горячая перезагрузка игры, вьюпорт редактора (`viewport.h`: камера, ввод мыши, `--editor`) |
 | `src/api` | L6 | реализация таблицы `VfEngineApi`, экспорт `vf_engine_run` |
 | `tests/api_layout_dump.c` | — | дамп layout'а ABI для `cargo xtask check-api` |
 | `bench/` | — | стенд `vf_bench` для `cargo xtask bench`: кейсы через `VfEngineApi`, проверка результата, сравнение с `bench/baseline.json` |

@@ -10,6 +10,8 @@ namespace vf {
 struct LaunchArgs {
     std::string game_path;    // --game <path to game_*.dll>
     bool headless = false;    // --headless: no window, no GPU
+    bool editor = false;      // --editor [file]: model editor mode (chapter 11)
+    std::string editor_file;  // the model to open (.vfmodel.toml or .vox); empty = a new model
     bool fast = false;        // --fast: headless ticks as fast as possible (no real-time pacing)
     u64 max_ticks = 0;        // --max-ticks N: exit after N ticks (0 = unlimited)
     double max_seconds = 0.0; // --max-seconds S: exit after S wall-clock seconds

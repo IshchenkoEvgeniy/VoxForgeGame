@@ -1,0 +1,198 @@
+#include "mesh/mesher.h"
+
+#include "voxel/brick.h"
+#include "voxel/volume.h"
+
+#include <bit>
+#include <cstring>
+
+namespace vf::mesh {
+namespace {
+
+constexpr u64 kInterior = 0xFFFFFFFFull; // bits 0..31 after dropping the padding bit 0
+
+// Colour of the voxel behind a face cell: layer = coordinate along the face axis, (u, v) the
+// tangents (see Face). All in interior coordinates 0..31.
+template <u32 Axis> u16 color_at(const u16* vox, u32 layer, u32 u, u32 v) {
+    if constexpr (Axis == 0) { // x = layer, y = u, z = v
+        return vox[padded_index(layer + 1, u + 1, v + 1)];
+    } else if constexpr (Axis == 1) { // y = layer, x = u, z = v
+        return vox[padded_index(u + 1, layer + 1, v + 1)];
+    } else { // z = layer, x = u, y = v
+        return vox[padded_index(u + 1, v + 1, layer + 1)];
+    }
+}
+
+template <u32 Axis> Quad quad_at(u32 layer, u32 u, u32 v, u32 w, u32 h, u32 face, u16 color) {
+    if constexpr (Axis == 0) {
+        return make_quad(layer, u, v, w, h, face, color);
+    } else if constexpr (Axis == 1) {
+        return make_quad(u, layer, v, w, h, face, color);
+    } else {
+        return make_quad(u, v, layer, w, h, face, color);
+    }
+}
+
+// Greedy merge of the 32 face planes of one direction: rectangles of equal colour.
+template <u32 Axis> void merge_planes(const u16* vox, u32* planes, u32 face, std::vector<Quad>& out) {
+    for (u32 layer = 0; layer < 32; ++layer) {
+        u32* rows = planes + layer * 32;
+        for (u32 v = 0; v < 32; ++v) {
+            while (rows[v] != 0) {
+                const u32 u0 = static_cast<u32>(std::countr_zero(rows[v]));
+                const u16 color = color_at<Axis>(vox, layer, u0, v);
+                u32 w = 1;
+                while (u0 + w < 32 && ((rows[v] >> (u0 + w)) & 1u) != 0 &&
+                       color_at<Axis>(vox, layer, u0 + w, v) == color) {
+                    ++w;
+                }
+                const u32 mask = static_cast<u32>(((u64{1} << w) - 1) << u0);
+                rows[v] &= ~mask;
+                u32 h = 1;
+                for (; v + h < 32; ++h) {
+                    if ((rows[v + h] & mask) != mask) {
+                        break;
+                    }
+                    bool same = true;
+                    for (u32 k = 0; k < w && same; ++k) {
+                        same = color_at<Axis>(vox, layer, u0 + k, v + h) == color;
+                    }
+                    if (!same) {
+                        break;
+                    }
+                    rows[v + h] &= ~mask;
+                }
+                out.push_back(quad_at<Axis>(layer, u0, v, w, h, face, color));
+            }
+        }
+    }
+}
+
+} // namespace
+
+void gather(const voxel::Volume& volume, IVec3 brick, Scratch* s) {
+    // The 27 bricks around (absent = empty), looked up once.
+    const voxel::Brick* around[27];
+    for (i32 dy = -1; dy <= 1; ++dy) {
+        for (i32 dz = -1; dz <= 1; ++dz) {
+            for (i32 dx = -1; dx <= 1; ++dx) {
+                around[(dy + 1) * 9 + (dz + 1) * 3 + (dx + 1)] = volume.find_brick(brick + IVec3{dx, dy, dz});
+            }
+        }
+    }
+    u16* vox = s->voxels;
+    // Interior: one bulk decode, copied row by row (both layouts are X, then Z, then Y).
+    if (const voxel::Brick* center = around[13]) {
+        center->decode(s->brick);
+        for (u32 y = 0; y < 32; ++y) {
+            for (u32 z = 0; z < 32; ++z) {
+                std::memcpy(vox + padded_index(1, y + 1, z + 1), s->brick + voxel::local_index(0, y, z),
+                            32 * sizeof(u16));
+            }
+        }
+    } else {
+        for (u32 y = 0; y < 32; ++y) {
+            for (u32 z = 0; z < 32; ++z) {
+                std::memset(vox + padded_index(1, y + 1, z + 1), 0, 32 * sizeof(u16));
+            }
+        }
+    }
+    // Border: the 6536 cells of the 1-voxel shell, from the neighbours.
+    auto cell = [&](u32 px, u32 py, u32 pz) {
+        // padded 0 -> neighbour -1 at local 31; 1..32 -> centre 0..31; 33 -> neighbour +1 at local 0
+        const u32 bx = px == 0    ? 0
+                       : px == 33 ? 2
+                                  : 1,
+                  by = py == 0    ? 0
+                       : py == 33 ? 2
+                                  : 1,
+                  bz = pz == 0    ? 0
+                       : pz == 33 ? 2
+                                  : 1;
+        const voxel::Brick* b = around[by * 9 + bz * 3 + bx];
+        vox[padded_index(px, py, pz)] =
+            b ? b->get(voxel::local_index((px + 31) & 31, (py + 31) & 31, (pz + 31) & 31)) : u16{0};
+    };
+    for (u32 py = 0; py < kPadded; ++py) {
+        const bool y_edge = py == 0 || py == 33;
+        for (u32 pz = 0; pz < kPadded; ++pz) {
+            if (y_edge || pz == 0 || pz == 33) {
+                for (u32 px = 0; px < kPadded; ++px) {
+                    cell(px, py, pz);
+                }
+            } else {
+                cell(0, py, pz);
+                cell(33, py, pz);
+            }
+        }
+    }
+}
+
+void mesh_brick(Scratch* s, BrickMesh* out) {
+    out->quads.clear();
+    std::memset(out->occupancy, 0, sizeof(out->occupancy));
+
+    // Opacity rows along X (34 bits each, [y][z]) and the occupancy bits for AO.
+    const u16* vox = s->voxels;
+    u64* rows = s->rows;
+    for (u32 yz = 0, i = 0; yz < kPadded * kPadded; ++yz, i += kPadded) {
+        u64 row = 0;
+        const u16* p = vox + i;
+        for (u32 x = 0; x < kPadded; ++x) {
+            row |= static_cast<u64>(p[x] != 0) << x;
+        }
+        rows[yz] = row;
+        if (row != 0) { // 34 bits at bit offset i: spans up to 3 words
+            const u32 word = i >> 5, shift = i & 31;
+            const u64 lo = row << shift;
+            out->occupancy[word] |= static_cast<u32>(lo);
+            out->occupancy[word + 1] |= static_cast<u32>(lo >> 32);
+            if (shift > 30 && word + 2 < kOccupancyWords) {
+                out->occupancy[word + 2] |= static_cast<u32>(row >> (64 - shift));
+            }
+        }
+    }
+    auto row_at = [&](u32 py, u32 pz) { return rows[py * kPadded + pz]; };
+
+    for (u32 face = 0; face < 6; ++face) {
+        const bool positive = (face & 1u) == 0;
+        const u32 axis = face >> 1;
+        u32* planes = s->planes;
+        std::memset(planes, 0, sizeof(s->planes));
+        for (u32 py = 1; py <= 32; ++py) {
+            for (u32 pz = 1; pz <= 32; ++pz) {
+                const u64 c = row_at(py, pz);
+                if (c == 0) {
+                    continue;
+                }
+                if (axis == 0) {
+                    // Faces along the row: bits = layer x; scattered to plane x, row v = z, bit u = y.
+                    const u64 f = positive ? c & ~(c >> 1) : c & ~(c << 1);
+                    for (u64 bits = (f >> 1) & kInterior; bits != 0; bits &= bits - 1) {
+                        const u32 x = static_cast<u32>(std::countr_zero(bits));
+                        planes[x * 32 + (pz - 1)] |= 1u << (py - 1);
+                    }
+                } else if (axis == 1) {
+                    // Compared with the row above/below: plane y, row v = z, bits u = x.
+                    const u64 f = c & ~row_at(positive ? py + 1 : py - 1, pz);
+                    planes[(py - 1) * 32 + (pz - 1)] = static_cast<u32>((f >> 1) & kInterior);
+                } else {
+                    // Compared with the row in front/behind: plane z, row v = y, bits u = x.
+                    const u64 f = c & ~row_at(py, positive ? pz + 1 : pz - 1);
+                    planes[(pz - 1) * 32 + (py - 1)] = static_cast<u32>((f >> 1) & kInterior);
+                }
+            }
+        }
+        out->face_start[face] = static_cast<u32>(out->quads.size());
+        if (axis == 0) {
+            merge_planes<0>(vox, planes, face, out->quads);
+        } else if (axis == 1) {
+            merge_planes<1>(vox, planes, face, out->quads);
+        } else {
+            merge_planes<2>(vox, planes, face, out->quads);
+        }
+        out->face_count[face] = static_cast<u32>(out->quads.size()) - out->face_start[face];
+    }
+}
+
+} // namespace vf::mesh

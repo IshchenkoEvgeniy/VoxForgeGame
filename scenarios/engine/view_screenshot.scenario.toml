@@ -1,0 +1,35 @@
+description = "view.screenshot renders headless (offscreen Vulkan), and an edit is remeshed for the very next frame"
+
+[setup]
+commands = [{ cmd = "model.recipe.run", args = { file = "scenarios/engine/recipes/stool.recipe.toml" } }]
+
+[options]
+requires = ["gpu"] # skipped on machines without a Vulkan 1.3 GPU
+
+[[step]]
+cmd = "view.screenshot"
+args = { path = "target/vf-scenario-out/stool_turntable.png", view = "turntable4", width = 256, height = 256 }
+expect = { width = 512, height = 512, bytes_min = 2000, view = "turntable4" }
+
+[[step]]
+cmd = "profiler.frame_stats"
+expect = { frames_min = 4, windowed = false, draws_min = 1, mesh = { bricks_min = 1, quads_min = 20, pending = 0 } }
+
+# A stroke in a new brick: the next frame meshes it.
+[[step]]
+cmd = "model.brush"
+args = { points = [[40, 2, 2]], radius = 2, color = "red" }
+
+[[step]]
+cmd = "view.screenshot"
+args = { path = "target/vf-scenario-out/stool_front.png", view = "front" }
+expect = { width = 512, height = 512 }
+
+[[step]]
+cmd = "profiler.frame_stats"
+expect = { mesh = { meshed_last_frame_min = 1, pending = 0 } }
+
+[[step]]
+cmd = "view.screenshot"
+args = { path = "target/vf-scenario-out/stool.jpg" }
+expect_error = "must end with .png"

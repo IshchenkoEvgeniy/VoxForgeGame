@@ -26,3 +26,5 @@ void run_events_tests(vf::test::Runner& t);
 void run_voxel_tests(vf::test::Runner& t);
 void run_model_tests(vf::test::Runner& t);
 void run_file_tests(vf::test::Runner& t);
+void run_mesh_tests(vf::test::Runner& t);
+void run_raycast_tests(vf::test::Runner& t);
