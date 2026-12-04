@@ -25,6 +25,7 @@ pub mod ecs;
 mod engine;
 mod error;
 pub mod game;
+pub mod jobs;
 pub mod log;
 pub mod profile;
 pub mod query;

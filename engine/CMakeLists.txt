@@ -12,6 +12,7 @@ add_library(vfengine_lib STATIC
     src/reflect/reflect.cpp
     src/ecs/world.cpp
     src/ecs/command_buffer.cpp
+    src/jobs/pool.cpp
     src/app/args.cpp
     src/app/engine.cpp
     src/app/game_module.cpp
@@ -38,7 +39,7 @@ target_link_libraries(vfengine PRIVATE vfengine_lib)
 vf_set_compile_options(vfengine)
 
 # Native unit tests of engine modules (`cargo xtask test` runs them).
-add_executable(vf_engine_tests tests/engine_tests.cpp tests/ecs_tests.cpp tests/systems_tests.cpp)
+add_executable(vf_engine_tests tests/engine_tests.cpp tests/ecs_tests.cpp tests/systems_tests.cpp tests/jobs_tests.cpp)
 target_link_libraries(vf_engine_tests PRIVATE vfengine_lib)
 vf_set_compile_options(vf_engine_tests)
 

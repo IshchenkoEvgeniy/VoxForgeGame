@@ -21,3 +21,4 @@ struct Runner {
 // Test groups, defined in *_tests.cpp and run by engine_tests.cpp.
 void run_ecs_tests(vf::test::Runner& t);
 void run_systems_tests(vf::test::Runner& t);
+void run_jobs_tests(vf::test::Runner& t);

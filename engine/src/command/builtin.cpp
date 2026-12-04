@@ -95,6 +95,8 @@ VfResult engine_status(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string*
     out.u64(e.world.components().size());
     out.key("entities");
     out.u64(e.world.entity_count());
+    out.key("threads");
+    out.u64(e.jobs.thread_count());
     out.key("resources");
     out.u64(e.resources.all().size());
     out.key("log_dir");
@@ -358,6 +360,8 @@ const char* access_name(u32 access) {
         return "with";
     case VF_ACCESS_WITHOUT:
         return "without";
+    case VF_ACCESS_LOOKUP:
+        return "lookup";
     default:
         return "unknown";
     }
@@ -379,6 +383,8 @@ VfResult systems_list(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* 
             out.string(phase_name(s.phase));
             out.key("order");
             out.u64(order++);
+            out.key("wave");
+            out.u64(s.wave);
             out.key("every_n_ticks");
             out.u64(s.every_n_ticks);
             out.key("owner");

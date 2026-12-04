@@ -96,7 +96,7 @@ pub struct VfIBox {
 // ===================================================================================== constants
 
 pub const VF_ABI_MAJOR: u32 = 0;
-pub const VF_ABI_MINOR: u32 = 3;
+pub const VF_ABI_MINOR: u32 = 4;
 
 pub const VF_OK: VfResult = 0;
 pub const VF_ERR_UNKNOWN: VfResult = 1;
@@ -147,6 +147,8 @@ pub const VF_ACCESS_OPTIONAL_READ: u32 = 3;
 pub const VF_ACCESS_OPTIONAL_WRITE: u32 = 4;
 pub const VF_ACCESS_WITH: u32 = 5;
 pub const VF_ACCESS_WITHOUT: u32 = 6;
+/// v0.4: random access via `components_get`; no column, no filter.
+pub const VF_ACCESS_LOOKUP: u32 = 7;
 
 pub const VF_SYSTEM_FLAG_MAIN_THREAD: u32 = 0x1;
 pub const VF_SYSTEM_FLAG_EXCLUSIVE: u32 = 0x2;
@@ -732,7 +734,8 @@ pub mod layout {
             VF_ACCESS_OPTIONAL_READ,
             VF_ACCESS_OPTIONAL_WRITE,
             VF_ACCESS_WITH,
-            VF_ACCESS_WITHOUT
+            VF_ACCESS_WITHOUT,
+            VF_ACCESS_LOOKUP
         );
         k!(
             o,

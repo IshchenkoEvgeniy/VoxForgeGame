@@ -32,7 +32,8 @@ Start an engine in the background (window unless --headless; RPC on a free port)
   launch [--game <game>] [--headless] [--paused] [--config dev|debug|release] [-- vfhost args]
 
 Run scenario tests in fresh headless engines (JSON report, exit 1 on failure):
-  scenario <file.scenario.toml | dir>...
+  scenario [--threads N] <file.scenario.toml | dir>...   (--threads overrides vfhost threads;
+                                                       the summary line ends with world.hash)
 
 Generate the command reference (commands.{md,json}):
   dump-api [--game <game>] [--out dir]      (default out: <project>/docs/generated)
@@ -274,12 +275,22 @@ fn stop_std_handle_inheritance() {}
 
 fn scenarios(args: &[String]) -> Result<ExitCode, String> {
     let engine = engine()?;
+    let mut run = scenario::RunOptions::default();
+    let mut paths = Vec::new();
+    let mut i = 0;
+    while i < args.len() {
+        if args[i] == "--threads" {
+            let v = args.get(i + 1).ok_or("--threads requires a value")?;
+            run.threads = Some(v.parse().map_err(|_| format!("--threads: invalid number '{v}'"))?);
+            i += 2;
+        } else {
+            paths.push(PathBuf::from(&args[i]));
+            i += 1;
+        }
+    }
     let mut files = Vec::new();
-    let inputs: Vec<PathBuf> = if args.is_empty() {
-        vec![current_project().join("scenarios")]
-    } else {
-        args.iter().map(PathBuf::from).collect()
-    };
+    let inputs: Vec<PathBuf> =
+        if paths.is_empty() { vec![current_project().join("scenarios")] } else { paths };
     for p in inputs {
         scenario::collect_files(&p, &mut files)?;
     }
@@ -290,8 +301,15 @@ fn scenarios(args: &[String]) -> Result<ExitCode, String> {
     let mut all_pass = true;
     let mut reports = Vec::new();
     for f in &files {
-        let r = scenario::run_file(&engine, f);
-        eprintln!("{} {} ({:.0} ms, tick {})", if r.pass { "PASS" } else { "FAIL" }, r.name, r.ms, r.tick);
+        let r = scenario::run_file_with(&engine, f, &run);
+        eprintln!(
+            "{} {} ({:.0} ms, tick {}, hash {})",
+            if r.pass { "PASS" } else { "FAIL" },
+            r.name,
+            r.ms,
+            r.tick,
+            r.world_hash.as_deref().unwrap_or("-")
+        );
         for failure in &r.failures {
             eprintln!("     {failure}");
         }

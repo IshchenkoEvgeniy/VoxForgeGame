@@ -42,6 +42,11 @@ VfStr api_last_error(VfEngine*) {
 
 void api_log(VfEngine*, uint32_t level, VfStr module, VfStr file, uint32_t line, VfStr msg) {
     const auto lvl = static_cast<log::Level>(std::min<uint32_t>(level, VF_LOG_ERROR));
+    if (SystemTask* t = current_task()) { // written after the wave, in task order (deterministic)
+        t->logs.push_back(SystemTask::LogRecord{static_cast<u32>(lvl), std::string(to_view(module)),
+                                                std::string(to_view(file)), std::string(to_view(msg)), line});
+        return;
+    }
     log::write(lvl, to_view(module), to_view(file), line, to_view(msg));
 }
 
@@ -339,6 +344,14 @@ VfResult api_components_get(VfSystemCtx* ctx, VfComponentId comp, const VfEntity
         return fail(VF_ERR_INVALID_ARG,
                     "components_get: out_present (and out_data for '" + c->type.name + "') must not be NULL");
     }
+    // Data a parallel system writes in place may only be read by systems that declared it (then
+    // the scheduler never runs them together). Tags carry no data: their presence changes only at
+    // sync points, so reading them is always safe.
+    if (const SystemEntry* s = ctx->system;
+        s && !c->tag && !(s->flags & VF_SYSTEM_FLAG_EXCLUSIVE) && !s->can_read(comp)) {
+        return fail(VF_ERR_WRONG_PHASE, "components_get: system '" + s->name + "' did not declare '" +
+                                            c->type.name + "' (add Read/Write or a lookup term)");
+    }
     // Reads the state as of the last sync point; buffered changes of this phase are not visible.
     const ecs::World& w = ctx->engine->world;
     for (uint32_t i = 0; i < n; ++i) {
@@ -390,6 +403,16 @@ VfResult api_command_register(VfEngine* e, const VfCommandDesc* desc) {
 }
 
 VfResult queue_command(VfEngine* e, std::string name, std::string args_json) {
+    if (SystemTask* t = current_task()) {
+        // From a system task: kept in the task and queued at the sync point in task order, so the
+        // order of commands does not depend on threads.
+        if (t->submitted.size() >= kMaxPendingCommands) {
+            return fail(VF_ERR_OUT_OF_MEMORY, "command_submit: too many commands from one system call (" +
+                                                  std::to_string(kMaxPendingCommands) + ")");
+        }
+        t->submitted.push_back(PendingCommand{std::move(name), std::move(args_json)});
+        return VF_OK;
+    }
     if (e->pending_commands.size() >= kMaxPendingCommands) {
         return fail(VF_ERR_OUT_OF_MEMORY, "command_submit: pending command queue is full (" +
                                               std::to_string(kMaxPendingCommands) + ")");
@@ -483,6 +506,30 @@ uint64_t api_ctx_rng_u64(VfSystemCtx* ctx, uint32_t stream) {
     return splitmix64(h ^ ctx->rng_counter++);
 }
 
+// ---- jobs ----
+
+VfJobHandle api_job_spawn(VfEngine* e, uint32_t priority, VfJobFn fn, void* user) {
+    if (!e || !fn) {
+        fail(VF_ERR_INVALID_ARG, "job_spawn: engine and fn must not be NULL");
+        return 0;
+    }
+    return e->jobs.spawn(priority, fn, user);
+}
+
+void api_job_wait(VfEngine* e, VfJobHandle h) {
+    if (e) {
+        e->jobs.wait(h);
+    }
+}
+
+void api_parallel_for(VfSystemCtx* ctx, uint32_t count, uint32_t grain, VfParallelForFn fn, void* user) {
+    if (!ctx || !fn) {
+        fail(VF_ERR_INVALID_ARG, "parallel_for: ctx and fn must not be NULL");
+        return;
+    }
+    ctx->engine->jobs.parallel_for(count, grain, fn, user);
+}
+
 VfEngineApi make_api() {
     VfEngineApi a{}; // every entry not set below stays NULL = not implemented yet
     a.struct_size = sizeof(VfEngineApi);
@@ -508,6 +555,9 @@ VfEngineApi make_api() {
     a.component_register = api_component_register;
 
     a.ctx_rng_u64 = api_ctx_rng_u64;
+    a.job_spawn = api_job_spawn;
+    a.job_wait = api_job_wait;
+    a.parallel_for = api_parallel_for;
     a.resource_get = api_resource_get;
 
     a.entities_spawn = api_entities_spawn;

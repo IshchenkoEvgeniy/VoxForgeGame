@@ -277,6 +277,14 @@ impl<Q: Query> SystemBuilder<'_, Q> {
         self
     }
 
+    /// Declares reading component `C` of any entity with `ctx.get` / `ctx.get_into` (no column,
+    /// no filter). Columns of the query are readable without it. Undeclared reads fail: they
+    /// would race with systems that write `C` in parallel.
+    pub fn lookup<C: Component>(mut self) -> Self {
+        self.filters.push((crate::ecs::component_id::<C>, sys::VF_ACCESS_LOOKUP));
+        self
+    }
+
     /// Declares read access to resource `R` (required for `ctx.resource::<R>()`; `core:*` excepted).
     pub fn res<R: Resource>(mut self) -> Self {
         self.resources.push((resource_id::<R>, sys::VF_ACCESS_READ));

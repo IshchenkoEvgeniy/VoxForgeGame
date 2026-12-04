@@ -518,7 +518,7 @@ fn test(o: &Opts) -> R {
     println!("  [ok] identical game log output in two runs ({} records)", records.len());
 
     rpc_smoke(o)?;
-    run_scenarios(o, &[game.join("scenarios")])?;
+    scenarios_threads_determinism(o, &game.join("scenarios"))?;
     if game.join("docs/generated").is_dir() {
         step("generated docs (game)");
         check_generated_docs(&Opts { game_only: true, ..o.clone() })?;
@@ -555,6 +555,48 @@ fn run_scenarios(o: &Opts, inputs: &[PathBuf]) -> R {
         .args(inputs)
         .stdout(Stdio::null()); // summary on stderr
     exec(&mut cmd, "scenarios")
+}
+
+/// Runs the scenarios in `dir` with 1 and with 4 threads: both runs must pass and every scenario
+/// must end with the same `world.hash` (phase 2 exit criterion: determinism 1 vs N threads).
+fn scenarios_threads_determinism(o: &Opts, dir: &Path) -> R {
+    let run = |threads: u32| -> Result<Vec<(String, String)>, String> {
+        step(&format!("scenarios ({threads} thread{})", if threads == 1 { "" } else { "s" }));
+        let out = Command::new(vfctl_exe(o.config))
+            .current_dir(o.game_dir.as_deref().unwrap_or(&root()))
+            .args(["scenario", "--threads", &threads.to_string()])
+            .arg(dir)
+            .stdout(Stdio::null())
+            .output()
+            .map_err(|e| format!("cannot run vfctl: {e}"))?;
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        eprint!("{stderr}");
+        if !out.status.success() {
+            return Err(format!("scenarios failed with {threads} thread(s)"));
+        }
+        // "PASS <name> (<ms> ms, tick <n>, hash <hex>)"
+        Ok(stderr
+            .lines()
+            .filter_map(|l| {
+                let rest = l.strip_prefix("PASS ")?;
+                let name = rest.split(' ').next()?.to_owned();
+                let hash = rest.rsplit("hash ").next()?.trim_end_matches(')').to_owned();
+                Some((name, hash))
+            })
+            .collect())
+    };
+    let one = run(1)?;
+    let many = run(4)?;
+    step("determinism: 1 thread vs 4 threads => identical world.hash per scenario");
+    if one.is_empty() || one != many {
+        let mut msg = String::from("world.hash differs between 1 and 4 threads:\n");
+        for ((name, a), (_, b)) in one.iter().zip(many.iter()) {
+            msg += &format!("  {name}: {a} vs {b}\n");
+        }
+        return Err(msg);
+    }
+    println!("  [ok] {} scenarios, identical world.hash with 1 and 4 threads", one.len());
+    Ok(())
 }
 
 /// Writes `commands.{md,json}`: the engine's commands into the engine's docs/generated, or with

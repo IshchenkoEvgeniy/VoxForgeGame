@@ -49,6 +49,15 @@ pub struct Report {
     pub failures: Vec<String>,
     pub notes: Vec<String>,
     pub log_dir: String,
+    /// `world.hash` at the end of the run (compare runs with different `--threads`).
+    pub world_hash: Option<String>,
+}
+
+/// Overrides for a scenario run.
+#[derive(Debug, Default, Clone)]
+pub struct RunOptions {
+    /// `--threads N` for vfhost (after the scenario's own `args`, so it wins).
+    pub threads: Option<u32>,
 }
 
 impl Report {
@@ -61,6 +70,7 @@ impl Report {
             "failures": self.failures,
             "notes": self.notes,
             "log_dir": self.log_dir,
+            "world_hash": self.world_hash,
         })
     }
 }
@@ -68,6 +78,11 @@ impl Report {
 /// Runs one scenario file. `engine_root` locates vfhost; the game, logs and relative paths
 /// belong to the project (repository) containing the scenario file.
 pub fn run_file(engine_root: &Path, path: &Path) -> Report {
+    run_file_with(engine_root, path, &RunOptions::default())
+}
+
+/// [`run_file`] with overrides.
+pub fn run_file_with(engine_root: &Path, path: &Path, run: &RunOptions) -> Report {
     let project = crate::project_root(path.parent().unwrap_or(Path::new(".")));
     let name =
         path.file_name().and_then(|n| n.to_str()).unwrap_or("scenario").trim_end_matches(".scenario.toml");
@@ -81,9 +96,10 @@ pub fn run_file(engine_root: &Path, path: &Path) -> Report {
         failures: Vec::new(),
         notes: Vec::new(),
         log_dir: log_dir.display().to_string(),
+        world_hash: None,
     };
     let start = Instant::now();
-    if let Err(e) = run_inner(engine_root, &project, path, &log_dir, &mut report) {
+    if let Err(e) = run_inner(engine_root, &project, path, &log_dir, run, &mut report) {
         report.failures.push(e);
     }
     report.ms = start.elapsed().as_secs_f64() * 1000.0;
@@ -96,6 +112,7 @@ fn run_inner(
     project: &Path,
     path: &Path,
     log_dir: &Path,
+    run: &RunOptions,
     report: &mut Report,
 ) -> Result<(), String> {
     let text = std::fs::read_to_string(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
@@ -121,6 +138,10 @@ fn run_inner(
         .map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_owned)).collect())
         .unwrap_or_default();
     opts.extra_args.push("--no-hot-reload".into());
+    if let Some(n) = run.threads {
+        opts.extra_args.push("--threads".into());
+        opts.extra_args.push(n.to_string());
+    }
 
     let mut client = Client::launch(&opts).map_err(|e| format!("launch: {e}"))?;
 
@@ -154,6 +175,8 @@ fn run_inner(
     }
 
     report.tick = client.call("sim.status", json!({})).ok().and_then(|v| v["tick"].as_u64()).unwrap_or(0);
+    report.world_hash =
+        client.call("world.hash", json!({})).ok().and_then(|v| v["hash"].as_str().map(str::to_owned));
     let allow_errors = doc["options"]["allow_errors"].as_bool().unwrap_or(false);
     if !allow_errors && let Ok(v) = client.call("log.read", json!({ "level": "error", "limit": 5 })) {
         for r in v["records"].as_array().cloned().unwrap_or_default() {

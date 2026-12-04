@@ -52,7 +52,8 @@ cargo xtask dump-api                   # docs/generated/commands.{md,json}: ко
 cargo xtask check-api                  # vf_api.h (C) против rust/vf-sys
 cargo xtask fmt && cargo xtask lint
 target/debug/vfctl.exe help            # CLI к движку: status, call, list, describe, step, log, launch
-build/vs/bin/RelWithDebInfo/vfhost.exe --help   # --headless, --paused, --rpc, --seed, --max-ticks ...
+build/vs/bin/RelWithDebInfo/vfhost.exe --help   # --headless, --paused, --rpc, --seed, --threads, --max-ticks ...
+target/debug/vfctl.exe scenario --threads 1 <файл>  # сценарий с заданным числом потоков; в итоге world.hash
 ```
 Игра для xtask: `--game-dir <путь>`, `VF_GAME_DIR` или соседний `../VoxColony`; `--no-game` —
 только движок. Инструменты (`vfctl`, `vf-mcp`, сценарии) работают в текущем Cargo workspace

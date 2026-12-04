@@ -61,6 +61,10 @@ impl SysCtx<'_> {
         Self { raw, tick, dt, _call: PhantomData }
     }
 
+    pub(crate) fn raw(&self) -> *mut sys::VfSystemCtx {
+        self.raw
+    }
+
     /// Current simulation tick (starts at 1).
     pub fn tick(&self) -> u64 {
         self.tick
@@ -150,7 +154,8 @@ impl SysCtx<'_> {
     }
 
     /// Reads `C` of each entity as of the last sync point. Dead entities and entities without `C`
-    /// give `present[i] == false` (and a zeroed `out[i]`).
+    /// give `present[i] == false` (and a zeroed `out[i]`). A system must declare `C`: a column of
+    /// its query or `.lookup::<C>()` on the builder (tags need no declaration).
     pub fn get_into<C: Component>(
         &self,
         entities: &[Entity],

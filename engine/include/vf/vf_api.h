@@ -1,7 +1,7 @@
 /*
  * vf_api.h — the ONLY public contract between the VoxForge engine (C++) and game modules (Rust).
  *
- * STATUS: DRAFT v0.3 — design sketch written alongside docs/architecture/02-cpp-rust-boundary.md.
+ * STATUS: DRAFT v0.4 — design sketch written alongside docs/architecture/02-cpp-rust-boundary.md.
  *         It will be refined during roadmap phases 0–3. Shape and rules matter more than exact names.
  *
  * Rules (see docs/rules/ffi.md):
@@ -20,7 +20,7 @@
 #include <stdint.h>
 
 #define VF_ABI_MAJOR 0u
-#define VF_ABI_MINOR 3u
+#define VF_ABI_MINOR 4u
 
 #if defined(_WIN32)
 #define VF_DLL_EXPORT __declspec(dllexport)
@@ -164,6 +164,7 @@ struct VfTypeDesc {
 #define VF_ACCESS_OPTIONAL_WRITE 4u
 #define VF_ACCESS_WITH           5u /* filter only, no column                                 */
 #define VF_ACCESS_WITHOUT        6u /* filter only, no column                                 */
+#define VF_ACCESS_LOOKUP         7u /* v0.4: random access via components_get; no column, no filter */
 
 typedef struct VfTermDesc {
     VfComponentId component;
@@ -400,7 +401,9 @@ typedef struct VfEngineApi {
      * VF_FIELD_ENTITY fields of data passed to these calls; the engine swaps in the real ids at the
      * sync point. In commands (between ticks) changes apply immediately and ids are final.
      * set/remove on a dead entity fail with VF_ERR_INVALID_HANDLE; destroy ignores dead entities;
-     * get reports dead or provisional entities as absent (out_present = 0). */
+     * get reports dead or provisional entities as absent (out_present = 0). Since v0.4 a system may
+     * get only components it declared (a column term or VF_ACCESS_LOOKUP), otherwise
+     * VF_ERR_WRONG_PHASE: undeclared reads would race with parallel writers. */
     VfResult (*entities_spawn)(VfSystemCtx* ctx, const VfComponentId* comps, uint32_t comp_count,
                                const void* const* comp_data, /* [comp_count] arrays of [n]; NULL entry
                                                                 (or whole array) = defaults */
@@ -443,8 +446,12 @@ typedef struct VfEngineApi {
     VfResult (*json_component)(VfJsonWriter* w, VfComponentId comp, const void* data); /* via schema */
 
     /* --- jobs (games must not create their own threads) --- */
+    /* Background job; returns 0 if it already ran inline (no workers or queue full). The engine
+     * waits for all jobs before unloading the game module. */
     VfJobHandle (*job_spawn)(VfEngine* e, uint32_t priority, VfJobFn fn, void* user);
     void (*job_wait)(VfEngine* e, VfJobHandle h); /* allowed only outside systems             */
+    /* Fork-join over [0, count) in chunks of `grain`; returns when all chunks ran. fn runs on any
+     * thread and must not use ctx (it is not thread-safe); it writes only its own range. */
     void (*parallel_for)(VfSystemCtx* ctx, uint32_t count, uint32_t grain, VfParallelForFn fn, void* user);
 
     /* --- modes --- */

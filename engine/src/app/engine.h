@@ -8,6 +8,7 @@
 #include "core/types.h"
 #include "ecs/command_buffer.h"
 #include "ecs/world.h"
+#include "jobs/pool.h"
 #include "rpc/server.h"
 
 #include <deque>
@@ -17,13 +18,6 @@ namespace vf::platform {
 struct Window;
 }
 
-namespace vf {
-struct PendingCommand {
-    std::string name;
-    std::string args_json;
-};
-} // namespace vf
-
 // The engine instance. Declared opaque in vf_api.h; defined here in the global namespace.
 // No globals: everything an engine needs hangs off this struct (principle P8).
 struct VfEngine {
@@ -32,8 +26,8 @@ struct VfEngine {
     vf::ResourceRegistry resources;
     vf::ecs::World world;
     vf::ecs::CommandBuffer command_buffer; // commands: direct mode (main thread, between ticks)
-    vf::ecs::CommandBuffer phase_buffer;   // systems of the running phase; flushed after it
     vf::CommandRegistry commands;
+    vf::jobs::Pool jobs; // tick systems and background jobs (docs/architecture/07)
     vf::CommandJournal journal;
     vf::GameModule game;
     vf::rpc::Server rpc;

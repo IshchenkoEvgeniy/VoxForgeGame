@@ -23,6 +23,7 @@ struct LaunchArgs {
     u64 force_reload_every = 0;          // --force-reload-every N (dev/test): reload the game every N ticks
     bool paused = false;                 // --paused: start with the simulation paused (drive it via sim.step)
     u64 seed = 0x5EED'0000'0000'0001ull; // --seed N: world seed (all RNG streams derive from it)
+    u32 threads = 0; // --threads N: threads for tick systems and jobs, incl. main (0 = cores - 1)
 
     // --rpc <mode>: control protocol. "off", "stdio", or a TCP port on 127.0.0.1 ("0" = any free port).
     enum class RpcMode { Off, Tcp, Stdio };

@@ -55,7 +55,39 @@ bool copy_names(const VfStr* names, u32 count, const char* what, std::string_vie
     return true;
 }
 
+u64 mix64(u64 x) {
+    x += 0x9E3779B97F4A7C15ull;
+    x = (x ^ (x >> 30)) * 0xBF58476D1CE4E5B9ull;
+    x = (x ^ (x >> 27)) * 0x94D049BB133111EBull;
+    return x ^ (x >> 31);
+}
+
+// Two systems conflict when one writes data (a component or resource) the other reads or
+// writes, or when either is exclusive. Conflicting systems never share a wave.
+bool conflicts(const SystemEntry& a, const SystemEntry& b) {
+    if ((a.flags | b.flags) & VF_SYSTEM_FLAG_EXCLUSIVE) {
+        return true;
+    }
+    for (const SystemAccess& x : a.access) {
+        for (const SystemAccess& y : b.access) {
+            if (x.kind == y.kind && x.id == y.id && (x.write || y.write)) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 } // namespace
+
+bool SystemEntry::can_read(VfComponentId c) const {
+    for (const SystemAccess& a : access) {
+        if (a.kind == SystemAccess::Component && a.id == c) {
+            return true;
+        }
+    }
+    return false;
+}
 
 VfResult SystemRegistry::add(const VfSystemDesc& desc, u32 owner, ecs::World& world,
                              const ResourceRegistry& resources, VfSystemId* out_id, std::string* error) {
@@ -126,18 +158,40 @@ VfResult SystemRegistry::add(const VfSystemDesc& desc, u32 owner, ecs::World& wo
         return VF_ERR_INVALID_ARG;
     }
 
-    if (desc.term_count > 0) {
-        bool any_column = false;
-        for (u32 i = 0; i < desc.term_count; ++i) {
-            e.terms.push_back(ecs::QueryTerm{desc.terms[i].component, desc.terms[i].access});
-            any_column |= column_access(desc.terms[i].access);
+    for (const VfResourceAccess& ra : e.resources) {
+        e.access.push_back(SystemAccess{SystemAccess::Resource, ra.resource, ra.access == VF_ACCESS_WRITE});
+    }
+    // Columns and filters go to the query; VF_ACCESS_LOOKUP only declares components_get access.
+    std::vector<ecs::QueryTerm> query_terms;
+    bool any_column = false;
+    for (u32 i = 0; i < desc.term_count; ++i) {
+        const VfTermDesc& t = desc.terms[i];
+        e.terms.push_back(ecs::QueryTerm{t.component, t.access});
+        if (t.access == VF_ACCESS_LOOKUP) {
+            const ecs::ComponentEntry* c = world.component(t.component);
+            if (!c || c->tag) {
+                *error =
+                    prefix + "lookup term " + std::to_string(i) +
+                    (c ? ": '" + c->type.name + "' is a tag (no data to read)" : ": unknown component id");
+                return VF_ERR_INVALID_ARG;
+            }
+            e.access.push_back(SystemAccess{SystemAccess::Component, t.component, false});
+            continue;
         }
+        query_terms.push_back(e.terms.back());
+        if (column_access(t.access)) {
+            any_column = true;
+            const bool write = t.access == VF_ACCESS_WRITE || t.access == VF_ACCESS_OPTIONAL_WRITE;
+            e.access.push_back(SystemAccess{SystemAccess::Component, t.component, write});
+        }
+    }
+    if (!query_terms.empty()) {
         if (!any_column) {
             *error = prefix + "a query needs at least one READ/WRITE term (filters alone match no data)";
             return VF_ERR_INVALID_ARG;
         }
         std::string qerror;
-        e.query = world.query_create(e.terms.data(), static_cast<u32>(e.terms.size()), &qerror);
+        e.query = world.query_create(query_terms.data(), static_cast<u32>(query_terms.size()), &qerror);
         if (e.query == 0) {
             *error = prefix + qerror;
             return VF_ERR_INVALID_ARG;
@@ -249,37 +303,96 @@ void SystemRegistry::rebuild_schedule() {
                 --indegree[to];
             }
         }
+
+        // Waves: a system goes after every earlier system it conflicts with or is ordered after.
+        // Systems of one wave touch disjoint data, so running them in parallel gives the same
+        // result as running them in schedule order.
+        std::vector<u32> pos(nodes.size());
+        for (u32 k = 0; k < out.size(); ++k) {
+            for (u32 n = 0; n < nodes.size(); ++n) {
+                if (nodes[n] == out[k]) {
+                    pos[n] = k;
+                }
+            }
+        }
+        std::vector<std::vector<bool>> ordered(nodes.size(), std::vector<bool>(nodes.size(), false));
+        for (u32 from = 0; from < nodes.size(); ++from) {
+            for (u32 to : next[from]) {
+                ordered[from][to] = true;
+            }
+        }
+        for (u32 k = 0; k < out.size(); ++k) {
+            SystemEntry& s = m_systems[out[k]];
+            s.wave = 0;
+            for (u32 j = 0; j < k; ++j) {
+                const SystemEntry& prev = m_systems[out[j]];
+                u32 a = 0, b = 0;
+                for (u32 n = 0; n < nodes.size(); ++n) {
+                    if (pos[n] == j) {
+                        a = n;
+                    }
+                    if (pos[n] == k) {
+                        b = n;
+                    }
+                }
+                if (ordered[a][b] || conflicts(prev, s)) {
+                    s.wave = std::max(s.wave, prev.wave + 1);
+                }
+            }
+        }
+        std::stable_sort(out.begin(), out.end(),
+                         [&](u32 x, u32 y) { return m_systems[x].wave < m_systems[y].wave; });
+    }
+    if (m_panicked_size < m_systems.size()) {
+        m_panicked_size = m_systems.size();
+        m_panicked = std::make_unique<std::atomic<u8>[]>(m_panicked_size);
     }
 }
 
-void SystemRegistry::call(VfEngine& engine, SystemEntry& s, u64 tick, float dt) {
-    VfSystemCtx ctx;
-    ctx.engine = &engine;
-    ctx.rng_key = s.name_hash;
-    ctx.tick = tick;
-    ctx.cmds = &engine.phase_buffer;
-    ctx.system = &s;
+namespace {
+thread_local SystemTask* t_current_task = nullptr;
+} // namespace
 
-    VfIter it{};
-    it.tick = tick;
-    it.dt = dt;
+SystemTask* current_task() {
+    return t_current_task;
+}
 
-    auto report = [&](VfResult r) {
-        if (r == VF_ERR_GAME_PANIC) {
-            s.enabled = false;
-            VF_ERROR("systems", "system '{}' panicked and is disabled until the game is reloaded", s.name);
-        } else if (r != VF_OK) {
-            VF_WARN("systems", "system '{}' returned error {}", s.name, r);
-        }
+SystemTask& SystemRegistry::next_task(VfEngine& engine) {
+    if (m_task_count == m_tasks.size()) {
+        m_tasks.push_back(std::make_unique<SystemTask>());
+    }
+    SystemTask& t = *m_tasks[m_task_count];
+    // Slot 0 is the commands' buffer; every task of a phase has its own provisional-id slot.
+    t.cmds.reset(&engine.world, static_cast<u32>(m_task_count) + 1, false);
+    t.submitted.clear();
+    t.logs.clear();
+    t.result = VF_OK;
+    ++m_task_count;
+    return t;
+}
+
+void SystemRegistry::gather(VfEngine& engine, const SystemEntry& s, u32 index, u64 tick, float dt) {
+    auto make = [&](u64 ordinal) -> SystemTask& {
+        SystemTask& t = next_task(engine);
+        t.system = index;
+        t.ctx = VfSystemCtx{};
+        t.ctx.engine = &engine;
+        // Task 0 keeps the plain system stream; others mix in their ordinal (thread-independent).
+        t.ctx.rng_key = ordinal == 0 ? s.name_hash : mix64(s.name_hash ^ mix64(ordinal));
+        t.ctx.tick = tick;
+        t.ctx.cmds = &t.cmds;
+        t.ctx.system = &s;
+        t.it = VfIter{};
+        t.it.tick = tick;
+        t.it.dt = dt;
+        return t;
     };
-
     if (s.query == 0) {
         if (tick % s.every_n_ticks == 0) {
-            report(s.fn(&ctx, &it, s.user));
+            make(0);
         }
         return;
     }
-
     // Column element sizes (component layouts may change across a hot reload).
     u32 sizes[32] = {};
     u32 columns = 0;
@@ -288,42 +401,118 @@ void SystemRegistry::call(VfEngine& engine, SystemEntry& s, u64 tick, float dt) 
             sizes[columns++] = engine.world.component(t.component)->type.size;
         }
     }
-    it.column_count = columns;
     const u64 every = s.every_n_ticks;
     const u64 slice = tick % every;
-    void* shifted[32] = {};
-
+    const u32 grain = s.grain != 0 ? s.grain : kDefaultGrain;
+    u64 ordinal = 0;
     engine.world.query_each(s.query, [&](const VfEntity* entities, u32 count, void* const* cols) {
-        if (!s.enabled) {
-            return; // panicked on an earlier table of this tick
-        }
         // every = N: each tick handles 1/N of every table's rows, so each entity is visited once
         // per N ticks and the load stays flat (docs/architecture/03, "Размазывание нагрузки").
-        const u64 begin = count * slice / every;
-        const u64 end = count * (slice + 1) / every;
-        if (begin == end) {
-            return;
+        const u32 begin = static_cast<u32>(count * slice / every);
+        const u32 end = static_cast<u32>(count * (slice + 1) / every);
+        for (u32 row = begin; row < end; row += grain) {
+            const u32 n = std::min(grain, end - row);
+            SystemTask& t = make(ordinal++);
+            for (u32 i = 0; i < columns; ++i) {
+                t.columns[i] = cols[i] ? static_cast<u8*>(cols[i]) + usize(row) * sizes[i] : nullptr;
+            }
+            t.it.count = n;
+            t.it.column_count = columns;
+            t.it.entities = entities + row;
+            t.it.columns = t.columns;
         }
-        for (u32 i = 0; i < columns; ++i) {
-            shifted[i] = cols[i] ? static_cast<u8*>(cols[i]) + begin * sizes[i] : nullptr;
-        }
-        it.count = static_cast<u32>(end - begin);
-        it.entities = entities + begin;
-        it.columns = shifted;
-        report(s.fn(&ctx, &it, s.user));
     });
 }
 
-void SystemRegistry::run_phase(VfEngine& engine, VfPhaseId phase, u64 tick, float dt) {
-    for (u32 index : schedule(phase)) {
-        SystemEntry& s = m_systems[index];
-        if (!s.enabled) {
-            continue;
-        }
-        ZoneScopedN("system");
-        ZoneName(s.name.data(), s.name.size());
-        call(engine, s, tick, dt);
+void SystemRegistry::run_task(SystemTask& task) {
+    if (m_panicked[task.system].load(std::memory_order_relaxed)) {
+        return; // the system panicked in another task of this wave
     }
+    const SystemEntry& s = m_systems[task.system];
+    ZoneScopedN("system");
+    ZoneName(s.name.data(), s.name.size());
+    t_current_task = &task;
+    task.result = s.fn(&task.ctx, &task.it, s.user);
+    t_current_task = nullptr;
+    if (task.result == VF_ERR_GAME_PANIC) {
+        m_panicked[task.system].store(1, std::memory_order_relaxed);
+    }
+}
+
+void SystemRegistry::run_task_range(u32 begin, u32 end, void* user) {
+    auto* self = static_cast<SystemRegistry*>(user);
+    for (u32 i = begin; i < end; ++i) {
+        SystemTask& t = *self->m_tasks[self->m_wave_begin + i];
+        if (!self->m_systems[t.system].main_thread()) {
+            self->run_task(t);
+        }
+    }
+}
+
+void SystemRegistry::run_wave(VfEngine& engine, usize first_task) {
+    m_wave_begin = first_task;
+    const u32 n = static_cast<u32>(m_task_count - first_task);
+    engine.jobs.parallel_for(n, 1, &SystemRegistry::run_task_range, this);
+    for (usize i = first_task; i < m_task_count; ++i) { // main-thread and exclusive systems
+        SystemTask& t = *m_tasks[i];
+        if (m_systems[t.system].main_thread()) {
+            run_task(t);
+        }
+    }
+    // Results in task order on the main thread: logging and disabling are deterministic.
+    for (usize i = first_task; i < m_task_count; ++i) {
+        SystemTask& t = *m_tasks[i];
+        SystemEntry& s = m_systems[t.system];
+        for (const SystemTask::LogRecord& r : t.logs) {
+            log::write(static_cast<log::Level>(r.level), r.module, r.file, r.line, r.msg);
+        }
+        t.logs.clear();
+        if (t.result == VF_ERR_GAME_PANIC && s.enabled) {
+            s.enabled = false;
+            VF_ERROR("systems", "system '{}' panicked and is disabled until the game is reloaded", s.name);
+        } else if (t.result != VF_OK && t.result != VF_ERR_GAME_PANIC) {
+            VF_WARN("systems", "system '{}' returned error {}", s.name, t.result);
+        }
+    }
+}
+
+void SystemRegistry::run_phase(VfEngine& engine, VfPhaseId phase, u64 tick, float dt) {
+    const std::vector<u32>& order = schedule(phase);
+    m_task_count = 0;
+    for (usize i = 0; i < m_panicked_size; ++i) {
+        m_panicked[i].store(0, std::memory_order_relaxed);
+    }
+    for (usize k = 0; k < order.size();) {
+        const u32 wave = m_systems[order[k]].wave;
+        const usize first_task = m_task_count;
+        {
+            ZoneScopedN("gather");
+            for (; k < order.size() && m_systems[order[k]].wave == wave; ++k) {
+                const SystemEntry& s = m_systems[order[k]];
+                if (s.enabled) {
+                    gather(engine, s, order[k], tick, dt);
+                }
+            }
+        }
+        run_wave(engine, first_task);
+    }
+
+    // Sync point: structural changes of the phase, then commands submitted by it, in task order.
+    ZoneScopedN("sync");
+    for (usize i = 0; i < m_task_count; ++i) {
+        SystemTask& t = *m_tasks[i];
+        t.cmds.flush();
+        for (PendingCommand& c : t.submitted) {
+            if (engine.pending_commands.size() >= kMaxPendingCommands) {
+                VF_WARN("systems", "pending command queue is full ({}): '{}' from system '{}' dropped",
+                        kMaxPendingCommands, c.name, m_systems[t.system].name);
+                continue;
+            }
+            engine.pending_commands.push_back(std::move(c));
+        }
+        t.submitted.clear();
+    }
+    m_task_count = 0;
 }
 
 } // namespace vf
