@@ -33,8 +33,8 @@ struct Document {
 class Session {
   public:
     Document& create(Model model);
-    Document* find(u32 id);
-    Document* active() { return find(m_active); }
+    Document* find(u32 id) const;
+    Document* active() const { return find(m_active); }
     u32 active_id() const { return m_active; }
     void activate(u32 id) { m_active = id; }
     // Closes a document; the active one passes to the most recently created remaining document.

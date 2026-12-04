@@ -39,6 +39,17 @@ struct Scene {
     IVec3 clip_min{}, clip_max{};
     f32 background_top[3] = {0.24f, 0.24f, 0.26f}; // sRGB
     f32 background_bottom[3] = {0.11f, 0.11f, 0.12f};
+    // The part of the target the 3D view occupies (pixels; w = 0: all of it). The editor puts the
+    // viewport into the central area of its docked panels; the background still fills everything.
+    i32 rect_x = 0, rect_y = 0;
+    u32 rect_w = 0, rect_h = 0;
+};
+
+// Drawn over the scene in the same frame (the editor interface): `record` gets the command buffer
+// inside a dynamic rendering pass on the colour target (load, no depth).
+struct Overlay {
+    void (*record)(VkCommandBuffer cmd, void* user) = nullptr;
+    void* user = nullptr;
 };
 
 struct FrameStats {
@@ -64,7 +75,9 @@ class Renderer {
     void shutdown();
 
     // Draws and presents one frame. Returns false if nothing was drawn (minimised window).
-    bool frame(Scene& scene);
+    // With `capture_rgba`, the presented image (scene and overlay) is also read back as RGBA8,
+    // width() x height(), top row first; the call then waits for the GPU.
+    bool frame(Scene& scene, const Overlay* overlay = nullptr, std::vector<u8>* capture_rgba = nullptr);
     // Renders the scene into a width × height image and reads it back as RGBA8 (sRGB), top row first.
     bool render_offscreen(Scene& scene, u32 width, u32 height, std::vector<u8>* rgba, std::string* error);
     // The window changed size: the swapchain is rebuilt before the next frame.
@@ -79,6 +92,10 @@ class Renderer {
     const f32* intervals() const { return m_intervals; }
     u32 width() const { return m_extent.width; }
     u32 height() const { return m_extent.height; }
+    // For UI backends (Dear ImGui): the device and the swapchain format and image count.
+    const Gpu& gpu() const { return m_gpu; }
+    VkFormat color_format() const { return m_color_format; }
+    u32 image_count() const { return static_cast<u32>(m_images.size()); }
 
   private:
     struct Image {
@@ -108,6 +125,8 @@ class Renderer {
     bool create_frames(std::string* error);
     bool create_pipelines(std::string* error);
     void destroy_pipelines();
+    bool ensure_readback(usize bytes, std::string* error);
+    void read_rgba(usize bytes, std::vector<u8>* rgba); // from m_readback, BGRA -> RGBA
     // Waits for the slot's previous use, then begins its command buffer.
     Frame& begin_slot();
     void record_scene(Frame& f, Scene& scene, VkImage color, VkImageView color_view, const Image& depth,

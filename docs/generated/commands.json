@@ -2431,7 +2431,7 @@
     },
     {
       "cost": "cheap",
-      "doc": "Renders the active model offscreen (works headless) to a PNG file: view=current (the viewport camera; default), a named view fitted to the model (front, back, right, left, top, bottom, three_quarter, three_quarter_back) or turntable4 (front, right, back, left from 30 degrees above, tiled 2x2). width/height per view (default 512); grid overrides the overlay. The viewport camera is not moved.",
+      "doc": "Renders the active model offscreen (works headless) to a PNG file: view=current (the viewport camera; default), a named view fitted to the model (front, back, right, left, top, bottom, three_quarter, three_quarter_back) or turntable4 (front, right, back, left from 30 degrees above, tiled 2x2). width/height per view (default 512); grid overrides the overlay. The viewport camera is not moved. window=true instead captures the editor window as it looks (viewport and interface panels; windowed engine only).",
       "flags": [
         "ai_exposed"
       ],
@@ -2473,6 +2473,10 @@
             "maximum": 4096,
             "minimum": 16,
             "type": "integer"
+          },
+          "window": {
+            "default": false,
+            "type": "boolean"
           }
         },
         "required": [

@@ -69,9 +69,11 @@ ECS (фаза 2): `ecs.components`, `ecs.query`, `entity.inspect/spawn/set/remov
 выделение `model.select/selection`, `model.selection.delete/paint`, `model.transform_selection`,
 `model.copy/paste`, кисть `model.brush`, файлы `model.save/open` (`.vfmodel.toml` + `.vfmodel.bin`), `.vox` через
 `model.import/export`, рецепты `model.recipe.run/record`.
-Вьюпорт (фаза 3, E1): `vfhost --editor [file]` — окно редактора с моделью; `view.camera`,
+Вьюпорт и редактор (фаза 3, E1–E2): `vfhost --editor [file]` — окно редактора с панелями (ImGui) и моделью; `view.camera`,
 `view.options`, `view.clip` (секущий бокс, срез по слою), `view.pick` (воксель под пикселем),
-`view.screenshot` (PNG, в том числе headless и `turntable4` — 4 ракурса), `gpu.info`.
+`view.screenshot` (PNG, в том числе headless и `turntable4` — 4 ракурса; `window: true` — окно редактора
+вместе с интерфейсом, как его видит человек), `gpu.info`. Интерфейс редактора меняет модели только командами
+(источник `user`), поэтому всё, что сделал человек, видно в журнале и истории.
 Профилирование: `profiler.tick_stats` (время тика), `profiler.frame_stats` (кадры вьюпорта).
 Появятся позже (см. `docs/roadmap.md`): `world.*` (воксели мира), реплеи.
 Если команды ещё нет, так и скажите: полный список существующих — `cmd.list`.

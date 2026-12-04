@@ -38,6 +38,7 @@ int main() {
     run_model_tests(t);
     run_file_tests(t);
     run_mesh_tests(t);
+    run_ui_tests(t);
     run_raycast_tests(t);
 
     vf::log::shutdown();

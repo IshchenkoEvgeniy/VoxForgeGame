@@ -76,7 +76,7 @@
 | [`view.clip`](#viewclip) | control | engine | Section view: shows only voxels inside a box (min, max: model voxels, inclusive) or one layer (axis x\|y\|z, default y, and layer), so the inside of a model can be seen and picked; off=true shows everything. Only the view changes, never the model. Without params returns the current clip. |
 | [`view.options`](#viewoptions) | control | engine | Viewport overlays: grid (floor grid and axes, X red, Z blue) and ao (voxel ambient occlusion). Without params returns the current values. |
 | [`view.pick`](#viewpick) | query | engine | The voxel under a pixel of the viewport (x, y from the top-left; the viewport is the window, or 1280x720 headless, or width x height) or along a ray (origin, direction in model voxels): voxel, the face normal it was hit through, place (the empty cell in front of that face, where a new voxel would go), part and colour. Hidden parts and voxels outside view.clip are skipped. |
-| [`view.screenshot`](#viewscreenshot) | query | engine | Renders the active model offscreen (works headless) to a PNG file: view=current (the viewport camera; default), a named view fitted to the model (front, back, right, left, top, bottom, three_quarter, three_quarter_back) or turntable4 (front, right, back, left from 30 degrees above, tiled 2x2). width/height per view (default 512); grid overrides the overlay. The viewport camera is not moved. |
+| [`view.screenshot`](#viewscreenshot) | query | engine | Renders the active model offscreen (works headless) to a PNG file: view=current (the viewport camera; default), a named view fitted to the model (front, back, right, left, top, bottom, three_quarter, three_quarter_back) or turntable4 (front, right, back, left from 30 degrees above, tiled 2x2). width/height per view (default 512); grid overrides the overlay. The viewport camera is not moved. window=true instead captures the editor window as it looks (viewport and interface panels; windowed engine only). |
 | [`world.hash`](#worldhash) | query | engine | Deterministic hash of the world state (saved components of all entities and game resources). Equal seeds and command journals must give equal hashes. |
 
 ## `cmd.describe`
@@ -898,7 +898,7 @@ The voxel under a pixel of the viewport (x, y from the top-left; the viewport is
 
 ## `view.screenshot`
 
-Renders the active model offscreen (works headless) to a PNG file: view=current (the viewport camera; default), a named view fitted to the model (front, back, right, left, top, bottom, three_quarter, three_quarter_back) or turntable4 (front, right, back, left from 30 degrees above, tiled 2x2). width/height per view (default 512); grid overrides the overlay. The viewport camera is not moved.
+Renders the active model offscreen (works headless) to a PNG file: view=current (the viewport camera; default), a named view fitted to the model (front, back, right, left, top, bottom, three_quarter, three_quarter_back) or turntable4 (front, right, back, left from 30 degrees above, tiled 2x2). width/height per view (default 512); grid overrides the overlay. The viewport camera is not moved. window=true instead captures the editor window as it looks (viewport and interface panels; windowed engine only).
 
 Вид: query · владелец: engine · стоимость: cheap · флаги: ai_exposed
 
@@ -909,6 +909,7 @@ Renders the active model offscreen (works headless) to a PNG file: view=current 
 | `path` | string | **обязателен** |  |
 | `view` | "current" / "turntable4" / "front" / "back" / "right" / "left" / "top" / "bottom" / "three_quarter" / "three_quarter_back" | — |  |
 | `width` | integer 16..4096 | `512` |  |
+| `window` | boolean | `false` |  |
 
 ## `world.hash`
 

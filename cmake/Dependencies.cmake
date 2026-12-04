@@ -159,3 +159,39 @@ if(MSVC)
     target_compile_options(vf_stb PRIVATE /W0 /utf-8 /EHs-c-)
     target_compile_definitions(vf_stb PRIVATE _HAS_EXCEPTIONS=0 _CRT_SECURE_NO_WARNINGS)
 endif()
+
+# ---- Dear ImGui (docking branch): editor interface (phase 3 E2; ADR-026, ADR-034) ---------------
+# SDL3 + Vulkan backends; Vulkan functions come from volk (IMGUI_IMPL_VULKAN_USE_VOLK).
+FetchContent_Declare(imgui
+    URL https://github.com/ocornut/imgui/archive/refs/tags/v1.93.1-docking.tar.gz
+    URL_HASH SHA256=055a0b9023905e7ad9c0852706a7b19ca4cc8a34e56f4b25732edb9d8efda961
+    SOURCE_SUBDIR do-not-build
+    SYSTEM
+)
+FetchContent_MakeAvailable(imgui)
+add_library(vf_imgui STATIC
+    ${imgui_SOURCE_DIR}/imgui.cpp
+    ${imgui_SOURCE_DIR}/imgui_draw.cpp
+    ${imgui_SOURCE_DIR}/imgui_tables.cpp
+    ${imgui_SOURCE_DIR}/imgui_widgets.cpp
+    ${imgui_SOURCE_DIR}/imgui_demo.cpp
+    ${imgui_SOURCE_DIR}/backends/imgui_impl_sdl3.cpp
+    ${imgui_SOURCE_DIR}/backends/imgui_impl_vulkan.cpp
+)
+target_include_directories(vf_imgui SYSTEM PUBLIC ${imgui_SOURCE_DIR} ${imgui_SOURCE_DIR}/backends)
+target_compile_definitions(vf_imgui PUBLIC IMGUI_IMPL_VULKAN_USE_VOLK IMGUI_DISABLE_OBSOLETE_FUNCTIONS)
+target_link_libraries(vf_imgui PUBLIC vf_vulkan SDL3::SDL3-static)
+if(MSVC)
+    target_compile_options(vf_imgui PRIVATE /W0 /utf-8 /EHs-c-)
+    target_compile_definitions(vf_imgui PRIVATE _HAS_EXCEPTIONS=0)
+endif()
+
+# ---- Noto Sans Regular: interface font with Cyrillic (SIL OFL 1.1; ADR-034) ----------------------
+# One file from the Noto project's site repository at a pinned commit (the release zip is 117 MB).
+FetchContent_Declare(noto_sans
+    URL https://raw.githubusercontent.com/notofonts/notofonts.github.io/28b15b4b43b7bed62b5cf6e6b0b5ff5846270535/fonts/NotoSans/hinted/ttf/NotoSans-Regular.ttf
+    URL_HASH SHA256=478c558ea716033cd60c03438f628dfa75694dcf6b5f6d505a2f05fd2b4f3823
+    DOWNLOAD_NO_EXTRACT TRUE
+)
+FetchContent_MakeAvailable(noto_sans)
+set(VF_FONT_NOTO_SANS ${noto_sans_SOURCE_DIR}/NotoSans-Regular.ttf CACHE INTERNAL "")

@@ -20,6 +20,9 @@
 namespace vf::platform {
 struct Window;
 }
+namespace vf::editor {
+class Editor;
+}
 namespace vf::render {
 class Renderer;
 }
@@ -58,6 +61,8 @@ struct VfEngine {
     vf::platform::Window* window = nullptr;
     // Windowed: the viewport renderer. Headless: created on first GPU use (gpu.info, screenshots).
     vf::render::Renderer* renderer = nullptr;
+    // --editor with a window: the editor interface (panels around the viewport, phase 3 E2).
+    vf::editor::Editor* editor = nullptr;
     vf::ViewState view; // camera and overlays of the model viewport (window and screenshots)
 
     vf::u64 tick = 0;

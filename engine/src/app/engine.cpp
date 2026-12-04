@@ -5,6 +5,7 @@
 #include "core/json.h"
 #include "core/log.h"
 #include "core/profiler.h"
+#include "editor/editor.h"
 #include "platform/net.h"
 #include "platform/platform.h"
 #include "platform/window.h"
@@ -224,13 +225,22 @@ bool start_editor(VfEngine& e, std::string* error) {
     const std::string& text = params.str();
     yyjson_doc* doc = yyjson_read(text.data(), text.size(), 0);
     JsonWriter out;
-    const VfResult r = execute_command(e, "editor", command, yyjson_doc_get_root(doc), out, error);
+    const VfResult r = execute_command(e, "user", command, yyjson_doc_get_root(doc), out, error);
     yyjson_doc_free(doc);
     if (r != VF_OK) {
         *error = std::format("--editor: {} failed: {}", command, *error);
         return false;
     }
     VF_INFO("editor", "editing {}", file.empty() ? std::string("a new model") : file);
+    if (e.window) { // headless --editor only opens the model (agents work through commands)
+        e.editor = new editor::Editor();
+        if (!e.editor->init(e, error)) {
+            delete e.editor;
+            e.editor = nullptr;
+            *error = "editor interface: " + *error;
+            return false;
+        }
+    }
     return true;
 }
 
@@ -258,18 +268,31 @@ int run_loop(VfEngine& e) {
             VF_INFO("engine", "interrupt requested");
             break;
         }
+        platform::WindowEvents events;
         if (e.window) {
-            platform::WindowEvents events;
             platform::window_poll(e.window, &events);
             if (events.resized) {
                 e.renderer->resized();
             }
-            if (e.renderer->ready()) {
-                viewport_input(e, events, static_cast<f32>(e.renderer->height()));
-            }
-            if (events.quit_requested) {
-                VF_INFO("engine", "window closed");
-                break;
+            if (e.editor) {
+                if (events.quit_requested) {
+                    e.editor->request_quit(e); // asks about unsaved models
+                }
+                if (e.editor->quit()) {
+                    VF_INFO("engine", "editor closed");
+                    break;
+                }
+            } else {
+                if (e.renderer->ready()) {
+                    viewport_input(e, events, static_cast<f32>(e.renderer->height()));
+                }
+                for (u32 i = 0; i < events.key_count; ++i) {
+                    events.quit_requested |= events.keys[i].key == platform::Key::Escape;
+                }
+                if (events.quit_requested) {
+                    VF_INFO("engine", "window closed");
+                    break;
+                }
             }
         }
         if (rpc_on) {
@@ -306,8 +329,13 @@ int run_loop(VfEngine& e) {
 
         if (e.window) {
             VF_PROFILE_SCOPE("present");
+            render::Overlay overlay;
+            if (e.editor) {
+                e.editor->frame(e, events); // panels, hotkeys; the viewport gets the rest of the input
+                overlay = e.editor->overlay();
+            }
             render::Scene scene = viewport_scene(e);
-            if (!e.renderer->frame(scene)) {
+            if (!e.renderer->frame(scene, e.editor ? &overlay : nullptr)) {
                 platform::sleep_ns(kRpcPollNs); // minimised: nothing to draw, don't spin
             }
             const u64 t = platform::now_ns();
@@ -467,6 +495,11 @@ int engine_run() {
     stop_rpc(e);
     e.game.unload(e);
     e.journal.close();
+    if (e.editor) {
+        e.editor->shutdown(); // before the renderer: ImGui holds Vulkan objects
+        delete e.editor;
+        e.editor = nullptr;
+    }
     delete e.renderer; // before the window: the swapchain and surface belong to it
     e.renderer = nullptr;
     if (e.window) {

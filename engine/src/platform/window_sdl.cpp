@@ -2,11 +2,20 @@
 
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_vulkan.h>
+#include <mutex>
 
 namespace vf::platform {
 
 struct Window {
     SDL_Window* window = nullptr;
+    RawEventHook hook = nullptr;
+    void* hook_user = nullptr;
+    // File dialog results: SDL may call back from another thread.
+    std::mutex dialog_mutex;
+    bool dialog_done = false;
+    u32 dialog_tag = 0;
+    std::string dialog_path;
+    bool dialog_open = false; // main thread only
 };
 
 Window* window_create(const char* title, int width, int height, std::string* error) {
@@ -41,36 +50,151 @@ void window_destroy(Window* w) {
 
 namespace {
 
-bool map_key(SDL_Keycode k, Key* out) {
-    switch (k) {
-    case SDLK_KP_1:
-    case SDLK_1:
-        *out = Key::Num1;
-        return true;
-    case SDLK_KP_3:
-    case SDLK_3:
-        *out = Key::Num3;
-        return true;
-    case SDLK_KP_5:
-    case SDLK_5:
-        *out = Key::Num5;
-        return true;
-    case SDLK_KP_7:
-    case SDLK_7:
-        *out = Key::Num7;
-        return true;
-    case SDLK_KP_PERIOD:
-        *out = Key::NumPeriod;
-        return true;
-    case SDLK_HOME:
-        *out = Key::Home;
-        return true;
-    default:
-        return false;
+struct KeyInfo {
+    SDL_Scancode scancode;
+    const char* name;
+};
+
+// Indexed by Key; order must match the enum.
+constexpr KeyInfo kKeys[] = {
+    {SDL_SCANCODE_UNKNOWN, ""},
+    {SDL_SCANCODE_A, "A"},
+    {SDL_SCANCODE_B, "B"},
+    {SDL_SCANCODE_C, "C"},
+    {SDL_SCANCODE_D, "D"},
+    {SDL_SCANCODE_E, "E"},
+    {SDL_SCANCODE_F, "F"},
+    {SDL_SCANCODE_G, "G"},
+    {SDL_SCANCODE_H, "H"},
+    {SDL_SCANCODE_I, "I"},
+    {SDL_SCANCODE_J, "J"},
+    {SDL_SCANCODE_K, "K"},
+    {SDL_SCANCODE_L, "L"},
+    {SDL_SCANCODE_M, "M"},
+    {SDL_SCANCODE_N, "N"},
+    {SDL_SCANCODE_O, "O"},
+    {SDL_SCANCODE_P, "P"},
+    {SDL_SCANCODE_Q, "Q"},
+    {SDL_SCANCODE_R, "R"},
+    {SDL_SCANCODE_S, "S"},
+    {SDL_SCANCODE_T, "T"},
+    {SDL_SCANCODE_U, "U"},
+    {SDL_SCANCODE_V, "V"},
+    {SDL_SCANCODE_W, "W"},
+    {SDL_SCANCODE_X, "X"},
+    {SDL_SCANCODE_Y, "Y"},
+    {SDL_SCANCODE_Z, "Z"},
+    {SDL_SCANCODE_0, "0"},
+    {SDL_SCANCODE_1, "1"},
+    {SDL_SCANCODE_2, "2"},
+    {SDL_SCANCODE_3, "3"},
+    {SDL_SCANCODE_4, "4"},
+    {SDL_SCANCODE_5, "5"},
+    {SDL_SCANCODE_6, "6"},
+    {SDL_SCANCODE_7, "7"},
+    {SDL_SCANCODE_8, "8"},
+    {SDL_SCANCODE_9, "9"},
+    {SDL_SCANCODE_KP_0, "Numpad0"},
+    {SDL_SCANCODE_KP_1, "Numpad1"},
+    {SDL_SCANCODE_KP_2, "Numpad2"},
+    {SDL_SCANCODE_KP_3, "Numpad3"},
+    {SDL_SCANCODE_KP_4, "Numpad4"},
+    {SDL_SCANCODE_KP_5, "Numpad5"},
+    {SDL_SCANCODE_KP_6, "Numpad6"},
+    {SDL_SCANCODE_KP_7, "Numpad7"},
+    {SDL_SCANCODE_KP_8, "Numpad8"},
+    {SDL_SCANCODE_KP_9, "Numpad9"},
+    {SDL_SCANCODE_KP_PERIOD, "NumpadPeriod"},
+    {SDL_SCANCODE_KP_PLUS, "NumpadPlus"},
+    {SDL_SCANCODE_KP_MINUS, "NumpadMinus"},
+    {SDL_SCANCODE_KP_MULTIPLY, "NumpadMultiply"},
+    {SDL_SCANCODE_KP_DIVIDE, "NumpadDivide"},
+    {SDL_SCANCODE_KP_ENTER, "NumpadEnter"},
+    {SDL_SCANCODE_F1, "F1"},
+    {SDL_SCANCODE_F2, "F2"},
+    {SDL_SCANCODE_F3, "F3"},
+    {SDL_SCANCODE_F4, "F4"},
+    {SDL_SCANCODE_F5, "F5"},
+    {SDL_SCANCODE_F6, "F6"},
+    {SDL_SCANCODE_F7, "F7"},
+    {SDL_SCANCODE_F8, "F8"},
+    {SDL_SCANCODE_F9, "F9"},
+    {SDL_SCANCODE_F10, "F10"},
+    {SDL_SCANCODE_F11, "F11"},
+    {SDL_SCANCODE_F12, "F12"},
+    {SDL_SCANCODE_ESCAPE, "Escape"},
+    {SDL_SCANCODE_RETURN, "Enter"},
+    {SDL_SCANCODE_TAB, "Tab"},
+    {SDL_SCANCODE_SPACE, "Space"},
+    {SDL_SCANCODE_BACKSPACE, "Backspace"},
+    {SDL_SCANCODE_DELETE, "Delete"},
+    {SDL_SCANCODE_INSERT, "Insert"},
+    {SDL_SCANCODE_HOME, "Home"},
+    {SDL_SCANCODE_END, "End"},
+    {SDL_SCANCODE_PAGEUP, "PageUp"},
+    {SDL_SCANCODE_PAGEDOWN, "PageDown"},
+    {SDL_SCANCODE_LEFT, "Left"},
+    {SDL_SCANCODE_RIGHT, "Right"},
+    {SDL_SCANCODE_UP, "Up"},
+    {SDL_SCANCODE_DOWN, "Down"},
+    {SDL_SCANCODE_MINUS, "Minus"},
+    {SDL_SCANCODE_EQUALS, "Equals"},
+    {SDL_SCANCODE_GRAVE, "Grave"},
+    {SDL_SCANCODE_LEFTBRACKET, "LeftBracket"},
+    {SDL_SCANCODE_RIGHTBRACKET, "RightBracket"},
+    {SDL_SCANCODE_SLASH, "Slash"},
+    {SDL_SCANCODE_BACKSLASH, "Backslash"},
+    {SDL_SCANCODE_PERIOD, "Period"},
+    {SDL_SCANCODE_COMMA, "Comma"},
+    {SDL_SCANCODE_SEMICOLON, "Semicolon"},
+};
+static_assert(sizeof(kKeys) / sizeof(kKeys[0]) == static_cast<usize>(Key::Count), "kKeys must match Key");
+
+Key map_scancode(SDL_Scancode sc) {
+    for (usize i = 1; i < static_cast<usize>(Key::Count); ++i) {
+        if (kKeys[i].scancode == sc) {
+            return static_cast<Key>(i);
+        }
     }
+    return Key::None;
+}
+
+char lower(char c) {
+    return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c;
 }
 
 } // namespace
+
+const char* key_name(Key key) {
+    const usize i = static_cast<usize>(key);
+    return i < static_cast<usize>(Key::Count) ? kKeys[i].name : "";
+}
+
+Key key_from_name(std::string_view name) {
+    for (usize i = 1; i < static_cast<usize>(Key::Count); ++i) {
+        const std::string_view n = kKeys[i].name;
+        if (n.size() != name.size()) {
+            continue;
+        }
+        bool same = true;
+        for (usize c = 0; c < n.size() && same; ++c) {
+            same = lower(n[c]) == lower(name[c]);
+        }
+        if (same) {
+            return static_cast<Key>(i);
+        }
+    }
+    return Key::None;
+}
+
+void window_set_event_hook(Window* w, RawEventHook hook, void* user) {
+    w->hook = hook;
+    w->hook_user = user;
+}
+
+void* window_native(Window* w) {
+    return w->window;
+}
 
 void window_poll(Window* w, WindowEvents* out) {
     // Window coordinates -> drawable pixels (high-DPI displays).
@@ -81,6 +205,9 @@ void window_poll(Window* w, WindowEvents* out) {
     const f32 sy = wh > 0 ? static_cast<f32>(ph) / static_cast<f32>(wh) : 1.0f;
     SDL_Event e;
     while (SDL_PollEvent(&e)) {
+        if (w->hook) {
+            w->hook(&e, w->hook_user);
+        }
         switch (e.type) {
         case SDL_EVENT_QUIT:
         case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
@@ -97,13 +224,21 @@ void window_poll(Window* w, WindowEvents* out) {
         case SDL_EVENT_MOUSE_WHEEL:
             out->wheel += e.wheel.y;
             break;
+        case SDL_EVENT_MOUSE_BUTTON_DOWN:
+            out->left_pressed |= e.button.button == SDL_BUTTON_LEFT;
+            out->right_pressed |= e.button.button == SDL_BUTTON_RIGHT;
+            break;
+        case SDL_EVENT_MOUSE_BUTTON_UP:
+            out->left_released |= e.button.button == SDL_BUTTON_LEFT;
+            break;
         case SDL_EVENT_KEY_DOWN: {
-            if (e.key.key == SDLK_ESCAPE) {
-                out->quit_requested = true;
-            }
-            Key k;
-            if (!e.key.repeat && map_key(e.key.key, &k) && out->key_count < WindowEvents::kMaxKeys) {
-                out->keys[out->key_count++] = k;
+            const Key k = map_scancode(e.key.scancode);
+            if (!e.key.repeat && k != Key::None && out->key_count < WindowEvents::kMaxKeys) {
+                u8 mods = 0;
+                mods |= (e.key.mod & SDL_KMOD_SHIFT) ? kModShift : 0;
+                mods |= (e.key.mod & SDL_KMOD_CTRL) ? kModCtrl : 0;
+                mods |= (e.key.mod & SDL_KMOD_ALT) ? kModAlt : 0;
+                out->keys[out->key_count++] = KeyPress{k, mods};
             }
             break;
         }
@@ -122,6 +257,57 @@ void window_poll(Window* w, WindowEvents* out) {
     out->shift = (mod & SDL_KMOD_SHIFT) != 0;
     out->ctrl = (mod & SDL_KMOD_CTRL) != 0;
     out->alt = (mod & SDL_KMOD_ALT) != 0;
+}
+
+namespace {
+
+struct DialogRequest {
+    Window* window;
+    u32 tag;
+};
+
+void SDLCALL dialog_done(void* user, const char* const* files, int /*filter*/) {
+    auto* req = static_cast<DialogRequest*>(user);
+    Window* w = req->window;
+    {
+        std::lock_guard<std::mutex> lock(w->dialog_mutex);
+        w->dialog_done = true;
+        w->dialog_tag = req->tag;
+        w->dialog_path = files && files[0] ? files[0] : "";
+    }
+    delete req;
+}
+
+} // namespace
+
+void window_file_dialog(Window* w, u32 tag, bool save, const FileFilter* filters, int filter_count,
+                        const char* default_path) {
+    if (w->dialog_open) {
+        return; // one at a time
+    }
+    w->dialog_open = true;
+    static_assert(sizeof(FileFilter) == sizeof(SDL_DialogFileFilter),
+                  "FileFilter mirrors SDL_DialogFileFilter");
+    const auto* f = reinterpret_cast<const SDL_DialogFileFilter*>(filters);
+    auto* req = new DialogRequest{w, tag};
+    if (save) {
+        SDL_ShowSaveFileDialog(dialog_done, req, w->window, f, filter_count, default_path);
+    } else {
+        SDL_ShowOpenFileDialog(dialog_done, req, w->window, f, filter_count, default_path, false);
+    }
+}
+
+bool window_file_dialog_result(Window* w, u32* tag, std::string* path) {
+    std::lock_guard<std::mutex> lock(w->dialog_mutex);
+    if (!w->dialog_done) {
+        return false;
+    }
+    w->dialog_done = false;
+    w->dialog_open = false;
+    *tag = w->dialog_tag;
+    *path = std::move(w->dialog_path);
+    w->dialog_path.clear();
+    return true;
 }
 
 void window_set_title(Window* w, const char* title) {

@@ -260,6 +260,19 @@ std::string temp_dir() {
     return n ? narrow(std::wstring_view(buf, n)) : std::string(".\\");
 }
 
+std::string user_config_dir() {
+    wchar_t buf[MAX_PATH + 1];
+    const DWORD n = GetEnvironmentVariableW(L"APPDATA", buf, MAX_PATH + 1);
+    if (n == 0 || n > MAX_PATH) {
+        return std::string(".\\");
+    }
+    std::string dir = narrow(std::wstring_view(buf, n)) + "/VoxForge/";
+    if (!dir_create_all(dir)) {
+        return std::string(".\\");
+    }
+    return dir;
+}
+
 std::string path_absolute(std::string_view path) {
     const std::wstring w = widen(path);
     const DWORD n = GetFullPathNameW(w.c_str(), 0, nullptr, nullptr);
