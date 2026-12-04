@@ -22,6 +22,37 @@
 | [`game.reload`](#gamereload) | control | engine | Reloads the game module from disk now (state in engine resources survives). |
 | [`log.read`](#logread) | query | engine | Reads recent log records (newest `limit` matching, oldest first). Poll with since_seq = previous next_seq. |
 | [`mem.stats`](#memstats) | query | engine | Live bytes and allocations per memory tag. |
+| [`model.activate`](#modelactivate) | command | engine | Makes a model the default target of model.* commands. |
+| [`model.ascii_slice`](#modelascii_slice) | query | engine | One layer of the model as text: a character per voxel ('.' empty, legend maps characters to colours). Axis z reads like the front view, x like the right view, y like the top view. |
+| [`model.close`](#modelclose) | command | engine | Closes a model (unsaved changes are lost; the result says if there were any). |
+| [`model.copy`](#modelcopy) | command | engine | Copies the selected voxels with their colours to the clipboard (shared by all open models). |
+| [`model.fill_box`](#modelfill_box) | command | engine | Fills the box min..max (inclusive corners, any order) in the part: add, remove or paint. |
+| [`model.flood_fill`](#modelflood_fill) | command | engine | Replaces the 6-connected region of voxels equal to the start voxel by `color` (empty regions too). Limited to min..max, by default the part's bounds grown by one voxel; `plane` keeps the fill in one layer. |
+| [`model.get_voxels`](#modelget_voxels) | query | engine | Voxels of the box min..max (up to 2^20): list of non-empty [x, y, z, color] or dense values. |
+| [`model.hash`](#modelhash) | query | engine | Deterministic hash of the model (palette, parts, voxels). Equal commands on equal files give equal hashes. |
+| [`model.history`](#modelhistory) | query | engine | Undo history: the newest `limit` steps with command, source, touched bricks and memory; `position` = number of applied steps. Old steps are evicted above the memory budget (512 MB). |
+| [`model.line`](#modelline) | command | engine | Draws a line from..to: radius 0 is a connected one-voxel line, radius > 0 a capsule. |
+| [`model.list`](#modellist) | query | engine | Open models with parts, voxel counts, path and dirty flag. |
+| [`model.new`](#modelnew) | command | engine | Creates a voxel model with one empty part "body" and makes it active. Y is up, the model faces +Z; a voxel is a palette index (0 = empty). |
+| [`model.paint`](#modelpaint) | command | engine | Recolours non-empty voxels of the part (only those of colour `from`, if given) inside min..max (default: the whole part). |
+| [`model.palette.get`](#modelpaletteget) | query | engine | Palette entries (index, colour, name, material) from `offset`. |
+| [`model.palette.set`](#modelpaletteset) | command | engine | Changes palette entries or appends new ones (no index, or index = size + 1). All entries are validated before any is applied. |
+| [`model.part.add`](#modelpartadd) | command | engine | Adds an empty part (like a Blender object) and by default makes it the active part. |
+| [`model.part.list`](#modelpartlist) | query | engine | Parts with flags, offsets, voxel counts and bounds. |
+| [`model.part.remove`](#modelpartremove) | command | engine | Removes a part with its voxels; its children move to its parent. The last part cannot be removed. |
+| [`model.part.set`](#modelpartset) | command | engine | Changes a part: name, parent (0 = root), offset, visible, locked (locked parts refuse edits), active. |
+| [`model.paste`](#modelpaste) | command | engine | Pastes the clipboard into a part at `at` (default: where it was copied from), maps colours to the palette and selects the pasted voxels. |
+| [`model.primitive`](#modelprimitive) | command | engine | Draws a shape inscribed in the box min..max: box, ellipsoid, cylinder, cone, pyramid, torus (axis for cylinder/cone/pyramid/torus; flip puts the apex at the low end; hollow = shell thickness). |
+| [`model.projection`](#modelprojection) | query | engine | Silhouette of the model from a side as text: the nearest voxel's colour per pixel and its depth. |
+| [`model.redo`](#modelredo) | command | engine | Redoes `steps` undone changes (a new edit drops them). |
+| [`model.select`](#modelselect) | command | engine | Selects non-empty voxels of a part (default: the active part): by box (min..max), color (optionally within min..max), wand (connected from start; same_color=false: any colour), all, invert, none. mode: replace, add, subtract, intersect. The selection is not saved and not undone. |
+| [`model.selection`](#modelselection) | query | engine | The current selection (made by a person in the editor or by model.select): part, voxel count, bounds, colours. |
+| [`model.selection.delete`](#modelselectiondelete) | command | engine | Erases the selected voxels. |
+| [`model.selection.paint`](#modelselectionpaint) | command | engine | Recolours the selected voxels. |
+| [`model.set_voxels`](#modelset_voxels) | command | engine | Sets single voxels: [x, y, z, color] or [x, y, z] with the top-level colour (colour 0 / "empty" erases). Batch: up to 1 000 000 per call. |
+| [`model.stats`](#modelstats) | query | engine | Size and content: voxel count, bounds, colours used with counts, bricks, memory, 6-connected components (null if the bounds exceed 2^24 voxels). |
+| [`model.transform_selection`](#modeltransform_selection) | command | engine | Moves the selected voxels: mirror along an axis, rotate by quarter turns (right-hand rule) around the selection centre, then move by an offset; copy=true keeps the originals. The selection follows. |
+| [`model.undo`](#modelundo) | command | engine | Undoes the last `steps` changes of the model (each editing command is one step). |
 | [`profiler.tick_stats`](#profilertick_stats) | query | engine | Wall-clock tick durations since the last reset (the last 4096 ticks at most): mean, p50, p99 and max in ms. reset=true starts a new window after reading. Profiling only: logic never sees wall time. |
 | [`resource.get`](#resourceget) | query | engine | Reads a resource as JSON; with schema=true also returns its JSON Schema. |
 | [`resource.list`](#resourcelist) | query | engine | Lists world resources (engine and game singletons). |
@@ -209,6 +240,399 @@ Live bytes and allocations per memory tag.
 Вид: query · владелец: engine · стоимость: cheap · флаги: ai_exposed
 
 Без параметров.
+
+## `model.activate`
+
+Makes a model the default target of model.* commands.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `model` | integer ≥ 1 | **обязателен** | model id (default: the active model) |
+
+## `model.ascii_slice`
+
+One layer of the model as text: a character per voxel ('.' empty, legend maps characters to colours). Axis z reads like the front view, x like the right view, y like the top view.
+
+Вид: query · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `axis` | "x" / "y" / "z" | `"y"` |  |
+| `layer` | integer | **обязателен** | coordinate along axis |
+| `max` | array of integer | — | crop corner |
+| `min` | array of integer | — | crop corner (default: model bounds) |
+| `model` | integer ≥ 1 | — | model id (default: the active model) |
+| `part` | any | — | part id or name; default or "*": all visible parts |
+
+## `model.close`
+
+Closes a model (unsaved changes are lost; the result says if there were any).
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `model` | integer ≥ 1 | — | model id (default: the active model) |
+
+## `model.copy`
+
+Copies the selected voxels with their colours to the clipboard (shared by all open models).
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `model` | integer ≥ 1 | — | model id (default: the active model) |
+
+## `model.fill_box`
+
+Fills the box min..max (inclusive corners, any order) in the part: add, remove or paint.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `color` | any | — | palette index, palette name, "empty" or "#rrggbb[aa]" (added to the palette if new) |
+| `max` | array of integer | **обязателен** | opposite corner (inclusive) |
+| `min` | array of integer | **обязателен** | corner |
+| `mode` | "add" / "remove" / "paint" | `"add"` | add: write colour; remove: erase; paint: recolour non-empty voxels |
+| `model` | integer ≥ 1 | — | model id (default: the active model) |
+| `part` | any | — | part id or name (default: the active part) |
+
+## `model.flood_fill`
+
+Replaces the 6-connected region of voxels equal to the start voxel by `color` (empty regions too). Limited to min..max, by default the part's bounds grown by one voxel; `plane` keeps the fill in one layer.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `color` | any | **обязателен** | palette index, palette name, "empty" or "#rrggbb[aa]" (added to the palette if new) |
+| `max` | array of integer | — | limit corner |
+| `min` | array of integer | — | limit corner |
+| `model` | integer ≥ 1 | — | model id (default: the active model) |
+| `part` | any | — | part id or name (default: the active part) |
+| `plane` | "x" / "y" / "z" | — | 2D fill in the layer of start |
+| `start` | array of integer | **обязателен** | seed voxel |
+
+## `model.get_voxels`
+
+Voxels of the box min..max (up to 2^20): list of non-empty [x, y, z, color] or dense values.
+
+Вид: query · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `format` | "list" / "dense" | `"list"` |  |
+| `limit` | integer 1..100000 | `10000` |  |
+| `max` | array of integer | **обязателен** | corner |
+| `min` | array of integer | **обязателен** | corner |
+| `model` | integer ≥ 1 | — | model id (default: the active model) |
+| `part` | any | — | part id or name; default or "*": all visible parts |
+
+## `model.hash`
+
+Deterministic hash of the model (palette, parts, voxels). Equal commands on equal files give equal hashes.
+
+Вид: query · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `model` | integer ≥ 1 | — | model id (default: the active model) |
+
+## `model.history`
+
+Undo history: the newest `limit` steps with command, source, touched bricks and memory; `position` = number of applied steps. Old steps are evicted above the memory budget (512 MB).
+
+Вид: query · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `limit` | integer ≥ 1 | `50` |  |
+| `model` | integer ≥ 1 | — | model id (default: the active model) |
+
+## `model.line`
+
+Draws a line from..to: radius 0 is a connected one-voxel line, radius > 0 a capsule.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `color` | any | — | palette index, palette name, "empty" or "#rrggbb[aa]" (added to the palette if new) |
+| `from` | array of integer | **обязателен** | start voxel |
+| `mode` | "add" / "remove" / "paint" | `"add"` | add: write colour; remove: erase; paint: recolour non-empty voxels |
+| `model` | integer ≥ 1 | — | model id (default: the active model) |
+| `part` | any | — | part id or name (default: the active part) |
+| `radius` | number ≥ 0 | `0` |  |
+| `to` | array of integer | **обязателен** | end voxel |
+
+## `model.list`
+
+Open models with parts, voxel counts, path and dirty flag.
+
+Вид: query · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+Без параметров.
+
+## `model.new`
+
+Creates a voxel model with one empty part "body" and makes it active. Y is up, the model faces +Z; a voxel is a palette index (0 = empty).
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `name` | string | `"untitled"` |  |
+| `palette` | "default" / "empty" | `"default"` | default: 32 named colours (red, skin, wood...) |
+| `voxel_size` | number | `0.0625` | metres per voxel |
+
+## `model.paint`
+
+Recolours non-empty voxels of the part (only those of colour `from`, if given) inside min..max (default: the whole part).
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `color` | any | **обязателен** | palette index, palette name, "empty" or "#rrggbb[aa]" (added to the palette if new) |
+| `from` | any | — | palette index, palette name, "empty" or "#rrggbb[aa]" (added to the palette if new) |
+| `max` | array of integer | — | corner |
+| `min` | array of integer | — | corner |
+| `model` | integer ≥ 1 | — | model id (default: the active model) |
+| `part` | any | — | part id or name (default: the active part) |
+
+## `model.palette.get`
+
+Palette entries (index, colour, name, material) from `offset`.
+
+Вид: query · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `limit` | integer ≥ 1 | `256` |  |
+| `model` | integer ≥ 1 | — | model id (default: the active model) |
+| `offset` | integer ≥ 1 | `1` |  |
+
+## `model.palette.set`
+
+Changes palette entries or appends new ones (no index, or index = size + 1). All entries are validated before any is applied.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `entries` | array of object | **обязателен** |  |
+| `model` | integer ≥ 1 | — | model id (default: the active model) |
+
+## `model.part.add`
+
+Adds an empty part (like a Blender object) and by default makes it the active part.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `active` | boolean | `true` |  |
+| `model` | integer ≥ 1 | — | model id (default: the active model) |
+| `name` | string | **обязателен** |  |
+| `offset` | array of integer | — | translation in voxels |
+| `parent` | any | — |  |
+
+## `model.part.list`
+
+Parts with flags, offsets, voxel counts and bounds.
+
+Вид: query · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `model` | integer ≥ 1 | — | model id (default: the active model) |
+
+## `model.part.remove`
+
+Removes a part with its voxels; its children move to its parent. The last part cannot be removed.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `model` | integer ≥ 1 | — | model id (default: the active model) |
+| `part` | any | **обязателен** |  |
+
+## `model.part.set`
+
+Changes a part: name, parent (0 = root), offset, visible, locked (locked parts refuse edits), active.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `active` | boolean | — |  |
+| `locked` | boolean | — |  |
+| `model` | integer ≥ 1 | — | model id (default: the active model) |
+| `name` | string | — |  |
+| `offset` | array of integer | — | translation in voxels |
+| `parent` | any | — |  |
+| `part` | any | **обязателен** |  |
+| `visible` | boolean | — |  |
+
+## `model.paste`
+
+Pastes the clipboard into a part at `at` (default: where it was copied from), maps colours to the palette and selects the pasted voxels.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `at` | array of integer | — | position of the clipboard's min corner, part-local |
+| `model` | integer ≥ 1 | — | model id (default: the active model) |
+| `part` | any | — | part id or name (default: the active part) |
+
+## `model.primitive`
+
+Draws a shape inscribed in the box min..max: box, ellipsoid, cylinder, cone, pyramid, torus (axis for cylinder/cone/pyramid/torus; flip puts the apex at the low end; hollow = shell thickness).
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `axis` | "x" / "y" / "z" | `"y"` |  |
+| `color` | any | — | palette index, palette name, "empty" or "#rrggbb[aa]" (added to the palette if new) |
+| `flip` | boolean | `false` |  |
+| `hollow` | integer ≥ 0 | `0` |  |
+| `max` | array of integer | **обязателен** | opposite corner (inclusive) |
+| `min` | array of integer | **обязателен** | corner |
+| `mode` | "add" / "remove" / "paint" | `"add"` | add: write colour; remove: erase; paint: recolour non-empty voxels |
+| `model` | integer ≥ 1 | — | model id (default: the active model) |
+| `part` | any | — | part id or name (default: the active part) |
+| `shape` | "box" / "ellipsoid" / "cylinder" / "cone" / "pyramid" / "torus" | **обязателен** |  |
+
+## `model.projection`
+
+Silhouette of the model from a side as text: the nearest voxel's colour per pixel and its depth.
+
+Вид: query · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `max` | array of integer | — | crop corner |
+| `min` | array of integer | — | crop corner (default: model bounds) |
+| `model` | integer ≥ 1 | — | model id (default: the active model) |
+| `part` | any | — | part id or name; default or "*": all visible parts |
+| `view` | "front" / "back" / "left" / "right" / "top" / "bottom" | `"front"` |  |
+
+## `model.redo`
+
+Redoes `steps` undone changes (a new edit drops them).
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `model` | integer ≥ 1 | — | model id (default: the active model) |
+| `steps` | integer ≥ 1 | `1` |  |
+
+## `model.select`
+
+Selects non-empty voxels of a part (default: the active part): by box (min..max), color (optionally within min..max), wand (connected from start; same_color=false: any colour), all, invert, none. mode: replace, add, subtract, intersect. The selection is not saved and not undone.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `by` | "box" / "color" / "wand" / "all" / "invert" / "none" | **обязателен** |  |
+| `color` | any | — | palette index, palette name, "empty" or "#rrggbb[aa]" (added to the palette if new) |
+| `max` | array of integer | — | corner |
+| `min` | array of integer | — | corner |
+| `mode` | "replace" / "add" / "subtract" / "intersect" | `"replace"` |  |
+| `model` | integer ≥ 1 | — | model id (default: the active model) |
+| `part` | any | — | part id or name (default: the active part) |
+| `same_color` | boolean | `true` |  |
+| `start` | array of integer | — | wand seed voxel |
+
+## `model.selection`
+
+The current selection (made by a person in the editor or by model.select): part, voxel count, bounds, colours.
+
+Вид: query · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `model` | integer ≥ 1 | — | model id (default: the active model) |
+
+## `model.selection.delete`
+
+Erases the selected voxels.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `model` | integer ≥ 1 | — | model id (default: the active model) |
+
+## `model.selection.paint`
+
+Recolours the selected voxels.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `color` | any | **обязателен** | palette index, palette name, "empty" or "#rrggbb[aa]" (added to the palette if new) |
+| `model` | integer ≥ 1 | — | model id (default: the active model) |
+
+## `model.set_voxels`
+
+Sets single voxels: [x, y, z, color] or [x, y, z] with the top-level colour (colour 0 / "empty" erases). Batch: up to 1 000 000 per call.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `color` | any | — | palette index, palette name, "empty" or "#rrggbb[aa]" (added to the palette if new) |
+| `model` | integer ≥ 1 | — | model id (default: the active model) |
+| `part` | any | — | part id or name (default: the active part) |
+| `voxels` | array of array of any | **обязателен** |  |
+
+## `model.stats`
+
+Size and content: voxel count, bounds, colours used with counts, bricks, memory, 6-connected components (null if the bounds exceed 2^24 voxels).
+
+Вид: query · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `model` | integer ≥ 1 | — | model id (default: the active model) |
+| `part` | any | — | part id or name; default or "*": all visible parts |
+
+## `model.transform_selection`
+
+Moves the selected voxels: mirror along an axis, rotate by quarter turns (right-hand rule) around the selection centre, then move by an offset; copy=true keeps the originals. The selection follows.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `copy` | boolean | `false` |  |
+| `mirror` | "x" / "y" / "z" | — |  |
+| `model` | integer ≥ 1 | — | model id (default: the active model) |
+| `move` | array of integer | — | offset in voxels |
+| `rotate` | "x" / "y" / "z" | — |  |
+| `turns` | integer -3..3 | `1` |  |
+
+## `model.undo`
+
+Undoes the last `steps` changes of the model (each editing command is one step).
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `model` | integer ≥ 1 | — | model id (default: the active model) |
+| `steps` | integer ≥ 1 | `1` |  |
 
 ## `profiler.tick_stats`
 

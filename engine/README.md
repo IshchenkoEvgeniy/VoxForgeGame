@@ -7,15 +7,17 @@
 обёртка (`src/api/entry.cpp`, экспорт `vf_engine_run`), нативные тесты линкуют ту же
 библиотеку (ADR-023).
 
-## Модули (фаза 2, в работе)
+## Модули (фаза 3, в работе)
 | Модуль | Слой | Назначение |
 |---|---|---|
-| `src/core` | L0 | типы, assert, лог JSONL (`VF_INFO` …) + кольцевой буфер для `log.read`, память с тегами, интернированные строки, `JsonWriter`, Tracy-макросы |
+| `src/core` | L0 | типы, `IVec3`/`IBox` (`math.h`), assert, лог JSONL (`VF_INFO` …) + кольцевой буфер для `log.read`, память с тегами, интернированные строки, `JsonWriter`, Tracy-макросы |
 | `src/platform` | L1 | Win32: время, процесс, dll, файлы; TCP на localhost и криптослучайные байты (`net_win32.cpp`); окно и ввод на SDL3 (`window_sdl.cpp`) |
 | `src/reflect` | L2 | копии схем `VfTypeDesc` в памяти движка; JSON ⇄ struct; JSON Schema; миграция по именам полей |
 | `src/ecs` | L2 | сущности и компоненты поверх flecs (`World`): реестр компонентов с миграцией layout, запросы по таблицам, хэш мира; командные буферы с временными id (`CommandBuffer`) |
+| `src/voxel` | L2 | палитровые кирпичи 32³ (Uniform / Paletted 1–8 бит / Raw16), разреженный объём, журнал кирпичей для undo |
+| `src/model` | L2 | документ воксельной модели (палитра, части), операции правки, ASCII-срезы и проекции, сессия открытых моделей (`VfEngine::models`), фаза 3 |
 | `src/jobs` | L1 | пул потоков: ограниченные lock-free очереди по приоритетам, fork-join `parallel_for`, фоновые задачи (ADR-027) |
-| `src/command` | L5 | реестр команд и запросов, их выполнение, журнал `commands.jsonl`, встроенные команды (`builtin.cpp`, ECS — `builtin_ecs.cpp`), разбор параметров (`params.h`) |
+| `src/command` | L5 | реестр команд и запросов, их выполнение, журнал `commands.jsonl`, встроенные команды (`builtin.cpp`, ECS — `builtin_ecs.cpp`, модели — `builtin_model.cpp`), разбор параметров (`params.h`) |
 | `src/rpc` | L5 | JSON-RPC 2.0 сервер: TCP 127.0.0.1 с токеном или stdio (ADR-016) |
 | `src/app` | L5 | главный цикл (пауза, скорость, `run_tick`), аргументы, реестры систем, ресурсов и каналов событий (`events.*`), загрузка и горячая перезагрузка игры |
 | `src/api` | L6 | реализация таблицы `VfEngineApi`, экспорт `vf_engine_run` |

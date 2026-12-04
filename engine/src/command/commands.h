@@ -91,6 +91,7 @@ VfResult execute_command(VfEngine& e, std::string_view source, std::string_view 
 
 void register_builtin_commands(VfEngine& e); // builtin.cpp
 void register_ecs_commands(VfEngine& e);     // builtin_ecs.cpp
+void register_model_commands(VfEngine& e);   // builtin_model.cpp
 
 } // namespace vf
 

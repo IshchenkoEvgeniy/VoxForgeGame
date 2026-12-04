@@ -23,3 +23,5 @@ void run_ecs_tests(vf::test::Runner& t);
 void run_systems_tests(vf::test::Runner& t);
 void run_jobs_tests(vf::test::Runner& t);
 void run_events_tests(vf::test::Runner& t);
+void run_voxel_tests(vf::test::Runner& t);
+void run_model_tests(vf::test::Runner& t);

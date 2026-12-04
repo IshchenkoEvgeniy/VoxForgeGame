@@ -63,6 +63,11 @@ target/debug/vfctl.exe scenario --threads 1 <файл>  # сценарий с з
 MCP-сервер `vf-mcp` подключается через `.mcp.json` (нужна сборка: `cargo xtask build`).
 ECS (фаза 2): `ecs.components`, `ecs.query`, `entity.inspect/spawn/set/remove/destroy`, `world.hash`,
 `systems.list`, события `events.list/read/send`.
+Модели (фаза 3, E0): `model.new/list/close`, `model.palette.*`, `model.part.*`, правка
+`model.set_voxels/fill_box/primitive/line/flood_fill/paint`, зрение текстом
+`model.ascii_slice/projection/stats/get_voxels/hash`, история `model.undo/redo/history`,
+выделение `model.select/selection`, `model.selection.delete/paint`, `model.transform_selection`,
+`model.copy/paste`.
 Профилирование: `profiler.tick_stats` (время тика). Появятся позже (см. `docs/roadmap.md`):
 `world.*` (воксели), `view.*`, `profiler.frame_stats`, реплеи.
 Если команды ещё нет, так и скажите: полный список существующих — `cmd.list`.

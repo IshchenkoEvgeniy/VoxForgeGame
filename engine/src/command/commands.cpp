@@ -240,6 +240,8 @@ VfResult execute_command(VfEngine& e, std::string_view source, std::string_view 
 
     VfResult r = VF_OK;
     if (c->native) {
+        e.command_source = std::string(source); // model history: who made the change
+        e.command_name = cmd_name;
         r = c->native(e, params, out, error);
         if (r == VF_OK && kind == CmdKind::Command) {
             e.journal.record(e.tick, source, cmd_name, params_to_json(params));
