@@ -16,6 +16,9 @@
 | [`entity.remove`](#entityremove) | command | engine | Removes components from an entity. |
 | [`entity.set`](#entityset) | command | engine | Adds components to an entity or changes fields of existing ones (partial update). |
 | [`entity.spawn`](#entityspawn) | command | engine | Creates `count` entities with the given components (missing fields take defaults). Returns their ids. |
+| [`events.list`](#eventslist) | query | engine | Lists event channels with capacity per tick, events retained (last two ticks) and totals sent and dropped; with schema=true also their JSON Schema. |
+| [`events.read`](#eventsread) | query | engine | The newest retained events of a channel (events live two ticks), oldest first, each with the tick it was sent in. |
+| [`events.send`](#eventssend) | command | engine | Sends events as if a system had sent them (missing fields take defaults). Systems see them in their next run. |
 | [`game.reload`](#gamereload) | control | engine | Reloads the game module from disk now (state in engine resources survives). |
 | [`log.read`](#logread) | query | engine | Reads recent log records (newest `limit` matching, oldest first). Poll with since_seq = previous next_seq. |
 | [`mem.stats`](#memstats) | query | engine | Live bytes and allocations per memory tag. |
@@ -143,6 +146,38 @@ Creates `count` entities with the given components (missing fields take defaults
 |---|---|---|---|
 | `components` | object | — | {"<component>": {<fields>} \| null (defaults) \| true (tag)} |
 | `count` | integer 1..100000 | `1` |  |
+
+## `events.list`
+
+Lists event channels with capacity per tick, events retained (last two ticks) and totals sent and dropped; with schema=true also their JSON Schema.
+
+Вид: query · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `schema` | boolean | `false` |  |
+
+## `events.read`
+
+The newest retained events of a channel (events live two ticks), oldest first, each with the tick it was sent in.
+
+Вид: query · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `limit` | integer 1..10000 | `100` |  |
+| `name` | string | **обязателен** | event type, e.g. mygame:died |
+
+## `events.send`
+
+Sends events as if a system had sent them (missing fields take defaults). Systems see them in their next run.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed, dev_only, cheat
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `events` | array of object | **обязателен** |  |
+| `name` | string | **обязателен** |  |
 
 ## `game.reload`
 

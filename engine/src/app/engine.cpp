@@ -302,6 +302,7 @@ void run_tick(VfEngine& e) {
     ++e.tick;
     log::set_tick(e.tick);
     update_time_resource(e);
+    e.events.begin_tick(e.tick); // events live two ticks
     apply_pending_commands(e);
     for (VfPhaseId phase : kPhases) {
         // Includes the sync point: structural changes of the phase become visible to the next one.

@@ -1,7 +1,7 @@
 /*
  * vf_api.h — the ONLY public contract between the VoxForge engine (C++) and game modules (Rust).
  *
- * STATUS: DRAFT v0.4 — design sketch written alongside docs/architecture/02-cpp-rust-boundary.md.
+ * STATUS: DRAFT v0.5 — design sketch written alongside docs/architecture/02-cpp-rust-boundary.md.
  *         It will be refined during roadmap phases 0–3. Shape and rules matter more than exact names.
  *
  * Rules (see docs/rules/ffi.md):
@@ -20,7 +20,7 @@
 #include <stdint.h>
 
 #define VF_ABI_MAJOR 0u
-#define VF_ABI_MINOR 4u
+#define VF_ABI_MINOR 5u
 
 #if defined(_WIN32)
 #define VF_DLL_EXPORT __declspec(dllexport)
@@ -53,6 +53,7 @@ typedef uint32_t VfPhaseId;
 typedef uint32_t VfChannelId;  /* voxel channel                                                  */
 typedef uint32_t VfVoxelState; /* runtime numeric id of a voxel state; NEVER persisted raw        */
 typedef uint32_t VfStringId;   /* interned string                                                */
+typedef uint32_t VfEventId;    /* v0.5: typed event channel                                      */
 typedef uint64_t VfTick;
 typedef uint64_t VfJobHandle;
 typedef uint32_t VfResult;
@@ -469,6 +470,21 @@ typedef struct VfEngineApi {
     /* --- v0.3 --- */
     /* Finds a component type by name; fails with VF_ERR_SCHEMA_MISMATCH if its size != expected_size. */
     VfResult (*component_find)(VfEngine* e, VfStr name, uint32_t expected_size, VfComponentId* out_id);
+
+    /* --- v0.5: events (docs/architecture/03-ecs-and-simulation.md, "События") ---
+     * A typed channel of POD events. Systems send events into their task; the sync point after
+     * the phase merges them in task order. A system reads the events merged after its previous
+     * run, so it sees each event once: events of earlier phases of the same tick and of the
+     * previous tick (events live two ticks). Commands send immediately and read everything
+     * retained. `capacity` bounds events per tick (0 = 1024); extra events are dropped with a
+     * warning. VF_FIELD_ENTITY fields may hold provisional ids of the same task: the merge swaps
+     * in real ids. */
+    VfResult (*event_register)(VfEngine* e, const VfTypeDesc* desc, uint32_t capacity, VfEventId* out_id);
+    /* Fails with VF_ERR_SCHEMA_MISMATCH if the event's size != expected_size. */
+    VfResult (*event_find)(VfEngine* e, VfStr name, uint32_t expected_size, VfEventId* out_id);
+    VfResult (*events_send)(VfSystemCtx* ctx, VfEventId id, const void* data, uint32_t n);
+    /* *out_data points to *out_count events, valid only during the current call. */
+    VfResult (*events_read)(VfSystemCtx* ctx, VfEventId id, const void** out_data, uint32_t* out_count);
 } VfEngineApi;
 
 /* ===================================================================================== */

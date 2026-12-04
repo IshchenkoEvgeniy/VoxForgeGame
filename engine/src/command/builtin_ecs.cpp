@@ -389,6 +389,131 @@ VfResult entity_destroy(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string
     return VF_OK;
 }
 
+// ---- events ----
+
+VfResult events_list(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* error) {
+    if (!check_keys(p, {"schema"}, error))
+        return VF_ERR_INVALID_ARG;
+    bool schema = false;
+    if (!params::get_bool(p, "schema", false, &schema, error))
+        return VF_ERR_INVALID_ARG;
+    out.begin_array();
+    for (const EventChannel* c : e.events.all()) {
+        out.begin_object();
+        out.key("name");
+        out.string(c->type.name);
+        out.key("doc");
+        out.string(c->type.doc);
+        out.key("size");
+        out.u64(c->type.size);
+        out.key("capacity");
+        out.u64(c->capacity);
+        out.key("retained");
+        out.u64(c->count);
+        out.key("sent_total");
+        out.u64(c->sent_total);
+        out.key("dropped_total");
+        out.u64(c->dropped_total);
+        if (schema) {
+            out.key("schema");
+            reflect::write_json_schema(c->type, out);
+        }
+        out.end_object();
+    }
+    out.end_array();
+    return VF_OK;
+}
+
+EventChannel* parse_event(VfEngine& e, yyjson_val* p, std::string* error) {
+    std::string_view name;
+    if (!params::get_str(p, "name", &name, error, true)) {
+        return nullptr;
+    }
+    EventChannel* c = e.events.find(name);
+    if (!c) {
+        *error = std::format("unknown event '{}' (see events.list)", name);
+    }
+    return c;
+}
+
+VfResult events_read(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* error) {
+    if (!check_keys(p, {"name", "limit"}, error))
+        return VF_ERR_INVALID_ARG;
+    u64 limit = 0;
+    if (!params::get_u64(p, "limit", 100, 1, 10000, &limit, error))
+        return VF_ERR_INVALID_ARG;
+    const EventChannel* c = parse_event(e, p, error);
+    if (!c)
+        return VF_ERR_NOT_FOUND;
+    // The newest `limit` events, oldest first, with the tick each was merged in.
+    const u32 first = c->count > limit ? static_cast<u32>(c->count - limit) : 0;
+    out.begin_object();
+    out.key("name");
+    out.string(c->type.name);
+    out.key("retained");
+    out.u64(c->count);
+    out.key("events");
+    out.begin_array();
+    for (const EventChannel::Batch& b : c->batches) {
+        for (u32 i = std::max(b.first, first); i < b.first + b.count; ++i) {
+            out.begin_object();
+            out.key("tick");
+            out.u64(b.tick);
+            out.key("value");
+            reflect::encode_json(c->type, c->data.data() + static_cast<usize>(i) * c->type.size, out);
+            out.end_object();
+        }
+    }
+    out.end_array();
+    out.end_object();
+    return VF_OK;
+}
+
+VfResult events_send(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* error) {
+    if (!check_keys(p, {"name", "events"}, error))
+        return VF_ERR_INVALID_ARG;
+    EventChannel* c = parse_event(e, p, error);
+    if (!c)
+        return VF_ERR_NOT_FOUND;
+    yyjson_val* arr = params::get(p, "events");
+    if (!arr || !yyjson_is_arr(arr) || yyjson_arr_size(arr) == 0) {
+        *error = "'events' must be a non-empty array of event objects ({} = defaults)";
+        return VF_ERR_INVALID_ARG;
+    }
+    if (yyjson_arr_size(arr) > c->capacity) {
+        *error = std::format("{} events exceed the capacity of '{}' ({} per tick)", yyjson_arr_size(arr),
+                             c->type.name, c->capacity);
+        return VF_ERR_INVALID_ARG;
+    }
+    std::vector<u8> data(yyjson_arr_size(arr) * c->type.size);
+    size_t idx, max;
+    yyjson_val* v;
+    yyjson_arr_foreach(arr, idx, max, v) {
+        u8* dst = data.data() + idx * c->type.size;
+        reflect::init_defaults(c->type, dst);
+        if (!yyjson_is_obj(v)) {
+            *error = std::format("events[{}] must be an object", idx);
+            return VF_ERR_INVALID_ARG;
+        }
+        std::string e2;
+        if (!reflect::decode_json_merge(c->type, v, dst, &e2)) {
+            *error = std::format("events[{}]: {}", idx, e2);
+            return VF_ERR_INVALID_ARG;
+        }
+    }
+    const u32 n = static_cast<u32>(yyjson_arr_size(arr));
+    e.events.begin_merge(e.tick);
+    const u32 taken = e.events.append(*c, data.data(), n);
+    e.events.end_merge();
+    out.begin_object();
+    out.key("sent");
+    out.u64(taken);
+    out.key("dropped");
+    out.u64(n - taken);
+    out.end_object();
+    return VF_OK;
+}
+
 constexpr const char* kNoParams = R"({"type":"object","properties":{},"additionalProperties":false})";
 constexpr u32 kEdit = VF_CMD_FLAG_AI_EXPOSED | VF_CMD_FLAG_DEV_ONLY | VF_CMD_FLAG_CHEAT;
 
@@ -410,6 +535,21 @@ void register_ecs_commands(VfEngine& e) {
          "All components of one entity with their values (tags as true).",
          R"({"type":"object","properties":{"id":{"type":"integer","minimum":1,"description":"entity id"}},"required":["id"],"additionalProperties":false})",
          entity_inspect},
+        {"events.list", CmdKind::Query, VF_CMD_FLAG_AI_EXPOSED,
+         "Lists event channels with capacity per tick, events retained (last two ticks) and totals sent "
+         "and dropped; with schema=true also their JSON Schema.",
+         R"({"type":"object","properties":{"schema":{"type":"boolean","default":false}},"additionalProperties":false})",
+         events_list},
+        {"events.read", CmdKind::Query, VF_CMD_FLAG_AI_EXPOSED,
+         "The newest retained events of a channel (events live two ticks), oldest first, each with the "
+         "tick it was sent in.",
+         R"({"type":"object","properties":{"name":{"type":"string","description":"event type, e.g. mygame:died"},"limit":{"type":"integer","minimum":1,"maximum":10000,"default":100}},"required":["name"],"additionalProperties":false})",
+         events_read},
+        {"events.send", CmdKind::Command, kEdit,
+         "Sends events as if a system had sent them (missing fields take defaults). Systems see them in "
+         "their next run.",
+         R"({"type":"object","properties":{"name":{"type":"string"},"events":{"type":"array","items":{"type":"object"},"minItems":1}},"required":["name","events"],"additionalProperties":false})",
+         events_send},
         {"world.hash", CmdKind::Query, VF_CMD_FLAG_AI_EXPOSED,
          "Deterministic hash of the world state (saved components of all entities and game resources). "
          "Equal seeds and command journals must give equal hashes.",

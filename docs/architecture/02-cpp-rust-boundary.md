@@ -171,6 +171,10 @@ fn hunger(ctx: &mut SysCtx, rows: Iter<(Write<Needs>, Read<Metabolism>)>) -> vf:
 - **Ресурсы** — блоки памяти движка по имени (`resource_register` / `resource_find` /
   `resource_get`). Rust получает `&mut T` только на время вызова системы или команды.
   `resource_find` сверяет размер, чтобы старый код не прочитал чужой layout.
+- **События** (фаза 2.4, ABI v0.5) — каналы движка по имени (`event_register` / `event_find` /
+  `events_send` / `events_read`). Rust: `app.event::<T>(capacity)`, `ctx.send(&[T])`, а
+  `ctx.events::<T>()` возвращает `&[T]` только на время вызова. Устройство описано в главе 03,
+  «События».
 - Команда из игрового кода (`ctx.submit(&cmd)` → `command_submit`) сразу кодируется в JSON
   по схеме и ставится в очередь. К моменту применения dll может быть уже другой.
 

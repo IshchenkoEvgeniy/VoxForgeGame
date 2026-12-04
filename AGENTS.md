@@ -59,7 +59,8 @@ target/debug/vfctl.exe scenario --threads 1 <файл>  # сценарий с з
 только движок. Инструменты (`vfctl`, `vf-mcp`, сценарии) работают в текущем Cargo workspace
 (движок или репозиторий игры), игру берут из `--game <имя|путь>` или `VF_GAME`.
 MCP-сервер `vf-mcp` подключается через `.mcp.json` (нужна сборка: `cargo xtask build`).
-ECS (фаза 2): `ecs.components`, `ecs.query`, `entity.inspect/spawn/set/remove/destroy`, `world.hash`.
+ECS (фаза 2): `ecs.components`, `ecs.query`, `entity.inspect/spawn/set/remove/destroy`, `world.hash`,
+`systems.list`, события `events.list/read/send`.
 Появятся позже (см. `docs/roadmap.md`): `bench`, `world.*` (воксели), `view.*`, реплеи.
 Если команды ещё нет, так и скажите: полный список существующих — `cmd.list`.
 

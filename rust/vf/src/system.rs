@@ -118,6 +118,47 @@ impl SysCtx<'_> {
         Ok(ptr.cast::<R>())
     }
 
+    // ---- events ----
+
+    /// Sends events (one boundary call per batch). In a system they are merged after the phase
+    /// in a deterministic order; readers see them in their next run. Entity fields may hold ids
+    /// just returned by [`spawn`](Self::spawn) in this call: the engine swaps in the real ids.
+    pub fn send<E: crate::Event>(&mut self, events: &[E]) -> Result<()> {
+        if events.is_empty() {
+            return Ok(());
+        }
+        let api = crate::engine::api().ok_or_else(|| Error::not_implemented("engine connection"))?;
+        let send = api.events_send.ok_or_else(|| Error::not_implemented("events_send"))?;
+        let id = crate::event::event_id::<E>()?;
+        // SAFETY: `events` is a valid slice of plain-data values for the call.
+        Error::check(unsafe { send(self.raw, id, events.as_ptr().cast(), events.len() as u32) })
+    }
+
+    /// Events of type `E` merged since this system's previous run, oldest first (in a command:
+    /// all retained events). In a query system every call of the run sees the same events, so
+    /// read them in a system without a query (`Q = ()`) unless that is what you want.
+    pub fn events<E: crate::Event>(&self) -> Result<&[E]> {
+        let api = crate::engine::api().ok_or_else(|| Error::not_implemented("engine connection"))?;
+        let read = api.events_read.ok_or_else(|| Error::not_implemented("events_read"))?;
+        let id = crate::event::event_id::<E>()?;
+        let mut ptr: *const c_void = core::ptr::null();
+        let mut n = 0u32;
+        // SAFETY: `raw` is the live context; valid out-pointers.
+        Error::check(unsafe { read(self.raw, id, &mut ptr, &mut n) })?;
+        if n == 0 {
+            return Ok(&[]);
+        }
+        if ptr.is_null() || !(ptr as usize).is_multiple_of(align_of::<E>()) {
+            return Err(Error::new(
+                sys::VF_ERR_SCHEMA_MISMATCH,
+                format!("event '{}' data is misaligned", E::NAME),
+            ));
+        }
+        // SAFETY: event_find checked the size; the engine keeps the data unchanged during the
+        // invocation, which `&self` cannot outlive.
+        Ok(unsafe { core::slice::from_raw_parts(ptr.cast::<E>(), n as usize) })
+    }
+
     // ---- entities (one boundary call per batch) ----
 
     /// Creates one entity per row of the column tuple, e.g. `ctx.spawn((&pos[..], &vel[..]))`.

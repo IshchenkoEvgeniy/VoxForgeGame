@@ -1,6 +1,7 @@
 #pragma once
 
 #include "app/args.h"
+#include "app/events.h"
 #include "app/game_module.h"
 #include "app/resources.h"
 #include "app/systems.h"
@@ -24,6 +25,7 @@ struct VfEngine {
     vf::LaunchArgs args;
     vf::SystemRegistry systems;
     vf::ResourceRegistry resources;
+    vf::EventRegistry events;
     vf::ecs::World world;
     vf::ecs::CommandBuffer command_buffer; // commands: direct mode (main thread, between ticks)
     vf::CommandRegistry commands;

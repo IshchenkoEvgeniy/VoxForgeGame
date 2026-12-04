@@ -33,6 +33,7 @@ int main() {
     run_ecs_tests(t);
     run_jobs_tests(t);
     run_systems_tests(t);
+    run_events_tests(t);
 
     vf::log::shutdown();
     std::printf("%d checks, %d failures\n", t.checks, t.failures);

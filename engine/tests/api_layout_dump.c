@@ -190,6 +190,10 @@ int main(void) {
     F(VfEngineApi, resource_find);
     F(VfEngineApi, error_set);
     F(VfEngineApi, component_find);
+    F(VfEngineApi, event_register);
+    F(VfEngineApi, event_find);
+    F(VfEngineApi, events_send);
+    F(VfEngineApi, events_read);
 
     S(VfSimTime);
     F(VfSimTime, tick);

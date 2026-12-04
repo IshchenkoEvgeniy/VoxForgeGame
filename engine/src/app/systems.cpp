@@ -198,6 +198,11 @@ VfResult SystemRegistry::add(const VfSystemDesc& desc, u32 owner, ecs::World& wo
         }
     }
 
+    for (const auto& [saved_name, seen] : m_saved_events) {
+        if (saved_name == e.name) {
+            e.events_seen = e.events_after = seen;
+        }
+    }
     e.id = m_next_id++;
     if (out_id) {
         *out_id = e.id;
@@ -208,9 +213,12 @@ VfResult SystemRegistry::add(const VfSystemDesc& desc, u32 owner, ecs::World& wo
 }
 
 void SystemRegistry::remove_owner(u32 owner, ecs::World& world) {
+    m_saved_events.clear();
     for (const SystemEntry& s : m_systems) {
         if (s.owner == owner) {
             world.query_destroy(s.query);
+            // A reloaded system continues where it stopped: it must not read events twice.
+            m_saved_events.emplace_back(s.name, s.events_seen);
         }
     }
     std::erase_if(m_systems, [owner](const SystemEntry& s) { return s.owner == owner; });
@@ -488,20 +496,39 @@ void SystemRegistry::run_phase(VfEngine& engine, VfPhaseId phase, u64 tick, floa
         {
             ZoneScopedN("gather");
             for (; k < order.size() && m_systems[order[k]].wave == wave; ++k) {
-                const SystemEntry& s = m_systems[order[k]];
-                if (s.enabled) {
-                    gather(engine, s, order[k], tick, dt);
+                SystemEntry& s = m_systems[order[k]];
+                if (!s.enabled) {
+                    continue;
                 }
+                if (s.query != 0 || tick % s.every_n_ticks == 0) {
+                    // This run reads the events merged since the previous one.
+                    s.events_after = s.events_seen;
+                    s.events_seen = engine.events.generation();
+                }
+                gather(engine, s, order[k], tick, dt);
             }
         }
         run_wave(engine, first_task);
     }
 
-    // Sync point: structural changes of the phase, then commands submitted by it, in task order.
+    // Sync point: structural changes of the phase, then its events and the commands submitted by
+    // it, in task order.
     ZoneScopedN("sync");
+    engine.events.begin_merge(tick);
     for (usize i = 0; i < m_task_count; ++i) {
         SystemTask& t = *m_tasks[i];
         t.cmds.flush();
+        for (const SystemTask::EventRecord& r : t.events) {
+            EventChannel* c = engine.events.get(r.id);
+            if (!c) {
+                continue;
+            }
+            u8* data = t.event_data.data() + r.offset;
+            t.cmds.resolve_entity_fields(c->type, data, r.n); // provisional ids -> real ids
+            engine.events.append(*c, data, r.n);
+        }
+        t.events.clear();
+        t.event_data.clear();
         for (PendingCommand& c : t.submitted) {
             if (engine.pending_commands.size() >= kMaxPendingCommands) {
                 VF_WARN("systems", "pending command queue is full ({}): '{}' from system '{}' dropped",
@@ -512,6 +539,7 @@ void SystemRegistry::run_phase(VfEngine& engine, VfPhaseId phase, u64 tick, floa
         }
         t.submitted.clear();
     }
+    engine.events.end_merge();
     m_task_count = 0;
 }
 

@@ -290,6 +290,87 @@
     },
     {
       "cost": "cheap",
+      "doc": "Lists event channels with capacity per tick, events retained (last two ticks) and totals sent and dropped; with schema=true also their JSON Schema.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "query",
+      "name": "events.list",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "schema": {
+            "default": false,
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "The newest retained events of a channel (events live two ticks), oldest first, each with the tick it was sent in.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "query",
+      "name": "events.read",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "limit": {
+            "default": 100,
+            "maximum": 10000,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "name": {
+            "description": "event type, e.g. mygame:died",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Sends events as if a system had sent them (missing fields take defaults). Systems see them in their next run.",
+      "flags": [
+        "ai_exposed",
+        "dev_only",
+        "cheat"
+      ],
+      "kind": "command",
+      "name": "events.send",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "events": {
+            "items": {
+              "type": "object"
+            },
+            "minItems": 1,
+            "type": "array"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "events"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
       "doc": "Reloads the game module from disk now (state in engine resources survives).",
       "flags": [
         "ai_exposed"

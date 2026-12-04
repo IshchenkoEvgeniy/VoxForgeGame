@@ -52,13 +52,19 @@ VfEntity CommandBuffer::resolve(VfEntity e) const {
         return e;
     }
     const u32 index = static_cast<u32>(e);
-    return owns(e) && index < m_resolved.size() ? m_resolved[index] : 0;
+    // Not owns(): it also works after flush (which resets the issue counter), for task events.
+    const u32 slot = static_cast<u32>((e >> 32) & 0x7fffffffu);
+    return slot == m_slot && index < m_resolved.size() ? m_resolved[index] : 0;
 }
 
 void CommandBuffer::fix_entity_fields(const ComponentEntry& c, u8* values, u32 n) const {
+    resolve_entity_fields(c.type, values, n);
+}
+
+void CommandBuffer::resolve_entity_fields(const reflect::TypeInfo& type, u8* values, u32 n) const {
     for (u32 i = 0; i < n; ++i) {
-        u8* value = values + static_cast<usize>(i) * c.type.size;
-        for (const reflect::FieldInfo& f : c.type.fields) {
+        u8* value = values + static_cast<usize>(i) * type.size;
+        for (const reflect::FieldInfo& f : type.fields) {
             if (f.type != VF_FIELD_ENTITY) {
                 continue;
             }

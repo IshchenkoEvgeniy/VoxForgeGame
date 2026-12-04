@@ -55,6 +55,10 @@ struct SystemEntry {
     u32 owner = kOwnerEngine;
     u32 wave = 0; // systems of one wave of a phase run in parallel
     bool enabled = true;
+    // Events (EventRegistry generations): the system reads events merged after `events_after`;
+    // `events_seen` is the generation at the start of its latest run.
+    u64 events_after = 0;
+    u64 events_seen = 0;
 
     bool main_thread() const {
         return (flags & (VF_SYSTEM_FLAG_MAIN_THREAD | VF_SYSTEM_FLAG_EXCLUSIVE)) != 0;
@@ -100,6 +104,13 @@ struct SystemTask {
     ecs::CommandBuffer cmds;
     std::vector<PendingCommand> submitted; // command_submit from the task
     std::vector<LogRecord> logs;           // game log lines from the task
+    struct EventRecord {
+        VfEventId id;
+        u32 n;
+        usize offset; // into event_data
+    };
+    std::vector<EventRecord> events; // events_send from the task, merged at the sync point
+    std::vector<u8> event_data;
     VfResult result = VF_OK;
 };
 
@@ -143,6 +154,7 @@ class SystemRegistry {
     usize m_wave_begin = 0;                        // first task of the wave being run
     std::unique_ptr<std::atomic<u8>[]> m_panicked; // per system, set by tasks on any thread
     usize m_panicked_size = 0;
+    std::vector<std::pair<std::string, u64>> m_saved_events; // event cursors across a reload
 };
 
 } // namespace vf
