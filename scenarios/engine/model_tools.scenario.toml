@@ -1,0 +1,171 @@
+description = "editor tools as commands: a brush stroke grouped into one undo step (and recorded as a recipe), face / grow / shrink / rect / lasso selections, extrude by copying the selection"
+
+[setup]
+game = "none"
+seed = 1
+
+[[step]]
+cmd = "model.new"
+args = { name = "tools" }
+
+[[step]]
+cmd = "model.fill_box"
+args = { min = [0, 0, 0], max = [7, 3, 7], color = "stone" }
+expect = { changed = 256 }
+
+# ---- a stroke: several brush commands, one undo step ----
+
+[[step]]
+cmd = "model.history.begin_group"
+args = { label = "model.brush" }
+
+# Undo is refused while a group is open, and so is a second group.
+[[step]]
+cmd = "model.undo"
+expect_error = "a group of edits is open"
+
+[[step]]
+cmd = "model.history.begin_group"
+expect_error = "a group is already open"
+
+[[step]]
+cmd = "model.brush"
+args = { points = [[0, 4, 0], [7, 4, 0]], color = "red", radius = 0, shape = "cube" }
+expect = { changed = 8 }
+
+[[step]]
+cmd = "model.brush"
+args = { points = [[7, 4, 0], [7, 4, 7]], color = "red", radius = 0, shape = "cube" }
+expect = { changed = 7 }
+
+# A failed command inside the group is not part of it.
+[[step]]
+cmd = "model.brush"
+args = { points = [[0, 4, 0]], color = "no-such-colour" }
+expect_error = "colour"
+
+[[step]]
+cmd = "model.history.end_group"
+expect = { step = true, position = 2 }
+
+[[step]]
+cmd = "model.history.end_group"
+expect_error = "no group is open"
+
+[[step]]
+cmd = "model.history"
+expect = { count = 2, steps = [{ index = 0, label = "model.fill_box" }, { index = 1, label = "model.brush", source = "rpc" }] }
+
+[[step]]
+cmd = "model.hash"
+expect = { hash = "f3c839156ff5f421", voxels = 271 }
+
+[[step]]
+cmd = "model.undo"
+expect = { undone = 1 }
+
+[[step]]
+cmd = "model.hash"
+expect = { voxels = 256 }
+
+[[step]]
+cmd = "model.redo"
+
+[[step]]
+cmd = "model.hash"
+expect = { hash = "f3c839156ff5f421" }
+
+# The group is recorded as the commands it was made of: replaying them gives the same model.
+[[step]]
+cmd = "model.recipe.record"
+expect = { steps = 3 }
+
+[[step]]
+cmd = "model.recipe.record"
+args = { path = "target/vf-scenario-out/tools.recipe.toml" }
+
+[[step]]
+cmd = "model.new"
+args = { name = "replay" }
+
+[[step]]
+cmd = "model.recipe.run"
+args = { file = "target/vf-scenario-out/tools.recipe.toml" }
+
+[[step]]
+cmd = "model.hash"
+expect = { hash = "f3c839156ff5f421" }
+
+[[step]]
+cmd = "model.close"
+
+[[step]]
+cmd = "model.activate"
+args = { model = 1 }
+
+# ---- selections ----
+
+# The top face: the block's top layer is covered by the red stroke along two edges.
+[[step]]
+cmd = "model.select"
+args = { by = "face", start = [3, 3, 3], normal = [0, 1, 0] }
+expect = { count = 49 }
+
+[[step]]
+cmd = "model.select"
+args = { by = "face", start = [3, 2, 3], normal = [0, 1, 0] }
+expect_error = "neighbour in direction 'normal' is empty"
+
+[[step]]
+cmd = "model.select"
+args = { by = "grow" }
+expect = { count = 112 } # 49 below, 14 stroke-covered neighbours in the layer
+
+[[step]]
+cmd = "model.select"
+args = { by = "shrink" }
+expect = { count = 49 }
+
+# Screen selections with a fixed camera: top view, orthographic, centred on the block.
+[[step]]
+cmd = "view.camera"
+args = { view = "top", ortho = true, target = [4, 2, 4], distance = 40 }
+
+[[step]]
+cmd = "model.select"
+args = { by = "rect", rect = [0, 0, 640, 720] }
+expect = { count = 132, bounds = { min = [0, 0, 0], max = [3, 4, 7] } } # the left half: x 0..3
+
+[[step]]
+cmd = "model.select"
+args = { by = "rect", rect = [640, 0, 1280, 720], mode = "add" }
+expect = { count = 271 }
+
+[[step]]
+cmd = "model.select"
+args = { by = "lasso", lasso = [[0, 0], [1280, 0], [1280, 720], [0, 720]] }
+expect = { count = 271 }
+
+[[step]]
+cmd = "model.select"
+args = { by = "lasso", lasso = [[0, 0], [10, 0]] }
+expect_error = "lasso"
+
+# ---- extrude: copy the selected face one voxel along its normal ----
+
+[[step]]
+cmd = "model.select"
+args = { by = "face", start = [3, 3, 3], normal = [0, 1, 0] }
+expect = { count = 49 }
+
+[[step]]
+cmd = "model.transform_selection"
+args = { move = [0, 1, 0], copy = true }
+
+[[step]]
+cmd = "model.hash"
+expect = { voxels = 320 }
+
+[[step]]
+cmd = "model.selection"
+expect = { count = 49, bounds = { min = [0, 4, 1], max = [6, 4, 7] } }

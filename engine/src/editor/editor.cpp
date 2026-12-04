@@ -1,0 +1,759 @@
+#include "editor/editor.h"
+
+#include "app/engine.h"
+#include "command/commands.h"
+#include "core/json.h"
+#include "core/log.h"
+#include "editor/json.h"
+#include "platform/platform.h"
+#include "render/renderer.h"
+
+#include <algorithm>
+#include <cstdio>
+#include <cstring>
+#include <format>
+#include <imgui.h>
+#include <imgui_internal.h>
+#include <yyjson.h>
+
+namespace vf::editor {
+namespace {
+
+constexpr platform::FileFilter kModelFilters[] = {{"VoxForge model (*.vfmodel.toml)", "toml"}};
+constexpr platform::FileFilter kVoxFilters[] = {{"MagicaVoxel (*.vox)", "vox"}};
+constexpr u64 kNotificationNs = 5'000'000'000ull;
+
+bool ends_with(std::string_view s, std::string_view suffix) {
+    return s.size() >= suffix.size() && s.compare(s.size() - suffix.size(), suffix.size(), suffix) == 0;
+}
+
+// "x", "x.toml", "x.vfmodel" -> "x.vfmodel.toml".
+std::string model_path(std::string path) {
+    if (ends_with(path, ".vfmodel.toml")) {
+        return path;
+    }
+    if (ends_with(path, ".toml")) {
+        path.resize(path.size() - 5);
+    }
+    if (ends_with(path, ".vfmodel")) {
+        path.resize(path.size() - 8);
+    }
+    return path + ".vfmodel.toml";
+}
+
+// ---- persistent settings: a [VoxForge][Editor] section of the ImGui ini file ----
+
+void* settings_open(ImGuiContext*, ImGuiSettingsHandler* h, const char* name) {
+    return std::strcmp(name, "Editor") == 0 ? h->UserData : nullptr;
+}
+
+} // namespace
+
+// Settings read/write need the editor's private fields.
+struct SettingsAccess {
+    static void read_line(ImGuiContext*, ImGuiSettingsHandler*, void* entry, const char* line) {
+        auto* ed = static_cast<Editor*>(entry);
+        char text[16] = {};
+        float f = 0;
+        int i = 0;
+        if (std::sscanf(line, "language=%15s", text) == 1) {
+            ed->m_language_setting = text;
+        } else if (std::sscanf(line, "scale=%f", &f) == 1) {
+            ed->m_scale_setting = f;
+        } else if (std::sscanf(line, "outliner=%d", &i) == 1) {
+            ed->m_show_outliner = i != 0;
+        } else if (std::sscanf(line, "properties=%d", &i) == 1) {
+            ed->m_show_properties = i != 0;
+        } else if (std::sscanf(line, "palette=%d", &i) == 1) {
+            ed->m_show_palette = i != 0;
+        } else if (std::sscanf(line, "tools=%d", &i) == 1) {
+            ed->m_show_tools = i != 0;
+        } else if (std::sscanf(line, "history=%d", &i) == 1) {
+            ed->m_show_history = i != 0;
+        }
+    }
+    static void apply_all(ImGuiContext*, ImGuiSettingsHandler* h) {
+        auto* ed = static_cast<Editor*>(h->UserData);
+        ed->apply_language();
+        ed->m_ui.set_scale(ed->m_scale_setting);
+    }
+    static void write_all(ImGuiContext*, ImGuiSettingsHandler* h, ImGuiTextBuffer* buf) {
+        auto* ed = static_cast<Editor*>(h->UserData);
+        buf->appendf("[%s][Editor]\n", h->TypeName);
+        buf->appendf("language=%s\n", ed->m_language_setting.c_str());
+        buf->appendf("scale=%.2f\n", ed->m_ui.scale());
+        buf->appendf("tools=%d\n", ed->m_show_tools ? 1 : 0);
+        buf->appendf("outliner=%d\nproperties=%d\npalette=%d\nhistory=%d\n\n", ed->m_show_outliner ? 1 : 0,
+                     ed->m_show_properties ? 1 : 0, ed->m_show_palette ? 1 : 0, ed->m_show_history ? 1 : 0);
+    }
+};
+
+bool Editor::init(VfEngine& e, std::string* error) {
+    m_window = e.window;
+    if (!m_ui.init(e.window, *e.renderer, platform::user_config_dir() + "editor.ini", error)) {
+        return false;
+    }
+    register_settings();
+    apply_language();
+    return true;
+}
+
+void Editor::shutdown() {
+    if (m_ui.ready()) {
+        ImGui::SaveIniSettingsToDisk(ImGui::GetIO().IniFilename);
+    }
+    m_ui.shutdown();
+}
+
+void Editor::register_settings() {
+    ImGuiSettingsHandler h;
+    h.TypeName = "VoxForge";
+    h.TypeHash = ImHashStr("VoxForge");
+    h.ReadOpenFn = settings_open;
+    h.ReadLineFn = SettingsAccess::read_line;
+    h.ApplyAllFn = SettingsAccess::apply_all;
+    h.WriteAllFn = SettingsAccess::write_all;
+    h.UserData = this;
+    ImGui::AddSettingsHandler(&h);
+}
+
+void Editor::apply_language() {
+    ui::Language lang = ui::Language::Russian;
+    if (!ui::language_from_code(m_language_setting, &lang)) {
+        m_language_setting = "ru";
+    }
+    m_ui.i18n().set_language(lang);
+    m_title_tools = std::string(tr("Tools")) + "###tools";
+    m_title_outliner = std::string(tr("Outliner")) + "###outliner";
+    m_title_properties = std::string(tr("Properties")) + "###properties";
+    m_title_palette = std::string(tr("Palette")) + "###palette";
+    m_title_history = std::string(tr("History")) + "###history";
+    m_title_settings = std::string(tr("Settings")) + "###settings";
+    m_title_about = std::string(tr("About VoxForge")) + "###about";
+}
+
+bool Editor::run(VfEngine& e, std::string_view name, std::string_view params_json, std::string* result) {
+    yyjson_doc* doc = yyjson_read(params_json.data(), params_json.size(), 0);
+    JsonWriter out;
+    std::string error;
+    const VfResult r =
+        execute_command(e, "user", name, doc ? yyjson_doc_get_root(doc) : nullptr, out, &error);
+    yyjson_doc_free(doc);
+    if (r != VF_OK) {
+        VF_WARN("editor", "{} failed: {}", name, error);
+        notify(std::format("{}: {}", name, error), true);
+        return false;
+    }
+    if (result) {
+        *result = out.str();
+    }
+    return true;
+}
+
+void Editor::notify(std::string text, bool error) {
+    if (m_notes.size() == kMaxNotifications) {
+        m_notes.erase(m_notes.begin());
+    }
+    m_notes.push_back({std::move(text), error, platform::now_ns() + kNotificationNs});
+}
+
+// ---- frame ----
+
+void Editor::frame(VfEngine& e, const platform::WindowEvents& ev) {
+    dialog_results(e);
+    m_in_frame = true;
+    m_ui.begin_frame();
+
+    main_menu(e);
+    status_bar(e);
+    dockspace(e);
+    if (m_show_tools) {
+        tools_panel(e);
+    }
+    if (m_show_outliner) {
+        outliner(e);
+    }
+    if (m_show_properties) {
+        properties(e);
+    }
+    if (m_show_palette) {
+        palette(e);
+    }
+    if (m_show_history) {
+        history(e);
+    }
+    if (m_focus_properties > 0) { // a new default layout shows the Properties tab, not History
+        --m_focus_properties;
+        ImGui::SetWindowFocus(m_title_properties.c_str());
+    }
+    if (m_show_settings) {
+        settings_window();
+    }
+    if (m_show_about) {
+        about_window();
+    }
+    if (m_show_demo) {
+        ImGui::ShowDemoWindow(&m_show_demo);
+    }
+    unsaved_modal(e);
+    notifications();
+    hotkeys(e, ev);
+    tool_hotkeys(e, ev);
+    add_menu(e);
+
+    // The viewport: the central area between the panels, in drawable pixels.
+    const ImGuiIO& io = ImGui::GetIO();
+    const ImGuiViewport* vp = ImGui::GetMainViewport();
+    if (const ImGuiDockNode* c = ImGui::DockBuilderGetCentralNode(m_dock_id)) {
+        const f32 sx = io.DisplayFramebufferScale.x, sy = io.DisplayFramebufferScale.y;
+        e.view.rect_x = static_cast<i32>((c->Pos.x - vp->Pos.x) * sx);
+        e.view.rect_y = static_cast<i32>((c->Pos.y - vp->Pos.y) * sy);
+        e.view.rect_w = static_cast<u32>(std::max(1.0f, c->Size.x * sx));
+        e.view.rect_h = static_cast<u32>(std::max(1.0f, c->Size.y * sy));
+    }
+    const f32 mx = ev.mouse_x - static_cast<f32>(e.view.rect_x);
+    const f32 my = ev.mouse_y - static_cast<f32>(e.view.rect_y);
+    const bool in_rect =
+        mx >= 0 && my >= 0 && mx < static_cast<f32>(e.view.rect_w) && my < static_cast<f32>(e.view.rect_h);
+    const bool over_view = in_rect && !io.WantCaptureMouse;
+    const bool any_down = ev.left || ev.middle || ev.right;
+    if (!any_down) {
+        m_drag_view = false;
+    } else if (over_view) {
+        m_drag_view = true;
+    }
+    platform::WindowEvents view_ev = ev;
+    if (!over_view && !m_drag_view) {
+        view_ev.mouse_dx = view_ev.mouse_dy = 0;
+        view_ev.left = view_ev.middle = view_ev.right = false;
+    }
+    if (!over_view) {
+        view_ev.wheel = 0;
+    }
+    if (io.WantTextInput) {
+        view_ev.key_count = 0;
+    }
+    viewport_input(e, view_ev, static_cast<f32>(e.view.rect_h));
+    if (over_view) {
+        viewport_hover(e, ev);
+    } else {
+        m_hover = ViewportHit{};
+    }
+    tool_input(e, ev, over_view);
+    tool_overlay(e);
+    last_op_panel(e);
+
+    m_ui.end_frame();
+    m_in_frame = false;
+}
+
+void Editor::viewport_hover(VfEngine& e, const platform::WindowEvents& ev) {
+    render::Vec3 origin, dir;
+    viewport_ray(e, ev.mouse_x - static_cast<f32>(e.view.rect_x),
+                 ev.mouse_y - static_cast<f32>(e.view.rect_y), e.view.rect_w, e.view.rect_h, &origin, &dir);
+    m_hover = viewport_pick(e, origin, dir);
+}
+
+void Editor::dockspace(VfEngine& /*e*/) {
+    m_dock_id = ImGui::GetID("vf_main_dock_v7"); // v7: the Tools panel (E2.2) joined the default layout
+    if (m_reset_layout || !ImGui::DockBuilderGetNode(m_dock_id)) {
+        build_default_layout(m_dock_id);
+        m_reset_layout = false;
+    }
+    ImGui::DockSpaceOverViewport(m_dock_id, ImGui::GetMainViewport(), ImGuiDockNodeFlags_PassthruCentralNode);
+}
+
+void Editor::build_default_layout(u32 id) {
+    // Blender-like: panels around the viewport.
+    const ImGuiViewport* vp = ImGui::GetMainViewport();
+    ImGui::DockBuilderRemoveNode(id);
+    ImGui::DockBuilderAddNode(id, static_cast<ImGuiDockNodeFlags>(ImGuiDockNodeFlags_DockSpace) |
+                                      ImGuiDockNodeFlags_PassthruCentralNode);
+    ImGui::DockBuilderSetNodePos(id, vp->WorkPos);
+    ImGui::DockBuilderSetNodeSize(id, vp->WorkSize);
+    ImGuiID center = id;
+    // Left: tools over the palette. Right: outliner over properties and history (tabs).
+    ImGuiID right = ImGui::DockBuilderSplitNode(center, ImGuiDir_Right, 0.22f, nullptr, &center);
+    ImGuiID right_bottom = ImGui::DockBuilderSplitNode(right, ImGuiDir_Down, 0.6f, nullptr, &right);
+    ImGuiID left = ImGui::DockBuilderSplitNode(center, ImGuiDir_Left, 0.19f, nullptr, &center);
+    ImGuiID left_bottom = ImGui::DockBuilderSplitNode(left, ImGuiDir_Down, 0.42f, nullptr, &left);
+    ImGui::DockBuilderDockWindow("###outliner", right);
+    ImGui::DockBuilderDockWindow("###properties", right_bottom);
+    ImGui::DockBuilderDockWindow("###history", right_bottom);
+    ImGui::DockBuilderDockWindow("###tools", left);
+    ImGui::DockBuilderDockWindow("###palette", left_bottom);
+    ImGui::DockBuilderFinish(id);
+    m_focus_properties = 2; // the tab is selected once the windows are docked (next frame)
+}
+
+// ---- menus ----
+
+void Editor::main_menu(VfEngine& e) {
+    if (!ImGui::BeginMainMenuBar()) {
+        return;
+    }
+    model::Document* d = e.models.active();
+    if (ImGui::BeginMenu(tr("File"))) {
+        if (ImGui::MenuItem(tr("New"), "Ctrl+N")) {
+            new_model(e);
+        }
+        if (ImGui::MenuItem(tr("Open..."), "Ctrl+O")) {
+            open_dialog(false);
+        }
+        ImGui::Separator();
+        if (ImGui::MenuItem(tr("Save"), "Ctrl+S", false, d != nullptr)) {
+            save(e, d->id, false);
+        }
+        if (ImGui::MenuItem(tr("Save As..."), "Ctrl+Shift+S", false, d != nullptr)) {
+            save(e, d->id, true);
+        }
+        ImGui::Separator();
+        if (ImGui::MenuItem(tr("Import .vox..."))) {
+            open_dialog(true);
+        }
+        if (ImGui::MenuItem(tr("Export .vox..."), nullptr, false, d != nullptr)) {
+            export_dialog(e);
+        }
+        ImGui::Separator();
+        if (ImGui::MenuItem(tr("Close"), "Ctrl+W", false, d != nullptr)) {
+            close_model(e, d->id);
+        }
+        if (ImGui::MenuItem(tr("Quit"), "Ctrl+Q")) {
+            request_quit(e);
+        }
+        ImGui::EndMenu();
+    }
+    if (ImGui::BeginMenu(tr("Edit"))) {
+        const bool can_undo = d && d->history.position() > 0;
+        const bool can_redo = d && d->history.position() < d->history.steps().size();
+        if (ImGui::MenuItem(tr("Undo"), "Ctrl+Z", false, can_undo)) {
+            undo(e, false);
+        }
+        if (ImGui::MenuItem(tr("Redo"), "Ctrl+Shift+Z", false, can_redo)) {
+            undo(e, true);
+        }
+        ImGui::Separator();
+        if (ImGui::MenuItem(tr("Settings..."))) {
+            m_show_settings = true;
+        }
+        ImGui::EndMenu();
+    }
+    if (ImGui::BeginMenu(tr("View"))) {
+        render::OrbitCamera& cam = e.view.camera;
+        if (ImGui::MenuItem(tr("Front"), "Numpad1")) {
+            cam.set_view(render::OrbitCamera::View::Front, false);
+        }
+        if (ImGui::MenuItem(tr("Back"), "Ctrl+Numpad1")) {
+            cam.set_view(render::OrbitCamera::View::Front, true);
+        }
+        if (ImGui::MenuItem(tr("Right"), "Numpad3")) {
+            cam.set_view(render::OrbitCamera::View::Right, false);
+        }
+        if (ImGui::MenuItem(tr("Left"), "Ctrl+Numpad3")) {
+            cam.set_view(render::OrbitCamera::View::Right, true);
+        }
+        if (ImGui::MenuItem(tr("Top"), "Numpad7")) {
+            cam.set_view(render::OrbitCamera::View::Top, false);
+        }
+        if (ImGui::MenuItem(tr("Bottom"), "Ctrl+Numpad7")) {
+            cam.set_view(render::OrbitCamera::View::Top, true);
+        }
+        if (ImGui::MenuItem(tr("Orthographic"), "Numpad5", cam.ortho)) {
+            cam.ortho = !cam.ortho;
+        }
+        if (ImGui::MenuItem(tr("Frame Model"), "Home")) {
+            viewport_frame_model(e);
+        }
+        ImGui::Separator();
+        ImGui::MenuItem(tr("Grid"), nullptr, &e.view.grid);
+        ImGui::MenuItem(tr("Ambient Occlusion"), nullptr, &e.view.ao);
+        ImGui::MenuItem(tr("Selection Highlight"), nullptr, &e.view.selection);
+        if (ImGui::MenuItem(tr("Clip Off"), nullptr, false, e.view.clip)) {
+            e.view.clip = false;
+        }
+        ImGui::Separator();
+        ImGui::MenuItem(tr("Tools"), nullptr, &m_show_tools);
+        ImGui::MenuItem(tr("Outliner"), nullptr, &m_show_outliner);
+        ImGui::MenuItem(tr("Properties"), nullptr, &m_show_properties);
+        ImGui::MenuItem(tr("Palette"), nullptr, &m_show_palette);
+        ImGui::MenuItem(tr("History"), nullptr, &m_show_history);
+        if (ImGui::MenuItem(tr("Reset Layout"))) {
+            m_reset_layout = true;
+            m_show_tools = m_show_outliner = m_show_properties = m_show_palette = m_show_history = true;
+        }
+        ImGui::EndMenu();
+    }
+    if (ImGui::BeginMenu(tr("Help"))) {
+        if (ImGui::MenuItem(tr("About VoxForge"))) {
+            m_show_about = true;
+        }
+        ImGui::MenuItem(tr("Dear ImGui Demo"), nullptr, &m_show_demo);
+        ImGui::EndMenu();
+    }
+    ImGui::EndMainMenuBar();
+}
+
+void Editor::status_bar(VfEngine& e) {
+    const ImGuiWindowFlags flags =
+        ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_MenuBar;
+    if (!ImGui::BeginViewportSideBar("##status", ImGui::GetMainViewport(), ImGuiDir_Down,
+                                     ImGui::GetFrameHeight(), flags)) {
+        ImGui::End();
+        return;
+    }
+    if (ImGui::BeginMenuBar()) {
+        const model::Document* d = e.models.active();
+        if (m_hover.hit && d) {
+            ImGui::Text("%d, %d, %d", m_hover.voxel.x, m_hover.voxel.y, m_hover.voxel.z);
+            if (m_hover.value < d->model.palette.size()) {
+                const model::PaletteEntry& c = d->model.palette[m_hover.value];
+                ImGui::SameLine();
+                ImGui::ColorButton("##hover", ImVec4(c.r / 255.0f, c.g / 255.0f, c.b / 255.0f, 1.0f),
+                                   ImGuiColorEditFlags_NoTooltip,
+                                   ImVec2(ImGui::GetFontSize(), ImGui::GetFontSize()));
+                ImGui::SameLine();
+                ImGui::TextUnformatted(c.name.empty() ? model::format_hex_color(c).c_str() : c.name.c_str());
+            }
+            if (m_hover.part) {
+                ImGui::SameLine();
+                ImGui::TextDisabled("%s %s", tr("part"), m_hover.part->name.c_str());
+            }
+            ImGui::SameLine();
+            ImGui::TextDisabled("|");
+            ImGui::SameLine();
+        }
+        ImGui::TextDisabled("%s  |  %s", tool_hint(),
+                            tr("MMB: orbit  Shift+MMB: pan  Wheel: zoom  Numpad 1/3/7: views"));
+        if (d) {
+            const std::string right = std::format("{}: {}  {}: {}", tr("Voxels"), d->model.voxel_count(),
+                                                  tr("Parts"), d->model.parts.size());
+            ImGui::SameLine(ImGui::GetWindowWidth() - ImGui::CalcTextSize(right.c_str()).x - 16);
+            ImGui::TextUnformatted(right.c_str());
+        }
+        ImGui::EndMenuBar();
+    }
+    ImGui::End();
+}
+
+void Editor::hotkeys(VfEngine& e, const platform::WindowEvents& ev) {
+    if (ImGui::GetIO().WantTextInput) {
+        return;
+    }
+    model::Document* d = e.models.active();
+    for (u32 i = 0; i < ev.key_count; ++i) {
+        const platform::KeyPress k = ev.keys[i];
+        const bool ctrl = (k.mods & platform::kModCtrl) != 0;
+        const bool shift = (k.mods & platform::kModShift) != 0;
+        if (!ctrl) {
+            continue;
+        }
+        switch (k.key) {
+        case platform::Key::Z:
+            undo(e, shift);
+            break;
+        case platform::Key::Y:
+            undo(e, true);
+            break;
+        case platform::Key::S:
+            if (d) {
+                save(e, d->id, shift);
+            }
+            break;
+        case platform::Key::O:
+            open_dialog(false);
+            break;
+        case platform::Key::N:
+            new_model(e);
+            break;
+        case platform::Key::W:
+            if (d) {
+                close_model(e, d->id);
+            }
+            break;
+        case platform::Key::Q:
+            request_quit(e);
+            break;
+        default:
+            break;
+        }
+    }
+}
+
+// ---- file actions ----
+
+void Editor::new_model(VfEngine& e) {
+    run(e, "model.new", "{}");
+}
+
+void Editor::open_dialog(bool import_vox) {
+    if (import_vox) {
+        platform::window_file_dialog(m_window, kDialogImport, false, kVoxFilters, 1, nullptr);
+    } else {
+        platform::window_file_dialog(m_window, kDialogOpen, false, kModelFilters, 1, nullptr);
+    }
+}
+
+void Editor::save(VfEngine& e, u32 doc, bool save_as) {
+    model::Document* d = e.models.find(doc);
+    if (!d) {
+        return;
+    }
+    if (save_as || d->path.empty()) {
+        m_dialog_doc = doc;
+        const std::string name = d->path.empty() ? model_path(d->model.name) : d->path;
+        platform::window_file_dialog(m_window, kDialogSaveAs, true, kModelFilters, 1, name.c_str());
+        return;
+    }
+    if (run(e, "model.save", std::format("{{\"model\":{}}}", doc))) {
+        notify(std::format("{} {}", tr("Saved"), d->path), false);
+    }
+}
+
+void Editor::export_dialog(VfEngine& e) {
+    const model::Document* d = e.models.active();
+    if (!d) {
+        return;
+    }
+    m_dialog_doc = d->id;
+    const std::string name = d->model.name + ".vox";
+    platform::window_file_dialog(m_window, kDialogExport, true, kVoxFilters, 1, name.c_str());
+}
+
+void Editor::dialog_results(VfEngine& e) {
+    u32 tag = 0;
+    std::string path;
+    if (!platform::window_file_dialog_result(m_window, &tag, &path)) {
+        return;
+    }
+    if (path.empty()) {
+        m_close_after_save = false;
+        if (m_pending == Pending::Quit) {
+            m_pending = Pending::None; // a cancelled Save As cancels the quit as well
+        }
+        return;
+    }
+    switch (tag) {
+    case kDialogOpen:
+        run(e, ends_with(path, ".vox") ? "model.import" : "model.open",
+            std::format("{{\"path\":{}}}", jstr(path)));
+        break;
+    case kDialogImport:
+        run(e, "model.import", std::format("{{\"path\":{}}}", jstr(path)));
+        break;
+    case kDialogSaveAs: {
+        path = model_path(std::move(path));
+        if (run(e, "model.save", std::format("{{\"model\":{},\"path\":{}}}", m_dialog_doc, jstr(path)))) {
+            notify(std::format("{} {}", tr("Saved"), path), false);
+            if (m_close_after_save) {
+                run(e, "model.close", std::format("{{\"model\":{}}}", m_dialog_doc));
+            }
+        }
+        m_close_after_save = false;
+        break;
+    }
+    case kDialogExport:
+        if (!ends_with(path, ".vox")) {
+            path += ".vox";
+        }
+        if (run(e, "model.export", std::format("{{\"model\":{},\"path\":{}}}", m_dialog_doc, jstr(path)))) {
+            notify(std::format("{} {}", tr("Exported"), path), false);
+        }
+        break;
+    default:
+        break;
+    }
+}
+
+void Editor::close_model(VfEngine& e, u32 doc) {
+    const model::Document* d = e.models.find(doc);
+    if (!d) {
+        return;
+    }
+    if (d->dirty) {
+        m_pending = Pending::Close;
+        m_pending_doc = doc;
+        m_open_unsaved = true;
+        return;
+    }
+    run(e, "model.close", std::format("{{\"model\":{}}}", doc));
+}
+
+void Editor::request_quit(VfEngine& e) {
+    for (const auto& d : e.models.documents()) {
+        if (d->dirty) {
+            m_pending = Pending::Quit;
+            m_open_unsaved = true;
+            return;
+        }
+    }
+    m_quit = true;
+}
+
+void Editor::undo(VfEngine& e, bool redo, u64 steps) {
+    const model::Document* d = e.models.active();
+    if (!d || steps == 0) {
+        return;
+    }
+    const bool possible =
+        redo ? d->history.position() < d->history.steps().size() : d->history.position() > 0;
+    if (possible) {
+        run(e, redo ? "model.redo" : "model.undo",
+            std::format("{{\"model\":{},\"steps\":{}}}", d->id, steps));
+    }
+}
+
+void Editor::unsaved_modal(VfEngine& e) {
+    const char* title = tr("Unsaved Changes");
+    const std::string id = std::string(title) + "###unsaved";
+    if (m_open_unsaved) {
+        ImGui::OpenPopup(id.c_str());
+        m_open_unsaved = false;
+    }
+    if (!ImGui::BeginPopupModal(id.c_str(), nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+        return;
+    }
+    bool close = false;
+    if (m_pending == Pending::Close) {
+        const model::Document* d = e.models.find(m_pending_doc);
+        if (!d) {
+            close = true;
+        } else {
+            ImGui::Text(tr("Model '%s' has unsaved changes."), d->model.name.c_str());
+            ImGui::Spacing();
+            if (ImGui::Button(d->path.empty() ? tr("Save As...") : tr("Save"))) {
+                if (d->path.empty()) {
+                    m_close_after_save = true;
+                    save(e, d->id, true);
+                } else if (run(e, "model.save", std::format("{{\"model\":{}}}", d->id))) {
+                    run(e, "model.close", std::format("{{\"model\":{}}}", d->id));
+                }
+                close = true;
+            }
+            ImGui::SameLine();
+            if (ImGui::Button(tr("Don't Save"))) {
+                run(e, "model.close", std::format("{{\"model\":{}}}", d->id));
+                close = true;
+            }
+        }
+    } else if (m_pending == Pending::Quit) {
+        ImGui::TextUnformatted(tr("These models have unsaved changes:"));
+        bool all_have_paths = true;
+        for (const auto& d : e.models.documents()) {
+            if (d->dirty) {
+                ImGui::BulletText("%s%s", d->model.name.c_str(), d->path.empty() ? tr(" (never saved)") : "");
+                all_have_paths &= !d->path.empty();
+            }
+        }
+        ImGui::Spacing();
+        ImGui::BeginDisabled(!all_have_paths);
+        if (ImGui::Button(tr("Save All and Quit"))) {
+            bool ok = true;
+            for (const auto& d : e.models.documents()) {
+                if (d->dirty) {
+                    ok &= run(e, "model.save", std::format("{{\"model\":{}}}", d->id));
+                }
+            }
+            m_quit = ok;
+            close = true;
+        }
+        ImGui::EndDisabled();
+        if (!all_have_paths && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+            ImGui::SetTooltip("%s", tr("Save the new models with File > Save As first"));
+        }
+        ImGui::SameLine();
+        if (ImGui::Button(tr("Quit Without Saving"))) {
+            m_quit = true;
+            close = true;
+        }
+    } else {
+        close = true;
+    }
+    ImGui::SameLine();
+    if (ImGui::Button(tr("Cancel")) || ImGui::IsKeyPressed(ImGuiKey_Escape)) {
+        close = true;
+    }
+    if (close) {
+        m_pending = Pending::None;
+        ImGui::CloseCurrentPopup();
+    }
+    ImGui::EndPopup();
+}
+
+// ---- small windows ----
+
+void Editor::settings_window() {
+    ImGui::SetNextWindowSize(ImVec2(360, 0), ImGuiCond_FirstUseEver);
+    if (!ImGui::Begin(m_title_settings.c_str(), &m_show_settings, ImGuiWindowFlags_NoDocking)) {
+        ImGui::End();
+        return;
+    }
+    const char* languages[] = {"Русский", "English"};
+    int lang = m_ui.i18n().language() == ui::Language::Russian ? 0 : 1;
+    if (ImGui::Combo(tr("Language"), &lang, languages, 2)) {
+        m_language_setting = lang == 0 ? "ru" : "en";
+        apply_language();
+        ImGui::MarkIniSettingsDirty();
+    }
+    int percent = static_cast<int>(m_ui.scale() * 100.0f + 0.5f);
+    if (ImGui::SliderInt(tr("Interface Scale"), &percent, 75, 250, "%d%%")) {
+        percent = (percent + 12) / 25 * 25; // steps of 25%
+    }
+    if (ImGui::IsItemDeactivatedAfterEdit()) {
+        m_ui.set_scale(static_cast<f32>(percent) / 100.0f);
+        ImGui::MarkIniSettingsDirty();
+    }
+    if (ImGui::Button(tr("Reset Layout"))) {
+        m_reset_layout = true;
+    }
+    ImGui::TextDisabled("%s", ImGui::GetIO().IniFilename);
+    ImGui::End();
+}
+
+void Editor::about_window() {
+    if (!ImGui::Begin(m_title_about.c_str(), &m_show_about,
+                      ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_AlwaysAutoResize)) {
+        ImGui::End();
+        return;
+    }
+    ImGui::TextUnformatted("VoxForge Studio");
+    ImGui::TextDisabled("%s", tr("Voxel model editor of the VoxForge engine"));
+    ImGui::Separator();
+    ImGui::TextUnformatted(tr("Third-party software:"));
+    ImGui::BulletText("Dear ImGui %s (MIT)", IMGUI_VERSION);
+    ImGui::BulletText("SDL 3 (zlib), Vulkan-Headers, volk, VMA, vk-bootstrap (MIT / Apache-2.0)");
+    ImGui::BulletText("flecs, yyjson, toml++, zstd, stb (MIT / BSD / public domain)");
+    ImGui::BulletText("Noto Sans (SIL Open Font License 1.1)");
+    ImGui::End();
+}
+
+void Editor::notifications() {
+    const u64 now = platform::now_ns();
+    std::erase_if(m_notes, [now](const Notification& n) { return n.until_ns <= now; });
+    if (m_notes.empty()) {
+        return;
+    }
+    const ImGuiViewport* vp = ImGui::GetMainViewport();
+    const f32 pad = 12.0f * m_ui.scale();
+    ImGui::SetNextWindowPos(
+        ImVec2(vp->WorkPos.x + vp->WorkSize.x - pad, vp->WorkPos.y + vp->WorkSize.y - pad), ImGuiCond_Always,
+        ImVec2(1, 1));
+    ImGui::SetNextWindowBgAlpha(0.9f);
+    const ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize |
+                                   ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing |
+                                   ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoDocking |
+                                   ImGuiWindowFlags_NoInputs;
+    if (ImGui::Begin("##notifications", nullptr, flags)) {
+        ImGui::PushTextWrapPos(ImGui::GetFontSize() * 30.0f);
+        for (const Notification& n : m_notes) {
+            if (n.error) {
+                ImGui::TextColored(ImVec4(1.0f, 0.45f, 0.4f, 1.0f), "%s", n.text.c_str());
+            } else {
+                ImGui::TextUnformatted(n.text.c_str());
+            }
+        }
+        ImGui::PopTextWrapPos();
+    }
+    ImGui::End();
+}
+
+} // namespace vf::editor

@@ -11,7 +11,7 @@
 | Модуль | Слой | Назначение |
 |---|---|---|
 | `src/core` | L0 | типы, `IVec3`/`IBox` (`math.h`), `ByteWriter`/`ByteReader` (`bytes.h`), zstd (`compress.h`), assert, лог JSONL (`VF_INFO` …) + кольцевой буфер для `log.read`, память с тегами, интернированные строки, `JsonWriter`, Tracy-макросы |
-| `src/platform` | L1 | Win32: время, процесс, dll, файлы (атомарная запись `file_write_atomic`); TCP на localhost и криптослучайные байты (`net_win32.cpp`); окно и ввод на SDL3 (`window_sdl.cpp`) |
+| `src/platform` | L1 | Win32: время, процесс, dll, файлы (атомарная запись `file_write_atomic`); TCP на localhost и криптослучайные байты (`net_win32.cpp`); окно и ввод на SDL3 (`window_sdl.cpp`: физические клавиши, hook событий для UI, системные диалоги файлов), папка настроек пользователя |
 | `src/reflect` | L2 | копии схем `VfTypeDesc` в памяти движка; JSON ⇄ struct; JSON Schema; миграция по именам полей |
 | `src/ecs` | L2 | сущности и компоненты поверх flecs (`World`): реестр компонентов с миграцией layout, запросы по таблицам, хэш мира; командные буферы с временными id (`CommandBuffer`) |
 | `src/voxel` | L2 | палитровые кирпичи 32³ (Uniform / Paletted 1–8 бит / Raw16), разреженный объём, журнал кирпичей для undo, учёт изменённых кирпичей для рендера, raycast (DDA) |
@@ -19,6 +19,8 @@
 | `src/render` | L3 | Vulkan 1.3 (volk, VMA, vk-bootstrap, без SDK): устройство, swapchain, offscreen, арена мешей модели, орбитальная камера; шейдеры Slang в `engine/shaders/` встраиваются как SPIR-V (ADR-033) |
 | `src/model` | L2 | документ воксельной модели (палитра, части), операции правки, ASCII-срезы и проекции, сессия открытых моделей (`VfEngine::models`), фаза 3 |
 | `src/jobs` | L1 | пул потоков: ограниченные lock-free очереди по приоритетам, fork-join `parallel_for`, фоновые задачи (ADR-027) |
+| `src/ui` | L3 | Dear ImGui (docking) поверх окна и рендера: контекст, шрифт Noto Sans, тема, масштаб, перевод строк интерфейса (ADR-034) |
+| `src/editor` | L5 | окно редактора `--editor`: меню, док с вьюпортом, панели (структура, свойства, палитра, история), горячие клавиши, диалоги; действия — команды с источником `user` |
 | `src/command` | L5 | реестр команд и запросов, их выполнение, журнал `commands.jsonl`, встроенные команды (`builtin.cpp`, ECS — `builtin_ecs.cpp`, модели — `builtin_model.cpp`, вьюпорт и GPU — `builtin_view.cpp`), разбор параметров (`params.h`) |
 | `src/rpc` | L5 | JSON-RPC 2.0 сервер: TCP 127.0.0.1 с токеном или stdio (ADR-016) |
 | `src/app` | L5 | главный цикл (пауза, скорость, `run_tick`), аргументы, реестры систем, ресурсов и каналов событий (`events.*`), загрузка и горячая перезагрузка игры, вьюпорт редактора (`viewport.h`: камера, ввод мыши, `--editor`) |

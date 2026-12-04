@@ -2,6 +2,7 @@
 // Thin layer: parse and validate params, call model/, write the result.
 // docs/architecture/11-voxel-editor.md, "Что получает ИИ-агент".
 #include "app/engine.h"
+#include "app/viewport.h"
 #include "command/commands.h"
 #include "command/params.h"
 #include "model/file.h"
@@ -202,6 +203,9 @@ VfResult recorded(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* erro
     }
     d->history.begin(*d, e.command_name, e.command_source, params_to_json(p));
     const VfResult r = H(e, p, out, error);
+    if (r != VF_OK) {
+        d->history.discard_group_command(); // a failed command is not replayed by recipe.record
+    }
     if (d->history.end(*d)) {
         d->dirty = true;
     }
@@ -791,15 +795,22 @@ VfResult model_recipe_record(VfEngine& e, yyjson_val* p, JsonWriter& out, std::s
     const auto& steps = d->history.steps();
     for (usize i = 0; i < d->history.position(); ++i) {
         const model::HistoryStep& s = steps[i];
-        const bool selection = std::find(std::begin(kSelectionCommands), std::end(kSelectionCommands),
-                                         s.label) != std::end(kSelectionCommands);
-        if (selection || !recipe_command_allowed(s.label) || s.args.empty()) {
-            *error = std::format(
-                "history step {} ({}) cannot be recorded{}: undo it or rebuild without it", i, s.label,
-                selection ? " yet: it depends on the selection, which the history does not keep" : "");
-            return VF_ERR_VALIDATION;
+        // A group (editor stroke) is replayed as the commands it was made of.
+        std::vector<model::HistoryStep::SubCommand> cmds = s.group;
+        if (cmds.empty()) {
+            cmds.push_back({s.label, s.args});
         }
-        recipe.steps.push_back({s.label, strip_model_key(s.args), 0});
+        for (const model::HistoryStep::SubCommand& c : cmds) {
+            const bool selection = std::find(std::begin(kSelectionCommands), std::end(kSelectionCommands),
+                                             c.cmd) != std::end(kSelectionCommands);
+            if (selection || !recipe_command_allowed(c.cmd) || c.args.empty()) {
+                *error = std::format(
+                    "history step {} ({}) cannot be recorded{}: undo it or rebuild without it", i, c.cmd,
+                    selection ? " yet: it depends on the selection, which the history does not keep" : "");
+                return VF_ERR_VALIDATION;
+            }
+            recipe.steps.push_back({c.cmd, strip_model_key(c.args), 0});
+        }
     }
     const std::string text = model::recipe_to_toml(recipe);
     std::string abs;
@@ -1833,6 +1844,10 @@ VfResult history_move(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* 
     Document* d = get_doc(e, p, error);
     if (!d)
         return VF_ERR_NOT_FOUND;
+    if (d->history.group_open()) {
+        *error = "a group of edits is open: call model.history.end_group first";
+        return VF_ERR_WRONG_PHASE;
+    }
     u64 done = 0;
     while (done < steps && (redo ? d->history.redo(*d) : d->history.undo(*d))) {
         ++done;
@@ -1857,6 +1872,55 @@ VfResult model_undo(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* er
 
 VfResult model_redo(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* error) {
     return history_move(e, p, out, error, true);
+}
+
+// Edits between begin_group and end_group become one undo step (an editor brush stroke).
+VfResult model_history_begin_group(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* error) {
+    if (!check_keys(p, {"model", "label"}, error))
+        return VF_ERR_INVALID_ARG;
+    std::string_view label = "group";
+    if (!params::get_str(p, "label", &label, error, false))
+        return VF_ERR_INVALID_ARG;
+    if (label.empty() || label.size() > 64) {
+        *error = "'label' must be 1..64 characters";
+        return VF_ERR_INVALID_ARG;
+    }
+    Document* d = get_doc(e, p, error);
+    if (!d)
+        return VF_ERR_NOT_FOUND;
+    if (d->history.recording()) {
+        *error = "a group is already open: call model.history.end_group first";
+        return VF_ERR_WRONG_PHASE;
+    }
+    d->history.begin_group(*d, label, e.command_source);
+    out.begin_object();
+    out.key("model");
+    out.u64(d->id);
+    out.end_object();
+    return VF_OK;
+}
+
+VfResult model_history_end_group(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* error) {
+    if (!check_keys(p, {"model"}, error))
+        return VF_ERR_INVALID_ARG;
+    Document* d = get_doc(e, p, error);
+    if (!d)
+        return VF_ERR_NOT_FOUND;
+    if (!d->history.group_open()) {
+        *error = "no group is open: call model.history.begin_group first";
+        return VF_ERR_WRONG_PHASE;
+    }
+    const bool added = d->history.end(*d);
+    if (added) {
+        d->dirty = true;
+    }
+    out.begin_object();
+    out.key("step");
+    out.boolean(added); // false: the group changed nothing
+    out.key("position");
+    out.u64(d->history.position());
+    out.end_object();
+    return VF_OK;
 }
 
 VfResult model_history(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* error) {
@@ -1943,7 +2007,10 @@ void write_selection(JsonWriter& out, const Document& d, bool with_colors) {
 }
 
 VfResult model_select(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* error) {
-    if (!check_keys(p, {"model", "part", "by", "mode", "min", "max", "color", "start", "same_color"}, error))
+    if (!check_keys(p,
+                    {"model", "part", "by", "mode", "min", "max", "color", "start", "same_color", "normal",
+                     "rect", "lasso"},
+                    error))
         return VF_ERR_INVALID_ARG;
     Document* d = get_doc(e, p, error);
     if (!d)
@@ -2000,8 +2067,103 @@ VfResult model_select(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* 
         }
         model::candidates_wand(*part, start, same, &cand);
         model::combine(&d->selection, part->id, cand, mode);
+    } else if (by == "face") {
+        IVec3 start, normal;
+        bool same = false;
+        if (!get_vec3(p, "start", &start, error) || !get_vec3(p, "normal", &normal, error) ||
+            !params::get_bool(p, "same_color", false, &same, error))
+            return VF_ERR_INVALID_ARG;
+        if (std::abs(normal.x) + std::abs(normal.y) + std::abs(normal.z) != 1) {
+            *error = "face: 'normal' must be a unit axis vector such as [0, 1, 0]";
+            return VF_ERR_INVALID_ARG;
+        }
+        if (part->volume.get(start) == 0 || part->volume.get(start + normal) != 0) {
+            *error = "face: 'start' must be a voxel whose neighbour in direction 'normal' is empty";
+            return VF_ERR_INVALID_ARG;
+        }
+        model::candidates_face(*part, start, normal, same, &cand);
+        model::combine(&d->selection, part->id, cand, mode);
+    } else if (by == "grow" || by == "shrink") {
+        if (by == "grow") {
+            model::candidates_grow(*part, d->selection, &cand);
+        } else {
+            model::candidates_shrink(*part, d->selection, &cand);
+        }
+        model::combine(&d->selection, part->id, cand, model::SelectMode::Replace);
+    } else if (by == "rect" || by == "lasso") {
+        // Pixels of the 3D view with the current camera (view.camera): voxels whose centre projects
+        // inside, at any depth.
+        u32 w = 0, h = 0;
+        viewport_size(e, &w, &h);
+        const ViewProjector proj = viewport_projector(e, w, h);
+        std::vector<f32> pts; // x, y pairs
+        yyjson_val* arr = params::get(p, by == "rect" ? "rect" : "lasso");
+        bool ok = arr && yyjson_is_arr(arr);
+        if (ok && by == "rect") {
+            ok = yyjson_arr_size(arr) == 4;
+            for (usize i = 0; ok && i < 4; ++i) {
+                yyjson_val* v = yyjson_arr_get(arr, i);
+                ok = yyjson_is_num(v);
+                pts.push_back(ok ? static_cast<f32>(yyjson_get_num(v)) : 0.0f);
+            }
+        } else if (ok) {
+            ok = yyjson_arr_size(arr) >= 3 && yyjson_arr_size(arr) <= 4096;
+            usize i, n;
+            yyjson_val* pt;
+            yyjson_arr_foreach(arr, i, n, pt) {
+                if (!ok || !yyjson_is_arr(pt) || yyjson_arr_size(pt) != 2 ||
+                    !yyjson_is_num(yyjson_arr_get(pt, 0)) || !yyjson_is_num(yyjson_arr_get(pt, 1))) {
+                    ok = false;
+                    break;
+                }
+                pts.push_back(static_cast<f32>(yyjson_get_num(yyjson_arr_get(pt, 0))));
+                pts.push_back(static_cast<f32>(yyjson_get_num(yyjson_arr_get(pt, 1))));
+            }
+        }
+        if (!ok) {
+            *error = by == "rect" ? "rect: give 'rect' as [x0, y0, x1, y1] in view pixels"
+                                  : "lasso: give 'lasso' as 3..4096 points [[x, y], ...] in view pixels";
+            return VF_ERR_INVALID_ARG;
+        }
+        const IVec3 off = part->offset;
+        auto centre = [&](IVec3 q, f32* x, f32* y) {
+            return proj.project({static_cast<f32>(q.x + off.x) + 0.5f, static_cast<f32>(q.y + off.y) + 0.5f,
+                                 static_cast<f32>(q.z + off.z) + 0.5f},
+                                x, y);
+        };
+        if (by == "rect") {
+            const f32 x0 = std::min(pts[0], pts[2]), x1 = std::max(pts[0], pts[2]);
+            const f32 y0 = std::min(pts[1], pts[3]), y1 = std::max(pts[1], pts[3]);
+            model::candidates_where(
+                *part,
+                [&](IVec3 q) {
+                    f32 x, y;
+                    return centre(q, &x, &y) && x >= x0 && x <= x1 && y >= y0 && y <= y1;
+                },
+                &cand);
+        } else {
+            const usize n = pts.size() / 2;
+            model::candidates_where(
+                *part,
+                [&](IVec3 q) {
+                    f32 x, y;
+                    if (!centre(q, &x, &y)) {
+                        return false;
+                    }
+                    bool in = false; // even-odd rule
+                    for (usize i = 0, j = n - 1; i < n; j = i++) {
+                        const f32 xi = pts[2 * i], yi = pts[2 * i + 1], xj = pts[2 * j], yj = pts[2 * j + 1];
+                        if ((yi > y) != (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) {
+                            in = !in;
+                        }
+                    }
+                    return in;
+                },
+                &cand);
+        }
+        model::combine(&d->selection, part->id, cand, mode);
     } else {
-        *error = "'by' must be box, color, wand, all, invert or none";
+        *error = "'by' must be box, color, wand, face, rect, lasso, all, invert, grow, shrink or none";
         return VF_ERR_INVALID_ARG;
     }
     write_selection(out, *d, false);
@@ -2436,25 +2598,40 @@ void register_model_commands(VfEngine& e) {
          ",\"limit\":{\"type\":\"integer\",\"minimum\":1,\"default\":50}},\"additionalProperties\":"
          "false}",
          model_history},
+        {"model.history.begin_group", CmdKind::Command, kModelEdit,
+         "Opens a group: the editing commands until model.history.end_group become one undo step "
+         "labelled `label` (the editor uses it for a brush stroke). model.recipe.record replays the "
+         "commands of a group. Undo and redo are refused while a group is open.",
+         "{\"type\":\"object\",\"properties\":{" VF_M_MODEL
+         ",\"label\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":64,\"default\":\"group\"}},"
+         "\"additionalProperties\":false}",
+         model_history_begin_group},
+        {"model.history.end_group", CmdKind::Command, kModelEdit,
+         "Closes the open group into one undo step. `step` = false if the group changed nothing.",
+         "{\"type\":\"object\",\"properties\":{" VF_M_MODEL "},\"additionalProperties\":false}",
+         model_history_end_group},
         {"model.select", CmdKind::Command, kModelEdit,
+         // clang-format off
          "Selects non-empty voxels of a part (default: the active part): by box (min..max), color "
-         "(optionally "
-         "within min..max), wand (connected from start; same_color=false: any colour), all, invert, "
-         "none. mode: "
+         "(optionally within min..max), wand (connected from start; same_color=false: any colour), "
+         "face (the flat region of exposed faces at start facing `normal`, like a click on a surface), "
+         "rect / lasso (voxels whose centre is inside a rectangle or polygon in view pixels with the "
+         "current camera, at any depth), all, invert, grow, shrink (one voxel layer), none. mode: "
          "replace, add, subtract, intersect. The selection is not saved and not undone.",
          "{\"type\":\"object\",\"properties\":{" VF_M_MODEL "," VF_M_PART_EDIT
-         ",\"by\":{\"type\":\"string\",\"enum\":[\"box\",\"color\",\"wand\",\"all\",\"invert\","
-         "\"none\"]},\"mode\":{\"type\":\"string\",\"enum\":[\"replace\",\"add\",\"subtract\","
-         "\"intersect\"],\"default\":\"replace\"}," VF_M_VEC3("min", "corner") "," VF_M_VEC3(
-             "max", "corner") "," VF_M_COLOR("color") "," VF_M_VEC3("start",
-                                                                    "wand seed voxel") ",\"same_color\":{"
-                                                                                       "\"type\":"
-                                                                                       "\"boolean\","
-                                                                                       "\"default\":true}},"
-                                                                                       "\"required\":["
-                                                                                       "\"by\"],"
-                                                                                       "\"additionalProperti"
-                                                                                       "es\":false}",
+         ",\"by\":{\"type\":\"string\",\"enum\":[\"box\",\"color\",\"wand\",\"face\",\"rect\",\"lasso\","
+         "\"all\",\"invert\",\"grow\",\"shrink\",\"none\"]},"
+         "\"mode\":{\"type\":\"string\",\"enum\":[\"replace\",\"add\",\"subtract\",\"intersect\"],"
+         "\"default\":\"replace\"},"
+         VF_M_VEC3("min", "corner") "," VF_M_VEC3("max", "corner") "," VF_M_COLOR("color") ","
+         VF_M_VEC3("start", "wand or face seed voxel") "," VF_M_VEC3("normal", "face: direction the face looks, e.g. [0, 1, 0]") ","
+         "\"same_color\":{\"type\":\"boolean\",\"description\":\"wand: default true; face: default false\"},"
+         "\"rect\":{\"type\":\"array\",\"items\":{\"type\":\"number\"},\"minItems\":4,\"maxItems\":4,"
+         "\"description\":\"[x0, y0, x1, y1], view pixels\"},"
+         "\"lasso\":{\"type\":\"array\",\"items\":{\"type\":\"array\",\"items\":{\"type\":\"number\"},"
+         "\"minItems\":2,\"maxItems\":2},\"minItems\":3,\"maxItems\":4096,\"description\":\"polygon [[x, y], ...], view pixels\"}},"
+         "\"required\":[\"by\"],\"additionalProperties\":false}",
+         // clang-format on
          model_select},
         {"model.selection", CmdKind::Query, VF_CMD_FLAG_AI_EXPOSED,
          "The current selection (made by a person in the editor or by model.select): part, voxel "

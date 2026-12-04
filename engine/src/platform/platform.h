@@ -41,6 +41,9 @@ bool file_read_all(std::string_view path, std::string* out, usize max_bytes, std
 bool file_write_atomic(std::string_view path, std::string_view data, std::string* error);
 std::string path_parent(std::string_view path); // without trailing separator; "" if none
 std::string temp_dir();                         // with trailing separator
+// Per-user settings folder %APPDATA%/VoxForge/ (created; with trailing separator; the working
+// folder if there is no APPDATA).
+std::string user_config_dir();
 std::string path_absolute(std::string_view path);
 std::string path_filename_stem(std::string_view path);
 

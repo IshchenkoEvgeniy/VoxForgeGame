@@ -947,6 +947,54 @@
     },
     {
       "cost": "cheap",
+      "doc": "Opens a group: the editing commands until model.history.end_group become one undo step labelled `label` (the editor uses it for a brush stroke). model.recipe.record replays the commands of a group. Undo and redo are refused while a group is open.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "command",
+      "name": "model.history.begin_group",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "label": {
+            "default": "group",
+            "maxLength": 64,
+            "minLength": 1,
+            "type": "string"
+          },
+          "model": {
+            "description": "model id (default: the active model)",
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Closes the open group into one undo step. `step` = false if the group changed nothing.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "command",
+      "name": "model.history.end_group",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "model": {
+            "description": "model id (default: the active model)",
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
       "doc": "Imports a MagicaVoxel .vox as a new model: every shape of the scene becomes a part (name from the scene, translations and rotations applied), palette indices 1..255 and materials kept. .vox is Z-up: engine (x, y, z) = vox (x, z, -y).",
       "flags": [
         "ai_exposed"
@@ -1732,7 +1780,7 @@
     },
     {
       "cost": "cheap",
-      "doc": "Selects non-empty voxels of a part (default: the active part): by box (min..max), color (optionally within min..max), wand (connected from start; same_color=false: any colour), all, invert, none. mode: replace, add, subtract, intersect. The selection is not saved and not undone.",
+      "doc": "Selects non-empty voxels of a part (default: the active part): by box (min..max), color (optionally within min..max), wand (connected from start; same_color=false: any colour), face (the flat region of exposed faces at start facing `normal`, like a click on a surface), rect / lasso (voxels whose centre is inside a rectangle or polygon in view pixels with the current camera, at any depth), all, invert, grow, shrink (one voxel layer), none. mode: replace, add, subtract, intersect. The selection is not saved and not undone.",
       "flags": [
         "ai_exposed"
       ],
@@ -1747,8 +1795,13 @@
               "box",
               "color",
               "wand",
+              "face",
+              "rect",
+              "lasso",
               "all",
               "invert",
+              "grow",
+              "shrink",
               "none"
             ],
             "type": "string"
@@ -1759,6 +1812,20 @@
               "integer",
               "string"
             ]
+          },
+          "lasso": {
+            "description": "polygon [[x, y], ...], view pixels",
+            "items": {
+              "items": {
+                "type": "number"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": "array"
+            },
+            "maxItems": 4096,
+            "minItems": 3,
+            "type": "array"
           },
           "max": {
             "description": "corner",
@@ -1793,6 +1860,15 @@
             "minimum": 1,
             "type": "integer"
           },
+          "normal": {
+            "description": "face: direction the face looks, e.g. [0, 1, 0]",
+            "items": {
+              "type": "integer"
+            },
+            "maxItems": 3,
+            "minItems": 3,
+            "type": "array"
+          },
           "part": {
             "description": "part id or name (default: the active part)",
             "type": [
@@ -1800,12 +1876,21 @@
               "string"
             ]
           },
+          "rect": {
+            "description": "[x0, y0, x1, y1], view pixels",
+            "items": {
+              "type": "number"
+            },
+            "maxItems": 4,
+            "minItems": 4,
+            "type": "array"
+          },
           "same_color": {
-            "default": true,
+            "description": "wand: default true; face: default false",
             "type": "boolean"
           },
           "start": {
-            "description": "wand seed voxel",
+            "description": "wand or face seed voxel",
             "items": {
               "type": "integer"
             },
@@ -2431,7 +2516,7 @@
     },
     {
       "cost": "cheap",
-      "doc": "Renders the active model offscreen (works headless) to a PNG file: view=current (the viewport camera; default), a named view fitted to the model (front, back, right, left, top, bottom, three_quarter, three_quarter_back) or turntable4 (front, right, back, left from 30 degrees above, tiled 2x2). width/height per view (default 512); grid overrides the overlay. The viewport camera is not moved.",
+      "doc": "Renders the active model offscreen (works headless) to a PNG file: view=current (the viewport camera; default), a named view fitted to the model (front, back, right, left, top, bottom, three_quarter, three_quarter_back) or turntable4 (front, right, back, left from 30 degrees above, tiled 2x2). width/height per view (default 512); grid overrides the overlay. The viewport camera is not moved. window=true instead captures the editor window as it looks (viewport and interface panels; windowed engine only).",
       "flags": [
         "ai_exposed"
       ],
@@ -2473,6 +2558,10 @@
             "maximum": 4096,
             "minimum": 16,
             "type": "integer"
+          },
+          "window": {
+            "default": false,
+            "type": "boolean"
           }
         },
         "required": [

@@ -4,8 +4,10 @@
 #include "app/viewport.h"
 #include "command/commands.h"
 #include "command/params.h"
+#include "editor/editor.h"
 #include "model/model.h"
 #include "platform/platform.h"
+#include "platform/window.h"
 #include "render/renderer.h"
 #include "voxel/raycast.h"
 
@@ -27,7 +29,6 @@ constexpr bool kValidation = false;
 
 constexpr f32 kPi = 3.14159265358979f;
 constexpr f32 kDeg = kPi / 180.0f;
-constexpr u32 kHeadlessWidth = 1280, kHeadlessHeight = 720; // the window's default size
 
 // The renderer: the window's, or (headless) an offscreen one created on first use.
 render::Renderer* get_renderer(VfEngine& e, std::string* error) {
@@ -50,16 +51,6 @@ render::Renderer* get_renderer(VfEngine& e, std::string* error) {
 }
 
 // Viewport size: the window's, or the default window size when headless.
-void viewport_size(VfEngine& e, u32* w, u32* h) {
-    if (e.window && e.renderer && e.renderer->width() != 0) {
-        *w = e.renderer->width();
-        *h = e.renderer->height();
-    } else {
-        *w = kHeadlessWidth;
-        *h = kHeadlessHeight;
-    }
-}
-
 bool get_number(yyjson_val* p, const char* key, f64 lo, f64 hi, f64* out, bool* given, std::string* error) {
     yyjson_val* v = params::get(p, key);
     *given = v != nullptr;
@@ -339,40 +330,12 @@ VfResult view_pick(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* err
             return VF_ERR_INVALID_ARG;
         }
         (void)viewport_scene(e); // the camera the next frame would show (fits a new model)
-        const render::Mat4 inv =
-            render::inverse(e.view.camera.view_projection(static_cast<f32>(vw) / static_cast<f32>(vh)));
-        const f32 nx = static_cast<f32>(px / static_cast<f64>(vw) * 2.0 - 1.0);
-        const f32 ny = static_cast<f32>(py / static_cast<f64>(vh) * 2.0 - 1.0);
-        const render::Vec4 a = inv * render::Vec4{nx, ny, 1.0f, 1.0f}; // near (reversed Z)
-        const render::Vec4 b = inv * render::Vec4{nx, ny, 0.0f, 1.0f}; // far
-        origin = {a.x / a.w, a.y / a.w, a.z / a.w};
-        dir = render::Vec3{b.x / b.w, b.y / b.w, b.z / b.w} - origin;
+        viewport_ray(e, static_cast<f32>(px), static_cast<f32>(py), static_cast<u32>(vw),
+                     static_cast<u32>(vh), &origin, &dir);
     }
-    // Nearest hit over the visible parts.
-    bool found = false;
-    voxel::RayHit best;
-    const model::Part* best_part = nullptr;
-    for (const model::Part& part : d->model.parts) {
-        if (!part.visible) {
-            continue;
-        }
-        const f32 o[3] = {origin.x - static_cast<f32>(part.offset.x),
-                          origin.y - static_cast<f32>(part.offset.y),
-                          origin.z - static_cast<f32>(part.offset.z)};
-        const f32 dv[3] = {dir.x, dir.y, dir.z};
-        IBox clip;
-        if (e.view.clip) {
-            clip = {e.view.clip_box.min - part.offset, e.view.clip_box.max - part.offset};
-        }
-        voxel::RayHit hit;
-        if (voxel::raycast(part.volume, o, dv, 1e7f, e.view.clip ? &clip : nullptr, &hit) &&
-            (!found || hit.t < best.t)) {
-            found = true;
-            best = hit;
-            best.voxel = hit.voxel + part.offset;
-            best_part = &part;
-        }
-    }
+    const ViewportHit best = viewport_pick(e, origin, dir);
+    const bool found = best.hit;
+    const model::Part* best_part = best.part;
     out.begin_object();
     out.key("hit");
     out.boolean(found);
@@ -409,7 +372,7 @@ void png_append(void* ctx, void* data, int size) {
 }
 
 VfResult view_screenshot(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* error) {
-    if (!params::check_keys(p, {"path", "width", "height", "view", "grid"}, error))
+    if (!params::check_keys(p, {"path", "width", "height", "view", "grid", "window"}, error))
         return VF_ERR_INVALID_ARG;
     std::string_view path, view;
     u64 w = 0, h = 0;
@@ -423,6 +386,55 @@ VfResult view_screenshot(VfEngine& e, yyjson_val* p, JsonWriter& out, std::strin
     }
     if (view.empty())
         view = "current";
+    bool window = false;
+    if (!params::get_bool(p, "window", false, &window, error))
+        return VF_ERR_INVALID_ARG;
+    if (window) {
+        // The window as the person sees it: the scene and the editor interface, one extra frame.
+        if (!e.window || !e.renderer || !e.renderer->ready()) {
+            *error =
+                "window=true needs the windowed engine (vfhost --editor); headless, omit it for an offscreen "
+                "shot";
+            return VF_ERR_NOT_IMPLEMENTED;
+        }
+        if (e.editor && e.editor->in_frame()) {
+            *error = "window=true cannot run from inside the editor interface";
+            return VF_ERR_WRONG_PHASE;
+        }
+        render::Overlay overlay;
+        if (e.editor) {
+            e.editor->frame(e, platform::WindowEvents{});
+            overlay = e.editor->overlay();
+        }
+        render::Scene ws = viewport_scene(e);
+        std::vector<u8> rgba;
+        if (!e.renderer->frame(ws, e.editor ? &overlay : nullptr, &rgba) || rgba.empty()) {
+            *error = "the window is minimised or its frame could not be read";
+            return VF_ERR_UNKNOWN;
+        }
+        const u32 ww = e.renderer->width(), wh = e.renderer->height();
+        std::string png;
+        if (!stbi_write_png_to_func(png_append, &png, static_cast<int>(ww), static_cast<int>(wh), 4,
+                                    rgba.data(), static_cast<int>(ww * 4))) {
+            *error = "PNG encoding failed";
+            return VF_ERR_UNKNOWN;
+        }
+        if (!platform::file_write_atomic(path, png, error))
+            return VF_ERR_UNKNOWN;
+        out.begin_object();
+        out.key("path");
+        out.string(path);
+        out.key("width");
+        out.u64(ww);
+        out.key("height");
+        out.u64(wh);
+        out.key("bytes");
+        out.u64(png.size());
+        out.key("view");
+        out.string("window");
+        out.end_object();
+        return VF_OK;
+    }
     render::Renderer* r = get_renderer(e, error);
     if (!r)
         return VF_ERR_NOT_IMPLEMENTED;
@@ -601,8 +613,11 @@ void register_view_commands(VfEngine& e) {
          "camera; "
          "default), a named view fitted to the model (front, back, right, left, top, bottom, three_quarter, "
          "three_quarter_back) or turntable4 (front, right, back, left from 30 degrees above, tiled 2x2). "
-         "width/height per view (default 512); grid overrides the overlay. The viewport camera is not moved.",
-         R"({"type":"object","properties":{"path":{"type":"string"},"width":{"type":"integer","minimum":16,"maximum":4096,"default":512},"height":{"type":"integer","minimum":16,"maximum":4096,"default":512},"view":{"type":"string","enum":["current","turntable4","front","back","right","left","top","bottom","three_quarter","three_quarter_back"]},"grid":{"type":"boolean"}},"required":["path"],"additionalProperties":false})",
+         "width/height per view (default 512); grid overrides the overlay. The viewport camera is not moved. "
+         "window=true instead captures the editor window as it looks (viewport and interface panels; "
+         "windowed "
+         "engine only).",
+         R"({"type":"object","properties":{"path":{"type":"string"},"width":{"type":"integer","minimum":16,"maximum":4096,"default":512},"height":{"type":"integer","minimum":16,"maximum":4096,"default":512},"view":{"type":"string","enum":["current","turntable4","front","back","right","left","top","bottom","three_quarter","three_quarter_back"]},"grid":{"type":"boolean"},"window":{"type":"boolean","default":false}},"required":["path"],"additionalProperties":false})",
          view_screenshot},
         {"profiler.frame_stats", CmdKind::Query, VF_CMD_FLAG_AI_EXPOSED,
          "Rendering statistics: frames drawn, frame interval (mean, p99, fps; window only), CPU time to "

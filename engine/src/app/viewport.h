@@ -2,10 +2,14 @@
 
 #include "core/math.h"
 #include "render/camera.h"
+#include "render/math3d.h"
 
 struct VfEngine;
 namespace vf::platform {
 struct WindowEvents;
+}
+namespace vf::model {
+struct Part;
 }
 namespace vf::render {
 struct Scene;
@@ -20,9 +24,14 @@ struct ViewState {
     render::OrbitCamera camera;
     bool grid = true;
     bool ao = true;
-    bool clip = false; // show only clip_box (MagicaVoxel-style section)
+    bool selection = true; // tint the selected voxels
+    bool clip = false;     // show only clip_box (MagicaVoxel-style section)
     IBox clip_box{};
     u32 framed_doc = 0; // the document the camera was last fitted to (fitted once, on first sight)
+    // The 3D view inside the window (pixels): the whole window, or the central area of the editor
+    // panels (set every frame by the editor). w = 0: not known yet (headless: kHeadless* size).
+    i32 rect_x = 0, rect_y = 0;
+    u32 rect_w = 0, rect_h = 0;
 };
 
 // Mouse and keys of the window -> camera (Blender: MMB orbit, Shift+MMB pan, Ctrl+MMB or wheel
@@ -34,5 +43,31 @@ void viewport_input(VfEngine& e, const platform::WindowEvents& ev, f32 viewport_
 render::Scene viewport_scene(VfEngine& e);
 // Fits the camera to the active model's visible voxels (or the origin if it is empty).
 void viewport_frame_model(VfEngine& e);
+
+// The nearest visible voxel on a ray (model coordinates), honouring hidden parts and the clip box.
+struct ViewportHit {
+    bool hit = false;
+    IVec3 voxel{};
+    IVec3 normal{}; // face entered; voxel + normal is where a new voxel goes
+    u16 value = 0;
+    f32 t = 0;
+    const model::Part* part = nullptr;
+};
+
+// The size of the 3D view: the editor's view rectangle, the window, or 1280x720 headless.
+void viewport_size(const VfEngine& e, u32* width, u32* height);
+// The ray through pixel (px, py) of a width x height view with the current camera (top-left origin).
+void viewport_ray(const VfEngine& e, f32 px, f32 py, u32 width, u32 height, render::Vec3* origin,
+                  render::Vec3* direction);
+// only_part != 0: hits only that part (the edit tools work on the active part).
+ViewportHit viewport_pick(const VfEngine& e, render::Vec3 origin, render::Vec3 direction, u32 only_part = 0);
+// World (model voxel) positions -> pixels of a width x height view with the current camera
+// (top-left origin). project() fails for points behind the camera.
+struct ViewProjector {
+    render::Mat4 view_proj;
+    f32 width = 1, height = 1;
+    bool project(render::Vec3 p, f32* x, f32* y) const;
+};
+ViewProjector viewport_projector(const VfEngine& e, u32 width, u32 height);
 
 } // namespace vf

@@ -35,6 +35,23 @@ void candidates_wand(const Part& part, IVec3 start, bool same_color, voxel::Volu
 // Non-empty voxels of the part that are not selected.
 void candidates_invert(const Part& part, const Selection& sel, voxel::Volume* out);
 
+// The face under the cursor: voxels connected to `start` in its layer across `normal` (a unit
+// axis vector) whose neighbour in direction `normal` is empty, i.e. the flat region of exposed faces
+// the cursor is on. same_color: only voxels of the start colour.
+void candidates_face(const Part& part, IVec3 start, IVec3 normal, bool same_color, voxel::Volume* out);
+// Grow: the selection plus the non-empty 6-neighbours of selected voxels. Shrink (voxel erosion):
+// the selected voxels none of whose non-empty 6-neighbours is unselected.
+void candidates_grow(const Part& part, const Selection& sel, voxel::Volume* out);
+void candidates_shrink(const Part& part, const Selection& sel, voxel::Volume* out);
+// Non-empty voxels for which inside(IVec3 local_position) is true (screen rectangle and lasso).
+template <class F> void candidates_where(const Part& part, F&& inside, voxel::Volume* out) {
+    out->clear();
+    part.volume.visit_box(part.volume.bounds(), [&](IVec3 p, u16 v) {
+        if (v != 0 && inside(p)) {
+            out->set(p, 1);
+        }
+    });
+}
 void combine(Selection* sel, u32 part, const voxel::Volume& candidates, SelectMode mode);
 
 // Calls fn(IVec3) for every selected position (bricks in key order, voxels in brick order).

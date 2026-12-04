@@ -65,3 +65,9 @@ args = { part = "body", visible = false }
 cmd = "view.pick"
 args = { x = 640, y = 360 }
 expect = { hit = false }
+
+# The window capture needs the windowed editor; headless it explains what to do instead.
+[[step]]
+cmd = "view.screenshot"
+args = { path = "target/vf-scenario-out/window.png", window = true }
+expect_error = "needs the windowed engine"

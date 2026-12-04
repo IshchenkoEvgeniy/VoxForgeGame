@@ -27,3 +27,22 @@ function(vf_add_shaders target)
     target_sources(${target} PRIVATE ${headers})
     target_include_directories(${target} PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/generated)
 endfunction()
+
+# vf_embed_binary(<target> NAME <name> FILE <path> NAMESPACE <ns>)
+# Embeds a binary file as generated/embed/<name>.h (array k_<name> in <ns>).
+function(vf_embed_binary target)
+    cmake_parse_arguments(A "" "NAME;FILE;NAMESPACE" "" ${ARGN})
+    set(out_dir ${CMAKE_CURRENT_BINARY_DIR}/generated/embed)
+    set(hdr ${out_dir}/${A_NAME}.h)
+    add_custom_command(
+        OUTPUT ${hdr}
+        COMMAND ${CMAKE_COMMAND} -E make_directory ${out_dir}
+        COMMAND ${CMAKE_COMMAND} -DIN=${A_FILE} -DOUT=${hdr} -DNAME=${A_NAME} -DNAMESPACE=${A_NAMESPACE}
+                -P ${PROJECT_SOURCE_DIR}/cmake/EmbedBinary.cmake
+        DEPENDS ${A_FILE} ${PROJECT_SOURCE_DIR}/cmake/EmbedBinary.cmake
+        COMMENT "embed ${A_NAME}"
+        VERBATIM
+    )
+    target_sources(${target} PRIVATE ${hdr})
+    target_include_directories(${target} PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/generated)
+endfunction()

@@ -12,7 +12,7 @@ Document& Session::create(Model model) {
     return *m_docs.back();
 }
 
-Document* Session::find(u32 id) {
+Document* Session::find(u32 id) const {
     for (const auto& d : m_docs) {
         if (d->id == id) {
             return d.get();

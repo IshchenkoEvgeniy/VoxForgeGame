@@ -72,6 +72,8 @@ void image_barrier(VkCommandBuffer cmd, VkImage image, VkImageAspectFlags aspect
 struct PipelineDesc {
     VkShaderModule module;
     bool depth_test = false, depth_write = false, blend = false, cull = false;
+    const char* fragment = "fs_main";
+    bool depth_equal = false; // equal or nearer, pulled towards the camera (overlays on the model)
 };
 
 u64 palette_hash(const model::Model& m) {
@@ -124,7 +126,8 @@ bool Renderer::init_common(std::string* error) {
             m_timestamp_period = 0;
         }
     }
-    return create_frames(error) && create_pipelines(error) && m_meshes.init(m_gpu, error);
+    return create_frames(error) && create_pipelines(error) && m_meshes.init(m_gpu, error) &&
+           m_selection_meshes.init(m_gpu, error);
 }
 
 bool Renderer::create_image(Image* img, VkFormat format, VkExtent2D extent, VkImageUsageFlags usage,
@@ -284,7 +287,7 @@ bool Renderer::create_pipelines(std::string* error) {
                      0,
                      VK_SHADER_STAGE_FRAGMENT_BIT,
                      d.module,
-                     "fs_main",
+                     d.fragment,
                      nullptr};
         VkPipelineVertexInputStateCreateInfo vin{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
         VkPipelineInputAssemblyStateCreateInfo ia{
@@ -303,7 +306,13 @@ bool Renderer::create_pipelines(std::string* error) {
         VkPipelineDepthStencilStateCreateInfo ds{VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
         ds.depthTestEnable = d.depth_test;
         ds.depthWriteEnable = d.depth_write;
-        ds.depthCompareOp = VK_COMPARE_OP_GREATER; // reversed Z
+        ds.depthCompareOp =
+            d.depth_equal ? VK_COMPARE_OP_GREATER_OR_EQUAL : VK_COMPARE_OP_GREATER; // reversed Z
+        if (d.depth_equal) { // the mask is meshed differently from the model: same planes, other triangles
+            rs.depthBiasEnable = VK_TRUE;
+            rs.depthBiasConstantFactor = 2.0f; // reversed Z: positive = nearer
+            rs.depthBiasSlopeFactor = 1.0f;
+        }
         VkPipelineColorBlendAttachmentState att{};
         att.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT |
                              VK_COLOR_COMPONENT_A_BIT;
@@ -361,6 +370,11 @@ bool Renderer::create_pipelines(std::string* error) {
          {VK_NULL_HANDLE, true, false, true, false},
          &m_grid_pipeline,
          "grid"},
+        {shaders::k_model,
+         shaders::k_model_size,
+         {VK_NULL_HANDLE, true, false, true, false, "fs_select", true},
+         &m_select_pipeline,
+         "selection"},
     };
     for (const Item& it : items) {
         PipelineDesc d = it.desc;
@@ -380,7 +394,7 @@ bool Renderer::create_pipelines(std::string* error) {
 }
 
 void Renderer::destroy_pipelines() {
-    for (VkPipeline* p : {&m_bg_pipeline, &m_model_pipeline, &m_grid_pipeline}) {
+    for (VkPipeline* p : {&m_bg_pipeline, &m_model_pipeline, &m_grid_pipeline, &m_select_pipeline}) {
         if (*p != VK_NULL_HANDLE) {
             vkDestroyPipeline(m_gpu.device(), *p, nullptr);
             *p = VK_NULL_HANDLE;
@@ -416,9 +430,26 @@ void Renderer::record_scene(Frame& f, Scene& scene, VkImage color, VkImageView c
     // no longer reads ranges freed now, the previous one still may.
     const u64 completed = frame > kFramesInFlight ? frame - kFramesInFlight : 0;
     m_meshes.update(m_gpu, scene.model, scene.doc, *m_pool, frame - 1, completed);
+    {
+        const MeshSource sel{1, scene.selection, scene.selection_offset, true};
+        const bool has = scene.model && scene.selection && scene.selection_key != 0;
+        m_selection_meshes.update_sources(
+            m_gpu, has ? std::span<const MeshSource>(&sel, 1) : std::span<const MeshSource>{},
+            has ? scene.selection_key : 0, *m_pool, frame - 1, completed);
+    }
 
     // Per-frame data and palette of this slot.
-    const f32 aspect = static_cast<f32>(extent.width) / static_cast<f32>(std::max(1u, extent.height));
+    // The 3D view's rectangle (the whole target unless the editor docks panels around it).
+    VkRect2D view_rect{{0, 0}, extent};
+    if (scene.rect_w > 0 && scene.rect_h > 0) {
+        const i32 x = std::clamp(scene.rect_x, 0, static_cast<i32>(extent.width) - 1);
+        const i32 y = std::clamp(scene.rect_y, 0, static_cast<i32>(extent.height) - 1);
+        view_rect = {{x, y},
+                     {std::min(scene.rect_w, extent.width - static_cast<u32>(x)),
+                      std::min(scene.rect_h, extent.height - static_cast<u32>(y))}};
+    }
+    const f32 aspect =
+        static_cast<f32>(view_rect.extent.width) / static_cast<f32>(std::max(1u, view_rect.extent.height));
     const Mat4 vp = scene.camera.view_projection(aspect);
     const Mat4 inv = inverse(vp);
     FrameData fd{};
@@ -434,7 +465,8 @@ void Renderer::record_scene(Frame& f, Scene& scene, VkImage color, VkImageView c
     fd.clip_min[0] = scene.clip_min.x, fd.clip_min[1] = scene.clip_min.y, fd.clip_min[2] = scene.clip_min.z;
     fd.clip_min[3] = scene.clip ? 1 : 0;
     fd.clip_max[0] = scene.clip_max.x, fd.clip_max[1] = scene.clip_max.y, fd.clip_max[2] = scene.clip_max.z;
-    fd.viewport[0] = static_cast<f32>(extent.width), fd.viewport[1] = static_cast<f32>(extent.height);
+    fd.viewport[0] = static_cast<f32>(view_rect.extent.width);
+    fd.viewport[1] = static_cast<f32>(view_rect.extent.height);
     fd.options[0] = scene.ao ? 1u : 0u;
     fd.options[1] = scene.grid ? 1u : 0u;
     std::memcpy(f.frame_data.mapped, &fd, sizeof(fd));
@@ -507,19 +539,33 @@ void Renderer::record_scene(Frame& f, Scene& scene, VkImage color, VkImageView c
     vkCmdPushConstants(cmd, m_layout, kStages, 0, sizeof(bg), bg);
     vkCmdDraw(cmd, 3, 1, 0, 0);
 
-    // Model: one draw per brick and visible face group (groups facing away are skipped).
+    // The model and the grid fill the view rectangle.
+    const VkViewport view_vp{static_cast<f32>(view_rect.offset.x),
+                             static_cast<f32>(view_rect.offset.y),
+                             static_cast<f32>(view_rect.extent.width),
+                             static_cast<f32>(view_rect.extent.height),
+                             0,
+                             1};
+    vkCmdSetViewport(cmd, 0, 1, &view_vp);
+    vkCmdSetScissor(cmd, 0, 1, &view_rect);
+
+    // Model: one draw per brick and visible face group (groups facing away are skipped). Then the
+    // selection mask the same way, tinted over the model's visible faces.
     m_stats.draws = 0;
     m_stats.quads_drawn = 0;
-    if (scene.model && !m_meshes.draws().empty()) {
-        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_model_pipeline);
+    const bool ortho = scene.camera.ortho;
+    const f32 e[3] = {eye.x, eye.y, eye.z};
+    const f32 fw[3] = {f_dir.x, f_dir.y, f_dir.z};
+    auto draw_meshes = [&](const ModelMeshes& meshes, VkPipeline pipeline) {
+        if (!scene.model || meshes.draws().empty()) {
+            return;
+        }
+        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
         ModelPush push{};
         push.frame = f.frame_data.address;
-        push.arena = m_meshes.arena_address();
+        push.arena = meshes.arena_address();
         push.palette = f.palette.address;
-        const bool ortho = scene.camera.ortho;
-        const f32 e[3] = {eye.x, eye.y, eye.z};
-        const f32 fw[3] = {f_dir.x, f_dir.y, f_dir.z};
-        for (const BrickDraw& d : m_meshes.draws()) {
+        for (const BrickDraw& d : meshes.draws()) {
             push.origin_base[0] = d.origin.x;
             push.origin_base[1] = d.origin.y;
             push.origin_base[2] = d.origin.z;
@@ -545,7 +591,9 @@ void Renderer::record_scene(Frame& f, Scene& scene, VkImage color, VkImageView c
                 m_stats.quads_drawn += n;
             }
         }
-    }
+    };
+    draw_meshes(m_meshes, m_model_pipeline);
+    draw_meshes(m_selection_meshes, m_select_pipeline);
 
     if (scene.grid) {
         const u64 frame_address = f.frame_data.address;
@@ -563,7 +611,7 @@ void Renderer::record_scene(Frame& f, Scene& scene, VkImage color, VkImageView c
     m_stats.cpu_ms = static_cast<f64>(platform::now_ns() - t0) / 1e6;
 }
 
-bool Renderer::frame(Scene& scene) {
+bool Renderer::frame(Scene& scene, const Overlay* overlay, std::vector<u8>* capture_rgba) {
     if (!m_gpu.ready() || !m_window) {
         return false;
     }
@@ -580,6 +628,13 @@ bool Renderer::frame(Scene& scene) {
             return false;
         }
     }
+    if (capture_rgba) {
+        std::string err;
+        if (!ensure_readback(usize{m_extent.width} * m_extent.height * 4, &err)) {
+            VF_ERROR("render", "window capture: {}", err);
+            capture_rgba = nullptr;
+        }
+    }
     Frame& f = begin_slot();
     const VkDevice dev = m_gpu.device();
     u32 image = 0;
@@ -593,9 +648,45 @@ bool Renderer::frame(Scene& scene) {
         return false;
     }
     record_scene(f, scene, m_images[image], m_views[image], m_depth, m_extent);
-    image_barrier(f.cmd, m_images[image], VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-                  VK_IMAGE_LAYOUT_PRESENT_SRC_KHR, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
-                  VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT, VK_PIPELINE_STAGE_2_NONE, 0);
+    if (overlay && overlay->record) {
+        VkRenderingAttachmentInfo ca{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
+        ca.imageView = m_views[image];
+        ca.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+        ca.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+        ca.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+        VkRenderingInfo ri{VK_STRUCTURE_TYPE_RENDERING_INFO};
+        ri.renderArea = {{0, 0}, m_extent};
+        ri.layerCount = 1;
+        ri.colorAttachmentCount = 1;
+        ri.pColorAttachments = &ca;
+        image_barrier(f.cmd, m_images[image], VK_IMAGE_ASPECT_COLOR_BIT,
+                      VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                      VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
+                      VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+                      VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
+        vkCmdBeginRendering(f.cmd, &ri);
+        overlay->record(f.cmd, overlay->user);
+        vkCmdEndRendering(f.cmd);
+    }
+    if (capture_rgba) {
+        image_barrier(f.cmd, m_images[image], VK_IMAGE_ASPECT_COLOR_BIT,
+                      VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                      VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
+                      VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_READ_BIT);
+        VkBufferImageCopy copy{};
+        copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+        copy.imageExtent = {m_extent.width, m_extent.height, 1};
+        vkCmdCopyImageToBuffer(f.cmd, m_images[image], VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                               m_readback.buffer, 1, &copy);
+        image_barrier(f.cmd, m_images[image], VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                      VK_IMAGE_LAYOUT_PRESENT_SRC_KHR, VK_PIPELINE_STAGE_2_COPY_BIT, 0,
+                      VK_PIPELINE_STAGE_2_NONE, 0);
+    } else {
+        image_barrier(f.cmd, m_images[image], VK_IMAGE_ASPECT_COLOR_BIT,
+                      VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
+                      VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
+                      VK_PIPELINE_STAGE_2_NONE, 0);
+    }
     vkEndCommandBuffer(f.cmd);
 
     VkSemaphoreSubmitInfo wait{VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO};
@@ -629,6 +720,13 @@ bool Renderer::frame(Scene& scene) {
     } else if (r != VK_SUCCESS) {
         VF_ERROR("render", "vkQueuePresentKHR: {}", vk_result_name(r));
     }
+    if (capture_rgba) {
+        if ((r = vkWaitForFences(dev, 1, &f.done, VK_TRUE, UINT64_MAX)) != VK_SUCCESS) {
+            VF_ERROR("render", "window capture: {}", vk_result_name(r));
+        } else {
+            read_rgba(usize{m_extent.width} * m_extent.height * 4, capture_rgba);
+        }
+    }
     const u64 now = platform::now_ns();
     if (m_last_present_ns != 0) {
         m_intervals[m_interval_count % kIntervals] =
@@ -637,6 +735,28 @@ bool Renderer::frame(Scene& scene) {
     }
     m_last_present_ns = now;
     return true;
+}
+
+bool Renderer::ensure_readback(usize bytes, std::string* error) {
+    if (m_readback.size >= bytes) {
+        return true;
+    }
+    vkDeviceWaitIdle(m_gpu.device());
+    m_readback.destroy(m_gpu);
+    return m_readback.create(m_gpu, bytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT, error, true);
+}
+
+void Renderer::read_rgba(usize bytes, std::vector<u8>* rgba) {
+    m_readback.invalidate(m_gpu);
+    rgba->resize(bytes);
+    const u8* src = m_readback.mapped;
+    const bool bgra = m_color_format == VK_FORMAT_B8G8R8A8_SRGB || m_color_format == VK_FORMAT_B8G8R8A8_UNORM;
+    for (usize i = 0; i < bytes; i += 4) {
+        (*rgba)[i + 0] = src[i + (bgra ? 2 : 0)];
+        (*rgba)[i + 1] = src[i + 1];
+        (*rgba)[i + 2] = src[i + (bgra ? 0 : 2)];
+        (*rgba)[i + 3] = 255;
+    }
 }
 
 bool Renderer::render_offscreen(Scene& scene, u32 width, u32 height, std::vector<u8>* rgba,
@@ -664,12 +784,8 @@ bool Renderer::render_offscreen(Scene& scene, u32 width, u32 height, std::vector
         }
     }
     const usize bytes = usize{width} * height * 4;
-    if (m_readback.size < bytes) {
-        vkDeviceWaitIdle(m_gpu.device());
-        m_readback.destroy(m_gpu);
-        if (!m_readback.create(m_gpu, bytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT, error, true)) {
-            return false;
-        }
+    if (!ensure_readback(bytes, error)) {
+        return false;
     }
     Frame& f = begin_slot();
     record_scene(f, scene, m_off_color.image, m_off_color.view, m_off_depth, extent);
@@ -696,16 +812,7 @@ bool Renderer::render_offscreen(Scene& scene, u32 width, u32 height, std::vector
         *error = std::format("offscreen render failed: {}", vk_result_name(r));
         return false;
     }
-    m_readback.invalidate(m_gpu);
-    rgba->resize(bytes);
-    const u8* src = m_readback.mapped;
-    const bool bgra = m_color_format == VK_FORMAT_B8G8R8A8_SRGB || m_color_format == VK_FORMAT_B8G8R8A8_UNORM;
-    for (usize i = 0; i < bytes; i += 4) {
-        (*rgba)[i + 0] = src[i + (bgra ? 2 : 0)];
-        (*rgba)[i + 1] = src[i + 1];
-        (*rgba)[i + 2] = src[i + (bgra ? 0 : 2)];
-        (*rgba)[i + 3] = 255;
-    }
+    read_rgba(bytes, rgba);
     return true;
 }
 
@@ -721,6 +828,7 @@ void Renderer::shutdown() {
     const VkDevice dev = m_gpu.device();
     vkDeviceWaitIdle(dev);
     m_meshes.shutdown(m_gpu);
+    m_selection_meshes.shutdown(m_gpu);
     destroy_pipelines();
     if (m_layout != VK_NULL_HANDLE) {
         vkDestroyPipelineLayout(dev, m_layout, nullptr);

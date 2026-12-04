@@ -86,6 +86,66 @@ void candidates_invert(const Part& part, const Selection& sel, voxel::Volume* ou
     for_each_selected(sel.mask, [&](IVec3 p) { out->set(p, 0); });
 }
 
+void candidates_face(const Part& part, IVec3 start, IVec3 normal, bool same_color, voxel::Volume* out) {
+    out->clear();
+    const u16 c = part.volume.get(start);
+    auto exposed = [&](IVec3 p) {
+        const u16 v = part.volume.get(p);
+        return v != 0 && (!same_color || v == c) && part.volume.get(p + normal) == 0;
+    };
+    if (!exposed(start)) {
+        return;
+    }
+    std::vector<IVec3> stack{start};
+    out->set(start, 1);
+    while (!stack.empty()) {
+        const IVec3 p = stack.back();
+        stack.pop_back();
+        for (const IVec3 d : kDirs) {
+            if (d.x * normal.x + d.y * normal.y + d.z * normal.z != 0) {
+                continue; // stays in the layer
+            }
+            const IVec3 n = p + d;
+            if (voxel::in_range(n) && out->get(n) == 0 && exposed(n)) {
+                out->set(n, 1);
+                stack.push_back(n);
+            }
+        }
+    }
+}
+
+void candidates_grow(const Part& part, const Selection& sel, voxel::Volume* out) {
+    out->clear();
+    if (sel.part != part.id) {
+        return;
+    }
+    for_each_selected(sel.mask, [&](IVec3 p) {
+        out->set(p, 1);
+        for (const IVec3 d : kDirs) {
+            const IVec3 n = p + d;
+            if (voxel::in_range(n) && part.volume.get(n) != 0) {
+                out->set(n, 1);
+            }
+        }
+    });
+}
+
+void candidates_shrink(const Part& part, const Selection& sel, voxel::Volume* out) {
+    out->clear();
+    if (sel.part != part.id) {
+        return;
+    }
+    for_each_selected(sel.mask, [&](IVec3 p) {
+        for (const IVec3 d : kDirs) {
+            const IVec3 n = p + d;
+            if (voxel::in_range(n) && part.volume.get(n) != 0 && sel.mask.get(n) == 0) {
+                return; // touches an unselected voxel
+            }
+        }
+        out->set(p, 1);
+    });
+}
+
 void combine(Selection* sel, u32 part, const voxel::Volume& cand, SelectMode mode) {
     if (sel->part != part) {
         // Another part: the old selection does not apply to it.
