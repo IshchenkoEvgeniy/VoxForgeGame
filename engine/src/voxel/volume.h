@@ -1,0 +1,96 @@
+#pragma once
+
+#include "core/math.h"
+#include "core/types.h"
+#include "voxel/brick.h"
+
+#include <unordered_map>
+#include <unordered_set>
+#include <vector>
+
+// Sparse volume of u16 voxels: a map of 32³ bricks. An empty brick costs nothing (it is not
+// stored), a uniform one 4 bytes of payload. Used by model parts (phase 3); world chunks reuse
+// Brick (phase 4). docs/architecture/11-voxel-editor.md, "Модель данных".
+namespace vf::voxel {
+
+// Voxel coordinates must lie in [-kCoordLimit, kCoordLimit): brick keys pack 21 bits per axis.
+constexpr i32 kCoordLimit = 1 << 25;
+
+constexpr IVec3 brick_of(IVec3 p) {
+    return {p.x >> kBrickShift, p.y >> kBrickShift, p.z >> kBrickShift};
+}
+constexpr bool in_range(IVec3 p) {
+    return p.x >= -kCoordLimit && p.x < kCoordLimit && p.y >= -kCoordLimit && p.y < kCoordLimit &&
+           p.z >= -kCoordLimit && p.z < kCoordLimit;
+}
+// Y-major key: sorting keys orders bricks by Y, then Z, then X (the same order as inside a brick).
+constexpr u64 brick_key(IVec3 b) {
+    constexpr u64 kBias = u64{1} << 20;
+    constexpr u64 kMask = (u64{1} << 21) - 1;
+    return ((static_cast<u64>(b.y) + kBias) & kMask) << 42 | ((static_cast<u64>(b.z) + kBias) & kMask) << 21 |
+           ((static_cast<u64>(b.x) + kBias) & kMask);
+}
+constexpr IVec3 brick_from_key(u64 key) {
+    constexpr i64 kBias = i64{1} << 20;
+    constexpr u64 kMask = (u64{1} << 21) - 1;
+    return {static_cast<i32>(static_cast<i64>(key & kMask) - kBias),
+            static_cast<i32>(static_cast<i64>((key >> 42) & kMask) - kBias),
+            static_cast<i32>(static_cast<i64>((key >> 21) & kMask) - kBias)};
+}
+
+// Records the state of every brick before its first write while attached to a volume: the basis
+// of undo (docs/architecture/11-voxel-editor.md: undo stores brick deltas, not model snapshots).
+struct BrickJournal {
+    struct Entry {
+        u64 key;
+        bool existed; // false: the brick was empty (absent) before
+        Brick before;
+    };
+    std::vector<Entry> entries; // in order of first touch
+    std::unordered_set<u64> touched;
+
+    bool empty() const { return entries.empty(); }
+    void clear() {
+        entries.clear();
+        touched.clear();
+    }
+};
+
+class Volume {
+  public:
+    u16 get(IVec3 p) const;
+    // Writes one voxel, returns the previous value.
+    u16 set(IVec3 p, u16 value);
+    void fill_box(const IBox& box, u16 value);
+    // Copies `box` into `out` (box.volume() values): X fastest, then Z, then Y, like a brick.
+    void read_box(const IBox& box, u16* out) const;
+
+    u64 count() const { return m_count; } // non-empty voxels
+    usize brick_count() const { return m_bricks.size(); }
+    usize memory_bytes() const;
+    IBox bounds() const; // tight box of non-empty voxels; none() if empty
+    // Content hash: equal voxels give equal hashes whatever the storage modes and history.
+    u64 hash(u64 seed = 0) const;
+    void compact(); // canonical form of every brick (before save)
+    void clear();
+
+    const Brick* find_brick(IVec3 brick) const;
+    // Replaces a whole brick (load, undo). An empty brick is removed.
+    void put_brick(IVec3 brick, Brick b);
+    // Brick coordinates in key order (Y, Z, X): deterministic iteration.
+    std::vector<IVec3> sorted_bricks() const;
+
+    // While attached, the first write to each brick saves its previous state into the journal.
+    void attach_journal(BrickJournal* journal) { m_journal = journal; }
+    BrickJournal* journal() const { return m_journal; }
+
+  private:
+    Brick& brick_for_write(u64 key);
+    void after_write(u64 key, Brick& b, u32 nonzero_before);
+
+    std::unordered_map<u64, Brick> m_bricks; // never iterated for results: see sorted_bricks
+    u64 m_count = 0;
+    BrickJournal* m_journal = nullptr;
+};
+
+} // namespace vf::voxel
