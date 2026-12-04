@@ -15,6 +15,9 @@ add_library(vfengine_lib STATIC
     src/jobs/pool.cpp
     src/voxel/brick.cpp
     src/voxel/volume.cpp
+    src/model/model.cpp
+    src/model/ops.cpp
+    src/model/session.cpp
     src/app/args.cpp
     src/app/engine.cpp
     src/app/game_module.cpp
@@ -23,6 +26,7 @@ add_library(vfengine_lib STATIC
     src/app/systems.cpp
     src/command/builtin.cpp
     src/command/builtin_ecs.cpp
+    src/command/builtin_model.cpp
     src/command/commands.cpp
     src/command/params.cpp
     src/rpc/server.cpp

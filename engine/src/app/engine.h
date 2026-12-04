@@ -10,6 +10,7 @@
 #include "ecs/command_buffer.h"
 #include "ecs/world.h"
 #include "jobs/pool.h"
+#include "model/session.h"
 #include "rpc/server.h"
 
 #include <deque>
@@ -44,6 +45,7 @@ struct VfEngine {
     vf::ecs::CommandBuffer command_buffer; // commands: direct mode (main thread, between ticks)
     vf::CommandRegistry commands;
     vf::jobs::Pool jobs; // tick systems and background jobs (docs/architecture/07)
+    vf::model::Session models; // open voxel model documents (editor core, docs/architecture/11)
     vf::CommandJournal journal;
     vf::GameModule game;
     vf::rpc::Server rpc;

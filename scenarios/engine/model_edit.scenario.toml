@@ -1,0 +1,118 @@
+description = "model.* without a game: primitives, fills, lines, flood fill, paint; ASCII slice, projection, stats, a pinned model.hash"
+
+[setup]
+game = "none"
+seed = 1
+
+[[step]]
+cmd = "model.new"
+args = { name = "test" }
+expect = { model = 1, part = 1, palette_size = 33 }
+
+# A 9³ sphere: the slice through its centre is a disc.
+[[step]]
+cmd = "model.primitive"
+args = { shape = "ellipsoid", min = [0, 0, 0], max = [8, 8, 8], color = "red" }
+expect = { changed = 389, part_voxels = 389 }
+
+# A hex colour that is not in the palette is appended to it (index 33).
+[[step]]
+cmd = "model.fill_box"
+args = { min = [8, 1, 4], max = [0, 0, 4], color = "#00ff00" }
+expect = { changed = 18, part_voxels = 395 }
+
+[[step]]
+cmd = "model.ascii_slice"
+args = { axis = "z", layer = 4 }
+expect = { width = 9, height = 9, voxels = 75, origin = [0, 8, 4], orientation = "cols x+, rows y-, depth z-", rows = { count = 9 }, legend = [{ char = "1", index = 7, name = "red" }, { char = "2", index = 33, color = "#00ff00" }] }
+
+# Characters of the legend are assigned per picture, in ascending palette order.
+[[step]]
+cmd = "model.ascii_slice"
+args = { axis = "z", layer = 4, min = [0, 0, 0], max = [8, 1, 8] }
+expect = { width = 9, height = 2, rows = ["111111111"], legend = [{ char = "1", index = 33 }] }
+
+[[step]]
+cmd = "model.projection"
+args = { view = "top" }
+expect = { width = 9, height = 9, rows = ["..11111..", "111111111"], depth = ["..43234..", "210000012"] }
+
+[[step]]
+cmd = "model.stats"
+expect = { voxels = 395, components = 1, largest_component = 395, bricks = 1, colors = [{ index = 7, count = 377 }, { index = 33, count = 18 }], bounds = { min = [0, 0, 0], max = [8, 8, 8] } }
+
+# Paint recolours only the green voxels; remove-mode primitive carves a hole.
+[[step]]
+cmd = "model.paint"
+args = { color = "blue", from = "#00ff00" }
+expect = { changed = 18 }
+
+[[step]]
+cmd = "model.primitive"
+args = { shape = "cylinder", axis = "x", min = [0, 3, 3], max = [8, 5, 5], mode = "remove" }
+expect = { changed_min = 1 }
+
+# A plane flood fill of the empty layer y = 12 inside a 5x5 border.
+[[step]]
+cmd = "model.fill_box"
+args = { min = [0, 12, 0], max = [6, 12, 6], color = "wood" }
+
+[[step]]
+cmd = "model.fill_box"
+args = { min = [1, 12, 1], max = [5, 12, 5], mode = "remove" }
+expect = { changed = 25 }
+
+[[step]]
+cmd = "model.flood_fill"
+args = { start = [3, 12, 3], color = "gold", plane = "y" }
+expect = { changed = 25 }
+
+[[step]]
+cmd = "model.line"
+args = { from = [0, 14, 0], to = [6, 17, 2], color = "black" }
+expect = { changed = 7 }
+
+[[step]]
+cmd = "model.line"
+args = { from = [0, 20, 0], to = [8, 20, 0], radius = 1.5, color = "white" }
+expect = { changed_min = 40 }
+
+[[step]]
+cmd = "model.get_voxels"
+args = { min = [0, 14, 0], max = [0, 14, 0] }
+expect = { total = 1, voxels = [[0, 14, 0, 6]] }
+
+# Strict errors that say what to fix.
+[[step]]
+cmd = "model.fill_box"
+args = { min = [0, 0, 0], max = [1, 1, 1], color = "nope" }
+expect_error = "no palette colour named 'nope'"
+
+[[step]]
+cmd = "model.set_voxels"
+args = { voxels = [[1, 2, 3]] }
+expect_error = "has no colour"
+
+[[step]]
+cmd = "model.primitive"
+args = { shape = "torus", min = [0, 0, 0], max = [3, 9, 3], color = 1 }
+expect_error = "too thin"
+
+[[step]]
+cmd = "model.fill_box"
+args = { min = [0, 0, 0], max = [100000, 100000, 100000], color = 1 }
+expect_error = "split the operation"
+
+[[step]]
+cmd = "model.primitive"
+args = { shape = "sphere", min = [0, 0, 0], max = [1, 1, 1], color = 1 }
+expect_error = "'shape' must be one of"
+
+# Equal commands give an equal hash on every machine and thread count (P5).
+[[assert]]
+query = "model.hash"
+expect = { hash = "88c7827eec6382b8", voxels = 461 }
+
+[[assert]]
+query = "model.list"
+expect = { active = 1, models = [{ id = 1, name = "test", dirty = true }] }

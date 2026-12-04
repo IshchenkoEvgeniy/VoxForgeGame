@@ -1,6 +1,6 @@
 # 11. Редактор воксельных моделей (VoxForge Studio)
 
-**Статус:** принято (ADR-025, ADR-026), фаза 3 роадмапа. Код не начат: сначала заканчивается фаза 2.
+**Статус:** принято (ADR-025, ADR-026), фаза 3 роадмапа. Этап E0 в работе: `voxel/` и `model/` с командами `model.*` готовы (E0.1–E0.2), дальше история, файлы, рецепты.
 
 ## Зачем и в каком месте роадмапа
 
@@ -76,6 +76,16 @@
 - **Анимация частей жёсткая**: часть целиком следует за костью, как в Blockbench и
   MagicaVoxel. Скиннинг по весам на вокселях выглядит плохо и в стиль VS не вписывается.
   Покадровая анимация (своя сетка на кадр) — для эффектов и простых существ.
+- **Соглашения ядра (E0):**
+  - Y вверх, модель смотрит в +Z (как в glTF).
+  - Части пока сдвигаются только целочисленным `offset`. Поворот и масштаб появятся на E2
+    вместе с гизмо.
+  - Цвет в командах задаётся индексом, именем записи палитры, `"empty"` или `"#rrggbb"`.
+    Новый цвет добавляется в палитру.
+  - Правки по умолчанию идут в активную часть. Запросы по умолчанию смотрят на всю модель
+    (видимые части, поздние поверх ранних).
+  - Модели открыты в сессии движка (`VfEngine::models`) и адресуются по id. В `world.hash` они
+    не входят: это ассеты, а не состояние мира.
 
 ## Файл
 
@@ -227,7 +237,7 @@ Inflate, Grab, Pinch, Crease. Работают как SDF-операции с п
 | Нужно | Команды |
 |---|---|
 | Документ | `model.new`, `model.open`, `model.save`, `model.import`, `model.export`, `model.close` |
-| Правка | `model.set_voxels` (пакет), `model.fill_box`, `model.primitive`, `model.brush_stroke`, `model.extrude`, `model.flood_fill`, `model.paint`, `model.transform_selection`, `model.boolean` |
+| Правка | `model.set_voxels` (пакет), `model.fill_box`, `model.primitive`, `model.line`, `model.brush_stroke`, `model.extrude`, `model.flood_fill`, `model.paint`, `model.transform_selection`, `model.boolean` |
 | Выделение | `model.select` (box / wand / color / part), `model.selection` (что выделил человек) |
 | Части, кости, анимации | `model.part.*`, `model.bone.*`, `model.anim.key`, `model.anim.clip.*` |
 | Рецепты | `model.recipe.run {file, params}`, `model.recipe.record` (журнал → рецепт) |

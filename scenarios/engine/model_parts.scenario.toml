@@ -1,0 +1,124 @@
+description = "model parts and palette: add/set/lock/remove parts, composite views with offsets, palette edits, several open models"
+
+[setup]
+game = "none"
+seed = 1
+
+[[step]]
+cmd = "model.new"
+args = { name = "figure", palette = "empty" }
+expect = { model = 1, palette_size = 1 }
+
+[[step]]
+cmd = "model.palette.set"
+args = { entries = [{ color = "#e8b48f", name = "skin" }, { color = "#3050c0", name = "cloth", roughness = 0.5 }, { color = "#ffd040", name = "lamp", material = "emissive", emission = 4.0 }] }
+expect = { indices = [1, 2, 3], palette_size = 3 }
+
+# Validation runs before any entry is applied: nothing changes on error.
+[[step]]
+cmd = "model.palette.set"
+args = { entries = [{ index = 1, color = "#000000" }, { color = "#ffffff", name = "cloth" }] }
+expect_error = "already used by entry 2"
+
+[[step]]
+cmd = "model.palette.get"
+expect = { count = 3, entries = [{ index = 1, color = "#e8b48f", name = "skin" }, { index = 3, material = "emissive", emission = 4.0 }] }
+
+[[step]]
+cmd = "model.fill_box"
+args = { min = [0, 0, 0], max = [3, 5, 1], color = "cloth" }
+expect = { part = "body", changed = 48 }
+
+[[step]]
+cmd = "model.part.add"
+args = { name = "head", parent = "body", offset = [0, 6, 0] }
+expect = { part = 2, active = 2 }
+
+# Edits go to the active part ("head") in its local coordinates.
+[[step]]
+cmd = "model.fill_box"
+args = { min = [0, 0, 0], max = [3, 3, 1], color = "skin" }
+expect = { part = "head", changed = 32 }
+
+[[step]]
+cmd = "model.projection"
+args = { view = "front" }
+expect = { width = 4, height = 10, origin = [0, 9, 1], rows = ["1111", "2222"], legend = [{ char = "1", name = "skin" }, { char = "2", name = "cloth" }] }
+
+[[step]]
+cmd = "model.stats"
+args = { part = "head" }
+expect = { voxels = 32, parts = 1, bounds = { min = [0, 0, 0], max = [3, 3, 1] } }
+
+[[step]]
+cmd = "model.part.set"
+args = { part = "head", locked = true, visible = false }
+expect = { name = "head", locked = true, visible = false, voxels = 32 }
+
+[[step]]
+cmd = "model.fill_box"
+args = { min = [0, 0, 0], max = [1, 1, 1], color = "skin" }
+expect_error = "part 'head' is locked"
+
+# Hidden parts are left out of whole-model views.
+[[step]]
+cmd = "model.stats"
+expect = { voxels = 48, bounds = { max = [3, 5, 1] } }
+
+[[step]]
+cmd = "model.part.set"
+args = { part = "body", parent = "head" }
+expect_error = "cycle"
+
+[[step]]
+cmd = "model.part.add"
+args = { name = "head" }
+expect_error = "already exists"
+
+[[step]]
+cmd = "model.part.set"
+args = { part = "body", active = true }
+expect = { active = true }
+
+[[step]]
+cmd = "model.part.remove"
+args = { part = "head" }
+expect = { removed = 2, voxels = 32, active = 1 }
+
+[[step]]
+cmd = "model.part.remove"
+args = { part = "body" }
+expect_error = "only part"
+
+# A second model becomes active; the first one is still addressable by id.
+[[step]]
+cmd = "model.new"
+args = { name = "other" }
+expect = { model = 2 }
+
+[[step]]
+cmd = "model.fill_box"
+args = { min = [0, 0, 0], max = [0, 0, 0], color = "red" }
+expect = { changed = 1 }
+
+[[step]]
+cmd = "model.stats"
+args = { model = 1 }
+expect = { name = "figure", voxels = 48 }
+
+[[step]]
+cmd = "model.close"
+expect = { closed = 2, unsaved_changes = true, active = 1 }
+
+[[step]]
+cmd = "model.stats"
+args = { model = 2 }
+expect_error = "no open model with id 2"
+
+[[assert]]
+query = "model.part.list"
+expect = { active = 1, parts = { count = 1 } }
+
+[[assert]]
+query = "model.list"
+expect = { active = 1, models = { count = 1 } }

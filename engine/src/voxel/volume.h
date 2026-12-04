@@ -64,6 +64,11 @@ class Volume {
     void fill_box(const IBox& box, u16 value);
     // Copies `box` into `out` (box.volume() values): X fastest, then Z, then Y, like a brick.
     void read_box(const IBox& box, u16* out) const;
+    // Calls `fn(IVec3 p, u16 old) -> u16` for every voxel of `box` (bricks in key order, voxels in
+    // brick order) and writes the values that changed. With `skip_empty`, voxels of absent (empty)
+    // bricks are not visited. Returns the number of changed voxels.
+    template <class F>
+    u64 apply_box(const IBox& box, bool skip_empty, F&& fn);
 
     u64 count() const { return m_count; } // non-empty voxels
     usize brick_count() const { return m_bricks.size(); }
@@ -92,5 +97,54 @@ class Volume {
     u64 m_count = 0;
     BrickJournal* m_journal = nullptr;
 };
+
+template <class F>
+u64 Volume::apply_box(const IBox& box, bool skip_empty, F&& fn) {
+    if (box.empty()) {
+        return 0;
+    }
+    u64 changed = 0;
+    const IVec3 b0 = brick_of(box.min), b1 = brick_of(box.max);
+    for (i32 by = b0.y; by <= b1.y; ++by) {
+        for (i32 bz = b0.z; bz <= b1.z; ++bz) {
+            for (i32 bx = b0.x; bx <= b1.x; ++bx) {
+                const u64 key = brick_key({bx, by, bz});
+                const auto it = m_bricks.find(key);
+                if (it == m_bricks.end() && skip_empty) {
+                    continue;
+                }
+                Brick* b = it == m_bricks.end() ? nullptr : &it->second;
+                bool writable = false;
+                u32 before = 0;
+                const IVec3 origin{bx * kBrickSize, by * kBrickSize, bz * kBrickSize};
+                const IBox part = box.intersect({origin, origin + IVec3{kBrickMask, kBrickMask, kBrickMask}});
+                for (i32 y = part.min.y; y <= part.max.y; ++y) {
+                    for (i32 z = part.min.z; z <= part.max.z; ++z) {
+                        for (i32 x = part.min.x; x <= part.max.x; ++x) {
+                            const u32 idx = local_index(static_cast<u32>(x & kBrickMask), static_cast<u32>(y & kBrickMask),
+                                                        static_cast<u32>(z & kBrickMask));
+                            const u16 old = b ? b->get(idx) : u16{0};
+                            const u16 v = fn(IVec3{x, y, z}, old);
+                            if (v == old) {
+                                continue;
+                            }
+                            if (!writable) {
+                                b = &brick_for_write(key);
+                                before = b->count_nonzero();
+                                writable = true;
+                            }
+                            b->set(idx, v);
+                            ++changed;
+                        }
+                    }
+                }
+                if (writable) {
+                    after_write(key, *b, before);
+                }
+            }
+        }
+    }
+    return changed;
+}
 
 } // namespace vf::voxel

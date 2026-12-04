@@ -1,0 +1,1413 @@
+// Built-in voxel model commands and queries: model.* (phase 3, editor core E0).
+// Thin layer: parse and validate params, call model/, write the result.
+// docs/architecture/11-voxel-editor.md, "Что получает ИИ-агент".
+#include "app/engine.h"
+#include "command/commands.h"
+#include "command/params.h"
+#include "model/model.h"
+#include "model/ops.h"
+#include "model/session.h"
+
+#include <algorithm>
+#include <bit>
+#include <cmath>
+#include <format>
+#include <yyjson.h>
+
+namespace vf {
+namespace {
+
+using model::Document;
+using model::EditMode;
+using model::Model;
+using model::Part;
+using params::check_keys;
+
+constexpr u64 kMaxSetVoxels = 1'000'000;
+constexpr u64 kMaxBoxBricks = 262'144;       // fill_box: 64³ bricks (2048³ voxels)
+constexpr u64 kMaxShapeVoxels = u64{1} << 27; // per-voxel operations: primitive, line, flood fill
+constexpr u64 kMaxReadVoxels = u64{1} << 20;  // get_voxels
+constexpr u64 kMaxListVoxels = 100'000;
+constexpr i32 kMaxPictureSide = 512;          // ascii_slice / projection
+constexpr u64 kMaxComponentVoxels = u64{1} << 24;
+
+// Characters of palette indices in pictures (in ascending index order of the colours present).
+constexpr std::string_view kColorChars = "123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ";
+constexpr std::string_view kDepthChars = "0123456789abcdefghijklmnopqrstuvwxyz";
+
+const char* kNoModel = "no open model: call model.new (or model.open) first";
+
+// ---- parameter parsing ----
+
+bool parse_i32(yyjson_val* v, i32 lo, i32 hi, i32* out) {
+    if (!v || !yyjson_is_int(v)) {
+        return false;
+    }
+    const i64 x = yyjson_get_sint(v);
+    if (x < lo || x > hi) {
+        return false;
+    }
+    *out = static_cast<i32>(x);
+    return true;
+}
+
+bool vec3_from(yyjson_val* v, IVec3* out) {
+    if (!v || !yyjson_is_arr(v) || yyjson_arr_size(v) < 3) {
+        return false;
+    }
+    constexpr i32 kLo = -model::kModelCoordLimit, kHi = model::kModelCoordLimit - 1;
+    return parse_i32(yyjson_arr_get(v, 0), kLo, kHi, &out->x) && parse_i32(yyjson_arr_get(v, 1), kLo, kHi, &out->y) &&
+           parse_i32(yyjson_arr_get(v, 2), kLo, kHi, &out->z);
+}
+
+bool get_vec3(yyjson_val* p, const char* key, IVec3* out, std::string* error, bool required = true) {
+    yyjson_val* v = params::get(p, key);
+    if (!v) {
+        if (required) {
+            *error = std::format("missing required parameter '{}' ([x, y, z])", key);
+        }
+        return !required;
+    }
+    if (!vec3_from(v, out) || yyjson_arr_size(v) != 3) {
+        *error = std::format("'{}' must be [x, y, z] with integers in {}..{}", key, -model::kModelCoordLimit,
+                             model::kModelCoordLimit - 1);
+        return false;
+    }
+    return true;
+}
+
+// `min` and `max` (corners in any order, inclusive). *given = false if both are absent and optional.
+bool get_box(yyjson_val* p, IBox* out, std::string* error, bool required, bool* given = nullptr) {
+    const bool has_min = params::get(p, "min") != nullptr, has_max = params::get(p, "max") != nullptr;
+    if (given) {
+        *given = has_min || has_max;
+    }
+    if (!required && !has_min && !has_max) {
+        return true;
+    }
+    IVec3 a, b;
+    if (!get_vec3(p, "min", &a, error) || !get_vec3(p, "max", &b, error)) {
+        return false;
+    }
+    *out = IBox{min3(a, b), max3(a, b)};
+    return true;
+}
+
+bool get_axis(yyjson_val* p, const char* key, i32 def, i32* out, std::string* error) {
+    std::string_view s;
+    if (!params::get_str(p, key, &s, error, false)) {
+        return false;
+    }
+    if (s.empty()) {
+        *out = def;
+        return true;
+    }
+    if (s != "x" && s != "y" && s != "z") {
+        *error = std::format("'{}' must be \"x\", \"y\" or \"z\"", key);
+        return false;
+    }
+    *out = s[0] - 'x';
+    return true;
+}
+
+bool get_f32(yyjson_val* p, const char* key, f32 def, f32 lo, f32 hi, f32* out, std::string* error) {
+    yyjson_val* v = params::get(p, key);
+    if (!v) {
+        *out = def;
+        return true;
+    }
+    if (!yyjson_is_num(v) || yyjson_get_num(v) < lo || yyjson_get_num(v) > hi) {
+        *error = std::format("'{}' must be a number in {}..{}", key, lo, hi);
+        return false;
+    }
+    *out = static_cast<f32>(yyjson_get_num(v));
+    return true;
+}
+
+Document* get_doc(VfEngine& e, yyjson_val* p, std::string* error) {
+    yyjson_val* v = params::get(p, "model");
+    if (!v) {
+        Document* d = e.models.active();
+        if (!d) {
+            *error = kNoModel;
+        }
+        return d;
+    }
+    if (!yyjson_is_uint(v)) {
+        *error = "'model' must be a model id (see model.list)";
+        return nullptr;
+    }
+    Document* d = e.models.find(static_cast<u32>(yyjson_get_uint(v)));
+    if (!d) {
+        *error = std::format("no open model with id {} (see model.list)", yyjson_get_uint(v));
+    }
+    return d;
+}
+
+Part* part_from(Document& d, yyjson_val* v, std::string* error) {
+    Part* part = nullptr;
+    if (yyjson_is_uint(v)) {
+        part = d.model.find_part(static_cast<u32>(yyjson_get_uint(v)));
+    } else if (yyjson_is_str(v)) {
+        part = d.model.find_part(std::string_view(yyjson_get_str(v), yyjson_get_len(v)));
+    } else {
+        *error = "a part is referred to by id (integer) or name (string)";
+        return nullptr;
+    }
+    if (!part) {
+        *error = std::format("no part {} in model '{}' (see model.part.list)", yyjson_is_str(v) ? std::format("'{}'", yyjson_get_str(v)) : std::to_string(yyjson_get_uint(v)), d.model.name);
+    }
+    return part;
+}
+
+// The part an edit goes to: `part` or the active part; locked parts are refused.
+Part* get_edit_part(Document& d, yyjson_val* p, std::string* error) {
+    yyjson_val* v = params::get(p, "part");
+    Part* part = v ? part_from(d, v, error) : d.model.find_part(d.active_part);
+    if (!part) {
+        if (!v) {
+            *error = "the model has no active part: add one with model.part.add";
+        }
+        return nullptr;
+    }
+    if (part->locked) {
+        *error = std::format("part '{}' is locked: unlock it with model.part.set {{\"part\": \"{}\", \"locked\": false}}",
+                             part->name, part->name);
+        return nullptr;
+    }
+    return part;
+}
+
+// Queries look at the whole model (visible parts) unless `part` names one; "*" = whole model.
+bool get_view_part(Document& d, yyjson_val* p, const Part** out, std::string* error) {
+    yyjson_val* v = params::get(p, "part");
+    *out = nullptr;
+    if (!v || (yyjson_is_str(v) && std::string_view(yyjson_get_str(v)) == "*")) {
+        return true;
+    }
+    *out = part_from(d, v, error);
+    return *out != nullptr;
+}
+
+// A colour: palette index, palette name, "empty" (0) or "#rrggbb[aa]" (found or appended).
+bool color_from(Document& d, yyjson_val* v, const char* what, u16* out, std::string* error) {
+    Model& m = d.model;
+    if (v && yyjson_is_uint(v)) {
+        const u64 i = yyjson_get_uint(v);
+        if (i >= m.palette.size()) {
+            *error = std::format("{}: palette index {} out of range 0..{} (see model.palette.get)", what, i,
+                                 m.palette.size() - 1);
+            return false;
+        }
+        *out = static_cast<u16>(i);
+        return true;
+    }
+    if (v && yyjson_is_str(v)) {
+        const std::string_view s(yyjson_get_str(v), yyjson_get_len(v));
+        if (s == "empty") {
+            *out = 0;
+            return true;
+        }
+        if (!s.empty() && s[0] == '#') {
+            u8 r, g, b, a;
+            if (!model::parse_hex_color(s, &r, &g, &b, &a)) {
+                *error = std::format("{}: '{}' is not a colour: use \"#rrggbb\" or \"#rrggbbaa\"", what, s);
+                return false;
+            }
+            const u32 i = m.find_or_add_rgba(r, g, b, a);
+            if (i == 0) {
+                *error = std::format("{}: the palette is full ({} entries)", what, model::kMaxPalette);
+                return false;
+            }
+            *out = static_cast<u16>(i);
+            return true;
+        }
+        const u32 i = m.find_color(s);
+        if (i == 0) {
+            *error = std::format("{}: no palette colour named '{}' (see model.palette.get, or use \"#rrggbb\")", what, s);
+            return false;
+        }
+        *out = static_cast<u16>(i);
+        return true;
+    }
+    *error = std::format("{}: a colour is a palette index, a palette name, \"empty\" or \"#rrggbb\"", what);
+    return false;
+}
+
+bool get_color(Document& d, yyjson_val* p, const char* key, u16* out, std::string* error, bool required) {
+    yyjson_val* v = params::get(p, key);
+    if (!v) {
+        if (required) {
+            *error = std::format("missing required parameter '{}' (palette index, name or \"#rrggbb\")", key);
+        }
+        return !required;
+    }
+    return color_from(d, v, key, out, error);
+}
+
+// `mode` and `color` of an edit; color is required unless the mode is remove.
+bool get_mode_color(Document& d, yyjson_val* p, EditMode* mode, u16* color, std::string* error) {
+    std::string_view s = "add";
+    if (!params::get_str(p, "mode", &s, error, false)) {
+        return false;
+    }
+    if (!model::parse_edit_mode(s, mode)) {
+        *error = "'mode' must be \"add\", \"remove\" or \"paint\"";
+        return false;
+    }
+    *color = 0;
+    return get_color(d, p, "color", color, error, *mode != EditMode::Remove);
+}
+
+void write_vec3(JsonWriter& out, IVec3 v) {
+    out.begin_array();
+    out.i64(v.x);
+    out.i64(v.y);
+    out.i64(v.z);
+    out.end_array();
+}
+
+void write_box(JsonWriter& out, const IBox& b) {
+    if (b.empty()) {
+        out.null();
+        return;
+    }
+    out.begin_object();
+    out.key("min");
+    write_vec3(out, b.min);
+    out.key("max");
+    write_vec3(out, b.max);
+    out.key("size");
+    write_vec3(out, b.size());
+    out.end_object();
+}
+
+void write_edit(JsonWriter& out, Document& d, const Part& part, u64 changed) {
+    if (changed > 0) {
+        d.dirty = true;
+    }
+    out.begin_object();
+    out.key("changed");
+    out.u64(changed);
+    out.key("part");
+    out.string(part.name);
+    out.key("part_voxels");
+    out.u64(part.volume.count());
+    out.end_object();
+}
+
+u64 box_bricks(const IBox& b) {
+    const IVec3 b0 = voxel::brick_of(b.min), b1 = voxel::brick_of(b.max);
+    return static_cast<u64>(b1.x - b0.x + 1) * static_cast<u64>(b1.y - b0.y + 1) * static_cast<u64>(b1.z - b0.z + 1);
+}
+
+bool check_volume(const IBox& b, u64 max, const char* what, std::string* error) {
+    if (static_cast<u64>(b.volume()) > max) {
+        *error = std::format("{}: the box has {} voxels, the limit is {}: split the operation", what, b.volume(), max);
+        return false;
+    }
+    return true;
+}
+
+// ---- documents ----
+
+VfResult model_new(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* error) {
+    if (!check_keys(p, {"name", "voxel_size", "palette"}, error))
+        return VF_ERR_INVALID_ARG;
+    std::string_view name = "untitled", palette = "default";
+    f32 voxel_size = 1.0f / 16.0f;
+    if (!params::get_str(p, "name", &name, error, false) || !get_f32(p, "voxel_size", voxel_size, 1e-4f, 1e4f, &voxel_size, error) ||
+        !params::get_str(p, "palette", &palette, error, false))
+        return VF_ERR_INVALID_ARG;
+    if (palette != "default" && palette != "empty") {
+        *error = "'palette' must be \"default\" (32 named colours) or \"empty\"";
+        return VF_ERR_INVALID_ARG;
+    }
+    Model m = Model::make_default(name);
+    m.voxel_size = voxel_size;
+    if (palette == "empty") {
+        m.palette.resize(1);
+    }
+    Document& d = e.models.create(std::move(m));
+    out.begin_object();
+    out.key("model");
+    out.u64(d.id);
+    out.key("part");
+    out.u64(d.active_part);
+    out.key("palette_size");
+    out.u64(d.model.palette.size());
+    out.end_object();
+    return VF_OK;
+}
+
+VfResult model_close(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* error) {
+    if (!check_keys(p, {"model"}, error))
+        return VF_ERR_INVALID_ARG;
+    Document* d = get_doc(e, p, error);
+    if (!d)
+        return VF_ERR_NOT_FOUND;
+    const u32 id = d->id;
+    const bool dirty = d->dirty;
+    e.models.close(id);
+    out.begin_object();
+    out.key("closed");
+    out.u64(id);
+    out.key("unsaved_changes");
+    out.boolean(dirty);
+    out.key("active");
+    out.u64(e.models.active_id());
+    out.end_object();
+    return VF_OK;
+}
+
+VfResult model_activate(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* error) {
+    if (!check_keys(p, {"model"}, error))
+        return VF_ERR_INVALID_ARG;
+    if (!params::get(p, "model")) {
+        *error = "missing required parameter 'model' (see model.list)";
+        return VF_ERR_INVALID_ARG;
+    }
+    Document* d = get_doc(e, p, error);
+    if (!d)
+        return VF_ERR_NOT_FOUND;
+    e.models.activate(d->id);
+    out.begin_object();
+    out.key("active");
+    out.u64(d->id);
+    out.end_object();
+    return VF_OK;
+}
+
+VfResult model_list(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* error) {
+    if (!check_keys(p, {}, error))
+        return VF_ERR_INVALID_ARG;
+    out.begin_object();
+    out.key("active");
+    out.u64(e.models.active_id());
+    out.key("models");
+    out.begin_array();
+    for (const auto& d : e.models.documents()) {
+        out.begin_object();
+        out.key("id");
+        out.u64(d->id);
+        out.key("name");
+        out.string(d->model.name);
+        out.key("parts");
+        out.u64(d->model.parts.size());
+        out.key("voxels");
+        out.u64(d->model.voxel_count());
+        out.key("path");
+        out.string(d->path);
+        out.key("dirty");
+        out.boolean(d->dirty);
+        out.end_object();
+    }
+    out.end_array();
+    out.end_object();
+    return VF_OK;
+}
+
+// ---- palette ----
+
+void write_palette_entry(JsonWriter& out, const Model& m, u32 i) {
+    const model::PaletteEntry& c = m.palette[i];
+    out.begin_object();
+    out.key("index");
+    out.u64(i);
+    out.key("color");
+    out.string(model::format_hex_color(c));
+    out.key("name");
+    out.string(c.name);
+    out.key("material");
+    out.string(model::material_name(c.material));
+    out.key("roughness");
+    out.f64(c.roughness);
+    out.key("emission");
+    out.f64(c.emission);
+    out.end_object();
+}
+
+VfResult model_palette_get(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* error) {
+    if (!check_keys(p, {"model", "offset", "limit"}, error))
+        return VF_ERR_INVALID_ARG;
+    u64 offset = 0, limit = 0;
+    if (!params::get_u64(p, "offset", 1, 1, model::kMaxPalette, &offset, error) ||
+        !params::get_u64(p, "limit", 256, 1, model::kMaxPalette, &limit, error))
+        return VF_ERR_INVALID_ARG;
+    Document* d = get_doc(e, p, error);
+    if (!d)
+        return VF_ERR_NOT_FOUND;
+    const Model& m = d->model;
+    out.begin_object();
+    out.key("count");
+    out.u64(m.palette.size() - 1);
+    out.key("entries");
+    out.begin_array();
+    for (u64 i = offset; i < m.palette.size() && i < offset + limit; ++i) {
+        write_palette_entry(out, m, static_cast<u32>(i));
+    }
+    out.end_array();
+    out.end_object();
+    return VF_OK;
+}
+
+VfResult model_palette_set(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* error) {
+    if (!check_keys(p, {"model", "entries"}, error))
+        return VF_ERR_INVALID_ARG;
+    Document* d = get_doc(e, p, error);
+    if (!d)
+        return VF_ERR_NOT_FOUND;
+    yyjson_val* arr = params::get(p, "entries");
+    if (!arr || !yyjson_is_arr(arr) || yyjson_arr_size(arr) == 0) {
+        *error = "'entries' must be a non-empty array of {index?, color?, name?, material?, roughness?, emission?}";
+        return VF_ERR_INVALID_ARG;
+    }
+    // Validate everything on a copy first: a failing entry must not leave half the palette changed.
+    std::vector<model::PaletteEntry> palette = d->model.palette;
+    std::vector<u32> indices;
+    size_t idx, max;
+    yyjson_val* v;
+    yyjson_arr_foreach(arr, idx, max, v) {
+        const std::string where = std::format("entries[{}]", idx);
+        if (!yyjson_is_obj(v)) {
+            *error = where + " must be an object";
+            return VF_ERR_INVALID_ARG;
+        }
+        std::string e2;
+        if (!check_keys(v, {"index", "color", "name", "material", "roughness", "emission"}, &e2)) {
+            *error = where + ": " + e2;
+            return VF_ERR_INVALID_ARG;
+        }
+        u64 i = palette.size();
+        if (!params::get_u64(v, "index", palette.size(), 1, palette.size(), &i, &e2)) {
+            *error = std::format("{}: 'index' must be 1..{} (an existing entry, or the next free index to append)", where,
+                                 palette.size());
+            return VF_ERR_INVALID_ARG;
+        }
+        if (i == palette.size()) {
+            if (palette.size() >= model::kMaxPalette) {
+                *error = std::format("{}: the palette is full ({} entries)", where, model::kMaxPalette);
+                return VF_ERR_INVALID_ARG;
+            }
+            if (!params::get(v, "color")) {
+                *error = where + ": a new entry needs 'color' (\"#rrggbb\")";
+                return VF_ERR_INVALID_ARG;
+            }
+            palette.emplace_back();
+        }
+        model::PaletteEntry& c = palette[i];
+        std::string_view s;
+        if (params::get(v, "color")) {
+            if (!params::get_str(v, "color", &s, &e2, true) || !model::parse_hex_color(s, &c.r, &c.g, &c.b, &c.a)) {
+                *error = where + ": 'color' must be \"#rrggbb\" or \"#rrggbbaa\"";
+                return VF_ERR_INVALID_ARG;
+            }
+        }
+        if (params::get(v, "name")) {
+            if (!params::get_str(v, "name", &s, &e2, true)) {
+                *error = where + ": " + e2;
+                return VF_ERR_INVALID_ARG;
+            }
+            if (s == "empty" || (!s.empty() && s[0] == '#')) {
+                *error = std::format("{}: the name '{}' is reserved", where, s);
+                return VF_ERR_INVALID_ARG;
+            }
+            for (u32 j = 1; j < palette.size(); ++j) {
+                if (j != i && !s.empty() && palette[j].name == s) {
+                    *error = std::format("{}: the name '{}' is already used by entry {}", where, s, j);
+                    return VF_ERR_INVALID_ARG;
+                }
+            }
+            c.name = std::string(s);
+        }
+        if (params::get(v, "material")) {
+            if (!params::get_str(v, "material", &s, &e2, true) || !model::parse_material(s, &c.material)) {
+                *error = where + ": 'material' must be \"diffuse\", \"metal\", \"emissive\" or \"glass\"";
+                return VF_ERR_INVALID_ARG;
+            }
+        }
+        if (!get_f32(v, "roughness", c.roughness, 0.0f, 1.0f, &c.roughness, &e2) ||
+            !get_f32(v, "emission", c.emission, 0.0f, 100.0f, &c.emission, &e2)) {
+            *error = where + ": " + e2;
+            return VF_ERR_INVALID_ARG;
+        }
+        indices.push_back(static_cast<u32>(i));
+    }
+    d->model.palette = std::move(palette);
+    d->dirty = true;
+    out.begin_object();
+    out.key("indices");
+    out.begin_array();
+    for (const u32 i : indices) {
+        out.u64(i);
+    }
+    out.end_array();
+    out.key("palette_size");
+    out.u64(d->model.palette.size() - 1);
+    out.end_object();
+    return VF_OK;
+}
+
+// ---- parts ----
+
+bool is_descendant(const Model& m, u32 id, u32 ancestor) {
+    for (u32 cur = id, guard = 0; cur != 0 && guard <= m.parts.size(); ++guard) {
+        if (cur == ancestor) {
+            return true;
+        }
+        const Part* p = m.find_part(cur);
+        cur = p ? p->parent : 0;
+    }
+    return false;
+}
+
+bool check_part_name(const Model& m, std::string_view name, const Part* self, std::string* error) {
+    if (name.empty() || name == "*") {
+        *error = "a part name must be non-empty and not \"*\"";
+        return false;
+    }
+    for (const Part& p : m.parts) {
+        if (&p != self && p.name == name) {
+            *error = std::format("a part named '{}' already exists (id {})", name, p.id);
+            return false;
+        }
+    }
+    return true;
+}
+
+void write_part(JsonWriter& out, const Document& d, const Part& p) {
+    out.begin_object();
+    out.key("id");
+    out.u64(p.id);
+    out.key("name");
+    out.string(p.name);
+    out.key("parent");
+    out.u64(p.parent);
+    out.key("offset");
+    write_vec3(out, p.offset);
+    out.key("visible");
+    out.boolean(p.visible);
+    out.key("locked");
+    out.boolean(p.locked);
+    out.key("active");
+    out.boolean(p.id == d.active_part);
+    out.key("voxels");
+    out.u64(p.volume.count());
+    out.key("bounds");
+    write_box(out, p.volume.bounds());
+    out.end_object();
+}
+
+VfResult model_part_add(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* error) {
+    if (!check_keys(p, {"model", "name", "parent", "offset", "active"}, error))
+        return VF_ERR_INVALID_ARG;
+    Document* d = get_doc(e, p, error);
+    if (!d)
+        return VF_ERR_NOT_FOUND;
+    std::string_view name;
+    bool active = true;
+    IVec3 offset{};
+    if (!params::get_str(p, "name", &name, error, true) || !check_part_name(d->model, name, nullptr, error) ||
+        !get_vec3(p, "offset", &offset, error, false) || !params::get_bool(p, "active", true, &active, error))
+        return VF_ERR_INVALID_ARG;
+    u32 parent = 0;
+    if (yyjson_val* pv = params::get(p, "parent")) {
+        const Part* pp = part_from(*d, pv, error);
+        if (!pp)
+            return VF_ERR_NOT_FOUND;
+        parent = pp->id;
+    }
+    Part part;
+    part.id = d->model.next_part_id++;
+    part.name = std::string(name);
+    part.parent = parent;
+    part.offset = offset;
+    d->model.parts.push_back(std::move(part));
+    const Part& added = d->model.parts.back();
+    if (active) {
+        d->active_part = added.id;
+    }
+    d->dirty = true;
+    out.begin_object();
+    out.key("part");
+    out.u64(added.id);
+    out.key("active");
+    out.u64(d->active_part);
+    out.end_object();
+    return VF_OK;
+}
+
+VfResult model_part_remove(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* error) {
+    if (!check_keys(p, {"model", "part"}, error))
+        return VF_ERR_INVALID_ARG;
+    Document* d = get_doc(e, p, error);
+    if (!d)
+        return VF_ERR_NOT_FOUND;
+    yyjson_val* pv = params::get(p, "part");
+    if (!pv) {
+        *error = "missing required parameter 'part' (id or name)";
+        return VF_ERR_INVALID_ARG;
+    }
+    Part* part = part_from(*d, pv, error);
+    if (!part)
+        return VF_ERR_NOT_FOUND;
+    if (d->model.parts.size() == 1) {
+        *error = "cannot remove the only part of a model: add another part first or clear it with model.fill_box";
+        return VF_ERR_INVALID_ARG;
+    }
+    const u32 id = part->id, parent = part->parent;
+    const u64 voxels = part->volume.count();
+    for (Part& c : d->model.parts) {
+        if (c.parent == id) {
+            c.parent = parent; // children move up to the removed part's parent
+        }
+    }
+    std::erase_if(d->model.parts, [&](const Part& x) { return x.id == id; });
+    if (d->active_part == id) {
+        d->active_part = d->model.parts.back().id;
+    }
+    d->dirty = true;
+    out.begin_object();
+    out.key("removed");
+    out.u64(id);
+    out.key("voxels");
+    out.u64(voxels);
+    out.key("active");
+    out.u64(d->active_part);
+    out.end_object();
+    return VF_OK;
+}
+
+VfResult model_part_set(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* error) {
+    if (!check_keys(p, {"model", "part", "name", "parent", "offset", "visible", "locked", "active"}, error))
+        return VF_ERR_INVALID_ARG;
+    Document* d = get_doc(e, p, error);
+    if (!d)
+        return VF_ERR_NOT_FOUND;
+    yyjson_val* pv = params::get(p, "part");
+    if (!pv) {
+        *error = "missing required parameter 'part' (id or name)";
+        return VF_ERR_INVALID_ARG;
+    }
+    Part* part = part_from(*d, pv, error);
+    if (!part)
+        return VF_ERR_NOT_FOUND;
+    std::string_view name = part->name;
+    IVec3 offset = part->offset;
+    bool visible = part->visible, locked = part->locked, active = d->active_part == part->id;
+    if (!params::get_str(p, "name", &name, error, false) || !check_part_name(d->model, name, part, error) ||
+        !get_vec3(p, "offset", &offset, error, false) || !params::get_bool(p, "visible", visible, &visible, error) ||
+        !params::get_bool(p, "locked", locked, &locked, error) || !params::get_bool(p, "active", active, &active, error))
+        return VF_ERR_INVALID_ARG;
+    u32 parent = part->parent;
+    if (yyjson_val* parent_v = params::get(p, "parent")) {
+        if (yyjson_is_uint(parent_v) && yyjson_get_uint(parent_v) == 0) {
+            parent = 0;
+        } else {
+            const Part* pp = part_from(*d, parent_v, error);
+            if (!pp)
+                return VF_ERR_NOT_FOUND;
+            if (is_descendant(d->model, pp->id, part->id)) {
+                *error = std::format("part '{}' cannot be a child of '{}': that would make a cycle", part->name, pp->name);
+                return VF_ERR_INVALID_ARG;
+            }
+            parent = pp->id;
+        }
+    }
+    if (!active && d->active_part == part->id) {
+        *error = "a model always has an active part: activate another part instead of deactivating this one";
+        return VF_ERR_INVALID_ARG;
+    }
+    part->name = std::string(name);
+    part->offset = offset;
+    part->visible = visible;
+    part->locked = locked;
+    part->parent = parent;
+    if (active) {
+        d->active_part = part->id;
+    }
+    d->dirty = true;
+    write_part(out, *d, *part);
+    return VF_OK;
+}
+
+VfResult model_part_list(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* error) {
+    if (!check_keys(p, {"model"}, error))
+        return VF_ERR_INVALID_ARG;
+    Document* d = get_doc(e, p, error);
+    if (!d)
+        return VF_ERR_NOT_FOUND;
+    out.begin_object();
+    out.key("active");
+    out.u64(d->active_part);
+    out.key("parts");
+    out.begin_array();
+    for (const Part& part : d->model.parts) {
+        write_part(out, *d, part);
+    }
+    out.end_array();
+    out.end_object();
+    return VF_OK;
+}
+
+// ---- edits ----
+
+VfResult model_set_voxels(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* error) {
+    if (!check_keys(p, {"model", "part", "voxels", "color"}, error))
+        return VF_ERR_INVALID_ARG;
+    Document* d = get_doc(e, p, error);
+    if (!d)
+        return VF_ERR_NOT_FOUND;
+    Part* part = get_edit_part(*d, p, error);
+    if (!part)
+        return VF_ERR_INVALID_ARG;
+    u16 def_color = 0;
+    const bool has_color = params::get(p, "color") != nullptr;
+    if (!get_color(*d, p, "color", &def_color, error, false))
+        return VF_ERR_INVALID_ARG;
+    yyjson_val* arr = params::get(p, "voxels");
+    if (!arr || !yyjson_is_arr(arr) || yyjson_arr_size(arr) == 0 || yyjson_arr_size(arr) > kMaxSetVoxels) {
+        *error = std::format("'voxels' must be an array of 1..{} entries [x, y, z] or [x, y, z, color]", kMaxSetVoxels);
+        return VF_ERR_INVALID_ARG;
+    }
+    // Parse everything first: an invalid entry must not leave a half-applied edit.
+    std::vector<IVec3> pos;
+    std::vector<u16> val;
+    pos.reserve(yyjson_arr_size(arr));
+    val.reserve(yyjson_arr_size(arr));
+    size_t idx, max;
+    yyjson_val* v;
+    yyjson_arr_foreach(arr, idx, max, v) {
+        IVec3 q;
+        const usize n = yyjson_is_arr(v) ? yyjson_arr_size(v) : 0;
+        if ((n != 3 && n != 4) || !vec3_from(v, &q)) {
+            *error = std::format("voxels[{}] must be [x, y, z] or [x, y, z, color] with coordinates in {}..{}", idx,
+                                 -model::kModelCoordLimit, model::kModelCoordLimit - 1);
+            return VF_ERR_INVALID_ARG;
+        }
+        u16 c = def_color;
+        if (n == 4) {
+            if (!color_from(*d, yyjson_arr_get(v, 3), std::format("voxels[{}]", idx).c_str(), &c, error))
+                return VF_ERR_INVALID_ARG;
+        } else if (!has_color) {
+            *error = std::format("voxels[{}] has no colour: give [x, y, z, color] or a top-level 'color'", idx);
+            return VF_ERR_INVALID_ARG;
+        }
+        pos.push_back(q);
+        val.push_back(c);
+    }
+    u64 changed = 0;
+    for (usize i = 0; i < pos.size(); ++i) {
+        changed += part->volume.set(pos[i], val[i]) != val[i];
+    }
+    write_edit(out, *d, *part, changed);
+    return VF_OK;
+}
+
+VfResult model_fill_box(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* error) {
+    if (!check_keys(p, {"model", "part", "min", "max", "color", "mode"}, error))
+        return VF_ERR_INVALID_ARG;
+    Document* d = get_doc(e, p, error);
+    if (!d)
+        return VF_ERR_NOT_FOUND;
+    Part* part = get_edit_part(*d, p, error);
+    IBox box;
+    EditMode mode;
+    u16 color;
+    if (!part || !get_box(p, &box, error, true) || !get_mode_color(*d, p, &mode, &color, error))
+        return VF_ERR_INVALID_ARG;
+    if (box_bricks(box) > kMaxBoxBricks) {
+        *error = std::format("fill_box: the box spans {} bricks of 32³, the limit is {}: split the operation",
+                             box_bricks(box), kMaxBoxBricks);
+        return VF_ERR_INVALID_ARG;
+    }
+    write_edit(out, *d, *part, model::fill_box(part->volume, box, mode, color));
+    return VF_OK;
+}
+
+VfResult model_primitive(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* error) {
+    if (!check_keys(p, {"model", "part", "shape", "min", "max", "color", "mode", "axis", "flip", "hollow"}, error))
+        return VF_ERR_INVALID_ARG;
+    Document* d = get_doc(e, p, error);
+    if (!d)
+        return VF_ERR_NOT_FOUND;
+    Part* part = get_edit_part(*d, p, error);
+    model::PrimitiveDesc desc;
+    EditMode mode;
+    u16 color;
+    std::string_view shape;
+    u64 hollow = 0;
+    if (!part || !params::get_str(p, "shape", &shape, error, true))
+        return VF_ERR_INVALID_ARG;
+    if (!model::parse_shape(shape, &desc.shape)) {
+        *error = "'shape' must be one of: box, ellipsoid, cylinder, cone, pyramid, torus (lines: model.line)";
+        return VF_ERR_INVALID_ARG;
+    }
+    if (!get_box(p, &desc.box, error, true) || !get_mode_color(*d, p, &mode, &color, error) ||
+        !get_axis(p, "axis", 1, &desc.axis, error) || !params::get_bool(p, "flip", false, &desc.flip, error) ||
+        !params::get_u64(p, "hollow", 0, 0, 1024, &hollow, error) ||
+        !check_volume(desc.box, kMaxShapeVoxels, "primitive", error))
+        return VF_ERR_INVALID_ARG;
+    desc.hollow = static_cast<i32>(hollow);
+    u64 changed = 0;
+    if (!model::draw_primitive(part->volume, desc, mode, color, &changed, error))
+        return VF_ERR_INVALID_ARG;
+    write_edit(out, *d, *part, changed);
+    return VF_OK;
+}
+
+VfResult model_line(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* error) {
+    if (!check_keys(p, {"model", "part", "from", "to", "radius", "color", "mode"}, error))
+        return VF_ERR_INVALID_ARG;
+    Document* d = get_doc(e, p, error);
+    if (!d)
+        return VF_ERR_NOT_FOUND;
+    Part* part = get_edit_part(*d, p, error);
+    IVec3 a, b;
+    f32 radius = 0;
+    EditMode mode;
+    u16 color;
+    if (!part || !get_vec3(p, "from", &a, error) || !get_vec3(p, "to", &b, error) ||
+        !get_f32(p, "radius", 0.0f, 0.0f, 256.0f, &radius, error) || !get_mode_color(*d, p, &mode, &color, error))
+        return VF_ERR_INVALID_ARG;
+    const i32 r = static_cast<i32>(std::ceil(radius));
+    if (!check_volume({min3(a, b) - IVec3{r, r, r}, max3(a, b) + IVec3{r, r, r}}, kMaxShapeVoxels, "line", error))
+        return VF_ERR_INVALID_ARG;
+    write_edit(out, *d, *part, model::draw_line(part->volume, a, b, radius, mode, color));
+    return VF_OK;
+}
+
+VfResult model_flood_fill(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* error) {
+    if (!check_keys(p, {"model", "part", "start", "color", "plane", "min", "max"}, error))
+        return VF_ERR_INVALID_ARG;
+    Document* d = get_doc(e, p, error);
+    if (!d)
+        return VF_ERR_NOT_FOUND;
+    Part* part = get_edit_part(*d, p, error);
+    IVec3 start;
+    u16 color = 0;
+    i32 plane = -1;
+    IBox limit;
+    bool limit_given = false;
+    if (!part || !get_vec3(p, "start", &start, error) || !get_color(*d, p, "color", &color, error, true) ||
+        !get_axis(p, "plane", -1, &plane, error) || !get_box(p, &limit, error, false, &limit_given))
+        return VF_ERR_INVALID_ARG;
+    if (!limit_given) {
+        // Default limit: the part's bounds and the start voxel, grown by one voxel so that filling
+        // empty space reaches around the model but stays finite.
+        limit = part->volume.bounds();
+        limit.extend(start);
+        limit = IBox{limit.min - IVec3{1, 1, 1}, limit.max + IVec3{1, 1, 1}};
+    } else if (!limit.contains(start)) {
+        *error = "'start' must lie inside the box min..max";
+        return VF_ERR_INVALID_ARG;
+    }
+    if (!check_volume(limit, kMaxShapeVoxels, "flood_fill", error))
+        return VF_ERR_INVALID_ARG;
+    write_edit(out, *d, *part, model::flood_fill(part->volume, start, color, limit, plane));
+    return VF_OK;
+}
+
+VfResult model_paint(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* error) {
+    if (!check_keys(p, {"model", "part", "color", "from", "min", "max"}, error))
+        return VF_ERR_INVALID_ARG;
+    Document* d = get_doc(e, p, error);
+    if (!d)
+        return VF_ERR_NOT_FOUND;
+    Part* part = get_edit_part(*d, p, error);
+    u16 color = 0, from = 0;
+    IBox box;
+    bool box_given = false;
+    if (!part || !get_color(*d, p, "color", &color, error, true) || !get_color(*d, p, "from", &from, error, false) ||
+        !get_box(p, &box, error, false, &box_given))
+        return VF_ERR_INVALID_ARG;
+    if (!box_given) {
+        box = part->volume.bounds();
+    }
+    if (box_bricks(box) > kMaxBoxBricks) {
+        *error = "paint: the box is too large: split the operation";
+        return VF_ERR_INVALID_ARG;
+    }
+    write_edit(out, *d, *part, model::replace_color(part->volume, box, from, color));
+    return VF_OK;
+}
+
+// ---- queries ----
+
+VfResult model_get_voxels(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* error) {
+    if (!check_keys(p, {"model", "part", "min", "max", "format", "limit"}, error))
+        return VF_ERR_INVALID_ARG;
+    Document* d = get_doc(e, p, error);
+    if (!d)
+        return VF_ERR_NOT_FOUND;
+    const Part* only = nullptr;
+    IBox box;
+    std::string_view format = "list";
+    u64 limit = 0;
+    if (!get_view_part(*d, p, &only, error) || !get_box(p, &box, error, true) ||
+        !params::get_str(p, "format", &format, error, false) ||
+        !params::get_u64(p, "limit", 10'000, 1, kMaxListVoxels, &limit, error) ||
+        !check_volume(box, kMaxReadVoxels, "get_voxels", error))
+        return VF_ERR_INVALID_ARG;
+    if (format != "list" && format != "dense") {
+        *error = "'format' must be \"list\" (non-empty voxels as [x, y, z, color]) or \"dense\" (all values, X then Z then Y)";
+        return VF_ERR_INVALID_ARG;
+    }
+    std::vector<u16> data;
+    model::read_region(d->model, only, box, &data);
+    out.begin_object();
+    out.key("box");
+    write_box(out, box);
+    if (format == "dense") {
+        out.key("order");
+        out.string("x fastest, then z, then y");
+        out.key("values");
+        out.begin_array();
+        for (const u16 v : data) {
+            out.u64(v);
+        }
+        out.end_array();
+    } else {
+        u64 total = 0, written = 0;
+        out.key("voxels");
+        out.begin_array();
+        const IVec3 s = box.size();
+        usize i = 0;
+        for (i32 y = 0; y < s.y; ++y) {
+            for (i32 z = 0; z < s.z; ++z) {
+                for (i32 x = 0; x < s.x; ++x, ++i) {
+                    if (data[i] == 0) {
+                        continue;
+                    }
+                    ++total;
+                    if (written < limit) {
+                        ++written;
+                        out.begin_array();
+                        out.i64(box.min.x + x);
+                        out.i64(box.min.y + y);
+                        out.i64(box.min.z + z);
+                        out.u64(data[i]);
+                        out.end_array();
+                    }
+                }
+            }
+        }
+        out.end_array();
+        out.key("total");
+        out.u64(total);
+        out.key("truncated");
+        out.boolean(total > written);
+    }
+    out.end_object();
+    return VF_OK;
+}
+
+VfResult model_hash(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* error) {
+    if (!check_keys(p, {"model"}, error))
+        return VF_ERR_INVALID_ARG;
+    Document* d = get_doc(e, p, error);
+    if (!d)
+        return VF_ERR_NOT_FOUND;
+    out.begin_object();
+    out.key("hash");
+    out.string(std::format("{:016x}", d->model.hash())); // string: JSON numbers lose precision above 2^53
+    out.key("voxels");
+    out.u64(d->model.voxel_count());
+    out.end_object();
+    return VF_OK;
+}
+
+VfResult model_stats(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* error) {
+    if (!check_keys(p, {"model", "part"}, error))
+        return VF_ERR_INVALID_ARG;
+    Document* d = get_doc(e, p, error);
+    if (!d)
+        return VF_ERR_NOT_FOUND;
+    const Part* only = nullptr;
+    if (!get_view_part(*d, p, &only, error))
+        return VF_ERR_INVALID_ARG;
+    const Model& m = d->model;
+    std::vector<u64> counts(65536, 0), part_counts;
+    u64 voxels = 0, bricks = 0, memory = 0;
+    IBox bounds = IBox::none();
+    for (const Part& part : m.parts) {
+        if (only ? &part != only : !part.visible) {
+            continue;
+        }
+        model::color_counts(part.volume, &part_counts);
+        for (usize i = 1; i < counts.size(); ++i) {
+            counts[i] += part_counts[i];
+        }
+        voxels += part.volume.count();
+        bricks += part.volume.brick_count();
+        memory += part.volume.memory_bytes();
+        const IBox b = part.volume.bounds();
+        if (!b.empty()) {
+            bounds.extend(IBox{b.min + part.offset, b.max + part.offset});
+        }
+    }
+    u64 largest = 0;
+    const i64 components = model::count_components(m, only, bounds, kMaxComponentVoxels, &largest);
+    out.begin_object();
+    out.key("name");
+    out.string(m.name);
+    out.key("voxel_size");
+    out.f64(m.voxel_size);
+    out.key("voxels");
+    out.u64(voxels);
+    out.key("bounds");
+    write_box(out, bounds);
+    out.key("bricks");
+    out.u64(bricks);
+    out.key("memory_bytes");
+    out.u64(memory);
+    out.key("palette_size");
+    out.u64(m.palette.size() - 1);
+    out.key("colors");
+    out.begin_array();
+    for (u32 i = 1; i < m.palette.size(); ++i) {
+        if (counts[i] == 0) {
+            continue;
+        }
+        out.begin_object();
+        out.key("index");
+        out.u64(i);
+        out.key("name");
+        out.string(m.palette[i].name);
+        out.key("color");
+        out.string(model::format_hex_color(m.palette[i]));
+        out.key("count");
+        out.u64(counts[i]);
+        out.end_object();
+    }
+    out.end_array();
+    out.key("parts");
+    out.u64(only ? 1 : m.parts.size());
+    out.key("components");
+    if (components < 0) {
+        out.null();
+    } else {
+        out.i64(components);
+    }
+    out.key("largest_component");
+    out.u64(largest);
+    out.end_object();
+    return VF_OK;
+}
+
+// Characters for the colours present in a picture: ascending palette index → kColorChars.
+struct Legend {
+    std::vector<u16> indices; // sorted
+    bool overflow = false;
+
+    explicit Legend(const std::vector<u16>& colors) {
+        std::vector<u64> seen(65536 / 64, 0);
+        for (const u16 c : colors) {
+            if (c != 0) {
+                seen[c >> 6] |= u64{1} << (c & 63);
+            }
+        }
+        for (u32 w = 0; w < seen.size(); ++w) {
+            for (u64 bits = seen[w]; bits != 0; bits &= bits - 1) {
+                indices.push_back(static_cast<u16>(w * 64 + static_cast<u32>(std::countr_zero(bits))));
+            }
+        }
+        overflow = indices.size() > kColorChars.size();
+    }
+    char glyph(u16 c) const {
+        if (c == 0) {
+            return '.';
+        }
+        const usize i = static_cast<usize>(std::lower_bound(indices.begin(), indices.end(), c) - indices.begin());
+        return i < kColorChars.size() ? kColorChars[i] : '?';
+    }
+    void write(JsonWriter& out, const Model& m) const {
+        out.begin_array();
+        for (usize i = 0; i < indices.size() && i < kColorChars.size(); ++i) {
+            const u16 c = indices[i];
+            out.begin_object();
+            out.key("char");
+            out.string(std::string_view(&kColorChars[i], 1));
+            out.key("index");
+            out.u64(c);
+            out.key("name");
+            out.string(c < m.palette.size() ? m.palette[c].name : "");
+            out.key("color");
+            out.string(c < m.palette.size() ? model::format_hex_color(m.palette[c]) : "");
+            out.end_object();
+        }
+        out.end_array();
+    }
+};
+
+void write_rows(JsonWriter& out, const model::Picture& pic, const Legend& legend) {
+    out.begin_array();
+    std::string row;
+    for (i32 r = 0; r < pic.height; ++r) {
+        row.clear();
+        for (i32 c = 0; c < pic.width; ++c) {
+            row += legend.glyph(pic.color[static_cast<usize>(r) * pic.width + c]);
+        }
+        out.string(row);
+    }
+    out.end_array();
+}
+
+// Picture region: `min`/`max` or the bounds of what is viewed; checks the picture size.
+bool picture_box(Document& d, const Part* only, yyjson_val* p, const model::ViewAxes& axes, IBox* box,
+                 std::string* error) {
+    bool given = false;
+    if (!get_box(p, box, error, false, &given)) {
+        return false;
+    }
+    if (!given) {
+        if (only) {
+            const IBox b = only->volume.bounds();
+            *box = b.empty() ? b : IBox{b.min + only->offset, b.max + only->offset};
+        } else {
+            *box = d.model.bounds();
+        }
+    }
+    const IVec3 s = box->size();
+    const i32 w = axes.col_axis == 0 ? s.x : axes.col_axis == 1 ? s.y : s.z;
+    const i32 h = axes.row_axis == 0 ? s.x : axes.row_axis == 1 ? s.y : s.z;
+    if (w > kMaxPictureSide || h > kMaxPictureSide) {
+        *error = std::format("the picture would be {}x{} characters, the limit is {} per side: pass a smaller min/max",
+                             w, h, kMaxPictureSide);
+        return false;
+    }
+    return true;
+}
+
+IVec3 picture_origin(const model::ViewAxes& a, const IBox& box) {
+    IVec3 o = box.min;
+    const auto pick = [&](i32 axis, i32 dir) {
+        const i32 v = dir > 0 ? (axis == 0 ? box.min.x : axis == 1 ? box.min.y : box.min.z)
+                              : (axis == 0 ? box.max.x : axis == 1 ? box.max.y : box.max.z);
+        (axis == 0 ? o.x : axis == 1 ? o.y : o.z) = v;
+    };
+    pick(a.col_axis, a.col_dir);
+    pick(a.row_axis, a.row_dir);
+    pick(a.depth_axis, a.depth_dir); // the near face: depth is counted from it
+    return o;
+}
+
+VfResult model_ascii_slice(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* error) {
+    if (!check_keys(p, {"model", "part", "axis", "layer", "min", "max"}, error))
+        return VF_ERR_INVALID_ARG;
+    Document* d = get_doc(e, p, error);
+    if (!d)
+        return VF_ERR_NOT_FOUND;
+    const Part* only = nullptr;
+    i32 axis = 1, layer = 0;
+    if (!get_view_part(*d, p, &only, error) || !get_axis(p, "axis", 1, &axis, error))
+        return VF_ERR_INVALID_ARG;
+    yyjson_val* lv = params::get(p, "layer");
+    if (!lv || !parse_i32(lv, -model::kModelCoordLimit, model::kModelCoordLimit - 1, &layer)) {
+        *error = "missing or invalid 'layer': the coordinate of the slice along 'axis' (integer)";
+        return VF_ERR_INVALID_ARG;
+    }
+    const model::ViewAxes axes = model::slice_axes(axis);
+    IBox box;
+    if (!picture_box(*d, only, p, axes, &box, error))
+        return VF_ERR_INVALID_ARG;
+    model::Picture pic;
+    if (!box.empty()) {
+        model::slice_picture(d->model, only, axis, layer, box, &pic);
+    }
+    const Legend legend(pic.color);
+    u64 voxels = 0;
+    for (const u16 c : pic.color) {
+        voxels += c != 0;
+    }
+    out.begin_object();
+    out.key("axis");
+    out.string(axis == 0 ? "x" : axis == 1 ? "y" : "z");
+    out.key("layer");
+    out.i64(layer);
+    out.key("orientation");
+    out.string(model::describe_axes(axes));
+    out.key("origin");
+    write_vec3(out, box.empty() ? IVec3{} : picture_origin(axes, pic.box));
+    out.key("width");
+    out.i64(pic.width);
+    out.key("height");
+    out.i64(pic.height);
+    out.key("voxels");
+    out.u64(voxels);
+    out.key("rows");
+    write_rows(out, pic, legend);
+    out.key("legend");
+    legend.write(out, d->model);
+    out.key("legend_overflow");
+    out.boolean(legend.overflow);
+    out.end_object();
+    return VF_OK;
+}
+
+VfResult model_projection(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* error) {
+    if (!check_keys(p, {"model", "part", "view", "min", "max"}, error))
+        return VF_ERR_INVALID_ARG;
+    Document* d = get_doc(e, p, error);
+    if (!d)
+        return VF_ERR_NOT_FOUND;
+    const Part* only = nullptr;
+    std::string_view view = "front";
+    model::ViewAxes axes{};
+    if (!get_view_part(*d, p, &only, error) || !params::get_str(p, "view", &view, error, false))
+        return VF_ERR_INVALID_ARG;
+    if (!model::parse_view(view, &axes)) {
+        *error = "'view' must be front, back, left, right, top or bottom";
+        return VF_ERR_INVALID_ARG;
+    }
+    IBox box;
+    if (!picture_box(*d, only, p, axes, &box, error))
+        return VF_ERR_INVALID_ARG;
+    model::Picture pic;
+    if (!box.empty()) {
+        model::projection_picture(d->model, only, axes, box, &pic);
+    }
+    const Legend legend(pic.color);
+    out.begin_object();
+    out.key("view");
+    out.string(view);
+    out.key("orientation");
+    out.string(model::describe_axes(axes));
+    out.key("origin");
+    write_vec3(out, box.empty() ? IVec3{} : picture_origin(axes, box));
+    out.key("width");
+    out.i64(pic.width);
+    out.key("height");
+    out.i64(pic.height);
+    out.key("rows");
+    write_rows(out, pic, legend);
+    out.key("depth");
+    out.begin_array();
+    std::string row;
+    for (i32 r = 0; r < pic.height; ++r) {
+        row.clear();
+        for (i32 c = 0; c < pic.width; ++c) {
+            const i32 dep = pic.depth[static_cast<usize>(r) * pic.width + c];
+            row += dep < 0 ? '.' : dep < static_cast<i32>(kDepthChars.size()) ? kDepthChars[dep] : '+';
+        }
+        out.string(row);
+    }
+    out.end_array();
+    out.key("depth_note");
+    out.string("voxels from the near face of the box: 0-9, a-z (10-35), + (more); . = nothing");
+    out.key("legend");
+    legend.write(out, d->model);
+    out.key("legend_overflow");
+    out.boolean(legend.overflow);
+    out.end_object();
+    return VF_OK;
+}
+
+constexpr u32 kModelEdit = VF_CMD_FLAG_AI_EXPOSED;
+constexpr const char* kNoParams = R"({"type":"object","properties":{},"additionalProperties":false})";
+
+// Shared JSON Schema fragments.
+#define VF_M_MODEL R"j("model":{"type":"integer","minimum":1,"description":"model id (default: the active model)"})j"
+#define VF_M_PART_EDIT R"j("part":{"type":["integer","string"],"description":"part id or name (default: the active part)"})j"
+#define VF_M_PART_VIEW R"j("part":{"type":["integer","string"],"description":"part id or name; default or \"*\": all visible parts"})j"
+#define VF_M_VEC3(name, doc) "\"" name "\":{\"type\":\"array\",\"items\":{\"type\":\"integer\"},\"minItems\":3,\"maxItems\":3,\"description\":\"" doc "\"}"
+#define VF_M_COLOR(name) "\"" name "\":{\"type\":[\"integer\",\"string\"],\"description\":\"palette index, palette name, \\\"empty\\\" or \\\"#rrggbb[aa]\\\" (added to the palette if new)\"}"
+#define VF_M_MODE R"j("mode":{"type":"string","enum":["add","remove","paint"],"default":"add","description":"add: write colour; remove: erase; paint: recolour non-empty voxels"})j"
+#define VF_M_AXIS(name, def) "\"" name "\":{\"type\":\"string\",\"enum\":[\"x\",\"y\",\"z\"],\"default\":\"" def "\"}"
+
+} // namespace
+
+void register_model_commands(VfEngine& e) {
+    const NativeCommandDesc list[] = {
+        {"model.new", CmdKind::Command, kModelEdit,
+         "Creates a voxel model with one empty part \"body\" and makes it active. Y is up, the model faces +Z; a "
+         "voxel is a palette index (0 = empty).",
+         R"j({"type":"object","properties":{"name":{"type":"string","default":"untitled"},"voxel_size":{"type":"number","default":0.0625,"description":"metres per voxel"},"palette":{"type":"string","enum":["default","empty"],"default":"default","description":"default: 32 named colours (red, skin, wood...)"}},"additionalProperties":false})j",
+         model_new},
+        {"model.close", CmdKind::Command, kModelEdit,
+         "Closes a model (unsaved changes are lost; the result says if there were any).",
+         "{\"type\":\"object\",\"properties\":{" VF_M_MODEL "},\"additionalProperties\":false}", model_close},
+        {"model.activate", CmdKind::Command, kModelEdit, "Makes a model the default target of model.* commands.",
+         "{\"type\":\"object\",\"properties\":{" VF_M_MODEL "},\"required\":[\"model\"],\"additionalProperties\":false}",
+         model_activate},
+        {"model.list", CmdKind::Query, VF_CMD_FLAG_AI_EXPOSED, "Open models with parts, voxel counts, path and dirty flag.",
+         kNoParams, model_list},
+        {"model.palette.get", CmdKind::Query, VF_CMD_FLAG_AI_EXPOSED,
+         "Palette entries (index, colour, name, material) from `offset`.",
+         "{\"type\":\"object\",\"properties\":{" VF_M_MODEL ",\"offset\":{\"type\":\"integer\",\"minimum\":1,\"default\":1},\"limit\":{\"type\":\"integer\",\"minimum\":1,\"default\":256}},\"additionalProperties\":false}",
+         model_palette_get},
+        {"model.palette.set", CmdKind::Command, kModelEdit,
+         "Changes palette entries or appends new ones (no index, or index = size + 1). All entries are validated "
+         "before any is applied.",
+         "{\"type\":\"object\",\"properties\":{" VF_M_MODEL ",\"entries\":{\"type\":\"array\",\"minItems\":1,\"items\":{\"type\":\"object\",\"properties\":{\"index\":{\"type\":\"integer\",\"minimum\":1},\"color\":{\"type\":\"string\",\"description\":\"#rrggbb or #rrggbbaa\"},\"name\":{\"type\":\"string\"},\"material\":{\"type\":\"string\",\"enum\":[\"diffuse\",\"metal\",\"emissive\",\"glass\"]},\"roughness\":{\"type\":\"number\",\"minimum\":0,\"maximum\":1},\"emission\":{\"type\":\"number\",\"minimum\":0}},\"additionalProperties\":false}}},\"required\":[\"entries\"],\"additionalProperties\":false}",
+         model_palette_set},
+        {"model.part.add", CmdKind::Command, kModelEdit,
+         "Adds an empty part (like a Blender object) and by default makes it the active part.",
+         "{\"type\":\"object\",\"properties\":{" VF_M_MODEL ",\"name\":{\"type\":\"string\"},\"parent\":{\"type\":[\"integer\",\"string\"]}," VF_M_VEC3("offset", "translation in voxels") ",\"active\":{\"type\":\"boolean\",\"default\":true}},\"required\":[\"name\"],\"additionalProperties\":false}",
+         model_part_add},
+        {"model.part.remove", CmdKind::Command, kModelEdit,
+         "Removes a part with its voxels; its children move to its parent. The last part cannot be removed.",
+         "{\"type\":\"object\",\"properties\":{" VF_M_MODEL ",\"part\":{\"type\":[\"integer\",\"string\"]}},\"required\":[\"part\"],\"additionalProperties\":false}",
+         model_part_remove},
+        {"model.part.set", CmdKind::Command, kModelEdit,
+         "Changes a part: name, parent (0 = root), offset, visible, locked (locked parts refuse edits), active.",
+         "{\"type\":\"object\",\"properties\":{" VF_M_MODEL ",\"part\":{\"type\":[\"integer\",\"string\"]},\"name\":{\"type\":\"string\"},\"parent\":{\"type\":[\"integer\",\"string\"]}," VF_M_VEC3("offset", "translation in voxels") ",\"visible\":{\"type\":\"boolean\"},\"locked\":{\"type\":\"boolean\"},\"active\":{\"type\":\"boolean\"}},\"required\":[\"part\"],\"additionalProperties\":false}",
+         model_part_set},
+        {"model.part.list", CmdKind::Query, VF_CMD_FLAG_AI_EXPOSED, "Parts with flags, offsets, voxel counts and bounds.",
+         "{\"type\":\"object\",\"properties\":{" VF_M_MODEL "},\"additionalProperties\":false}", model_part_list},
+        {"model.set_voxels", CmdKind::Command, kModelEdit,
+         "Sets single voxels: [x, y, z, color] or [x, y, z] with the top-level colour (colour 0 / \"empty\" erases). "
+         "Batch: up to 1 000 000 per call.",
+         "{\"type\":\"object\",\"properties\":{" VF_M_MODEL "," VF_M_PART_EDIT ",\"voxels\":{\"type\":\"array\",\"items\":{\"type\":\"array\"},\"minItems\":1}," VF_M_COLOR("color") "},\"required\":[\"voxels\"],\"additionalProperties\":false}",
+         model_set_voxels},
+        {"model.fill_box", CmdKind::Command, kModelEdit,
+         "Fills the box min..max (inclusive corners, any order) in the part: add, remove or paint.",
+         "{\"type\":\"object\",\"properties\":{" VF_M_MODEL "," VF_M_PART_EDIT "," VF_M_VEC3("min", "corner") "," VF_M_VEC3("max", "opposite corner (inclusive)") "," VF_M_COLOR("color") "," VF_M_MODE "},\"required\":[\"min\",\"max\"],\"additionalProperties\":false}",
+         model_fill_box},
+        {"model.primitive", CmdKind::Command, kModelEdit,
+         "Draws a shape inscribed in the box min..max: box, ellipsoid, cylinder, cone, pyramid, torus (axis for "
+         "cylinder/cone/pyramid/torus; flip puts the apex at the low end; hollow = shell thickness).",
+         "{\"type\":\"object\",\"properties\":{" VF_M_MODEL "," VF_M_PART_EDIT ",\"shape\":{\"type\":\"string\",\"enum\":[\"box\",\"ellipsoid\",\"cylinder\",\"cone\",\"pyramid\",\"torus\"]}," VF_M_VEC3("min", "corner") "," VF_M_VEC3("max", "opposite corner (inclusive)") "," VF_M_COLOR("color") "," VF_M_MODE "," VF_M_AXIS("axis", "y") ",\"flip\":{\"type\":\"boolean\",\"default\":false},\"hollow\":{\"type\":\"integer\",\"minimum\":0,\"default\":0}},\"required\":[\"shape\",\"min\",\"max\"],\"additionalProperties\":false}",
+         model_primitive},
+        {"model.line", CmdKind::Command, kModelEdit,
+         "Draws a line from..to: radius 0 is a connected one-voxel line, radius > 0 a capsule.",
+         "{\"type\":\"object\",\"properties\":{" VF_M_MODEL "," VF_M_PART_EDIT "," VF_M_VEC3("from", "start voxel") "," VF_M_VEC3("to", "end voxel") ",\"radius\":{\"type\":\"number\",\"minimum\":0,\"default\":0}," VF_M_COLOR("color") "," VF_M_MODE "},\"required\":[\"from\",\"to\"],\"additionalProperties\":false}",
+         model_line},
+        {"model.flood_fill", CmdKind::Command, kModelEdit,
+         "Replaces the 6-connected region of voxels equal to the start voxel by `color` (empty regions too). Limited "
+         "to min..max, by default the part's bounds grown by one voxel; `plane` keeps the fill in one layer.",
+         "{\"type\":\"object\",\"properties\":{" VF_M_MODEL "," VF_M_PART_EDIT "," VF_M_VEC3("start", "seed voxel") "," VF_M_COLOR("color") ",\"plane\":{\"type\":\"string\",\"enum\":[\"x\",\"y\",\"z\"],\"description\":\"2D fill in the layer of start\"}," VF_M_VEC3("min", "limit corner") "," VF_M_VEC3("max", "limit corner") "},\"required\":[\"start\",\"color\"],\"additionalProperties\":false}",
+         model_flood_fill},
+        {"model.paint", CmdKind::Command, kModelEdit,
+         "Recolours non-empty voxels of the part (only those of colour `from`, if given) inside min..max (default: "
+         "the whole part).",
+         "{\"type\":\"object\",\"properties\":{" VF_M_MODEL "," VF_M_PART_EDIT "," VF_M_COLOR("color") "," VF_M_COLOR("from") "," VF_M_VEC3("min", "corner") "," VF_M_VEC3("max", "corner") "},\"required\":[\"color\"],\"additionalProperties\":false}",
+         model_paint},
+        {"model.get_voxels", CmdKind::Query, VF_CMD_FLAG_AI_EXPOSED,
+         "Voxels of the box min..max (up to 2^20): list of non-empty [x, y, z, color] or dense values.",
+         "{\"type\":\"object\",\"properties\":{" VF_M_MODEL "," VF_M_PART_VIEW "," VF_M_VEC3("min", "corner") "," VF_M_VEC3("max", "corner") ",\"format\":{\"type\":\"string\",\"enum\":[\"list\",\"dense\"],\"default\":\"list\"},\"limit\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":100000,\"default\":10000}},\"required\":[\"min\",\"max\"],\"additionalProperties\":false}",
+         model_get_voxels},
+        {"model.hash", CmdKind::Query, VF_CMD_FLAG_AI_EXPOSED,
+         "Deterministic hash of the model (palette, parts, voxels). Equal commands on equal files give equal hashes.",
+         "{\"type\":\"object\",\"properties\":{" VF_M_MODEL "},\"additionalProperties\":false}", model_hash},
+        {"model.stats", CmdKind::Query, VF_CMD_FLAG_AI_EXPOSED,
+         "Size and content: voxel count, bounds, colours used with counts, bricks, memory, 6-connected components "
+         "(null if the bounds exceed 2^24 voxels).",
+         "{\"type\":\"object\",\"properties\":{" VF_M_MODEL "," VF_M_PART_VIEW "},\"additionalProperties\":false}",
+         model_stats},
+        {"model.ascii_slice", CmdKind::Query, VF_CMD_FLAG_AI_EXPOSED,
+         "One layer of the model as text: a character per voxel ('.' empty, legend maps characters to colours). Axis "
+         "z reads like the front view, x like the right view, y like the top view.",
+         "{\"type\":\"object\",\"properties\":{" VF_M_MODEL "," VF_M_PART_VIEW "," VF_M_AXIS("axis", "y") ",\"layer\":{\"type\":\"integer\",\"description\":\"coordinate along axis\"}," VF_M_VEC3("min", "crop corner (default: model bounds)") "," VF_M_VEC3("max", "crop corner") "},\"required\":[\"layer\"],\"additionalProperties\":false}",
+         model_ascii_slice},
+        {"model.projection", CmdKind::Query, VF_CMD_FLAG_AI_EXPOSED,
+         "Silhouette of the model from a side as text: the nearest voxel's colour per pixel and its depth.",
+         "{\"type\":\"object\",\"properties\":{" VF_M_MODEL "," VF_M_PART_VIEW ",\"view\":{\"type\":\"string\",\"enum\":[\"front\",\"back\",\"left\",\"right\",\"top\",\"bottom\"],\"default\":\"front\"}," VF_M_VEC3("min", "crop corner (default: model bounds)") "," VF_M_VEC3("max", "crop corner") "},\"additionalProperties\":false}",
+         model_projection},
+    };
+    for (const NativeCommandDesc& d : list) {
+        e.commands.add_native(d);
+    }
+}
+
+} // namespace vf
