@@ -1,0 +1,104 @@
+#pragma once
+
+#include "core/math.h"
+#include "core/types.h"
+#include "model/model.h"
+#include "voxel/volume.h"
+
+#include <map>
+#include <string>
+#include <string_view>
+#include <vector>
+
+// Undo/redo of a model document: each step keeps brick deltas (before and after) of the parts it
+// touched and, if it changed them, the model's metadata (palette, part list) before and after.
+// docs/architecture/11-voxel-editor.md: "Undo хранит дельты кирпичей, а не снимки модели".
+namespace vf::model {
+
+struct Document;
+
+// Everything of a model except the voxels.
+struct PartMeta {
+    u32 id = 0;
+    std::string name;
+    u32 parent = 0;
+    IVec3 offset{};
+    bool visible = true, locked = false;
+    friend bool operator==(const PartMeta&, const PartMeta&) = default;
+};
+struct ModelMeta {
+    std::string name;
+    f32 voxel_size = 0;
+    std::vector<PaletteEntry> palette;
+    std::vector<PartMeta> parts;
+    u32 next_part_id = 0;
+    u32 active_part = 0;
+};
+bool meta_equal(const ModelMeta& a, const ModelMeta& b);
+ModelMeta capture_meta(const Document& d);
+// Restores metadata; parts missing from `meta` are dropped, parts missing from the model are
+// created empty (their voxels come back from brick deltas).
+void restore_meta(Document& d, const ModelMeta& meta);
+
+struct BrickDelta {
+    u64 key;
+    bool before_exists, after_exists;
+    voxel::Brick before, after;
+};
+struct PartDelta {
+    u32 part;
+    std::vector<BrickDelta> bricks;
+};
+
+struct HistoryStep {
+    u64 seq = 0;
+    std::string label;  // command name, e.g. "model.fill_box"
+    std::string source; // who made the change ("rpc", "game"; "user" / "ai:<name>" with the editor window)
+    std::vector<PartDelta> parts;
+    bool has_meta = false;
+    ModelMeta meta_before, meta_after;
+    usize bytes = 0;
+    u64 bricks() const;
+};
+
+constexpr usize kDefaultHistoryBudget = usize{512} << 20; // 512 MB, glava 11 "Бюджеты"
+
+class History {
+  public:
+    // Starts recording a change of `d`. Nested begins are part of the outer step (recipes).
+    void begin(Document& d, std::string_view label, std::string_view source);
+    bool recording() const { return m_depth > 0; }
+    // Attaches a journal to a part so that its brick writes are recorded (idempotent).
+    void track(Part& part);
+    // Ends recording; a step is pushed if anything changed. Returns true if a step was added.
+    bool end(Document& d);
+
+    bool undo(Document& d);
+    bool redo(Document& d);
+
+    const std::vector<HistoryStep>& steps() const { return m_steps; }
+    usize position() const { return m_pos; } // steps[0..pos) are applied
+    usize bytes() const { return m_bytes; }
+    u64 evicted() const { return m_evicted; }
+    void set_budget(usize bytes) { m_budget = bytes; }
+    usize budget() const { return m_budget; }
+    void clear();
+
+  private:
+    void evict();
+
+    std::vector<HistoryStep> m_steps;
+    usize m_pos = 0;
+    usize m_bytes = 0;
+    usize m_budget = kDefaultHistoryBudget;
+    u64 m_evicted = 0;
+    u64 m_next_seq = 1;
+
+    // recording state
+    u32 m_depth = 0;
+    std::string m_label, m_source;
+    ModelMeta m_meta_before;
+    std::map<u32, voxel::BrickJournal> m_journals; // by part id: stable addresses
+};
+
+} // namespace vf::model

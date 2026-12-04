@@ -18,6 +18,8 @@ add_library(vfengine_lib STATIC
     src/model/model.cpp
     src/model/ops.cpp
     src/model/session.cpp
+    src/model/history.cpp
+    src/model/selection.cpp
     src/app/args.cpp
     src/app/engine.cpp
     src/app/game_module.cpp
@@ -47,7 +49,7 @@ vf_set_compile_options(vfengine)
 
 # Native unit tests of engine modules (`cargo xtask test` runs them).
 add_executable(vf_engine_tests tests/engine_tests.cpp tests/ecs_tests.cpp tests/systems_tests.cpp tests/jobs_tests.cpp
-    tests/events_tests.cpp tests/voxel_tests.cpp)
+    tests/events_tests.cpp tests/voxel_tests.cpp tests/model_tests.cpp)
 target_link_libraries(vf_engine_tests PRIVATE vfengine_lib)
 vf_set_compile_options(vf_engine_tests)
 

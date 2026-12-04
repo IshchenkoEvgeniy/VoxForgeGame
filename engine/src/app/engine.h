@@ -46,6 +46,8 @@ struct VfEngine {
     vf::CommandRegistry commands;
     vf::jobs::Pool jobs; // tick systems and background jobs (docs/architecture/07)
     vf::model::Session models; // open voxel model documents (editor core, docs/architecture/11)
+    std::string command_source; // source and name of the executing native command (model history)
+    std::string command_name;
     vf::CommandJournal journal;
     vf::GameModule game;
     vf::rpc::Server rpc;

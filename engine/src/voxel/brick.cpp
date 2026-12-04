@@ -295,6 +295,23 @@ bool Brick::uniform_value(u16* value) const {
     VF_UNREACHABLE();
 }
 
+bool Brick::same_content(const Brick& o) const {
+    if (m_nonzero != o.m_nonzero) {
+        return false;
+    }
+    u16 a = 0, b = 0;
+    const bool ua = uniform_value(&a), ub = o.uniform_value(&b);
+    if (ua && ub) {
+        return a == b;
+    }
+    for (u32 i = 0; i < kBrickVolume; ++i) {
+        if (get(i) != o.get(i)) {
+            return false;
+        }
+    }
+    return true;
+}
+
 u32 Brick::distinct_values() const {
     switch (m_mode) {
     case Mode::Uniform:

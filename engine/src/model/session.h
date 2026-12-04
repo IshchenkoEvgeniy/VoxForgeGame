@@ -1,7 +1,9 @@
 #pragma once
 
 #include "core/types.h"
+#include "model/history.h"
 #include "model/model.h"
+#include "model/selection.h"
 
 #include <memory>
 #include <string>
@@ -18,6 +20,8 @@ struct Document {
     u32 active_part = 0; // part that edits go to by default
     std::string path;    // file it was opened from or saved to; empty for a new model
     bool dirty = false;  // changed since open/save
+    History history;
+    Selection selection; // editor state: not saved, not in the history
 };
 
 class Session {
@@ -31,6 +35,8 @@ class Session {
     bool close(u32 id);
     // Documents in id order (stable addresses: history may refer to them).
     const std::vector<std::unique_ptr<Document>>& documents() const { return m_docs; }
+
+    Clipboard clipboard; // shared by all documents: copy in one model, paste in another
 
   private:
     std::vector<std::unique_ptr<Document>> m_docs;

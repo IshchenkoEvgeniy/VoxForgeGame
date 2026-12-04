@@ -554,6 +554,27 @@
     },
     {
       "cost": "cheap",
+      "doc": "Copies the selected voxels with their colours to the clipboard (shared by all open models).",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "command",
+      "name": "model.copy",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "model": {
+            "description": "model id (default: the active model)",
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
       "doc": "Fills the box min..max (inclusive corners, any order) in the part: add, remove or paint.",
       "flags": [
         "ai_exposed"
@@ -770,6 +791,32 @@
       "params": {
         "additionalProperties": false,
         "properties": {
+          "model": {
+            "description": "model id (default: the active model)",
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Undo history: the newest `limit` steps with command, source, touched bricks and memory; `position` = number of applied steps. Old steps are evicted above the memory budget (512 MB).",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "query",
+      "name": "model.history",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "limit": {
+            "default": 50,
+            "minimum": 1,
+            "type": "integer"
+          },
           "model": {
             "description": "model id (default: the active model)",
             "minimum": 1,
@@ -1213,6 +1260,43 @@
     },
     {
       "cost": "cheap",
+      "doc": "Pastes the clipboard into a part at `at` (default: where it was copied from), maps colours to the palette and selects the pasted voxels.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "command",
+      "name": "model.paste",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "at": {
+            "description": "position of the clipboard's min corner, part-local",
+            "items": {
+              "type": "integer"
+            },
+            "maxItems": 3,
+            "minItems": 3,
+            "type": "array"
+          },
+          "model": {
+            "description": "model id (default: the active model)",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "part": {
+            "description": "part id or name (default: the active part)",
+            "type": [
+              "integer",
+              "string"
+            ]
+          }
+        },
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
       "doc": "Draws a shape inscribed in the box min..max: box, ellipsoid, cylinder, cone, pyramid, torus (axis for cylinder/cone/pyramid/torus; flip puts the apex at the low end; hollow = shell thickness).",
       "flags": [
         "ai_exposed"
@@ -1368,6 +1452,195 @@
     },
     {
       "cost": "cheap",
+      "doc": "Redoes `steps` undone changes (a new edit drops them).",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "command",
+      "name": "model.redo",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "model": {
+            "description": "model id (default: the active model)",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "steps": {
+            "default": 1,
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Selects non-empty voxels of a part (default: the active part): by box (min..max), color (optionally within min..max), wand (connected from start; same_color=false: any colour), all, invert, none. mode: replace, add, subtract, intersect. The selection is not saved and not undone.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "command",
+      "name": "model.select",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "by": {
+            "enum": [
+              "box",
+              "color",
+              "wand",
+              "all",
+              "invert",
+              "none"
+            ],
+            "type": "string"
+          },
+          "color": {
+            "description": "palette index, palette name, \"empty\" or \"#rrggbb[aa]\" (added to the palette if new)",
+            "type": [
+              "integer",
+              "string"
+            ]
+          },
+          "max": {
+            "description": "corner",
+            "items": {
+              "type": "integer"
+            },
+            "maxItems": 3,
+            "minItems": 3,
+            "type": "array"
+          },
+          "min": {
+            "description": "corner",
+            "items": {
+              "type": "integer"
+            },
+            "maxItems": 3,
+            "minItems": 3,
+            "type": "array"
+          },
+          "mode": {
+            "default": "replace",
+            "enum": [
+              "replace",
+              "add",
+              "subtract",
+              "intersect"
+            ],
+            "type": "string"
+          },
+          "model": {
+            "description": "model id (default: the active model)",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "part": {
+            "description": "part id or name (default: the active part)",
+            "type": [
+              "integer",
+              "string"
+            ]
+          },
+          "same_color": {
+            "default": true,
+            "type": "boolean"
+          },
+          "start": {
+            "description": "wand seed voxel",
+            "items": {
+              "type": "integer"
+            },
+            "maxItems": 3,
+            "minItems": 3,
+            "type": "array"
+          }
+        },
+        "required": [
+          "by"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "The current selection (made by a person in the editor or by model.select): part, voxel count, bounds, colours.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "query",
+      "name": "model.selection",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "model": {
+            "description": "model id (default: the active model)",
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Erases the selected voxels.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "command",
+      "name": "model.selection.delete",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "model": {
+            "description": "model id (default: the active model)",
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Recolours the selected voxels.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "command",
+      "name": "model.selection.paint",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "color": {
+            "description": "palette index, palette name, \"empty\" or \"#rrggbb[aa]\" (added to the palette if new)",
+            "type": [
+              "integer",
+              "string"
+            ]
+          },
+          "model": {
+            "description": "model id (default: the active model)",
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "color"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
       "doc": "Sets single voxels: [x, y, z, color] or [x, y, z] with the top-level colour (colour 0 / \"empty\" erases). Batch: up to 1 000 000 per call.",
       "flags": [
         "ai_exposed"
@@ -1434,6 +1707,88 @@
               "integer",
               "string"
             ]
+          }
+        },
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Moves the selected voxels: mirror along an axis, rotate by quarter turns (right-hand rule) around the selection centre, then move by an offset; copy=true keeps the originals. The selection follows.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "command",
+      "name": "model.transform_selection",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "copy": {
+            "default": false,
+            "type": "boolean"
+          },
+          "mirror": {
+            "enum": [
+              "x",
+              "y",
+              "z"
+            ],
+            "type": "string"
+          },
+          "model": {
+            "description": "model id (default: the active model)",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "move": {
+            "description": "offset in voxels",
+            "items": {
+              "type": "integer"
+            },
+            "maxItems": 3,
+            "minItems": 3,
+            "type": "array"
+          },
+          "rotate": {
+            "enum": [
+              "x",
+              "y",
+              "z"
+            ],
+            "type": "string"
+          },
+          "turns": {
+            "default": 1,
+            "maximum": 3,
+            "minimum": -3,
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Undoes the last `steps` changes of the model (each editing command is one step).",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "command",
+      "name": "model.undo",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "model": {
+            "description": "model id (default: the active model)",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "steps": {
+            "default": 1,
+            "minimum": 1,
+            "type": "integer"
           }
         },
         "type": "object"

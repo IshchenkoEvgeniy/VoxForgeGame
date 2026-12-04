@@ -1,0 +1,165 @@
+description = "model undo/redo and selection: every edit is one step, undo restores the exact model.hash (voxels, palette, parts), selection ops and copy/paste are undoable"
+
+[setup]
+game = "none"
+seed = 1
+
+[[step]]
+cmd = "model.new"
+args = { name = "h" }
+
+[[step]]
+cmd = "model.hash"
+expect = { hash = "81cae91c43878670", voxels = 0 }
+
+[[step]]
+cmd = "model.fill_box"
+args = { min = [0, 0, 0], max = [7, 3, 3], color = "wood" }
+expect = { changed = 128 }
+
+[[step]]
+cmd = "model.hash"
+expect = { hash = "3bb84d1593dfe3b8" }
+
+[[step]]
+cmd = "model.part.add"
+args = { name = "lid", offset = [0, 4, 0] }
+
+# A new hex colour changes the palette: undo must take it back too.
+[[step]]
+cmd = "model.fill_box"
+args = { min = [0, 0, 0], max = [7, 0, 3], color = "#123456" }
+expect = { changed = 32, part = "lid" }
+
+[[step]]
+cmd = "model.hash"
+expect = { hash = "c928d2503bfa8b86", voxels = 160 }
+
+# Filling with the colour that is already there changes nothing and adds no step.
+[[step]]
+cmd = "model.fill_box"
+args = { min = [0, 0, 0], max = [7, 0, 3], color = "#123456" }
+expect = { changed = 0 }
+
+[[step]]
+cmd = "model.history"
+expect = { count = 3, position = 3, steps = [{ index = 0, label = "model.fill_box", source = "rpc", bricks = 1, meta = false }, { index = 1, label = "model.part.add", meta = true }, { index = 2, meta = true, applied = true }] }
+
+[[step]]
+cmd = "model.undo"
+args = { steps = 2 }
+expect = { undone = 2, position = 1 }
+
+[[step]]
+cmd = "model.hash"
+expect = { hash = "3bb84d1593dfe3b8", voxels = 128 }
+
+[[step]]
+cmd = "model.palette.get"
+expect = { count = 32 }
+
+[[step]]
+cmd = "model.redo"
+args = { steps = 5 }
+expect = { redone = 2, position = 3 }
+
+[[step]]
+cmd = "model.hash"
+expect = { hash = "c928d2503bfa8b86" }
+
+# Removing a part is undoable with its voxels.
+[[step]]
+cmd = "model.part.remove"
+args = { part = "body" }
+expect = { voxels = 128 }
+
+[[step]]
+cmd = "model.undo"
+expect = { undone = 1 }
+
+[[step]]
+cmd = "model.hash"
+expect = { hash = "c928d2503bfa8b86", voxels = 160 }
+
+# Selection: select the top layer of the body by box, recolour it, rotate it, copy and paste.
+[[step]]
+cmd = "model.select"
+args = { part = "body", by = "box", min = [0, 3, 0], max = [7, 3, 3] }
+expect = { part = "body", count = 32, bounds = { min = [0, 3, 0], max = [7, 3, 3] } }
+
+[[step]]
+cmd = "model.select"
+args = { part = "body", by = "box", mode = "subtract", min = [4, 3, 0], max = [7, 3, 3] }
+expect = { count = 16 }
+
+[[step]]
+cmd = "model.selection.paint"
+args = { color = "red" }
+expect = { changed = 16 }
+
+[[step]]
+cmd = "model.selection"
+expect = { part = "body", count = 16, colors = [{ name = "red", count = 16 }] }
+
+[[step]]
+cmd = "model.transform_selection"
+args = { move = [0, 2, 0], copy = true }
+expect = { changed = 16 }
+
+[[step]]
+cmd = "model.selection"
+expect = { count = 16, bounds = { min = [0, 5, 0], max = [3, 5, 3] } }
+
+[[step]]
+cmd = "model.transform_selection"
+args = { rotate = "y", turns = 1 }
+
+[[step]]
+cmd = "model.transform_selection"
+args = { rotate = "y", turns = -1 }
+
+[[step]]
+cmd = "model.selection"
+expect = { bounds = { min = [0, 5, 0], max = [3, 5, 3] } }
+
+[[step]]
+cmd = "model.select"
+args = { by = "wand", part = "body", start = [0, 0, 0] }
+expect = { count = 112 }
+
+[[step]]
+cmd = "model.copy"
+expect = { voxels = 112, colors = 1, origin = [0, 0, 0] }
+
+[[step]]
+cmd = "model.paste"
+args = { part = "body", at = [20, 0, 0] }
+expect = { changed = 112 }
+
+[[step]]
+cmd = "model.selection.delete"
+expect = { changed = 112 }
+
+[[step]]
+cmd = "model.history"
+expect = { count = 7, steps = [{ label = "model.selection.paint" }, { label = "model.paste" }, { label = "model.selection.delete" }] }
+
+# A rotation that maps the selection onto itself (a flat 4x4 square) changed nothing: no step.
+# Undo everything after the lid fill: the model is back where it was.
+[[step]]
+cmd = "model.undo"
+args = { steps = 4 }
+expect = { undone = 4, position = 3 }
+
+[[step]]
+cmd = "model.selection.delete"
+expect_error = "nothing is selected"
+
+[[step]]
+cmd = "model.transform_selection"
+args = { turns = 2 }
+expect_error = "needs 'rotate'"
+
+[[assert]]
+query = "model.hash"
+expect = { hash = "c928d2503bfa8b86", voxels = 160 }

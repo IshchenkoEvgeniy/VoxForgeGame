@@ -175,6 +175,47 @@ Part* get_edit_part(Document& d, yyjson_val* p, std::string* error) {
                              part->name, part->name);
         return nullptr;
     }
+    if (d.history.recording()) {
+        d.history.track(*part);
+    }
+    return part;
+}
+
+// Wraps an editing command into one undo step: brick writes of tracked parts (get_edit_part) and
+// metadata changes (palette, parts) become a history entry labelled with the command name.
+template <NativeHandler H>
+VfResult recorded(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* error) {
+    std::string ignored;
+    Document* d = get_doc(e, p, &ignored);
+    if (!d) {
+        return H(e, p, out, error); // reports the error itself
+    }
+    d->history.begin(*d, e.command_name, e.command_source);
+    const VfResult r = H(e, p, out, error);
+    if (d->history.end(*d)) {
+        d->dirty = true;
+    }
+    return r;
+}
+
+// The part the selection belongs to, for an edit (must exist and be unlocked).
+Part* get_selection_part(Document& d, std::string* error) {
+    if (d.selection.count() == 0) {
+        *error = "nothing is selected: use model.select first";
+        return nullptr;
+    }
+    Part* part = d.model.find_part(d.selection.part);
+    if (!part) {
+        *error = "the selected part no longer exists: select again";
+        return nullptr;
+    }
+    if (part->locked) {
+        *error = std::format("part '{}' is locked", part->name);
+        return nullptr;
+    }
+    if (d.history.recording()) {
+        d.history.track(*part);
+    }
     return part;
 }
 
@@ -657,6 +698,16 @@ VfResult model_part_remove(VfEngine& e, yyjson_val* p, JsonWriter& out, std::str
     }
     const u32 id = part->id, parent = part->parent;
     const u64 voxels = part->volume.count();
+    // Erase through the journal first: undo brings the voxels back into the recreated part.
+    if (d->history.recording()) {
+        d->history.track(*part);
+    }
+    for (const IVec3 b : part->volume.sorted_bricks()) {
+        part->volume.put_brick(b, voxel::Brick{});
+    }
+    if (d->selection.part == id) {
+        d->selection.clear();
+    }
     for (Part& c : d->model.parts) {
         if (c.parent == id) {
             c.parent = parent; // children move up to the removed part's parent
@@ -1303,6 +1354,324 @@ VfResult model_projection(VfEngine& e, yyjson_val* p, JsonWriter& out, std::stri
     return VF_OK;
 }
 
+// ---- history ----
+
+void after_history_move(Document& d) {
+    d.dirty = true;
+    if (d.selection.part != 0 && !d.model.find_part(d.selection.part)) {
+        d.selection.clear();
+    }
+}
+
+VfResult history_move(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* error, bool redo) {
+    if (!check_keys(p, {"model", "steps"}, error))
+        return VF_ERR_INVALID_ARG;
+    u64 steps = 1;
+    if (!params::get_u64(p, "steps", 1, 1, 1'000'000, &steps, error))
+        return VF_ERR_INVALID_ARG;
+    Document* d = get_doc(e, p, error);
+    if (!d)
+        return VF_ERR_NOT_FOUND;
+    u64 done = 0;
+    while (done < steps && (redo ? d->history.redo(*d) : d->history.undo(*d))) {
+        ++done;
+    }
+    if (done > 0) {
+        after_history_move(*d);
+    }
+    out.begin_object();
+    out.key(redo ? "redone" : "undone");
+    out.u64(done);
+    out.key("position");
+    out.u64(d->history.position());
+    out.key("steps");
+    out.u64(d->history.steps().size());
+    out.end_object();
+    return VF_OK;
+}
+
+VfResult model_undo(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* error) {
+    return history_move(e, p, out, error, false);
+}
+
+VfResult model_redo(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* error) {
+    return history_move(e, p, out, error, true);
+}
+
+VfResult model_history(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* error) {
+    if (!check_keys(p, {"model", "limit"}, error))
+        return VF_ERR_INVALID_ARG;
+    u64 limit = 50;
+    if (!params::get_u64(p, "limit", 50, 1, 10'000, &limit, error))
+        return VF_ERR_INVALID_ARG;
+    Document* d = get_doc(e, p, error);
+    if (!d)
+        return VF_ERR_NOT_FOUND;
+    const model::History& h = d->history;
+    out.begin_object();
+    out.key("position");
+    out.u64(h.position());
+    out.key("count");
+    out.u64(h.steps().size());
+    out.key("bytes");
+    out.u64(h.bytes());
+    out.key("budget_bytes");
+    out.u64(h.budget());
+    out.key("evicted");
+    out.u64(h.evicted());
+    out.key("steps");
+    out.begin_array();
+    const usize n = h.steps().size();
+    for (usize i = n > limit ? n - limit : 0; i < n; ++i) {
+        const model::HistoryStep& s = h.steps()[i];
+        out.begin_object();
+        out.key("index");
+        out.u64(i);
+        out.key("label");
+        out.string(s.label);
+        out.key("source");
+        out.string(s.source);
+        out.key("bricks");
+        out.u64(s.bricks());
+        out.key("meta");
+        out.boolean(s.has_meta);
+        out.key("bytes");
+        out.u64(s.bytes);
+        out.key("applied");
+        out.boolean(i < h.position());
+        out.end_object();
+    }
+    out.end_array();
+    out.end_object();
+    return VF_OK;
+}
+
+// ---- selection ----
+
+void write_selection(JsonWriter& out, const Document& d, bool with_colors) {
+    const model::Selection& s = d.selection;
+    const Part* part = s.part ? d.model.find_part(s.part) : nullptr;
+    out.begin_object();
+    out.key("part");
+    out.string(part ? part->name : "");
+    out.key("count");
+    out.u64(s.count());
+    out.key("bounds");
+    write_box(out, s.mask.bounds());
+    if (with_colors && part) {
+        std::vector<u64> counts(65536, 0);
+        model::for_each_selected(s.mask, [&](IVec3 q) { ++counts[part->volume.get(q)]; });
+        out.key("colors");
+        out.begin_array();
+        for (u32 i = 1; i < counts.size(); ++i) {
+            if (counts[i] == 0) {
+                continue;
+            }
+            out.begin_object();
+            out.key("index");
+            out.u64(i);
+            out.key("name");
+            out.string(i < d.model.palette.size() ? d.model.palette[i].name : "");
+            out.key("count");
+            out.u64(counts[i]);
+            out.end_object();
+        }
+        out.end_array();
+    }
+    out.end_object();
+}
+
+VfResult model_select(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* error) {
+    if (!check_keys(p, {"model", "part", "by", "mode", "min", "max", "color", "start", "same_color"}, error))
+        return VF_ERR_INVALID_ARG;
+    Document* d = get_doc(e, p, error);
+    if (!d)
+        return VF_ERR_NOT_FOUND;
+    std::string_view by, mode_s = "replace";
+    model::SelectMode mode;
+    if (!params::get_str(p, "by", &by, error, true) || !params::get_str(p, "mode", &mode_s, error, false))
+        return VF_ERR_INVALID_ARG;
+    if (!model::parse_select_mode(mode_s, &mode)) {
+        *error = "'mode' must be replace, add, subtract or intersect";
+        return VF_ERR_INVALID_ARG;
+    }
+    yyjson_val* pv = params::get(p, "part");
+    Part* part = pv ? part_from(*d, pv, error) : d->model.find_part(d->active_part);
+    if (!part) {
+        if (!pv) {
+            *error = "the model has no active part";
+        }
+        return VF_ERR_NOT_FOUND;
+    }
+    voxel::Volume cand;
+    if (by == "none") {
+        d->selection.clear();
+    } else if (by == "all") {
+        model::candidates_all(*part, &cand);
+        model::combine(&d->selection, part->id, cand, mode);
+    } else if (by == "invert") {
+        model::candidates_invert(*part, d->selection, &cand);
+        model::combine(&d->selection, part->id, cand, model::SelectMode::Replace);
+    } else if (by == "box" || by == "color") {
+        IBox box;
+        bool given = false;
+        u16 color = 0;
+        if (!get_box(p, &box, error, by == "box", &given) || !get_color(*d, p, "color", &color, error, by == "color"))
+            return VF_ERR_INVALID_ARG;
+        if (!given) {
+            box = part->volume.bounds();
+        }
+        if (box_bricks(box) > kMaxBoxBricks) {
+            *error = "select: the box is too large";
+            return VF_ERR_INVALID_ARG;
+        }
+        model::candidates_box(*part, box, color, &cand);
+        model::combine(&d->selection, part->id, cand, mode);
+    } else if (by == "wand") {
+        IVec3 start;
+        bool same = true;
+        if (!get_vec3(p, "start", &start, error) || !params::get_bool(p, "same_color", true, &same, error))
+            return VF_ERR_INVALID_ARG;
+        if (part->volume.get(start) == 0) {
+            *error = "wand: the start voxel is empty: start on a voxel of the region to select";
+            return VF_ERR_INVALID_ARG;
+        }
+        model::candidates_wand(*part, start, same, &cand);
+        model::combine(&d->selection, part->id, cand, mode);
+    } else {
+        *error = "'by' must be box, color, wand, all, invert or none";
+        return VF_ERR_INVALID_ARG;
+    }
+    write_selection(out, *d, false);
+    return VF_OK;
+}
+
+VfResult model_selection(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* error) {
+    if (!check_keys(p, {"model"}, error))
+        return VF_ERR_INVALID_ARG;
+    Document* d = get_doc(e, p, error);
+    if (!d)
+        return VF_ERR_NOT_FOUND;
+    write_selection(out, *d, true);
+    return VF_OK;
+}
+
+VfResult model_selection_delete(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* error) {
+    if (!check_keys(p, {"model"}, error))
+        return VF_ERR_INVALID_ARG;
+    Document* d = get_doc(e, p, error);
+    if (!d)
+        return VF_ERR_NOT_FOUND;
+    Part* part = get_selection_part(*d, error);
+    if (!part)
+        return VF_ERR_INVALID_ARG;
+    const u64 n = model::delete_selected(*part, d->selection);
+    d->selection.mask.clear(); // deleted voxels are no longer selectable
+    write_edit(out, *d, *part, n);
+    return VF_OK;
+}
+
+VfResult model_selection_paint(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* error) {
+    if (!check_keys(p, {"model", "color"}, error))
+        return VF_ERR_INVALID_ARG;
+    Document* d = get_doc(e, p, error);
+    if (!d)
+        return VF_ERR_NOT_FOUND;
+    Part* part = get_selection_part(*d, error);
+    u16 color = 0;
+    if (!part || !get_color(*d, p, "color", &color, error, true))
+        return VF_ERR_INVALID_ARG;
+    if (color == 0) {
+        *error = "paint with a colour; to erase the selection use model.selection.delete";
+        return VF_ERR_INVALID_ARG;
+    }
+    write_edit(out, *d, *part, model::paint_selected(*part, d->selection, color));
+    return VF_OK;
+}
+
+VfResult model_transform_selection(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* error) {
+    if (!check_keys(p, {"model", "move", "rotate", "turns", "mirror", "copy"}, error))
+        return VF_ERR_INVALID_ARG;
+    Document* d = get_doc(e, p, error);
+    if (!d)
+        return VF_ERR_NOT_FOUND;
+    Part* part = nullptr;
+    model::SelTransform t;
+    u64 turns = 1;
+    if (!get_vec3(p, "move", &t.move, error, false) || !get_axis(p, "rotate", -1, &t.rotate_axis, error) ||
+        !get_axis(p, "mirror", -1, &t.mirror_axis, error) || !params::get_bool(p, "copy", false, &t.copy, error))
+        return VF_ERR_INVALID_ARG;
+    if (yyjson_val* tv = params::get(p, "turns")) {
+        i32 tt = 0;
+        if (!parse_i32(tv, -3, 3, &tt) || tt == 0) {
+            *error = "'turns' must be ±1..3 quarter turns (right-hand rule around 'rotate')";
+            return VF_ERR_INVALID_ARG;
+        }
+        if (t.rotate_axis < 0) {
+            *error = "'turns' needs 'rotate' (the axis: x, y or z)";
+            return VF_ERR_INVALID_ARG;
+        }
+        t.turns = tt;
+    } else {
+        t.turns = static_cast<i32>(turns);
+    }
+    part = get_selection_part(*d, error);
+    if (!part)
+        return VF_ERR_INVALID_ARG;
+    u64 changed = 0;
+    if (!model::transform_selected(*part, &d->selection, t, &changed, error))
+        return VF_ERR_INVALID_ARG;
+    write_edit(out, *d, *part, changed);
+    return VF_OK;
+}
+
+VfResult model_copy(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* error) {
+    if (!check_keys(p, {"model"}, error))
+        return VF_ERR_INVALID_ARG;
+    Document* d = get_doc(e, p, error);
+    if (!d)
+        return VF_ERR_NOT_FOUND;
+    const Part* part = d->model.find_part(d->selection.part);
+    if (!part || d->selection.count() == 0) {
+        *error = "nothing is selected: use model.select first";
+        return VF_ERR_INVALID_ARG;
+    }
+    model::copy_selected(d->model, *part, d->selection, &e.models.clipboard);
+    const model::Clipboard& c = e.models.clipboard;
+    out.begin_object();
+    out.key("voxels");
+    out.u64(c.pos.size());
+    out.key("colors");
+    out.u64(c.colors.size());
+    out.key("origin");
+    write_vec3(out, c.origin);
+    out.end_object();
+    return VF_OK;
+}
+
+VfResult model_paste(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* error) {
+    if (!check_keys(p, {"model", "part", "at"}, error))
+        return VF_ERR_INVALID_ARG;
+    Document* d = get_doc(e, p, error);
+    if (!d)
+        return VF_ERR_NOT_FOUND;
+    if (e.models.clipboard.empty()) {
+        *error = "the clipboard is empty: select voxels and call model.copy first";
+        return VF_ERR_INVALID_ARG;
+    }
+    Part* part = get_edit_part(*d, p, error);
+    if (!part)
+        return VF_ERR_INVALID_ARG;
+    IVec3 at = e.models.clipboard.origin - part->offset; // default: where it was copied from
+    if (!get_vec3(p, "at", &at, error, false))
+        return VF_ERR_INVALID_ARG;
+    u64 changed = 0;
+    if (!model::paste(d->model, *part, e.models.clipboard, at, &d->selection, &changed, error))
+        return VF_ERR_INVALID_ARG;
+    write_edit(out, *d, *part, changed);
+    return VF_OK;
+}
+
 constexpr u32 kModelEdit = VF_CMD_FLAG_AI_EXPOSED;
 constexpr const char* kNoParams = R"({"type":"object","properties":{},"additionalProperties":false})";
 
@@ -1340,49 +1709,49 @@ void register_model_commands(VfEngine& e) {
          "Changes palette entries or appends new ones (no index, or index = size + 1). All entries are validated "
          "before any is applied.",
          "{\"type\":\"object\",\"properties\":{" VF_M_MODEL ",\"entries\":{\"type\":\"array\",\"minItems\":1,\"items\":{\"type\":\"object\",\"properties\":{\"index\":{\"type\":\"integer\",\"minimum\":1},\"color\":{\"type\":\"string\",\"description\":\"#rrggbb or #rrggbbaa\"},\"name\":{\"type\":\"string\"},\"material\":{\"type\":\"string\",\"enum\":[\"diffuse\",\"metal\",\"emissive\",\"glass\"]},\"roughness\":{\"type\":\"number\",\"minimum\":0,\"maximum\":1},\"emission\":{\"type\":\"number\",\"minimum\":0}},\"additionalProperties\":false}}},\"required\":[\"entries\"],\"additionalProperties\":false}",
-         model_palette_set},
+         recorded<model_palette_set>},
         {"model.part.add", CmdKind::Command, kModelEdit,
          "Adds an empty part (like a Blender object) and by default makes it the active part.",
          "{\"type\":\"object\",\"properties\":{" VF_M_MODEL ",\"name\":{\"type\":\"string\"},\"parent\":{\"type\":[\"integer\",\"string\"]}," VF_M_VEC3("offset", "translation in voxels") ",\"active\":{\"type\":\"boolean\",\"default\":true}},\"required\":[\"name\"],\"additionalProperties\":false}",
-         model_part_add},
+         recorded<model_part_add>},
         {"model.part.remove", CmdKind::Command, kModelEdit,
          "Removes a part with its voxels; its children move to its parent. The last part cannot be removed.",
          "{\"type\":\"object\",\"properties\":{" VF_M_MODEL ",\"part\":{\"type\":[\"integer\",\"string\"]}},\"required\":[\"part\"],\"additionalProperties\":false}",
-         model_part_remove},
+         recorded<model_part_remove>},
         {"model.part.set", CmdKind::Command, kModelEdit,
          "Changes a part: name, parent (0 = root), offset, visible, locked (locked parts refuse edits), active.",
          "{\"type\":\"object\",\"properties\":{" VF_M_MODEL ",\"part\":{\"type\":[\"integer\",\"string\"]},\"name\":{\"type\":\"string\"},\"parent\":{\"type\":[\"integer\",\"string\"]}," VF_M_VEC3("offset", "translation in voxels") ",\"visible\":{\"type\":\"boolean\"},\"locked\":{\"type\":\"boolean\"},\"active\":{\"type\":\"boolean\"}},\"required\":[\"part\"],\"additionalProperties\":false}",
-         model_part_set},
+         recorded<model_part_set>},
         {"model.part.list", CmdKind::Query, VF_CMD_FLAG_AI_EXPOSED, "Parts with flags, offsets, voxel counts and bounds.",
          "{\"type\":\"object\",\"properties\":{" VF_M_MODEL "},\"additionalProperties\":false}", model_part_list},
         {"model.set_voxels", CmdKind::Command, kModelEdit,
          "Sets single voxels: [x, y, z, color] or [x, y, z] with the top-level colour (colour 0 / \"empty\" erases). "
          "Batch: up to 1 000 000 per call.",
          "{\"type\":\"object\",\"properties\":{" VF_M_MODEL "," VF_M_PART_EDIT ",\"voxels\":{\"type\":\"array\",\"items\":{\"type\":\"array\"},\"minItems\":1}," VF_M_COLOR("color") "},\"required\":[\"voxels\"],\"additionalProperties\":false}",
-         model_set_voxels},
+         recorded<model_set_voxels>},
         {"model.fill_box", CmdKind::Command, kModelEdit,
          "Fills the box min..max (inclusive corners, any order) in the part: add, remove or paint.",
          "{\"type\":\"object\",\"properties\":{" VF_M_MODEL "," VF_M_PART_EDIT "," VF_M_VEC3("min", "corner") "," VF_M_VEC3("max", "opposite corner (inclusive)") "," VF_M_COLOR("color") "," VF_M_MODE "},\"required\":[\"min\",\"max\"],\"additionalProperties\":false}",
-         model_fill_box},
+         recorded<model_fill_box>},
         {"model.primitive", CmdKind::Command, kModelEdit,
          "Draws a shape inscribed in the box min..max: box, ellipsoid, cylinder, cone, pyramid, torus (axis for "
          "cylinder/cone/pyramid/torus; flip puts the apex at the low end; hollow = shell thickness).",
          "{\"type\":\"object\",\"properties\":{" VF_M_MODEL "," VF_M_PART_EDIT ",\"shape\":{\"type\":\"string\",\"enum\":[\"box\",\"ellipsoid\",\"cylinder\",\"cone\",\"pyramid\",\"torus\"]}," VF_M_VEC3("min", "corner") "," VF_M_VEC3("max", "opposite corner (inclusive)") "," VF_M_COLOR("color") "," VF_M_MODE "," VF_M_AXIS("axis", "y") ",\"flip\":{\"type\":\"boolean\",\"default\":false},\"hollow\":{\"type\":\"integer\",\"minimum\":0,\"default\":0}},\"required\":[\"shape\",\"min\",\"max\"],\"additionalProperties\":false}",
-         model_primitive},
+         recorded<model_primitive>},
         {"model.line", CmdKind::Command, kModelEdit,
          "Draws a line from..to: radius 0 is a connected one-voxel line, radius > 0 a capsule.",
          "{\"type\":\"object\",\"properties\":{" VF_M_MODEL "," VF_M_PART_EDIT "," VF_M_VEC3("from", "start voxel") "," VF_M_VEC3("to", "end voxel") ",\"radius\":{\"type\":\"number\",\"minimum\":0,\"default\":0}," VF_M_COLOR("color") "," VF_M_MODE "},\"required\":[\"from\",\"to\"],\"additionalProperties\":false}",
-         model_line},
+         recorded<model_line>},
         {"model.flood_fill", CmdKind::Command, kModelEdit,
          "Replaces the 6-connected region of voxels equal to the start voxel by `color` (empty regions too). Limited "
          "to min..max, by default the part's bounds grown by one voxel; `plane` keeps the fill in one layer.",
          "{\"type\":\"object\",\"properties\":{" VF_M_MODEL "," VF_M_PART_EDIT "," VF_M_VEC3("start", "seed voxel") "," VF_M_COLOR("color") ",\"plane\":{\"type\":\"string\",\"enum\":[\"x\",\"y\",\"z\"],\"description\":\"2D fill in the layer of start\"}," VF_M_VEC3("min", "limit corner") "," VF_M_VEC3("max", "limit corner") "},\"required\":[\"start\",\"color\"],\"additionalProperties\":false}",
-         model_flood_fill},
+         recorded<model_flood_fill>},
         {"model.paint", CmdKind::Command, kModelEdit,
          "Recolours non-empty voxels of the part (only those of colour `from`, if given) inside min..max (default: "
          "the whole part).",
          "{\"type\":\"object\",\"properties\":{" VF_M_MODEL "," VF_M_PART_EDIT "," VF_M_COLOR("color") "," VF_M_COLOR("from") "," VF_M_VEC3("min", "corner") "," VF_M_VEC3("max", "corner") "},\"required\":[\"color\"],\"additionalProperties\":false}",
-         model_paint},
+         recorded<model_paint>},
         {"model.get_voxels", CmdKind::Query, VF_CMD_FLAG_AI_EXPOSED,
          "Voxels of the box min..max (up to 2^20): list of non-empty [x, y, z, color] or dense values.",
          "{\"type\":\"object\",\"properties\":{" VF_M_MODEL "," VF_M_PART_VIEW "," VF_M_VEC3("min", "corner") "," VF_M_VEC3("max", "corner") ",\"format\":{\"type\":\"string\",\"enum\":[\"list\",\"dense\"],\"default\":\"list\"},\"limit\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":100000,\"default\":10000}},\"required\":[\"min\",\"max\"],\"additionalProperties\":false}",
@@ -1404,6 +1773,47 @@ void register_model_commands(VfEngine& e) {
          "Silhouette of the model from a side as text: the nearest voxel's colour per pixel and its depth.",
          "{\"type\":\"object\",\"properties\":{" VF_M_MODEL "," VF_M_PART_VIEW ",\"view\":{\"type\":\"string\",\"enum\":[\"front\",\"back\",\"left\",\"right\",\"top\",\"bottom\"],\"default\":\"front\"}," VF_M_VEC3("min", "crop corner (default: model bounds)") "," VF_M_VEC3("max", "crop corner") "},\"additionalProperties\":false}",
          model_projection},
+        {"model.undo", CmdKind::Command, kModelEdit,
+         "Undoes the last `steps` changes of the model (each editing command is one step).",
+         "{\"type\":\"object\",\"properties\":{" VF_M_MODEL ",\"steps\":{\"type\":\"integer\",\"minimum\":1,\"default\":1}},\"additionalProperties\":false}",
+         model_undo},
+        {"model.redo", CmdKind::Command, kModelEdit, "Redoes `steps` undone changes (a new edit drops them).",
+         "{\"type\":\"object\",\"properties\":{" VF_M_MODEL ",\"steps\":{\"type\":\"integer\",\"minimum\":1,\"default\":1}},\"additionalProperties\":false}",
+         model_redo},
+        {"model.history", CmdKind::Query, VF_CMD_FLAG_AI_EXPOSED,
+         "Undo history: the newest `limit` steps with command, source, touched bricks and memory; `position` = "
+         "number of applied steps. Old steps are evicted above the memory budget (512 MB).",
+         "{\"type\":\"object\",\"properties\":{" VF_M_MODEL ",\"limit\":{\"type\":\"integer\",\"minimum\":1,\"default\":50}},\"additionalProperties\":false}",
+         model_history},
+        {"model.select", CmdKind::Command, kModelEdit,
+         "Selects non-empty voxels of a part (default: the active part): by box (min..max), color (optionally "
+         "within min..max), wand (connected from start; same_color=false: any colour), all, invert, none. mode: "
+         "replace, add, subtract, intersect. The selection is not saved and not undone.",
+         "{\"type\":\"object\",\"properties\":{" VF_M_MODEL "," VF_M_PART_EDIT ",\"by\":{\"type\":\"string\",\"enum\":[\"box\",\"color\",\"wand\",\"all\",\"invert\",\"none\"]},\"mode\":{\"type\":\"string\",\"enum\":[\"replace\",\"add\",\"subtract\",\"intersect\"],\"default\":\"replace\"}," VF_M_VEC3("min", "corner") "," VF_M_VEC3("max", "corner") "," VF_M_COLOR("color") "," VF_M_VEC3("start", "wand seed voxel") ",\"same_color\":{\"type\":\"boolean\",\"default\":true}},\"required\":[\"by\"],\"additionalProperties\":false}",
+         model_select},
+        {"model.selection", CmdKind::Query, VF_CMD_FLAG_AI_EXPOSED,
+         "The current selection (made by a person in the editor or by model.select): part, voxel count, bounds, "
+         "colours.",
+         "{\"type\":\"object\",\"properties\":{" VF_M_MODEL "},\"additionalProperties\":false}", model_selection},
+        {"model.selection.delete", CmdKind::Command, kModelEdit, "Erases the selected voxels.",
+         "{\"type\":\"object\",\"properties\":{" VF_M_MODEL "},\"additionalProperties\":false}",
+         recorded<model_selection_delete>},
+        {"model.selection.paint", CmdKind::Command, kModelEdit, "Recolours the selected voxels.",
+         "{\"type\":\"object\",\"properties\":{" VF_M_MODEL "," VF_M_COLOR("color") "},\"required\":[\"color\"],\"additionalProperties\":false}",
+         recorded<model_selection_paint>},
+        {"model.transform_selection", CmdKind::Command, kModelEdit,
+         "Moves the selected voxels: mirror along an axis, rotate by quarter turns (right-hand rule) around the "
+         "selection centre, then move by an offset; copy=true keeps the originals. The selection follows.",
+         "{\"type\":\"object\",\"properties\":{" VF_M_MODEL "," VF_M_VEC3("move", "offset in voxels") ",\"rotate\":{\"type\":\"string\",\"enum\":[\"x\",\"y\",\"z\"]},\"turns\":{\"type\":\"integer\",\"minimum\":-3,\"maximum\":3,\"default\":1},\"mirror\":{\"type\":\"string\",\"enum\":[\"x\",\"y\",\"z\"]},\"copy\":{\"type\":\"boolean\",\"default\":false}},\"additionalProperties\":false}",
+         recorded<model_transform_selection>},
+        {"model.copy", CmdKind::Command, kModelEdit,
+         "Copies the selected voxels with their colours to the clipboard (shared by all open models).",
+         "{\"type\":\"object\",\"properties\":{" VF_M_MODEL "},\"additionalProperties\":false}", model_copy},
+        {"model.paste", CmdKind::Command, kModelEdit,
+         "Pastes the clipboard into a part at `at` (default: where it was copied from), maps colours to the "
+         "palette and selects the pasted voxels.",
+         "{\"type\":\"object\",\"properties\":{" VF_M_MODEL "," VF_M_PART_EDIT "," VF_M_VEC3("at", "position of the clipboard's min corner, part-local") "},\"additionalProperties\":false}",
+         recorded<model_paste>},
     };
     for (const NativeCommandDesc& d : list) {
         e.commands.add_native(d);

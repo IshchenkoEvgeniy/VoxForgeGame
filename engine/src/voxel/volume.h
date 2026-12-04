@@ -69,6 +69,10 @@ class Volume {
     // bricks are not visited. Returns the number of changed voxels.
     template <class F>
     u64 apply_box(const IBox& box, bool skip_empty, F&& fn);
+    // Read-only: calls `fn(IVec3 p, u16 value)` for every voxel of `box` that lies in a stored
+    // (non-empty) brick, in the same order as apply_box.
+    template <class F>
+    void visit_box(const IBox& box, F&& fn) const;
 
     u64 count() const { return m_count; } // non-empty voxels
     usize brick_count() const { return m_bricks.size(); }
@@ -145,6 +149,36 @@ u64 Volume::apply_box(const IBox& box, bool skip_empty, F&& fn) {
         }
     }
     return changed;
+}
+
+template <class F>
+void Volume::visit_box(const IBox& box, F&& fn) const {
+    if (box.empty()) {
+        return;
+    }
+    const IVec3 b0 = brick_of(box.min), b1 = brick_of(box.max);
+    for (i32 by = b0.y; by <= b1.y; ++by) {
+        for (i32 bz = b0.z; bz <= b1.z; ++bz) {
+            for (i32 bx = b0.x; bx <= b1.x; ++bx) {
+                const auto it = m_bricks.find(brick_key({bx, by, bz}));
+                if (it == m_bricks.end()) {
+                    continue;
+                }
+                const Brick& b = it->second;
+                const IVec3 origin{bx * kBrickSize, by * kBrickSize, bz * kBrickSize};
+                const IBox part = box.intersect({origin, origin + IVec3{kBrickMask, kBrickMask, kBrickMask}});
+                for (i32 y = part.min.y; y <= part.max.y; ++y) {
+                    for (i32 z = part.min.z; z <= part.max.z; ++z) {
+                        for (i32 x = part.min.x; x <= part.max.x; ++x) {
+                            fn(IVec3{x, y, z}, b.get(local_index(static_cast<u32>(x & kBrickMask),
+                                                                 static_cast<u32>(y & kBrickMask),
+                                                                 static_cast<u32>(z & kBrickMask))));
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 } // namespace vf::voxel

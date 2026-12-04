@@ -7,11 +7,12 @@
 ## API
 - `Brick` (`brick.h`):
   - режимы Uniform / Paletted (индексы 1, 2, 4, 8 бит) / Raw16;
-  - `get`, `exchange`/`set`, `fill(LocalBox)`, `decode`, `assign`;
+  - `get`, `exchange`/`set`, `fill(LocalBox)`, `decode`, `assign`, `same_content`;
   - `compact` (каноническая форма), `hash`, `count_nonzero`.
 - `Volume` (`volume.h`):
   - карта `brick_key → Brick`;
   - `get`, `set`, `fill_box`, `read_box`, `count`, `bounds`, `hash`, `compact`;
+  - `apply_box` (запись по функции `(p, old) -> new`) и `visit_box` (только чтение);
   - `put_brick`, `find_brick`, `sorted_bricks`.
 - `BrickJournal`: подключается к `Volume` (`attach_journal`) и сохраняет кирпич перед его
   первой записью. На этом построен undo.

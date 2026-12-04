@@ -56,6 +56,8 @@ class Brick {
     // (a paletted brick becomes uniform as soon as one entry covers it); raw bricks report false
     // until compact.
     bool uniform_value(u16* value) const;
+    // Same voxels, whatever the storage of either brick.
+    bool same_content(const Brick& o) const;
     // Distinct values present (uniform 1, paletted live entries, raw: computed).
     u32 distinct_values() const;
 
