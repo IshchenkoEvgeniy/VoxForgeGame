@@ -38,15 +38,15 @@ void candidates_invert(const Part& part, const Selection& sel, voxel::Volume* ou
 void combine(Selection* sel, u32 part, const voxel::Volume& candidates, SelectMode mode);
 
 // Calls fn(IVec3) for every selected position (bricks in key order, voxels in brick order).
-template <class F>
-void for_each_selected(const voxel::Volume& mask, F&& fn) {
+template <class F> void for_each_selected(const voxel::Volume& mask, F&& fn) {
     std::vector<u16> values(voxel::kBrickVolume);
     for (const IVec3 bc : mask.sorted_bricks()) {
         mask.find_brick(bc)->decode(values.data());
         const IVec3 base{bc.x * voxel::kBrickSize, bc.y * voxel::kBrickSize, bc.z * voxel::kBrickSize};
         for (u32 i = 0; i < voxel::kBrickVolume; ++i) {
             if (values[i] != 0) {
-                fn(base + IVec3{static_cast<i32>(i & 31), static_cast<i32>(i >> 10), static_cast<i32>((i >> 5) & 31)});
+                fn(base + IVec3{static_cast<i32>(i & 31), static_cast<i32>(i >> 10),
+                                static_cast<i32>((i >> 5) & 31)});
             }
         }
     }
@@ -69,15 +69,16 @@ struct SelTransform {
 bool transform_selected(Part& part, Selection* sel, const SelTransform& t, u64* changed, std::string* error);
 
 struct Clipboard {
-    std::vector<IVec3> pos;    // relative to `origin`
-    std::vector<u16> value;    // index into `colors`
+    std::vector<IVec3> pos; // relative to `origin`
+    std::vector<u16> value; // index into `colors`
     std::vector<PaletteEntry> colors;
-    IVec3 origin{};            // model-space min of the copied voxels (default paste position)
+    IVec3 origin{}; // model-space min of the copied voxels (default paste position)
     bool empty() const { return pos.empty(); }
 };
 void copy_selected(const Model& m, const Part& part, const Selection& sel, Clipboard* out);
 // Pastes at `at` (part-local), maps colours to the target palette (same name and colour, else
 // the same RGBA, else a new entry) and selects the pasted voxels. Fails if the palette is full.
-bool paste(Model& m, Part& part, const Clipboard& clip, IVec3 at, Selection* sel, u64* changed, std::string* error);
+bool paste(Model& m, Part& part, const Clipboard& clip, IVec3 at, Selection* sel, u64* changed,
+           std::string* error);
 
 } // namespace vf::model

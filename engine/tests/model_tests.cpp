@@ -13,8 +13,7 @@ using namespace vf::model;
 namespace {
 
 // One recorded edit, the way recorded<> wraps a command.
-template <class F>
-void edit(Document& d, const char* label, F&& f) {
+template <class F> void edit(Document& d, const char* label, F&& f) {
     d.history.begin(d, label, "test");
     f();
     d.history.end(d);
@@ -98,23 +97,49 @@ void history_tests(test::Runner& t) {
     {
         Session s;
         Document& d = s.create(Model::make_default("b"));
-        d.history.set_budget(64 * 1024);
+        d.history.set_budget(16 * 1024);
         Part* body = d.model.find_part(1u);
+        u32 rng = 12345;
         for (i32 i = 0; i < 20; ++i) {
             edit(d, "set", [&] {
                 d.history.track(*body);
-                for (i32 k = 0; k < 300; ++k) { // paletted 8-bit bricks: ~32 KB each
-                    body->volume.set({k, i * 32, 0}, static_cast<u16>(1 + k % 200));
+                // Deltas are zstd-compressed: pseudo-random colours keep a step at several KB.
+                for (i32 k = 0; k < 4000; ++k) {
+                    rng = rng * 1664525u + 1013904223u;
+                    body->volume.set({k % 32, i * 32 + (k / 32) % 32, (k / 1024) % 32},
+                                     static_cast<u16>(1 + (rng >> 24) % 200));
                 }
             });
         }
-        VF_CHECK(t, d.history.bytes() <= 64 * 1024 || d.history.steps().size() == 1);
+        VF_CHECK(t, d.history.bytes() <= 16 * 1024 || d.history.steps().size() == 1);
         VF_CHECK(t, d.history.evicted() > 0 && d.history.evicted() + d.history.steps().size() == 20);
         u32 undone = 0;
         while (d.history.undo(d)) {
             ++undone;
         }
         VF_CHECK(t, undone == d.history.steps().size() && d.model.voxel_count() > 0);
+    }
+
+    t.begin("model: history deltas are compressed");
+    {
+        Session s;
+        Document& d = s.create(Model::make_default("c"));
+        Part* body = d.model.find_part(1u);
+        edit(d, "fill", [&] {
+            d.history.track(*body);
+            for (i32 x = 0; x < 64; ++x) { // 8 bricks, a stripe pattern: 8 KB+ each uncompressed
+                for (i32 y = 0; y < 64; ++y) {
+                    for (i32 z = 0; z < 64; ++z) {
+                        body->volume.set({x, y, z}, static_cast<u16>(1 + (x / 4) % 2));
+                    }
+                }
+            }
+        });
+        VF_CHECK(t, d.history.steps().size() == 1 && d.history.steps()[0].bricks() == 8);
+        VF_CHECK(t, d.history.bytes() < 4 * 1024);
+        const u64 h = d.model.hash();
+        VF_CHECK(t, d.history.undo(d) && d.model.voxel_count() == 0);
+        VF_CHECK(t, d.history.redo(d) && d.model.hash() == h);
     }
 }
 
@@ -171,8 +196,10 @@ void selection_tests(test::Runner& t) {
         rot.turns = 1;
         VF_CHECK(t, transform_selected(p, &sel, rot, &changed, &err));
         // +90° around Y maps (x, z) -> (z, -x): the 3x2 box becomes 2x3, centred.
-        VF_CHECK(t, p.volume.bounds() == (IBox{{0, 0, 0}, {1, 0, 2}}) && p.volume.count() == 4 && sel.count() == 4);
-        VF_CHECK(t, p.volume.get({0, 0, 2}) == 4 && p.volume.get({1, 0, 2}) == 4 && p.volume.get({0, 0, 0}) == 4);
+        VF_CHECK(t, p.volume.bounds() == (IBox{{0, 0, 0}, {1, 0, 2}}) && p.volume.count() == 4 &&
+                        sel.count() == 4);
+        VF_CHECK(t, p.volume.get({0, 0, 2}) == 4 && p.volume.get({1, 0, 2}) == 4 &&
+                        p.volume.get({0, 0, 0}) == 4);
         for (i32 k = 0; k < 3; ++k) {
             transform_selected(p, &sel, rot, &changed, &err);
         }

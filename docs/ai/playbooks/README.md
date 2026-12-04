@@ -8,5 +8,6 @@
 - [Добавить компонент и систему](add-component-system.md)
 - [Добавить команду или запрос](add-command.md)
 - [Написать сценарий-тест](write-scenario.md)
+- [Построить воксельную модель (рецепт, сохранение, .vox)](build-model.md)
 - [Расследовать падение производительности](investigate-perf.md)
 - [Изменить C ABI](change-abi.md)

@@ -2,6 +2,7 @@
 # vf_engine_run, and the native tests and benchmarks link the same objects.
 add_library(vfengine_lib STATIC
     src/core/assert.cpp
+    src/core/compress.cpp
     src/core/json.cpp
     src/core/log.cpp
     src/core/memory.cpp
@@ -15,11 +16,15 @@ add_library(vfengine_lib STATIC
     src/jobs/pool.cpp
     src/voxel/brick.cpp
     src/voxel/volume.cpp
+    src/voxel/brick_io.cpp
     src/model/model.cpp
     src/model/ops.cpp
     src/model/session.cpp
     src/model/history.cpp
     src/model/selection.cpp
+    src/model/file.cpp
+    src/model/vox.cpp
+    src/model/recipe.cpp
     src/app/args.cpp
     src/app/engine.cpp
     src/app/game_module.cpp
@@ -39,7 +44,7 @@ target_include_directories(vfengine_lib
            ${CMAKE_CURRENT_SOURCE_DIR}/src
 )
 target_compile_definitions(vfengine_lib PUBLIC VF_ENGINE_BUILD WIN32_LEAN_AND_MEAN NOMINMAX)
-target_link_libraries(vfengine_lib PUBLIC SDL3::SDL3-static Tracy::TracyClient yyjson vf_flecs)
+target_link_libraries(vfengine_lib PUBLIC SDL3::SDL3-static Tracy::TracyClient yyjson vf_flecs vf_zstd vf_tomlpp)
 vf_set_compile_options(vfengine_lib)
 
 add_library(vfengine SHARED src/api/entry.cpp)
@@ -49,7 +54,7 @@ vf_set_compile_options(vfengine)
 
 # Native unit tests of engine modules (`cargo xtask test` runs them).
 add_executable(vf_engine_tests tests/engine_tests.cpp tests/ecs_tests.cpp tests/systems_tests.cpp tests/jobs_tests.cpp
-    tests/events_tests.cpp tests/voxel_tests.cpp tests/model_tests.cpp)
+    tests/events_tests.cpp tests/voxel_tests.cpp tests/model_tests.cpp tests/file_tests.cpp)
 target_link_libraries(vf_engine_tests PRIVATE vfengine_lib)
 vf_set_compile_options(vf_engine_tests)
 

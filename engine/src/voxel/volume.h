@@ -67,12 +67,10 @@ class Volume {
     // Calls `fn(IVec3 p, u16 old) -> u16` for every voxel of `box` (bricks in key order, voxels in
     // brick order) and writes the values that changed. With `skip_empty`, voxels of absent (empty)
     // bricks are not visited. Returns the number of changed voxels.
-    template <class F>
-    u64 apply_box(const IBox& box, bool skip_empty, F&& fn);
+    template <class F> u64 apply_box(const IBox& box, bool skip_empty, F&& fn);
     // Read-only: calls `fn(IVec3 p, u16 value)` for every voxel of `box` that lies in a stored
     // (non-empty) brick, in the same order as apply_box.
-    template <class F>
-    void visit_box(const IBox& box, F&& fn) const;
+    template <class F> void visit_box(const IBox& box, F&& fn) const;
 
     u64 count() const { return m_count; } // non-empty voxels
     usize brick_count() const { return m_bricks.size(); }
@@ -102,8 +100,7 @@ class Volume {
     BrickJournal* m_journal = nullptr;
 };
 
-template <class F>
-u64 Volume::apply_box(const IBox& box, bool skip_empty, F&& fn) {
+template <class F> u64 Volume::apply_box(const IBox& box, bool skip_empty, F&& fn) {
     if (box.empty()) {
         return 0;
     }
@@ -125,7 +122,8 @@ u64 Volume::apply_box(const IBox& box, bool skip_empty, F&& fn) {
                 for (i32 y = part.min.y; y <= part.max.y; ++y) {
                     for (i32 z = part.min.z; z <= part.max.z; ++z) {
                         for (i32 x = part.min.x; x <= part.max.x; ++x) {
-                            const u32 idx = local_index(static_cast<u32>(x & kBrickMask), static_cast<u32>(y & kBrickMask),
+                            const u32 idx = local_index(static_cast<u32>(x & kBrickMask),
+                                                        static_cast<u32>(y & kBrickMask),
                                                         static_cast<u32>(z & kBrickMask));
                             const u16 old = b ? b->get(idx) : u16{0};
                             const u16 v = fn(IVec3{x, y, z}, old);
@@ -151,8 +149,7 @@ u64 Volume::apply_box(const IBox& box, bool skip_empty, F&& fn) {
     return changed;
 }
 
-template <class F>
-void Volume::visit_box(const IBox& box, F&& fn) const {
+template <class F> void Volume::visit_box(const IBox& box, F&& fn) const {
     if (box.empty()) {
         return;
     }

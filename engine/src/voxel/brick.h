@@ -98,8 +98,8 @@ class Brick {
     static constexpr u32 kRawSlot = 0xFFFF'FFFFu;
 
     Mode m_mode = Mode::Uniform;
-    u8 m_bits = 0;  // paletted index width
-    u8 m_shift = 0; // log2(m_bits)
+    u8 m_bits = 0;   // paletted index width
+    u8 m_shift = 0;  // log2(m_bits)
     u16 m_value = 0; // uniform value
     u32 m_nonzero = 0;
     std::vector<u64> m_words;   // paletted indices, 512 * bits words

@@ -40,20 +40,19 @@ ModelMeta capture_meta(const Document& d);
 // created empty (their voxels come back from brick deltas).
 void restore_meta(Document& d, const ModelMeta& meta);
 
-struct BrickDelta {
-    u64 key;
-    bool before_exists, after_exists;
-    voxel::Brick before, after;
-};
+// Brick deltas of one part in one step, packed into a zstd frame (ADR-031): per brick u64 key,
+// u8 flags (1 = existed before, 2 = exists after), then the bricks (voxel/brick_io.h) that exist.
 struct PartDelta {
     u32 part;
-    std::vector<BrickDelta> bricks;
+    u32 bricks;
+    std::string packed;
 };
 
 struct HistoryStep {
     u64 seq = 0;
     std::string label;  // command name, e.g. "model.fill_box"
     std::string source; // who made the change ("rpc", "game"; "user" / "ai:<name>" with the editor window)
+    std::string args;   // params of the command as JSON (model.recipe.record replays them)
     std::vector<PartDelta> parts;
     bool has_meta = false;
     ModelMeta meta_before, meta_after;
@@ -66,7 +65,8 @@ constexpr usize kDefaultHistoryBudget = usize{512} << 20; // 512 MB, glava 11 "Ð
 class History {
   public:
     // Starts recording a change of `d`. Nested begins are part of the outer step (recipes).
-    void begin(Document& d, std::string_view label, std::string_view source);
+    // `args`: the command's params as JSON (for model.recipe.record).
+    void begin(Document& d, std::string_view label, std::string_view source, std::string_view args = {});
     bool recording() const { return m_depth > 0; }
     // Attaches a journal to a part so that its brick writes are recorded (idempotent).
     void track(Part& part);
@@ -96,7 +96,7 @@ class History {
 
     // recording state
     u32 m_depth = 0;
-    std::string m_label, m_source;
+    std::string m_label, m_source, m_args;
     ModelMeta m_meta_before;
     std::map<u32, voxel::BrickJournal> m_journals; // by part id: stable addresses
 };

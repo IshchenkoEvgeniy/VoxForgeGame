@@ -14,12 +14,18 @@
 // document by id or use the active one. docs/architecture/11-voxel-editor.md, "Архитектура".
 namespace vf::model {
 
+// How a document began. model.recipe.record replays the history on top of a new model, so it
+// works only for Origin::New with no evicted steps.
+enum class Origin : u8 { New, File, Import };
+
 struct Document {
     u32 id = 0;
     Model model;
     u32 active_part = 0; // part that edits go to by default
     std::string path;    // file it was opened from or saved to; empty for a new model
     bool dirty = false;  // changed since open/save
+    Origin origin = Origin::New;
+    std::string origin_palette = "default"; // model.new palette (Origin::New)
     History history;
     Selection selection; // editor state: not saved, not in the history
 };

@@ -24,16 +24,20 @@
 | [`mem.stats`](#memstats) | query | engine | Live bytes and allocations per memory tag. |
 | [`model.activate`](#modelactivate) | command | engine | Makes a model the default target of model.* commands. |
 | [`model.ascii_slice`](#modelascii_slice) | query | engine | One layer of the model as text: a character per voxel ('.' empty, legend maps characters to colours). Axis z reads like the front view, x like the right view, y like the top view. |
+| [`model.brush`](#modelbrush) | command | engine | Brush stroke through points (pencil, eraser, paint brush): a sphere swept along the segments, or a cube of half-size floor(radius) stamped at every voxel step. One point = one stamp. |
 | [`model.close`](#modelclose) | command | engine | Closes a model (unsaved changes are lost; the result says if there were any). |
 | [`model.copy`](#modelcopy) | command | engine | Copies the selected voxels with their colours to the clipboard (shared by all open models). |
+| [`model.export`](#modelexport) | command | engine | Exports a model to MagicaVoxel .vox: one shape per non-empty part at its place. Fails if the model uses more than 255 colours or a part exceeds 256 voxels along an axis. Lost: palette names, part parents and locks. |
 | [`model.fill_box`](#modelfill_box) | command | engine | Fills the box min..max (inclusive corners, any order) in the part: add, remove or paint. |
 | [`model.flood_fill`](#modelflood_fill) | command | engine | Replaces the 6-connected region of voxels equal to the start voxel by `color` (empty regions too). Limited to min..max, by default the part's bounds grown by one voxel; `plane` keeps the fill in one layer. |
 | [`model.get_voxels`](#modelget_voxels) | query | engine | Voxels of the box min..max (up to 2^20): list of non-empty [x, y, z, color] or dense values. |
 | [`model.hash`](#modelhash) | query | engine | Deterministic hash of the model (palette, parts, voxels). Equal commands on equal files give equal hashes. |
 | [`model.history`](#modelhistory) | query | engine | Undo history: the newest `limit` steps with command, source, touched bricks and memory; `position` = number of applied steps. Old steps are evicted above the memory budget (512 MB). |
+| [`model.import`](#modelimport) | command | engine | Imports a MagicaVoxel .vox as a new model: every shape of the scene becomes a part (name from the scene, translations and rotations applied), palette indices 1..255 and materials kept. .vox is Z-up: engine (x, y, z) = vox (x, z, -y). |
 | [`model.line`](#modelline) | command | engine | Draws a line from..to: radius 0 is a connected one-voxel line, radius > 0 a capsule. |
 | [`model.list`](#modellist) | query | engine | Open models with parts, voxel counts, path and dirty flag. |
 | [`model.new`](#modelnew) | command | engine | Creates a voxel model with one empty part "body" and makes it active. Y is up, the model faces +Z; a voxel is a palette index (0 = empty). |
+| [`model.open`](#modelopen) | command | engine | Opens a .vfmodel.toml (and its .vfmodel.bin) as a new model and makes it active. Errors name the file, line and what to fix. The result has model.hash for checking a save/open round trip. |
 | [`model.paint`](#modelpaint) | command | engine | Recolours non-empty voxels of the part (only those of colour `from`, if given) inside min..max (default: the whole part). |
 | [`model.palette.get`](#modelpaletteget) | query | engine | Palette entries (index, colour, name, material) from `offset`. |
 | [`model.palette.set`](#modelpaletteset) | command | engine | Changes palette entries or appends new ones (no index, or index = size + 1). All entries are validated before any is applied. |
@@ -44,7 +48,10 @@
 | [`model.paste`](#modelpaste) | command | engine | Pastes the clipboard into a part at `at` (default: where it was copied from), maps colours to the palette and selects the pasted voxels. |
 | [`model.primitive`](#modelprimitive) | command | engine | Draws a shape inscribed in the box min..max: box, ellipsoid, cylinder, cone, pyramid, torus (axis for cylinder/cone/pyramid/torus; flip puts the apex at the low end; hollow = shell thickness). |
 | [`model.projection`](#modelprojection) | query | engine | Silhouette of the model from a side as text: the nearest voxel's colour per pixel and its depth. |
+| [`model.recipe.record`](#modelreciperecord) | command | engine | Turns a model's undo history into a recipe (TOML, plain values): model.recipe.run of it gives the same model.hash. Works for models made by model.new or model.recipe.run; selection operations cannot be recorded yet. |
+| [`model.recipe.run`](#modelreciperun) | command | engine | Builds a new model from a recipe: TOML with [model] (name, voxel_size, palette), [params] and [[step]] cmd/args/repeat. In args "$p" is a parameter, "=expr" a number computed from parameters (+ - * / // % min max abs floor ceil round sqrt), "{expr}" inside strings is replaced ("leg_{i}"); repeat = n runs a step n times with i = 0..n-1. Every step is one undo step. On an error nothing stays open and the error names the line. |
 | [`model.redo`](#modelredo) | command | engine | Redoes `steps` undone changes (a new edit drops them). |
+| [`model.save`](#modelsave) | command | engine | Saves a model as <name>.vfmodel.toml (meta, palette, parts: readable text) plus <name>.vfmodel.bin (voxels, zstd) next to it. Without 'path' saves where it was opened or last saved. Equal models give byte-identical files. Paths are relative to the engine's working directory or absolute. |
 | [`model.select`](#modelselect) | command | engine | Selects non-empty voxels of a part (default: the active part): by box (min..max), color (optionally within min..max), wand (connected from start; same_color=false: any colour), all, invert, none. mode: replace, add, subtract, intersect. The selection is not saved and not undone. |
 | [`model.selection`](#modelselection) | query | engine | The current selection (made by a person in the editor or by model.select): part, voxel count, bounds, colours. |
 | [`model.selection.delete`](#modelselectiondelete) | command | engine | Erases the selected voxels. |
@@ -266,6 +273,22 @@ One layer of the model as text: a character per voxel ('.' empty, legend maps ch
 | `model` | integer ≥ 1 | — | model id (default: the active model) |
 | `part` | any | — | part id or name; default or "*": all visible parts |
 
+## `model.brush`
+
+Brush stroke through points (pencil, eraser, paint brush): a sphere swept along the segments, or a cube of half-size floor(radius) stamped at every voxel step. One point = one stamp.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `color` | any | — | palette index, palette name, "empty" or "#rrggbb[aa]" (added to the palette if new) |
+| `mode` | "add" / "remove" / "paint" | `"add"` | add: write colour; remove: erase; paint: recolour non-empty voxels |
+| `model` | integer ≥ 1 | — | model id (default: the active model) |
+| `part` | any | — | part id or name (default: the active part) |
+| `points` | array of array of integer | **обязателен** | stroke points [x, y, z] |
+| `radius` | number 0..64 | `1` |  |
+| `shape` | "sphere" / "cube" | `"sphere"` |  |
+
 ## `model.close`
 
 Closes a model (unsaved changes are lost; the result says if there were any).
@@ -285,6 +308,17 @@ Copies the selected voxels with their colours to the clipboard (shared by all op
 | Параметр | Тип | По умолчанию | Описание |
 |---|---|---|---|
 | `model` | integer ≥ 1 | — | model id (default: the active model) |
+
+## `model.export`
+
+Exports a model to MagicaVoxel .vox: one shape per non-empty part at its place. Fails if the model uses more than 255 colours or a part exceeds 256 voxels along an axis. Lost: palette names, part parents and locks.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `model` | integer ≥ 1 | — | model id (default: the active model) |
+| `path` | string | **обязателен** | ends with .vox |
 
 ## `model.fill_box`
 
@@ -353,6 +387,17 @@ Undo history: the newest `limit` steps with command, source, touched bricks and 
 | `limit` | integer ≥ 1 | `50` |  |
 | `model` | integer ≥ 1 | — | model id (default: the active model) |
 
+## `model.import`
+
+Imports a MagicaVoxel .vox as a new model: every shape of the scene becomes a part (name from the scene, translations and rotations applied), palette indices 1..255 and materials kept. .vox is Z-up: engine (x, y, z) = vox (x, z, -y).
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `name` | string | — | model name (default: the file name) |
+| `path` | string | **обязателен** | ends with .vox |
+
 ## `model.line`
 
 Draws a line from..to: radius 0 is a connected one-voxel line, radius > 0 a capsule.
@@ -388,6 +433,16 @@ Creates a voxel model with one empty part "body" and makes it active. Y is up, t
 | `name` | string | `"untitled"` |  |
 | `palette` | "default" / "empty" | `"default"` | default: 32 named colours (red, skin, wood...) |
 | `voxel_size` | number | `0.0625` | metres per voxel |
+
+## `model.open`
+
+Opens a .vfmodel.toml (and its .vfmodel.bin) as a new model and makes it active. Errors name the file, line and what to fix. The result has model.hash for checking a save/open round trip.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `path` | string | **обязателен** | ends with .vfmodel.toml |
 
 ## `model.paint`
 
@@ -524,6 +579,31 @@ Silhouette of the model from a side as text: the nearest voxel's colour per pixe
 | `part` | any | — | part id or name; default or "*": all visible parts |
 | `view` | "front" / "back" / "left" / "right" / "top" / "bottom" | `"front"` |  |
 
+## `model.recipe.record`
+
+Turns a model's undo history into a recipe (TOML, plain values): model.recipe.run of it gives the same model.hash. Works for models made by model.new or model.recipe.run; selection operations cannot be recorded yet.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `description` | string | — |  |
+| `model` | integer ≥ 1 | — | model id (default: the active model) |
+| `path` | string | — | also write the recipe here (.toml) |
+
+## `model.recipe.run`
+
+Builds a new model from a recipe: TOML with [model] (name, voxel_size, palette), [params] and [[step]] cmd/args/repeat. In args "$p" is a parameter, "=expr" a number computed from parameters (+ - * / // % min max abs floor ceil round sqrt), "{expr}" inside strings is replaced ("leg_{i}"); repeat = n runs a step n times with i = 0..n-1. Every step is one undo step. On an error nothing stays open and the error names the line.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `file` | string | — | recipe .toml (relative to the engine's working directory) |
+| `name` | string | — | model name (default: [model] name) |
+| `params` | object | — | overrides of [params] |
+| `text` | string | — | the recipe itself instead of a file |
+
 ## `model.redo`
 
 Redoes `steps` undone changes (a new edit drops them).
@@ -534,6 +614,17 @@ Redoes `steps` undone changes (a new edit drops them).
 |---|---|---|---|
 | `model` | integer ≥ 1 | — | model id (default: the active model) |
 | `steps` | integer ≥ 1 | `1` |  |
+
+## `model.save`
+
+Saves a model as <name>.vfmodel.toml (meta, palette, parts: readable text) plus <name>.vfmodel.bin (voxels, zstd) next to it. Without 'path' saves where it was opened or last saved. Equal models give byte-identical files. Paths are relative to the engine's working directory or absolute.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `model` | integer ≥ 1 | — | model id (default: the active model) |
+| `path` | string | — | ends with .vfmodel.toml |
 
 ## `model.select`
 

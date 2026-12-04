@@ -47,6 +47,12 @@ bool draw_primitive(voxel::Volume& v, const PrimitiveDesc& d, EditMode mode, u16
                     std::string* error);
 // radius 0: a 26-connected one-voxel line (3D Bresenham); radius > 0: a capsule.
 u64 draw_line(voxel::Volume& v, IVec3 a, IVec3 b, f32 radius, EditMode mode, u16 color);
+// Brush stroke through `points` (editor pencil / eraser / paint brush, model.brush): a sphere of
+// `radius` swept along each segment (capsules), or a cube of half-size floor(radius) stamped at
+// every voxel step. One point is a single stamp. Returns the number of changed voxels.
+enum class BrushShape : u8 { Sphere, Cube };
+u64 brush_stroke(voxel::Volume& v, const IVec3* points, usize count, f32 radius, BrushShape shape,
+                 EditMode mode, u16 color);
 // Replaces the 6-connected region of voxels equal to the start voxel by `color`, inside `limit`.
 // plane_axis >= 0 keeps the fill in the layer of `start` along that axis (2D fill).
 u64 flood_fill(voxel::Volume& v, IVec3 start, u16 color, const IBox& limit, i32 plane_axis);
@@ -79,7 +85,8 @@ struct Picture {
 // A slice at `layer` of the model region `box` (only the two picture axes of `box` are used).
 void slice_picture(const Model& m, const Part* only, i32 axis, i32 layer, const IBox& box, Picture* out);
 // Silhouette with depth: the first non-empty voxel along the view direction for each pixel.
-void projection_picture(const Model& m, const Part* only, const ViewAxes& axes, const IBox& box, Picture* out);
+void projection_picture(const Model& m, const Part* only, const ViewAxes& axes, const IBox& box,
+                        Picture* out);
 
 // Voxel counts per palette index (65536 entries) of one volume.
 void color_counts(const voxel::Volume& v, std::vector<u64>* counts);

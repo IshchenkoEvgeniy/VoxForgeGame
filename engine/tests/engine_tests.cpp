@@ -36,6 +36,7 @@ int main() {
     run_events_tests(t);
     run_voxel_tests(t);
     run_model_tests(t);
+    run_file_tests(t);
 
     vf::log::shutdown();
     std::printf("%d checks, %d failures\n", t.checks, t.failures);
