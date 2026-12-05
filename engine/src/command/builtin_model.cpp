@@ -502,18 +502,27 @@ void write_opened(JsonWriter& out, const Document& d) {
 }
 
 VfResult model_save(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* error) {
-    if (!check_keys(p, {"model", "path"}, error))
+    if (!check_keys(p, {"model", "path", "incremental"}, error))
         return VF_ERR_INVALID_ARG;
     Document* d = get_doc(e, p, error);
     if (!d)
         return VF_ERR_NOT_FOUND;
     std::string_view path_param;
-    if (!get_path(p, &path_param, false, error))
+    bool incremental = false;
+    if (!get_path(p, &path_param, false, error) ||
+        !params::get_bool(p, "incremental", false, &incremental, error))
         return VF_ERR_INVALID_ARG;
-    const std::string path = path_param.empty() ? d->path : platform::path_absolute(path_param);
+    std::string path = path_param.empty() ? d->path : platform::path_absolute(path_param);
     if (path.empty()) {
         *error = "the model has never been saved: give 'path' (for example \"models/robot.vfmodel.toml\")";
         return VF_ERR_INVALID_ARG;
+    }
+    if (incremental) { // next free version next to it: robot_001, robot_002, ...
+        path = model::next_version_path(path, platform::file_exists);
+        if (path.empty()) {
+            *error = "incremental save needs a .vfmodel.toml path";
+            return VF_ERR_INVALID_ARG;
+        }
     }
     usize toml_bytes = 0, bin_bytes = 0;
     if (!model::save_model(d->model, d->active_part, path, &toml_bytes, &bin_bytes, error))
@@ -550,6 +559,34 @@ VfResult model_open(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* er
     d.active_part = active;
     d.path = path;
     d.dirty = false;
+    d.origin = model::Origin::File;
+    write_opened(out, d);
+    return VF_OK;
+}
+
+// Opens a copy (an autosave) as if it were the original: the document gets the original path (or
+// none for a never-saved model) and stays unsaved, so Save writes over the original, not the copy.
+VfResult model_recover(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* error) {
+    if (!check_keys(p, {"file", "path"}, error))
+        return VF_ERR_INVALID_ARG;
+    yyjson_val* file = yyjson_obj_get(p, "file");
+    if (!file || !yyjson_is_str(file) || yyjson_get_len(file) == 0) {
+        *error = "'file' is required: the copy to recover (a .vfmodel.toml, for example an autosave)";
+        return VF_ERR_INVALID_ARG;
+    }
+    std::string_view original;
+    if (!get_path(p, &original, false, error))
+        return VF_ERR_INVALID_ARG;
+    const std::string copy =
+        platform::path_absolute(std::string_view(yyjson_get_str(file), yyjson_get_len(file)));
+    Model m;
+    u32 active = 0;
+    if (!model::load_model(copy, &m, &active, error))
+        return platform::file_exists(copy) ? VF_ERR_VALIDATION : VF_ERR_NOT_FOUND;
+    Document& d = e.models.create(std::move(m));
+    d.active_part = active;
+    d.path = original.empty() ? std::string() : platform::path_absolute(original);
+    d.dirty = true; // not written to the original yet
     d.origin = model::Origin::File;
     write_opened(out, d);
     return VF_OK;
@@ -2616,11 +2653,20 @@ void register_model_commands(VfEngine& e) {
          "<name>.vfmodel.bin "
          "(voxels, zstd) next to it. Without 'path' saves where it was opened or last saved. Equal "
          "models give "
-         "byte-identical files. Paths are relative to the engine's working directory or absolute.",
+         "byte-identical files. Paths are relative to the engine's working directory or absolute. "
+         "incremental: true saves the next free version instead (robot_001, robot_002, ...).",
          "{\"type\":\"object\",\"properties\":{" VF_M_MODEL
          ",\"path\":{\"type\":\"string\",\"description\":\"ends with "
-         ".vfmodel.toml\"}},\"additionalProperties\":false}",
+         ".vfmodel.toml\"},\"incremental\":{\"type\":\"boolean\",\"default\":false,\"description\":"
+         "\"save as the next free version next to the path; the model then refers to it\"}},"
+         "\"additionalProperties\":false}",
          model_save},
+        {"model.recover", CmdKind::Command, kModelEdit,
+         "Opens a copy of a model (for example an editor autosave after a crash) as a new unsaved "
+         "model that refers to the original path, so model.save writes over the original. 'path' "
+         "empty or absent: the model had never been saved.",
+         R"j({"type":"object","properties":{"file":{"type":"string","description":"the copy, ends with .vfmodel.toml"},"path":{"type":"string","description":"original .vfmodel.toml path; empty for a never-saved model"}},"required":["file"],"additionalProperties":false})j",
+         model_recover},
         {"model.open", CmdKind::Command, kModelEdit,
          "Opens a .vfmodel.toml (and its .vfmodel.bin) as a new model and makes it active. Errors "
          "name the file, "

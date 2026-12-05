@@ -2,6 +2,7 @@
 
 #include "app/viewport.h"
 #include "core/types.h"
+#include "editor/autosave.h"
 #include "editor/keymap.h"
 #include "platform/window.h"
 #include "ui/ui.h"
@@ -86,6 +87,8 @@ class Editor {
     void about_window();
     void notifications();
     void unsaved_modal(VfEngine& e);
+    void recovery_window(VfEngine& e); // copies left by a crash (E2.5)
+    void files_settings(VfEngine& e);
     void dialog_results(VfEngine& e);
 
     // Tools of the viewport (tools.cpp, E2.2): each action is a command on the active part.
@@ -122,7 +125,7 @@ class Editor {
 
     void new_model(VfEngine& e);
     void open_dialog(bool import_vox);
-    void save(VfEngine& e, u32 doc, bool save_as);
+    void save(VfEngine& e, u32 doc, bool save_as, bool incremental = false);
     void export_dialog(VfEngine& e);
     void close_model(VfEngine& e, u32 doc);
     void undo(VfEngine& e, bool redo, u64 steps = 1);
@@ -222,6 +225,12 @@ class Editor {
     bool m_offset_dragging = false;
 
     // Keys (E2.4): the keymap, its file and the key being rebound in Settings > Keys.
+    // Autosave and crash recovery (E2.5, autosave.h).
+    Autosave m_autosave;
+    int m_autosave_min = 2; // minutes between copies, 0: off (kept in the settings)
+    std::vector<RecoveryItem> m_recovery;
+    bool m_open_recovery = false;
+
     Keymap m_keymap;
     std::string m_keymap_path;
     Action m_capture_action = Action::None;

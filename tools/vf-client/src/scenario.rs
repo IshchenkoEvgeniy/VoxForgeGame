@@ -9,6 +9,7 @@
 //! game = "mygame"                 # "none" (default), a name -> <project>/target/debug/game_mygame.dll, or a dll path
 //! seed = 42
 //! args = []                       # extra vfhost arguments
+//! client = "tester"              # name the connection: commands get source "ai:tester" (default "rpc")
 //! commands = [ { cmd = "mygame.say", args = { text = "hi" } } ]
 //!
 //! [[step]]
@@ -154,6 +155,9 @@ fn run_inner(
     }
 
     let mut client = Client::launch(&opts).map_err(|e| format!("launch: {e}"))?;
+    if let Some(name) = setup["client"].as_str() {
+        client.identify(name).map_err(|e| format!("setup.client: {e}"))?;
+    }
 
     // [options] requires: capabilities of the machine; without them the scenario is skipped.
     for need in doc["options"]["requires"].as_array().cloned().unwrap_or_default() {

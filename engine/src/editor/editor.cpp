@@ -74,6 +74,8 @@ struct SettingsAccess {
             ed->m_theme_setting = text;
         } else if (std::sscanf(line, "command_tooltips=%d", &i) == 1) {
             ed->m_cmd_tooltips = i != 0;
+        } else if (std::sscanf(line, "autosave_minutes=%d", &i) == 1) {
+            ed->m_autosave_min = std::clamp(i, 0, 60);
         }
     }
     static void apply_all(ImGuiContext*, ImGuiSettingsHandler* h) {
@@ -93,6 +95,7 @@ struct SettingsAccess {
         buf->appendf("scale=%.2f\n", ed->m_ui.scale());
         buf->appendf("theme=%s\n", ui::theme_code(ed->m_ui.theme()));
         buf->appendf("command_tooltips=%d\n", ed->m_cmd_tooltips ? 1 : 0);
+        buf->appendf("autosave_minutes=%d\n", ed->m_autosave_min);
         buf->appendf("tools=%d\n", ed->m_show_tools ? 1 : 0);
         buf->appendf("outliner=%d\nproperties=%d\npalette=%d\nhistory=%d\n\n", ed->m_show_outliner ? 1 : 0,
                      ed->m_show_properties ? 1 : 0, ed->m_show_palette ? 1 : 0, ed->m_show_history ? 1 : 0);
@@ -108,10 +111,17 @@ bool Editor::init(VfEngine& e, std::string* error) {
     apply_language();
     m_keymap_path = platform::user_config_dir() + "keymap.toml";
     load_keymap();
+    m_autosave.init(platform::user_config_dir() + "autosave/", platform::process_id(), &e.jobs);
+    m_recovery = m_autosave.find_recoverable();
+    m_open_recovery = !m_recovery.empty();
+    if (m_open_recovery) {
+        VF_INFO("editor", "{} model copies left by a crash in {}", m_recovery.size(), m_autosave.dir());
+    }
     return true;
 }
 
 void Editor::shutdown() {
+    m_autosave.shutdown(); // a clean exit: the copies are not needed
     if (m_ui.ready()) {
         ImGui::SaveIniSettingsToDisk(ImGui::GetIO().IniFilename);
     }
@@ -217,6 +227,7 @@ void Editor::frame(VfEngine& e, const platform::WindowEvents& ev) {
         ImGui::ShowDemoWindow(&m_show_demo);
     }
     unsaved_modal(e);
+    recovery_window(e);
     notifications();
     const bool capturing = m_capture_action != Action::None;
     if (capturing) {
@@ -226,6 +237,10 @@ void Editor::frame(VfEngine& e, const platform::WindowEvents& ev) {
     }
     command_search(e);
     add_menu(e);
+    if (!m_stroke && m_modal == kModalNone) { // not in the middle of a gesture
+        m_autosave.set_interval_minutes(static_cast<u32>(m_autosave_min));
+        m_autosave.update(e.models, platform::now_ns());
+    }
 
     // The viewport: the central area between the panels, in drawable pixels.
     const ImGuiIO& io = ImGui::GetIO();
@@ -348,6 +363,12 @@ void Editor::main_menu(VfEngine& e) {
             save(e, d->id, true);
         }
         tip(nullptr, Action::FileSaveAs);
+        if (ImGui::MenuItem(tr("Save New Version"), key_hint(Action::FileSaveIncremental), false,
+                            d != nullptr)) {
+            save(e, d->id, false, true);
+        }
+        tip(tr("Saves the next version next to the file: robot_001, robot_002, ..."),
+            Action::FileSaveIncremental, "model.save");
         ImGui::Separator();
         if (ImGui::MenuItem(tr("Import .vox..."))) {
             open_dialog(true);
@@ -513,18 +534,20 @@ void Editor::open_dialog(bool import_vox) {
     }
 }
 
-void Editor::save(VfEngine& e, u32 doc, bool save_as) {
+void Editor::save(VfEngine& e, u32 doc, bool save_as, bool incremental) {
     model::Document* d = e.models.find(doc);
     if (!d) {
         return;
     }
-    if (save_as || d->path.empty()) {
+    if (save_as || d->path.empty()) { // a first version has no number: Save As names it
         m_dialog_doc = doc;
         const std::string name = d->path.empty() ? model_path(d->model.name) : d->path;
         platform::window_file_dialog(m_window, kDialogSaveAs, true, kModelFilters, 1, name.c_str());
         return;
     }
-    if (run(e, "model.save", std::format("{{\"model\":{}}}", doc))) {
+    const std::string params = incremental ? std::format("{{\"model\":{},\"incremental\":true}}", doc)
+                                           : std::format("{{\"model\":{}}}", doc);
+    if (run(e, "model.save", params)) {
         notify(std::format("{} {}", tr("Saved"), d->path), false);
     }
 }
@@ -724,6 +747,10 @@ void Editor::settings_window(VfEngine& e) {
     } else {
         m_capture_action = Action::None;
     }
+    if (ImGui::BeginTabItem(tr("Files"))) {
+        files_settings(e);
+        ImGui::EndTabItem();
+    }
     ImGui::EndTabBar();
     ImGui::End();
 }
@@ -759,6 +786,101 @@ void Editor::interface_settings() {
         m_reset_layout = true;
     }
     ImGui::TextDisabled("%s", ImGui::GetIO().IniFilename);
+}
+
+void Editor::files_settings(VfEngine& e) {
+    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 10.0f);
+    if (ImGui::SliderInt(tr("Autosave every"), &m_autosave_min, 0, 30, tr("%d min"))) {
+        ImGui::MarkIniSettingsDirty();
+    }
+    tip(tr("Copies of changed models go to the autosave folder; after a crash the editor offers to recover "
+           "them. 0 turns autosave off"));
+    if (ImGui::Button(tr("Save Copies Now"))) {
+        m_autosave.save_now(e.models);
+    }
+    ImGui::TextDisabled("%s %s", tr("Copies are kept in"), m_autosave.dir().c_str());
+    ImGui::TextDisabled("%s: %llu", tr("Copies written"),
+                        static_cast<unsigned long long>(m_autosave.copies_written()));
+    if (!m_autosave.last_error().empty()) {
+        ImGui::TextColored(ImVec4(1.0f, 0.45f, 0.4f, 1.0f), "%s", m_autosave.last_error().c_str());
+    }
+}
+
+// Copies left by a crash: recover each one (model.recover: a new unsaved model that refers to the
+// original file) or discard it; "Later" keeps them for the next start.
+void Editor::recovery_window(VfEngine& e) {
+    if (m_open_recovery) {
+        ImGui::OpenPopup("###recovery");
+        m_open_recovery = false;
+    }
+    const std::string title = std::string(tr("Recover Models")) + "###recovery";
+    ImGui::SetNextWindowSize(ImVec2(620 * m_ui.scale(), 0), ImGuiCond_Appearing);
+    if (!ImGui::BeginPopupModal(title.c_str(), nullptr, ImGuiWindowFlags_NoSavedSettings)) {
+        return;
+    }
+    ImGui::TextWrapped(
+        "%s", tr("The editor did not close properly last time. Copies of unsaved models were found:"));
+    ImGui::Separator();
+    auto recover = [&](const RecoveryItem& item) {
+        JsonWriter w;
+        w.begin_object();
+        w.key("file");
+        w.string(item.file);
+        w.key("path");
+        w.string(item.path);
+        w.end_object();
+        if (!run(e, "model.recover", w.str())) {
+            return false;
+        }
+        m_autosave.save_now(e.models); // the new session's copy exists before the old one goes
+        m_autosave.discard(item);
+        notify(std::format("{} {}", tr("Recovered"), item.name), false);
+        return true;
+    };
+    i32 remove = -1;
+    for (usize i = 0; i < m_recovery.size(); ++i) {
+        const RecoveryItem& item = m_recovery[i];
+        ImGui::PushID(static_cast<int>(i));
+        ImGui::TextUnformatted(item.name.c_str());
+        ImGui::SameLine();
+        ImGui::TextDisabled("%s  %s", item.time.c_str(),
+                            item.path.empty() ? tr("(never saved)") : item.path.c_str());
+        if (ImGui::Button(tr("Recover")) && recover(item)) {
+            remove = static_cast<i32>(i);
+        }
+        tip(nullptr, Action::None, "model.recover");
+        ImGui::SameLine();
+        if (ImGui::Button(tr("Discard"))) {
+            m_autosave.discard(item);
+            remove = static_cast<i32>(i);
+        }
+        ImGui::PopID();
+    }
+    if (remove >= 0) {
+        m_recovery.erase(m_recovery.begin() + remove);
+    }
+    ImGui::Separator();
+    bool close = m_recovery.empty();
+    if (ImGui::Button(tr("Recover All"))) {
+        std::erase_if(m_recovery, recover);
+        close = m_recovery.empty();
+    }
+    ImGui::SameLine();
+    if (ImGui::Button(tr("Discard All"))) {
+        for (const RecoveryItem& item : m_recovery) {
+            m_autosave.discard(item);
+        }
+        m_recovery.clear();
+        close = true;
+    }
+    ImGui::SameLine();
+    if (ImGui::Button(tr("Later"))) {
+        close = true; // the copies stay for the next start
+    }
+    if (close) {
+        ImGui::CloseCurrentPopup();
+    }
+    ImGui::EndPopup();
 }
 
 void Editor::about_window() {

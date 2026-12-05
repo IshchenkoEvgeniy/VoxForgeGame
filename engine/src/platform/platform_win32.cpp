@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cstdio>
 // Win32 headers need this order: windows.h first.
 // clang-format off
 #include <windows.h>
@@ -98,6 +99,26 @@ u32 process_id() {
     return static_cast<u32>(GetCurrentProcessId());
 }
 
+bool process_alive(u32 pid) {
+    HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, static_cast<DWORD>(pid));
+    if (!h) {
+        return GetLastError() == ERROR_ACCESS_DENIED; // exists, but belongs to someone else
+    }
+    DWORD code = 0;
+    const bool alive = GetExitCodeProcess(h, &code) && code == STILL_ACTIVE;
+    CloseHandle(h);
+    return alive;
+}
+
+std::string local_time_text() {
+    SYSTEMTIME t{};
+    GetLocalTime(&t);
+    char buf[32];
+    std::snprintf(buf, sizeof(buf), "%04u-%02u-%02u %02u:%02u", t.wYear, t.wMonth, t.wDay, t.wHour,
+                  t.wMinute);
+    return buf;
+}
+
 void install_interrupt_handler() {
     SetConsoleCtrlHandler(console_handler, TRUE);
 }
@@ -186,6 +207,28 @@ bool dir_create_all(std::string_view path) {
 
 bool dir_remove_empty(std::string_view path) {
     return RemoveDirectoryW(widen(path).c_str()) != 0;
+}
+
+std::vector<std::string> dir_list(std::string_view dir) {
+    std::vector<std::string> names;
+    std::wstring pattern = widen(dir);
+    if (!pattern.empty() && pattern.back() != L'\\' && pattern.back() != L'/') {
+        pattern += L'\\';
+    }
+    pattern += L'*';
+    WIN32_FIND_DATAW fd{};
+    HANDLE h = FindFirstFileW(pattern.c_str(), &fd);
+    if (h == INVALID_HANDLE_VALUE) {
+        return names;
+    }
+    do {
+        if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) {
+            names.push_back(narrow(fd.cFileName));
+        }
+    } while (FindNextFileW(h, &fd));
+    FindClose(h);
+    std::sort(names.begin(), names.end()); // stable order for callers
+    return names;
 }
 
 bool file_read_all(std::string_view path, std::string* out, usize max_bytes, std::string* error) {

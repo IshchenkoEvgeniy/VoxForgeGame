@@ -57,8 +57,9 @@
 | [`model.projection`](#modelprojection) | query | engine | Silhouette of the model from a side as text: the nearest voxel's colour per pixel and its depth. |
 | [`model.recipe.record`](#modelreciperecord) | command | engine | Turns a model's undo history into a recipe (TOML, plain values): model.recipe.run of it gives the same model.hash. Works for models made by model.new or model.recipe.run; selection operations cannot be recorded yet. |
 | [`model.recipe.run`](#modelreciperun) | command | engine | Builds a new model from a recipe: TOML with [model] (name, voxel_size, palette), [params] and [[step]] cmd/args/repeat. In args "$p" is a parameter, "=expr" a number computed from parameters (+ - * / // % min max abs floor ceil round sqrt), "{expr}" inside strings is replaced ("leg_{i}"); repeat = n runs a step n times with i = 0..n-1. Every step is one undo step. On an error nothing stays open and the error names the line. |
+| [`model.recover`](#modelrecover) | command | engine | Opens a copy of a model (for example an editor autosave after a crash) as a new unsaved model that refers to the original path, so model.save writes over the original. 'path' empty or absent: the model had never been saved. |
 | [`model.redo`](#modelredo) | command | engine | Redoes `steps` undone changes (a new edit drops them). |
-| [`model.save`](#modelsave) | command | engine | Saves a model as <name>.vfmodel.toml (meta, palette, parts: readable text) plus <name>.vfmodel.bin (voxels, zstd) next to it. Without 'path' saves where it was opened or last saved. Equal models give byte-identical files. Paths are relative to the engine's working directory or absolute. |
+| [`model.save`](#modelsave) | command | engine | Saves a model as <name>.vfmodel.toml (meta, palette, parts: readable text) plus <name>.vfmodel.bin (voxels, zstd) next to it. Without 'path' saves where it was opened or last saved. Equal models give byte-identical files. Paths are relative to the engine's working directory or absolute. incremental: true saves the next free version instead (robot_001, robot_002, ...). |
 | [`model.select`](#modelselect) | command | engine | Selects non-empty voxels of a part (default: the active part): by box (min..max), color (optionally within min..max), wand (connected from start; same_color=false: any colour), face (the flat region of exposed faces at start facing `normal`, like a click on a surface), rect / lasso (voxels whose centre is inside a rectangle or polygon in view pixels with the current camera, at any depth), all, invert, grow, shrink (one voxel layer), none. mode: replace, add, subtract, intersect. The selection is not saved and not undone. |
 | [`model.selection`](#modelselection) | query | engine | The current selection (made by a person in the editor or by model.select): part, voxel count, bounds, colours. |
 | [`model.selection.delete`](#modelselectiondelete) | command | engine | Erases the selected voxels. |
@@ -697,6 +698,17 @@ Builds a new model from a recipe: TOML with [model] (name, voxel_size, palette),
 | `params` | object | — | overrides of [params] |
 | `text` | string | — | the recipe itself instead of a file |
 
+## `model.recover`
+
+Opens a copy of a model (for example an editor autosave after a crash) as a new unsaved model that refers to the original path, so model.save writes over the original. 'path' empty or absent: the model had never been saved.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `file` | string | **обязателен** | the copy, ends with .vfmodel.toml |
+| `path` | string | — | original .vfmodel.toml path; empty for a never-saved model |
+
 ## `model.redo`
 
 Redoes `steps` undone changes (a new edit drops them).
@@ -710,12 +722,13 @@ Redoes `steps` undone changes (a new edit drops them).
 
 ## `model.save`
 
-Saves a model as <name>.vfmodel.toml (meta, palette, parts: readable text) plus <name>.vfmodel.bin (voxels, zstd) next to it. Without 'path' saves where it was opened or last saved. Equal models give byte-identical files. Paths are relative to the engine's working directory or absolute.
+Saves a model as <name>.vfmodel.toml (meta, palette, parts: readable text) plus <name>.vfmodel.bin (voxels, zstd) next to it. Without 'path' saves where it was opened or last saved. Equal models give byte-identical files. Paths are relative to the engine's working directory or absolute. incremental: true saves the next free version instead (robot_001, robot_002, ...).
 
 Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
 
 | Параметр | Тип | По умолчанию | Описание |
 |---|---|---|---|
+| `incremental` | boolean | `false` | save as the next free version next to the path; the model then refers to it |
 | `model` | integer ≥ 1 | — | model id (default: the active model) |
 | `path` | string | — | ends with .vfmodel.toml |
 

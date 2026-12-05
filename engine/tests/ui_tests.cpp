@@ -1,16 +1,22 @@
 // Interface tests without a window: translations, key names and the editor's keymap.
+#include "editor/autosave.h"
 #include "editor/keymap.h"
+#include "model/file.h"
+#include "model/session.h"
+#include "platform/platform.h"
 #include "platform/window.h"
 #include "test.h"
 #include "ui/i18n.h"
 
 #include <cstring>
+#include <format>
 #include <string>
 #include <vector>
 
 using namespace vf;
 
 void run_keymap_tests(test::Runner& t);
+void run_autosave_tests(test::Runner& t);
 
 void run_ui_tests(test::Runner& t) {
     t.begin("ui: translations and key names");
@@ -44,6 +50,7 @@ void run_ui_tests(test::Runner& t) {
     VF_CHECK(t, platform::key_name(platform::Key::None)[0] == '\0');
 
     run_keymap_tests(t);
+    run_autosave_tests(t);
 }
 
 // The editor's action table and keymap file (E2.4, ADR-037).
@@ -127,4 +134,82 @@ void run_keymap_tests(test::Runner& t) {
     VF_CHECK(t, !loaded.load_toml("format = \"other\"\n", "x.toml", &warnings) && warnings.size() == 1);
     warnings.clear();
     VF_CHECK(t, !loaded.load_toml("format = = 1", "x.toml", &warnings) && warnings.size() == 1);
+}
+
+// Autosave writes copies of changed models, drops them when a model is saved or closed, and the
+// copies of a session that did not exit cleanly are found, recovered and discarded.
+void run_autosave_tests(test::Runner& t) {
+    t.begin("editor: autosave and crash recovery");
+    const std::string dir =
+        platform::temp_dir() + std::format("vf_autosave_test_{}/", platform::process_id());
+    for (const std::string& name : platform::dir_list(dir)) {
+        platform::file_delete(dir + name);
+    }
+
+    model::Session s;
+    model::Document& d = s.create(model::Model::make_default("robot"));
+    d.path = "C:/models/robot.vfmodel.toml";
+    const u64 hash = d.model.hash();
+
+    // A crashed session: a process id that does not run (0 is never a user process).
+    {
+        editor::Autosave crashed;
+        crashed.init(dir, 0, nullptr);
+        crashed.save_now(s); // not dirty: nothing to copy
+        VF_CHECK(t, crashed.copies_written() == 0);
+        d.dirty = true;
+        crashed.save_now(s);
+        VF_CHECK(t, crashed.copies_written() == 1 && crashed.tracked() == 1);
+        crashed.save_now(s); // unchanged since the copy
+        VF_CHECK(t, crashed.copies_written() == 1);
+        // no shutdown(): the process "crashes"
+    }
+
+    // A copy no manifest lists, from a dead session: unrecoverable, removed.
+    std::string ignored;
+    VF_CHECK(t, platform::file_write_atomic(dir + "0_dead_5.vfmodel.toml", "x", &ignored));
+
+    editor::Autosave a;
+    a.init(dir, platform::process_id(), nullptr);
+    VF_CHECK(t, a.find_recoverable().size() == 1); // looking does not remove anything recoverable
+    VF_CHECK(t, !platform::file_exists(dir + "0_dead_5.vfmodel.toml"));
+    std::vector<editor::RecoveryItem> items = a.find_recoverable();
+    VF_CHECK(t, items.size() == 1);
+    if (items.size() == 1) {
+        VF_CHECK(t, items[0].name == "robot" && items[0].path == d.path && items[0].pid == 0);
+        VF_CHECK(t, !items[0].time.empty() && platform::file_exists(items[0].file));
+        model::Model back;
+        u32 active = 0;
+        std::string error;
+        VF_CHECK(t, model::load_model(items[0].file, &back, &active, &error));
+        VF_CHECK(t, back.hash() == hash);
+        a.discard(items[0]);
+        VF_CHECK(t, !platform::file_exists(items[0].file));
+        VF_CHECK(t, a.find_recoverable().empty());
+    }
+
+    // This session: a copy while the model is changed, gone once it is saved or closed.
+    a.set_interval_minutes(1);
+    a.update(s, 1); // starts the interval
+    VF_CHECK(t, a.copies_written() == 0);
+    a.update(s, 1 + 61ull * 1'000'000'000ull);
+    VF_CHECK(t, a.copies_written() == 1 && a.tracked() == 1);
+    d.dirty = false; // saved (by the window or an agent)
+    a.update(s, 2 + 61ull * 1'000'000'000ull);
+    VF_CHECK(t, a.tracked() == 0);
+    d.dirty = true;
+    a.save_now(s);
+    VF_CHECK(t, a.tracked() == 1);
+    s.close(d.id);
+    a.update(s, 3 + 61ull * 1'000'000'000ull);
+    VF_CHECK(t, a.tracked() == 0);
+
+    // A clean exit leaves nothing behind.
+    model::Document& d2 = s.create(model::Model::make_default("tree"));
+    d2.dirty = true;
+    a.save_now(s);
+    VF_CHECK(t, !platform::dir_list(dir).empty());
+    a.shutdown();
+    VF_CHECK(t, platform::dir_list(dir).empty());
+    platform::dir_remove_empty(dir);
 }

@@ -305,6 +305,36 @@ std::string bin_path_for(std::string_view toml_path) {
     return std::string(toml_path.substr(0, toml_path.size() - kModelExt.size())) + std::string(kModelBinExt);
 }
 
+std::string next_version_path(std::string_view path, PathExistsFn exists) {
+    if (!is_model_path(path)) {
+        return {};
+    }
+    const std::string_view stem = path.substr(0, path.size() - kModelExt.size());
+    // Split "robot_007" into "robot", 7, width 3; "robot" has no version yet.
+    usize digits = 0;
+    while (digits < stem.size() && digits < 9 && stem[stem.size() - 1 - digits] >= '0' &&
+           stem[stem.size() - 1 - digits] <= '9') {
+        ++digits;
+    }
+    std::string_view base = stem;
+    u32 number = 0;
+    usize width = 3;
+    if (digits >= 3 && digits < stem.size() && stem[stem.size() - 1 - digits] == '_') {
+        base = stem.substr(0, stem.size() - digits - 1);
+        for (const char ch : stem.substr(stem.size() - digits)) {
+            number = number * 10 + static_cast<u32>(ch - '0');
+        }
+        width = digits;
+    }
+    for (u32 n = number + 1; n < number + 100000; ++n) {
+        std::string candidate = std::format("{}_{:0{}}{}", base, n, width, kModelExt);
+        if (!exists(candidate) && !exists(bin_path_for(candidate))) {
+            return candidate;
+        }
+    }
+    return {};
+}
+
 std::string model_to_toml(const Model& m, u32 active_part, std::string_view bin_file_name) {
     std::string s;
     s += "# VoxForge voxel model (docs/architecture/11-voxel-editor.md). The voxels are in voxels_file.\n";

@@ -1,0 +1,91 @@
+description = "model versions and recovery (E2.5): model.save {incremental} writes the next free version with the same voxels; model.recover opens a copy as an unsaved model that saves over the original"
+
+[setup]
+game = "none"
+seed = 1
+
+# Files go to target/ (ignored by git). Version numbers depend on files left by earlier runs, so
+# the exact names are checked by the native test (vfmodel: incremental version paths).
+
+[[step]]
+cmd = "model.new"
+args = { name = "robot" }
+
+[[step]]
+cmd = "model.primitive"
+args = { shape = "box", min = [0, 0, 0], max = [5, 9, 3], color = "red" }
+
+[[step]]
+cmd = "model.save"
+args = { incremental = true }
+expect_error = "never been saved"
+
+[[step]]
+cmd = "model.save"
+args = { path = "target/scenario-files/robot.vfmodel.toml" }
+expect = { hash = "2b6bb070f687627c" }
+
+[[step]]
+cmd = "model.save"
+args = { incremental = true }
+expect = { hash = "2b6bb070f687627c", toml_bytes_min = 100 }
+
+[[step]]
+cmd = "model.save"
+args = { path = "target/scenario-files/robot.vox", incremental = true }
+expect_error = ".vfmodel.toml"
+
+# ---- recovery: a copy opened in place of the original ----
+
+[[step]]
+cmd = "model.save"
+args = { path = "target/scenario-files/robot_copy.vfmodel.toml" }
+
+[[step]]
+cmd = "model.close"
+
+[[step]]
+cmd = "model.recover"
+expect_error = "'file' is required"
+
+[[step]]
+cmd = "model.recover"
+args = { file = "target/scenario-files/no_such_copy.vfmodel.toml" }
+expect_error = "cannot open"
+
+[[step]]
+cmd = "model.recover"
+args = { file = "target/scenario-files/robot_copy.vfmodel.toml", path = "target/scenario-files/robot_recovered.vfmodel.toml" }
+expect = { name = "robot", hash = "2b6bb070f687627c" }
+
+[[step]]
+cmd = "model.list"
+expect = { models = [{ name = "robot", dirty = true }] }
+
+# Save without a path writes the original, not the copy.
+[[step]]
+cmd = "model.set_voxels"
+args = { voxels = [[9, 0, 0, "blue"]] }
+
+[[step]]
+cmd = "model.save"
+expect = { hash = "d8846679e301b624" }
+
+[[step]]
+cmd = "model.close"
+expect = { unsaved_changes = false }
+
+[[step]]
+cmd = "model.open"
+args = { path = "target/scenario-files/robot_recovered.vfmodel.toml" }
+expect = { name = "robot", hash = "d8846679e301b624" }
+
+# A never-saved model: no path, Save asks for one.
+[[step]]
+cmd = "model.recover"
+args = { file = "target/scenario-files/robot_copy.vfmodel.toml" }
+expect = { path = "" }
+
+[[step]]
+cmd = "model.save"
+expect_error = "never been saved"

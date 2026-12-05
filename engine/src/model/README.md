@@ -33,7 +33,8 @@
     сдвиг, копия), `copy_selected` / `paste` с переносом цветов между палитрами.
 - Файлы (`file.h`, ADR-031): `save_model` / `load_model` пишут и читают пару
   `.vfmodel.toml` + `.vfmodel.bin`; `model_to_toml`, `model_to_bin`, `model_from_files` — то же в
-  памяти (тесты, рецепты).
+  памяти (тесты, рецепты, автосейв редактора). `next_version_path` — следующая версия для
+  `model.save {incremental}` (`robot_001`, ADR-039). `model.recover` открывает копию с путём оригинала.
 - `.vox` (`vox.h`): `vox_import` (фигуры сцены → части, перенос и поворот узлов, палитра,
   `MATL`) и `vox_export` (фигура на непустую часть).
 - Рецепты (`recipe.h`, ADR-032): `recipe_expand` разбирает TOML, применяет параметры, выражения,

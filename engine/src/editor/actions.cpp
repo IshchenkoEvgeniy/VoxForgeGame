@@ -175,6 +175,11 @@ void Editor::do_action(VfEngine& e, Action a, const platform::WindowEvents& ev) 
             save(e, d->id, true);
         }
         break;
+    case Action::FileSaveIncremental:
+        if (d) {
+            save(e, d->id, false, true);
+        }
+        break;
     case Action::FileClose:
         if (d) {
             close_model(e, d->id);

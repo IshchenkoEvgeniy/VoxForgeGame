@@ -603,6 +603,31 @@ void recipe_tests(test::Runner& t) {
         (void)h2;
     }
 }
+
+void version_path_tests(test::Runner& t) {
+    t.begin("vfmodel: incremental version paths (model.save incremental)");
+    static std::vector<std::string> existing;
+    const PathExistsFn exists = [](std::string_view p) {
+        for (const std::string& e : existing) {
+            if (e == p) {
+                return true;
+            }
+        }
+        return false;
+    };
+    existing.clear();
+    VF_CHECK(t, next_version_path("d/robot.vfmodel.toml", exists) == "d/robot_001.vfmodel.toml");
+    VF_CHECK(t, next_version_path("d/robot_001.vfmodel.toml", exists) == "d/robot_002.vfmodel.toml");
+    VF_CHECK(t, next_version_path("d/robot_0099.vfmodel.toml", exists) == "d/robot_0100.vfmodel.toml");
+    VF_CHECK(t, next_version_path("d/robot_12.vfmodel.toml", exists) ==
+                    "d/robot_12_001.vfmodel.toml"); // 2 digits: a name
+    VF_CHECK(t, next_version_path("d/007.vfmodel.toml", exists) == "d/007_001.vfmodel.toml");
+    VF_CHECK(t, next_version_path("d/robot.vox", exists).empty());
+    // Existing versions (either file) are skipped.
+    existing = {"d/robot_001.vfmodel.toml", "d/robot_002.vfmodel.bin"};
+    VF_CHECK(t, next_version_path("d/robot.vfmodel.toml", exists) == "d/robot_003.vfmodel.toml");
+    existing.clear();
+}
 } // namespace
 
 void run_file_tests(test::Runner& t) {
@@ -610,4 +635,5 @@ void run_file_tests(test::Runner& t) {
     vfmodel_tests(t);
     vox_tests(t);
     recipe_tests(t);
+    version_path_tests(t);
 }

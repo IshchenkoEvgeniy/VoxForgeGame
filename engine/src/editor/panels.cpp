@@ -45,6 +45,20 @@ std::string free_part_name(const model::Model& m) {
     }
 }
 
+// Who made a history step, for people: "user" -> "you", "ai:claude" -> "AI claude".
+std::string source_label(const Editor& ed, std::string_view source) {
+    if (source == "user") {
+        return ed.tr("you");
+    }
+    if (source.starts_with("ai:")) {
+        return std::format("{} {}", ed.tr("AI"), source.substr(3));
+    }
+    if (source == "recipe" || source == "game") {
+        return ed.tr(source == "recipe" ? "recipe" : "game");
+    }
+    return source == "rpc" ? std::string("RPC") : std::string(source);
+}
+
 } // namespace
 
 // ---- outliner: open models as tabs, the part tree of the active one ----
@@ -431,14 +445,21 @@ void Editor::history(VfEngine& e) {
             for (int i = clipper.DisplayStart; i < clipper.DisplayEnd; ++i) {
                 const model::HistoryStep& s = steps[static_cast<usize>(i)];
                 const bool applied = static_cast<usize>(i) < pos;
+                const bool by_ai = s.source.starts_with("ai:");
                 if (!applied) {
                     ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+                } else if (by_ai) { // agent edits stand out among the person's own
+                    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_PlotHistogram));
                 }
-                const std::string label = std::format("{}  ({})##{}", s.label, s.source, s.seq);
+                const std::string label =
+                    std::format("{}  ({})##{}", s.label, source_label(*this, s.source), s.seq);
                 if (ImGui::Selectable(label.c_str(), static_cast<usize>(i) + 1 == pos)) {
                     target = i + 1;
                 }
-                if (!applied) {
+                if (by_ai && ImGui::IsItemHovered()) {
+                    ImGui::SetTooltip(tr("Made by the AI agent %s"), s.source.c_str() + 3);
+                }
+                if (!applied || by_ai) {
                     ImGui::PopStyleColor();
                 }
             }

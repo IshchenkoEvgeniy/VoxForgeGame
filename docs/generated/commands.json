@@ -1891,6 +1891,33 @@
     },
     {
       "cost": "cheap",
+      "doc": "Opens a copy of a model (for example an editor autosave after a crash) as a new unsaved model that refers to the original path, so model.save writes over the original. 'path' empty or absent: the model had never been saved.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "command",
+      "name": "model.recover",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "file": {
+            "description": "the copy, ends with .vfmodel.toml",
+            "type": "string"
+          },
+          "path": {
+            "description": "original .vfmodel.toml path; empty for a never-saved model",
+            "type": "string"
+          }
+        },
+        "required": [
+          "file"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
       "doc": "Redoes `steps` undone changes (a new edit drops them).",
       "flags": [
         "ai_exposed"
@@ -1917,7 +1944,7 @@
     },
     {
       "cost": "cheap",
-      "doc": "Saves a model as <name>.vfmodel.toml (meta, palette, parts: readable text) plus <name>.vfmodel.bin (voxels, zstd) next to it. Without 'path' saves where it was opened or last saved. Equal models give byte-identical files. Paths are relative to the engine's working directory or absolute.",
+      "doc": "Saves a model as <name>.vfmodel.toml (meta, palette, parts: readable text) plus <name>.vfmodel.bin (voxels, zstd) next to it. Without 'path' saves where it was opened or last saved. Equal models give byte-identical files. Paths are relative to the engine's working directory or absolute. incremental: true saves the next free version instead (robot_001, robot_002, ...).",
       "flags": [
         "ai_exposed"
       ],
@@ -1927,6 +1954,11 @@
       "params": {
         "additionalProperties": false,
         "properties": {
+          "incremental": {
+            "default": false,
+            "description": "save as the next free version next to the path; the model then refers to it",
+            "type": "boolean"
+          },
           "model": {
             "description": "model id (default: the active model)",
             "minimum": 1,

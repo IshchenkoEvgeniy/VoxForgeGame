@@ -39,6 +39,7 @@ enum class Action : u16 {
     FileOpen,
     FileSave,
     FileSaveAs,
+    FileSaveIncremental,
     FileClose,
     Quit,
     Undo,

@@ -8,11 +8,15 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 use std::time::{Duration, Instant};
 use vf_client::{
-    Client, LaunchOptions, current_project, default_game, engine_root, pretty, resolve_game, scenario,
+    Client, LaunchOptions, client_name, current_project, default_game, engine_root, pretty, resolve_game,
+    scenario,
 };
 
 const USAGE: &str = "\
-usage: vfctl [--rpc-file <path>] <command> [args]
+usage: vfctl [--rpc-file <path>] [--client <name>] <command> [args]
+
+--client (or $VF_CLIENT) names this connection: the engine records its commands with source
+ai:<name> in the command journal and model history (for example --client claude).
 
 Paths are relative to the current project (the Cargo workspace you are in: the engine or a
 game repository). vfhost comes from the engine checkout (VF_ENGINE_DIR or where vfctl was built).
@@ -57,12 +61,25 @@ fn engine() -> Result<PathBuf, String> {
 
 fn run(mut args: Vec<String>) -> Result<ExitCode, String> {
     let mut rpc_file: Option<PathBuf> = None;
-    if args.first().map(String::as_str) == Some("--rpc-file") {
-        if args.len() < 2 {
-            return Err("--rpc-file requires a path".into());
+    let mut client = std::env::var("VF_CLIENT").ok().filter(|s| !s.is_empty());
+    while let Some(opt) = args.first().map(String::as_str) {
+        match opt {
+            "--rpc-file" => {
+                if args.len() < 2 {
+                    return Err("--rpc-file requires a path".into());
+                }
+                rpc_file = Some(PathBuf::from(args.remove(1)));
+                args.remove(0);
+            }
+            "--client" => {
+                if args.len() < 2 {
+                    return Err("--client requires a name".into());
+                }
+                client = Some(args.remove(1));
+                args.remove(0);
+            }
+            _ => break,
         }
-        rpc_file = Some(PathBuf::from(args.remove(1)));
-        args.remove(0);
     }
     let Some(cmd) = args.first().cloned() else {
         print!("{USAGE}");
@@ -75,7 +92,13 @@ fn run(mut args: Vec<String>) -> Result<ExitCode, String> {
             None => Ok(current_project().join(".vf").join("rpc.json")),
         }
     };
-    let connect = || -> Result<Client, String> { Client::attach(&rpc_path()?).map_err(|e| e.to_string()) };
+    let connect = || -> Result<Client, String> {
+        let mut c = Client::attach(&rpc_path()?).map_err(|e| e.to_string())?;
+        if let Some(name) = &client {
+            c.identify(&client_name(name)).map_err(|e| e.to_string())?;
+        }
+        Ok(c)
+    };
     let print_call = |method: &str, params: Value| -> Result<ExitCode, String> {
         let mut c = connect()?;
         let v = c.call(method, params).map_err(|e| e.to_string())?;

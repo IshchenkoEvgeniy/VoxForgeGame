@@ -134,6 +134,42 @@ void Server::send_locked(Conn& c, std::string_view line) {
     platform::net::send_all(c.sock, data.data(), data.size());
 }
 
+bool valid_client_name(std::string_view name) {
+    if (name.empty() || name.size() > 32) {
+        return false;
+    }
+    for (const char ch : name) {
+        const bool ok = (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') ||
+                        ch == '_' || ch == '.' || ch == '-';
+        if (!ok) {
+            return false;
+        }
+    }
+    return true;
+}
+
+void Server::set_client(u32 conn, std::string_view name) {
+    for (auto& [id, n] : m_clients) {
+        if (id == conn) {
+            n = name;
+            return;
+        }
+    }
+    if (m_clients.size() >= kMaxClients) {
+        m_clients.erase(m_clients.begin()); // oldest connection: ids only grow
+    }
+    m_clients.emplace_back(conn, std::string(name));
+}
+
+std::string_view Server::client(u32 conn) const {
+    for (const auto& [id, n] : m_clients) {
+        if (id == conn) {
+            return n;
+        }
+    }
+    return {};
+}
+
 void Server::reply(u32 conn, std::string_view line) {
     if (m_stdio) {
         std::lock_guard lock(m_stdout_mutex);
@@ -173,8 +209,21 @@ void Server::handle_tcp_line(Conn& c, std::string_view line) {
     }
     const bool ok = method && yyjson_equals_str(method, "rpc.auth") && token && yyjson_is_str(token) &&
                     std::string_view(yyjson_get_str(token), yyjson_get_len(token)) == m_token;
+    yyjson_val* client = params ? yyjson_obj_get(params, "client") : nullptr;
+    const bool client_ok =
+        !client || (yyjson_is_str(client) &&
+                    valid_client_name(std::string_view(yyjson_get_str(client), yyjson_get_len(client))));
     yyjson_doc_free(doc);
 
+    if (ok && !client_ok) {
+        std::lock_guard lock(m_conn_mutex);
+        send_locked(c, error_response(id_json, -32602, "rpc.auth: 'client' must be 1..32 of [A-Za-z0-9_.-]",
+                                      VF_ERR_INVALID_ARG));
+        return;
+    }
+    if (ok && client) {
+        push(Request{c.id, std::string(line), false, true}); // the main thread records the name
+    }
     std::lock_guard lock(m_conn_mutex);
     if (ok) {
         c.authed = true;
@@ -300,11 +349,26 @@ void process_requests(VfEngine& e, Server& server, usize max_requests) {
             continue;
         }
         const std::string_view name(yyjson_get_str(method), yyjson_get_len(method));
-        if (name == "rpc.auth") { // already authenticated (TCP) or not needed (stdio)
-            if (id) {
+        if (name == "rpc.auth") { // already authenticated (TCP) or not needed (stdio); may name the client
+            yyjson_val* client = params ? yyjson_obj_get(params, "client") : nullptr;
+            const std::string_view client_name =
+                client && yyjson_is_str(client)
+                    ? std::string_view(yyjson_get_str(client), yyjson_get_len(client))
+                    : std::string_view{};
+            const bool client_ok = !client || valid_client_name(client_name);
+            if (client_ok && client) {
+                server.set_client(req.conn, client_name);
+                VF_INFO("rpc", "connection {} is client '{}': its commands have source ai:{}", req.conn,
+                        client_name, client_name);
+            }
+            if (id && !req.silent) {
                 server.reply(
                     req.conn,
-                    std::format("{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":{{\"ok\":true}}}}", id_json));
+                    client_ok
+                        ? std::format("{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":{{\"ok\":true}}}}", id_json)
+                        : error_response(id_json, -32602,
+                                         "rpc.auth: 'client' must be 1..32 of [A-Za-z0-9_.-]",
+                                         VF_ERR_INVALID_ARG));
             }
             yyjson_doc_free(doc);
             continue;
@@ -312,7 +376,10 @@ void process_requests(VfEngine& e, Server& server, usize max_requests) {
 
         JsonWriter result;
         std::string error;
-        const VfResult r = execute_command(e, "rpc", name, params, result, &error);
+        const std::string_view client_name = server.client(req.conn);
+        const std::string source =
+            client_name.empty() ? std::string("rpc") : std::format("ai:{}", client_name);
+        const VfResult r = execute_command(e, source, name, params, result, &error);
         if (id) { // requests without id are notifications: no response
             if (r == VF_OK) {
                 JsonWriter w;

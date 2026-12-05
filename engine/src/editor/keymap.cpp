@@ -29,6 +29,7 @@ constexpr ActionInfo kActions[] = {
     {"file.open", "Open...", G, "model.open", {k(Key::O, kModCtrl), kNone}},
     {"file.save", "Save", G, "model.save", {k(Key::S, kModCtrl), kNone}},
     {"file.save_as", "Save As...", G, "model.save", {k(Key::S, kModCtrl | kModShift), kNone}},
+    {"file.save_incremental", "Save New Version", G, "model.save", {k(Key::S, kModCtrl | kModAlt), kNone}},
     {"file.close", "Close", G, "model.close", {k(Key::W, kModCtrl), kNone}},
     {"app.quit", "Quit", G, "", {k(Key::Q, kModCtrl), kNone}},
     {"edit.undo", "Undo", G, "model.undo", {k(Key::Z, kModCtrl), kNone}},
