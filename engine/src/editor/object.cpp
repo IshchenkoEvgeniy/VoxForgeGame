@@ -443,6 +443,8 @@ void Editor::end_modal(VfEngine& e, bool confirm) {
     }
     const u8 kind = m_modal;
     m_modal = kModalNone;
+    const bool after_duplicate = m_duplicate_move;
+    m_duplicate_move = false;
     model::Document* d = e.models.find(m_modal_doc);
     if (!d) {
         return;
@@ -451,6 +453,18 @@ void Editor::end_modal(VfEngine& e, bool confirm) {
         run(e, "model.history.end_group", std::format("{{\"model\":{}}}", d->id));
         if (!confirm && d->history.position() > m_modal_history) {
             run(e, "model.undo", std::format("{{\"model\":{}}}", d->id));
+        }
+        // Shift+R repeats the whole move (and the duplicate before it), not its last step.
+        if (confirm && !(m_modal_applied == IVec3{})) {
+            if (m_modal_edit) {
+                m_repeat = {RepeatOp::Command,
+                            "model.transform_selection",
+                            std::format("{{\"model\":{},\"move\":{}}}", d->id, vec3(m_modal_applied)),
+                            {}};
+            } else {
+                m_repeat = {
+                    after_duplicate ? RepeatOp::DuplicateMove : RepeatOp::MoveParts, {}, {}, m_modal_applied};
+            }
         }
         return;
     }
@@ -496,93 +510,6 @@ void Editor::end_modal(VfEngine& e, bool confirm) {
 }
 
 // ---- keys ----
-
-void Editor::object_hotkeys(VfEngine& e, const platform::WindowEvents& ev) {
-    if (ImGui::GetIO().WantTextInput || m_modal != kModalNone) {
-        return;
-    }
-    model::Document* d = e.models.active();
-    for (u32 i = 0; i < ev.key_count; ++i) {
-        const platform::KeyPress k = ev.keys[i];
-        const bool ctrl = (k.mods & platform::kModCtrl) != 0;
-        const bool shift = (k.mods & platform::kModShift) != 0;
-        const bool alt = (k.mods & platform::kModAlt) != 0;
-        const bool plain = !ctrl && !shift && !alt;
-        switch (k.key) {
-        case platform::Key::Tab:
-            if (plain) {
-                set_mode(e, !m_object_mode);
-            }
-            break;
-        case platform::Key::Z:
-            if (alt && !ctrl && !shift) {
-                run(e, "view.options", std::format("{{\"xray\":{}}}", e.view.xray ? "false" : "true"));
-            }
-            break;
-        case platform::Key::G:
-            if (plain && (m_object_mode || (d && d->selection.count() > 0))) {
-                begin_modal(e, kModalMove, ev);
-            }
-            break;
-        case platform::Key::R:
-            if (plain && (m_object_mode || (d && d->selection.count() > 0))) {
-                begin_modal(e, kModalRotate, ev);
-            }
-            break;
-        case platform::Key::S:
-            if (plain && m_object_mode) {
-                begin_modal(e, kModalScale, ev);
-            }
-            break;
-        case platform::Key::D:
-            if (shift && !ctrl && !alt && m_object_mode && d) {
-                if (run(e, "model.part.duplicate", std::format("{{\"model\":{}}}", d->id))) {
-                    m_part_sel.clear();
-                    begin_modal(e, kModalMove, ev); // Blender: the copy follows the mouse
-                }
-            }
-            break;
-        case platform::Key::P:
-            if (plain && !m_object_mode && d) {
-                run(e, "model.part.separate", std::format("{{\"model\":{}}}", d->id));
-            }
-            break;
-        case platform::Key::J:
-            if (ctrl && !shift && !alt && m_object_mode) {
-                join_parts(e);
-            }
-            break;
-        case platform::Key::H:
-            if (m_object_mode && !ctrl) {
-                hide_parts(e, alt ? 2 : shift ? 1 : 0);
-            }
-            break;
-        case platform::Key::Delete:
-        case platform::Key::X:
-            if (plain && m_object_mode) {
-                delete_parts(e);
-            }
-            break;
-        case platform::Key::A:
-            if (m_object_mode && !ctrl && !shift && d) {
-                if (alt) {
-                    select_part(e, 0, false);
-                } else {
-                    m_part_sel.clear();
-                    m_part_sel_doc = d->id;
-                    for (const model::Part& p : d->model.parts) {
-                        if (p.visible) {
-                            m_part_sel.push_back(p.id);
-                        }
-                    }
-                }
-            }
-            break;
-        default:
-            break;
-        }
-    }
-}
 
 // ---- mouse ----
 
@@ -763,21 +690,26 @@ void Editor::object_panel(VfEngine& e) {
     if (ImGui::Button(tr("Duplicate"))) {
         run(e, "model.part.duplicate", std::format("{{\"model\":{}}}", d->id));
     }
+    tip(tr("Copy the active part"), Action::Duplicate);
     ImGui::SameLine();
     if (ImGui::Button(tr("Join"))) {
         join_parts(e);
     }
+    tip(tr("Join the selected parts into the active one"), Action::Join);
     ImGui::SameLine();
     if (ImGui::Button(std::format("{}##parts", tr("Delete")).c_str())) {
         delete_parts(e);
     }
+    tip(nullptr, Action::DeleteParts);
     if (ImGui::Button(tr("Hide"))) {
         hide_parts(e, 0);
     }
+    tip(nullptr, Action::Hide);
     ImGui::SameLine();
     if (ImGui::Button(tr("Show all"))) {
         hide_parts(e, 2);
     }
+    tip(nullptr, Action::ShowAll);
     ImGui::Separator();
     ImGui::TextDisabled("%s", tr("Transform the active part"));
     static const char* kAxisLabels = "X\0Y\0Z\0";
@@ -791,12 +723,15 @@ void Editor::object_panel(VfEngine& e) {
         apply_part_transform(
             e, std::format("\"axis\":\"{}\",\"degrees\":{}", kAxisNames[m_xf_axis], m_xf_degrees));
     }
+    tip(tr("Rotate the voxels of the active part around the centre of its bounds"), Action::None,
+        "model.part.transform");
     ImGui::SetNextItemWidth(136);
     ImGui::DragFloat("##scale", &m_xf_scale, 0.05f, 1.0f / 64.0f, 64.0f, "x %.2f");
     ImGui::SameLine();
     if (ImGui::Button(tr("Scale"))) {
         apply_part_transform(e, std::format("\"scale\":{}", m_xf_scale));
     }
+    tip(nullptr, Action::None, "model.part.transform");
     ImGui::TextUnformatted(tr("Mirror"));
     for (i32 a = 0; a < 3; ++a) {
         ImGui::SameLine();

@@ -27,20 +27,19 @@ constexpr const char* kModeLabels[] = {"Add", "Remove", "Paint"};
 
 struct ToolInfo {
     const char* name; // English, translated with tr()
-    const char* key;  // hotkey shown in the panel
     const char* hint; // status bar
 };
 // Indexed by Editor::Tool.
 constexpr ToolInfo kTools[] = {
-    {"Pencil", "B", "LMB: draw  Ctrl+LMB: pick colour  [ ]: size"},
-    {"Eraser", "E", "LMB: erase  [ ]: size"},
-    {"Paint", "V", "LMB: recolour  Ctrl+LMB: pick colour  [ ]: size"},
-    {"Fill", "K", "LMB: recolour the region  Shift+LMB: fill the empty area in front of the face"},
-    {"Eyedropper", "I", "LMB: pick the colour under the cursor"},
-    {"Box select", "M", "Drag: select in a rectangle  Click: face  Shift: add  Ctrl: subtract"},
-    {"Lasso select", "Q", "Drag: select in a freehand outline  Shift: add  Ctrl: subtract"},
-    {"Wand", "W", "Click: connected voxels  Shift: add  Ctrl: subtract"},
-    {"Face select", "F", "Click: the flat face under the cursor  Shift: add  Ctrl: subtract  Alt+E: extrude"},
+    {"Pencil", "LMB: draw  Ctrl+LMB: pick colour  [ ]: size"},
+    {"Eraser", "LMB: erase  [ ]: size"},
+    {"Paint", "LMB: recolour  Ctrl+LMB: pick colour  [ ]: size"},
+    {"Fill", "LMB: recolour the region  Shift+LMB: fill the empty area in front of the face"},
+    {"Eyedropper", "LMB: pick the colour under the cursor"},
+    {"Box select", "Drag: select in a rectangle  Click: face  Shift: add  Ctrl: subtract"},
+    {"Lasso select", "Drag: select in a freehand outline  Shift: add  Ctrl: subtract"},
+    {"Wand", "Click: connected voxels  Shift: add  Ctrl: subtract"},
+    {"Face select", "Click: the flat face under the cursor  Shift: add  Ctrl: subtract  Alt+E: extrude"},
 };
 static_assert(std::size(kTools) == 9, "one entry per tool");
 
@@ -95,13 +94,21 @@ void draw_box(const VfEngine& e, const ViewProjector& proj, IVec3 min, IVec3 max
 
 } // namespace
 
-const char* Editor::tool_hint() const {
+std::string Editor::tool_hint() const {
     if (m_modal != kModalNone) {
         return tr("X/Y/Z: axis  digits: value  Ctrl: fine steps  LMB/Enter: apply  RMB/Esc: cancel");
     }
     if (m_object_mode) {
-        return tr("Object: LMB select  Shift: add  G/R/S move/rotate/scale  Shift+D duplicate  Ctrl+J join  "
-                  "H hide  Alt+H show  X delete  Tab: Edit");
+        // The keys come from the keymap: a remapped key shows up here too.
+        std::string out = tr("Object: LMB select  Shift: add");
+        for (const Action a : {Action::Move, Action::Rotate, Action::Scale, Action::Duplicate, Action::Join,
+                               Action::Hide, Action::ShowAll, Action::DeleteParts, Action::ToggleMode}) {
+            const std::string key = m_keymap.hint(a);
+            if (!key.empty()) {
+                out += std::format("  {} {}", key, tr(action_info(a).label));
+            }
+        }
+        return out;
     }
     return tr(kTools[static_cast<u32>(m_tool)].hint);
 }
@@ -269,17 +276,16 @@ void Editor::tools_panel(VfEngine& e) {
             ImGui::PopStyleColor();
         }
     }
-    if (ImGui::IsItemHovered()) {
-        ImGui::SetTooltip("%s", tr("Tab: switch between Edit (voxels) and Object (whole parts)"));
-    }
+    tip(tr("Switch between Edit (voxels) and Object (whole parts)"), Action::ToggleMode);
     ImGui::Separator();
     if (m_object_mode) {
         object_panel(e);
         ImGui::Separator();
         bool xray = e.view.xray;
-        if (ImGui::Checkbox(tr("X-Ray (Alt+Z)"), &xray)) {
+        if (ImGui::Checkbox(tr("X-Ray"), &xray)) {
             run(e, "view.options", std::format("{{\"xray\":{}}}", xray ? "true" : "false"));
         }
+        tip(tr("See through the model"), Action::ToggleXRay);
         ImGui::End();
         return;
     }
@@ -289,17 +295,16 @@ void Editor::tools_panel(VfEngine& e) {
         }
         const bool on = static_cast<u32>(m_tool) == i;
         if (ImGui::Selectable(std::format("{}##tool{}", tr(kTools[i].name), i).c_str(), on)) {
-            finish_stroke(e);
-            m_tool = static_cast<Tool>(i);
+            select_tool(e, static_cast<u8>(i));
         }
-        if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("%s", tr(kTools[i].hint));
-        }
-        // The hotkey at the right edge of the row.
+        const Action action = static_cast<Action>(static_cast<u32>(Action::ToolPencil) + i);
+        tip(tr(kTools[i].hint), action);
+        // The hotkey at the right edge of the row (from the keymap).
+        const std::string key = m_keymap.hint(action);
         const ImVec2 lo = ImGui::GetItemRectMin(), hi = ImGui::GetItemRectMax();
-        const ImVec2 ks = ImGui::CalcTextSize(kTools[i].key);
+        const ImVec2 ks = ImGui::CalcTextSize(key.c_str());
         ImGui::GetWindowDrawList()->AddText(ImVec2(hi.x - ks.x - 4, lo.y + (hi.y - lo.y - ks.y) * 0.5f),
-                                            ImGui::GetColorU32(ImGuiCol_TextDisabled), kTools[i].key);
+                                            ImGui::GetColorU32(ImGuiCol_TextDisabled), key.c_str());
     }
     ImGui::Separator();
     if (m_tool == Tool::Pencil || m_tool == Tool::Eraser || m_tool == Tool::Paint) {
@@ -317,6 +322,8 @@ void Editor::tools_panel(VfEngine& e) {
                 ImGui::SameLine();
             }
             ImGui::Checkbox(std::format("{}##sym", static_cast<char>('X' + a)).c_str(), &m_symmetry[a]);
+            tip(tr("Mirror strokes across the plane through the model origin"),
+                static_cast<Action>(static_cast<u32>(Action::SymmetryX) + static_cast<u32>(a)));
         }
     } else if (m_tool == Tool::Fill) {
         ImGui::Checkbox(tr("In the clicked layer"), &m_fill_layer);
@@ -330,143 +337,37 @@ void Editor::tools_panel(VfEngine& e) {
         if (ImGui::Button(tr("Extrude"))) {
             extrude(e);
         }
+        tip(tr("Copy the selection one voxel along the face normal"), Action::Extrude);
         ImGui::SameLine();
         if (ImGui::Button(tr("Delete"))) {
             run(e, "model.selection.delete", std::format("{{\"model\":{}}}", d->id));
         }
+        tip(nullptr, Action::SelectionDelete);
         ImGui::SameLine();
         if (ImGui::Button(tr("Paint##sel"))) {
             run(e, "model.selection.paint", std::format("{{\"model\":{},\"color\":{}}}", d->id, m_color));
         }
+        tip(tr("Recolour the selection with the current colour"), Action::None, "model.selection.paint");
         if (ImGui::Button(tr("Grow"))) {
             run(e, "model.select", std::format("{{\"model\":{},\"by\":\"grow\"}}", d->id));
         }
+        tip(nullptr, Action::SelectGrow);
         ImGui::SameLine();
         if (ImGui::Button(tr("Shrink"))) {
             run(e, "model.select", std::format("{{\"model\":{},\"by\":\"shrink\"}}", d->id));
         }
+        tip(nullptr, Action::SelectShrink);
         ImGui::SameLine();
         if (ImGui::Button(tr("Invert"))) {
             run(e, "model.select", std::format("{{\"model\":{},\"by\":\"invert\"}}", d->id));
         }
+        tip(nullptr, Action::SelectInvert);
         ImGui::SameLine();
         if (ImGui::Button(tr("None"))) {
             run(e, "model.select", std::format("{{\"model\":{},\"by\":\"none\"}}", d->id));
         }
     }
     ImGui::End();
-}
-
-// ---- keys ----
-
-void Editor::tool_hotkeys(VfEngine& e, const platform::WindowEvents& ev) {
-    if (ImGui::GetIO().WantTextInput) {
-        return;
-    }
-    model::Document* d = e.models.active();
-    for (u32 i = 0; i < ev.key_count; ++i) {
-        const platform::KeyPress k = ev.keys[i];
-        const bool ctrl = (k.mods & platform::kModCtrl) != 0;
-        const bool shift = (k.mods & platform::kModShift) != 0;
-        const bool alt = (k.mods & platform::kModAlt) != 0;
-        auto tool = [&](Tool t) {
-            if (!ctrl && !shift && !alt) {
-                finish_stroke(e);
-                m_tool = t;
-            }
-        };
-        auto select = [&](const char* by) {
-            if (d) {
-                run(e, "model.select", std::format("{{\"model\":{},\"by\":\"{}\"}}", d->id, by));
-            }
-        };
-        switch (k.key) {
-        case platform::Key::B:
-            tool(Tool::Pencil);
-            break;
-        case platform::Key::E:
-            if (alt && !ctrl && !shift) {
-                extrude(e);
-            } else {
-                tool(Tool::Eraser);
-            }
-            break;
-        case platform::Key::K:
-            tool(Tool::Fill);
-            break;
-        case platform::Key::I:
-            if (ctrl && !shift && !alt) {
-                select("invert");
-            } else {
-                tool(Tool::Eyedropper);
-            }
-            break;
-        case platform::Key::M:
-            tool(Tool::SelectBox);
-            break;
-        case platform::Key::Q:
-            tool(Tool::SelectLasso);
-            break;
-        case platform::Key::W:
-            tool(Tool::SelectWand);
-            break;
-        case platform::Key::F:
-            tool(Tool::SelectFace);
-            break;
-        case platform::Key::LeftBracket:
-            m_brush_radius = std::max(0, m_brush_radius - 1);
-            break;
-        case platform::Key::RightBracket:
-            m_brush_radius = std::min(32, m_brush_radius + 1);
-            break;
-        case platform::Key::A:
-            if (shift && !ctrl && !alt) {
-                m_open_add_menu = true;
-            } else if (alt && !ctrl && !shift) {
-                select("none");
-            } else if (!ctrl && !shift) {
-                select("all");
-            }
-            break;
-        case platform::Key::Equals:
-        case platform::Key::KpPlus:
-            if (ctrl) {
-                select("grow");
-            }
-            break;
-        case platform::Key::Minus:
-        case platform::Key::KpMinus:
-            if (ctrl) {
-                select("shrink");
-            }
-            break;
-        case platform::Key::Delete:
-        case platform::Key::X:
-            if (d && d->selection.count() > 0 && !ctrl && !alt) {
-                run(e, "model.selection.delete", std::format("{{\"model\":{}}}", d->id));
-            } else if (k.key == platform::Key::X && shift && !ctrl && !alt) {
-                m_symmetry[0] = !m_symmetry[0];
-            }
-            break;
-        case platform::Key::C:
-            if (ctrl && d) {
-                run(e, "model.copy", std::format("{{\"model\":{}}}", d->id));
-            }
-            break;
-        case platform::Key::V:
-            if (ctrl && !shift && !alt && d) {
-                paste(e);
-            } else if (!ctrl && !shift && !alt) {
-                tool(Tool::Paint);
-            }
-            break;
-        case platform::Key::F9:
-            m_last_op_open = !m_last_op_open;
-            break;
-        default:
-            break;
-        }
-    }
 }
 
 // ---- mouse ----

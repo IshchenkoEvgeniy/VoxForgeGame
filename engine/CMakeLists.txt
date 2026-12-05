@@ -45,6 +45,9 @@ add_library(vfengine_lib STATIC
     src/editor/panels.cpp
     src/editor/object.cpp
     src/editor/tools.cpp
+    src/editor/actions.cpp
+    src/editor/keymap.cpp
+    src/editor/command_search.cpp
     src/command/builtin.cpp
     src/command/builtin_ecs.cpp
     src/command/builtin_model.cpp

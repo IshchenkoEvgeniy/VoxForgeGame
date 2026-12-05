@@ -2,6 +2,7 @@
 
 #include "app/viewport.h"
 #include "core/types.h"
+#include "editor/keymap.h"
 #include "platform/window.h"
 #include "ui/ui.h"
 
@@ -35,8 +36,9 @@ class Editor {
     bool in_frame() const { return m_in_frame; }
 
     // Runs a command as the person at the window (history source "user"). Errors become a
-    // notification and a log warning. `result`: the command's JSON result.
-    bool run(VfEngine& e, std::string_view name, std::string_view params_json, std::string* result = nullptr);
+    // notification and a log warning. `result`: the command's JSON result; `error_out`: the error text.
+    bool run(VfEngine& e, std::string_view name, std::string_view params_json, std::string* result = nullptr,
+             std::string* error_out = nullptr);
     void notify(std::string text, bool error);
     const char* tr(const char* english) const { return m_ui.tr(english); }
 
@@ -50,14 +52,37 @@ class Editor {
     void build_default_layout(u32 dock_id);
     void main_menu(VfEngine& e);
     void status_bar(VfEngine& e);
+
+    // Actions and keys (actions.cpp, E2.4): every hotkey is an Action of the keymap.
     void hotkeys(VfEngine& e, const platform::WindowEvents& ev);
+    void do_action(VfEngine& e, Action a, const platform::WindowEvents& ev);
+    bool action_available(VfEngine& e, Action a) const; // in the current mode, with what it needs
+    void select_tool(VfEngine& e, u8 tool);
+    void repeat_last(VfEngine& e, const platform::WindowEvents& ev);
+    void remember_repeat(std::string_view name, std::string_view params);
+    void load_keymap();
+    void save_keymap();
+    void keys_settings(VfEngine& e);
+    void capture_key(const platform::WindowEvents& ev);
+    // Tooltip of the last item: text, its key and (if enabled) the command it runs.
+    void tip(const char* text, Action a = Action::None, const char* command = nullptr);
+    const char* key_hint(Action a); // for menus: "" if unbound; valid until the next call
+
+    // F3 command search and the command form (command_search.cpp, E2.4).
+    void command_search(VfEngine& e);
+    void open_command_form(VfEngine& e, std::string_view name);
+    void command_form(VfEngine& e);
+    void push_recent(std::string id);
+    void run_form(VfEngine& e);
+    std::string form_params(std::string* error) const;
     void viewport_hover(VfEngine& e, const platform::WindowEvents& ev);
     void outliner(VfEngine& e);
     void part_rows(VfEngine& e, u32 doc, u32 parent, int depth);
     void properties(VfEngine& e);
     void palette(VfEngine& e);
     void history(VfEngine& e);
-    void settings_window();
+    void settings_window(VfEngine& e);
+    void interface_settings();
     void about_window();
     void notifications();
     void unsaved_modal(VfEngine& e);
@@ -65,7 +90,6 @@ class Editor {
 
     // Tools of the viewport (tools.cpp, E2.2): each action is a command on the active part.
     void tools_panel(VfEngine& e);
-    void tool_hotkeys(VfEngine& e, const platform::WindowEvents& ev);
     void tool_input(VfEngine& e, const platform::WindowEvents& ev, bool over_view);
     void tool_overlay(VfEngine& e);
     void add_menu(VfEngine& e);
@@ -78,10 +102,9 @@ class Editor {
     void run_primitive(VfEngine& e, bool replace_last);
     void extrude(VfEngine& e);
     void paste(VfEngine& e);
-    const char* tool_hint() const;
+    std::string tool_hint() const;
 
     // Object mode and modal transforms (object.cpp, E2.3).
-    void object_hotkeys(VfEngine& e, const platform::WindowEvents& ev);
     bool object_input(VfEngine& e, const platform::WindowEvents& ev, bool over_view); // true: consumed
     void object_overlay(VfEngine& e);
     void object_panel(VfEngine& e);
@@ -198,6 +221,64 @@ class Editor {
     u32 m_offset_part = 0;
     bool m_offset_dragging = false;
 
+    // Keys (E2.4): the keymap, its file and the key being rebound in Settings > Keys.
+    Keymap m_keymap;
+    std::string m_keymap_path;
+    Action m_capture_action = Action::None;
+    u32 m_capture_slot = 0;
+    char m_keys_filter[64] = {};
+    std::string m_hint_buf;
+    bool m_cmd_tooltips = true; // tooltips name the command an item runs (Blender's Python tooltips)
+    const platform::WindowEvents* m_frame_ev = nullptr; // input of the current frame (inside frame())
+
+    // Shift+R: what the last discrete action did. Brush strokes and selection clicks do not count.
+    struct RepeatOp {
+        enum Kind : u8 { None, Command, MoveParts, DuplicateMove };
+        Kind kind = None;
+        std::string name, params; // Command
+        IVec3 delta{};            // MoveParts, DuplicateMove
+    };
+    RepeatOp m_repeat;
+    u32 m_repeat_depth = 0;        // inside repeat_last: do not record
+    bool m_force_repeat = false;   // the next successful run() is repeatable whatever it is (F3)
+    bool m_duplicate_move = false; // the current modal move follows Shift+D
+
+    // F3: search over the actions of the current mode and every engine command.
+    bool m_open_search = false;
+    bool m_search_focus = false;
+    char m_search_buf[128] = {};
+    i32 m_search_sel = 0;
+    std::vector<std::string> m_recent; // "a:<action id>" / "c:<command>", newest first, at most 8
+    // The command form: fields built from the command's JSON Schema.
+    struct FormField {
+        enum Type : u8 { Int, Number, Bool, Enum, String, Auto, IntVec, NumVec, Json };
+        std::string name, description;
+        Type type = Auto;
+        bool required = false, use = false;
+        bool has_min = false, has_max = false;
+        f64 min = 0, max = 0;
+        i64 i = 0;
+        f64 f = 0;
+        bool b = false;
+        i32 choice = 0;
+        i32 count = 0; // vectors: 2..4 components
+        i32 iv[4] = {};
+        f32 fv[4] = {};
+        std::vector<std::string> options;
+        std::vector<char> text; // String, Auto, Json (NUL-terminated, fixed capacity)
+    };
+    struct CommandForm {
+        bool open = false;
+        bool focus = false;
+        std::string name, doc, kind;
+        bool raw = false; // no usable "properties": the params are edited as JSON text
+        std::vector<FormField> fields;
+        std::vector<char> raw_text;
+        std::string result;
+        bool result_error = false;
+    };
+    CommandForm m_form;
+
     Pending m_pending = Pending::None;
     u32 m_pending_doc = 0;
     bool m_open_unsaved = false;
@@ -218,8 +299,10 @@ class Editor {
     std::string m_title_tools;
     std::string m_title_outliner, m_title_properties, m_title_palette, m_title_history, m_title_settings,
         m_title_about;
+    std::string m_title_form;
     std::string m_language_setting = "ru";
     f32 m_scale_setting = 1.0f;
+    std::string m_theme_setting = "dark";
 };
 
 } // namespace vf::editor

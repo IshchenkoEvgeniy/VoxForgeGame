@@ -70,18 +70,29 @@ struct SettingsAccess {
             ed->m_show_tools = i != 0;
         } else if (std::sscanf(line, "history=%d", &i) == 1) {
             ed->m_show_history = i != 0;
+        } else if (std::sscanf(line, "theme=%15s", text) == 1) {
+            ed->m_theme_setting = text;
+        } else if (std::sscanf(line, "command_tooltips=%d", &i) == 1) {
+            ed->m_cmd_tooltips = i != 0;
         }
     }
     static void apply_all(ImGuiContext*, ImGuiSettingsHandler* h) {
         auto* ed = static_cast<Editor*>(h->UserData);
         ed->apply_language();
         ed->m_ui.set_scale(ed->m_scale_setting);
+        ui::Theme theme = ui::Theme::Dark;
+        if (!ui::theme_from_code(ed->m_theme_setting, &theme)) {
+            ed->m_theme_setting = "dark";
+        }
+        ed->m_ui.set_theme(theme);
     }
     static void write_all(ImGuiContext*, ImGuiSettingsHandler* h, ImGuiTextBuffer* buf) {
         auto* ed = static_cast<Editor*>(h->UserData);
         buf->appendf("[%s][Editor]\n", h->TypeName);
         buf->appendf("language=%s\n", ed->m_language_setting.c_str());
         buf->appendf("scale=%.2f\n", ed->m_ui.scale());
+        buf->appendf("theme=%s\n", ui::theme_code(ed->m_ui.theme()));
+        buf->appendf("command_tooltips=%d\n", ed->m_cmd_tooltips ? 1 : 0);
         buf->appendf("tools=%d\n", ed->m_show_tools ? 1 : 0);
         buf->appendf("outliner=%d\nproperties=%d\npalette=%d\nhistory=%d\n\n", ed->m_show_outliner ? 1 : 0,
                      ed->m_show_properties ? 1 : 0, ed->m_show_palette ? 1 : 0, ed->m_show_history ? 1 : 0);
@@ -95,6 +106,8 @@ bool Editor::init(VfEngine& e, std::string* error) {
     }
     register_settings();
     apply_language();
+    m_keymap_path = platform::user_config_dir() + "keymap.toml";
+    load_keymap();
     return true;
 }
 
@@ -130,9 +143,11 @@ void Editor::apply_language() {
     m_title_history = std::string(tr("History")) + "###history";
     m_title_settings = std::string(tr("Settings")) + "###settings";
     m_title_about = std::string(tr("About VoxForge")) + "###about";
+    m_title_form = std::string(tr("Command")) + "###cmdform";
 }
 
-bool Editor::run(VfEngine& e, std::string_view name, std::string_view params_json, std::string* result) {
+bool Editor::run(VfEngine& e, std::string_view name, std::string_view params_json, std::string* result,
+                 std::string* error_out) {
     yyjson_doc* doc = yyjson_read(params_json.data(), params_json.size(), 0);
     JsonWriter out;
     std::string error;
@@ -142,11 +157,15 @@ bool Editor::run(VfEngine& e, std::string_view name, std::string_view params_jso
     if (r != VF_OK) {
         VF_WARN("editor", "{} failed: {}", name, error);
         notify(std::format("{}: {}", name, error), true);
+        if (error_out) {
+            *error_out = error;
+        }
         return false;
     }
     if (result) {
         *result = out.str();
     }
+    remember_repeat(name, params_json);
     return true;
 }
 
@@ -162,6 +181,7 @@ void Editor::notify(std::string text, bool error) {
 void Editor::frame(VfEngine& e, const platform::WindowEvents& ev) {
     dialog_results(e);
     m_in_frame = true;
+    m_frame_ev = &ev;
     m_ui.begin_frame();
 
     main_menu(e);
@@ -187,8 +207,9 @@ void Editor::frame(VfEngine& e, const platform::WindowEvents& ev) {
         ImGui::SetWindowFocus(m_title_properties.c_str());
     }
     if (m_show_settings) {
-        settings_window();
+        settings_window(e);
     }
+    command_form(e);
     if (m_show_about) {
         about_window();
     }
@@ -197,11 +218,13 @@ void Editor::frame(VfEngine& e, const platform::WindowEvents& ev) {
     }
     unsaved_modal(e);
     notifications();
-    hotkeys(e, ev);
-    object_hotkeys(e, ev);
-    if (!m_object_mode && m_modal == kModalNone) {
-        tool_hotkeys(e, ev);
+    const bool capturing = m_capture_action != Action::None;
+    if (capturing) {
+        capture_key(ev); // Settings > Keys waits for a key: it is not a hotkey
+    } else {
+        hotkeys(e, ev);
     }
+    command_search(e);
     add_menu(e);
 
     // The viewport: the central area between the panels, in drawable pixels.
@@ -233,7 +256,7 @@ void Editor::frame(VfEngine& e, const platform::WindowEvents& ev) {
     if (!over_view) {
         view_ev.wheel = 0;
     }
-    if (io.WantTextInput || m_modal != kModalNone) {
+    if (io.WantTextInput || m_modal != kModalNone || capturing) {
         view_ev.key_count = 0; // a modal transform owns the keys (digits, X/Y/Z, Enter, Esc)
     }
     if (m_modal != kModalNone) {
@@ -258,6 +281,7 @@ void Editor::frame(VfEngine& e, const platform::WindowEvents& ev) {
 
     m_ui.end_frame();
     m_in_frame = false;
+    m_frame_ev = nullptr;
 }
 
 void Editor::viewport_hover(VfEngine& e, const platform::WindowEvents& ev) {
@@ -307,31 +331,38 @@ void Editor::main_menu(VfEngine& e) {
     }
     model::Document* d = e.models.active();
     if (ImGui::BeginMenu(tr("File"))) {
-        if (ImGui::MenuItem(tr("New"), "Ctrl+N")) {
+        if (ImGui::MenuItem(tr("New"), key_hint(Action::FileNew))) {
             new_model(e);
         }
-        if (ImGui::MenuItem(tr("Open..."), "Ctrl+O")) {
+        tip(nullptr, Action::FileNew);
+        if (ImGui::MenuItem(tr("Open..."), key_hint(Action::FileOpen))) {
             open_dialog(false);
         }
+        tip(nullptr, Action::FileOpen);
         ImGui::Separator();
-        if (ImGui::MenuItem(tr("Save"), "Ctrl+S", false, d != nullptr)) {
+        if (ImGui::MenuItem(tr("Save"), key_hint(Action::FileSave), false, d != nullptr)) {
             save(e, d->id, false);
         }
-        if (ImGui::MenuItem(tr("Save As..."), "Ctrl+Shift+S", false, d != nullptr)) {
+        tip(nullptr, Action::FileSave);
+        if (ImGui::MenuItem(tr("Save As..."), key_hint(Action::FileSaveAs), false, d != nullptr)) {
             save(e, d->id, true);
         }
+        tip(nullptr, Action::FileSaveAs);
         ImGui::Separator();
         if (ImGui::MenuItem(tr("Import .vox..."))) {
             open_dialog(true);
         }
+        tip(nullptr, Action::None, "model.import");
         if (ImGui::MenuItem(tr("Export .vox..."), nullptr, false, d != nullptr)) {
             export_dialog(e);
         }
+        tip(nullptr, Action::None, "model.export");
         ImGui::Separator();
-        if (ImGui::MenuItem(tr("Close"), "Ctrl+W", false, d != nullptr)) {
+        if (ImGui::MenuItem(tr("Close"), key_hint(Action::FileClose), false, d != nullptr)) {
             close_model(e, d->id);
         }
-        if (ImGui::MenuItem(tr("Quit"), "Ctrl+Q")) {
+        tip(nullptr, Action::FileClose);
+        if (ImGui::MenuItem(tr("Quit"), key_hint(Action::Quit))) {
             request_quit(e);
         }
         ImGui::EndMenu();
@@ -339,12 +370,27 @@ void Editor::main_menu(VfEngine& e) {
     if (ImGui::BeginMenu(tr("Edit"))) {
         const bool can_undo = d && d->history.position() > 0;
         const bool can_redo = d && d->history.position() < d->history.steps().size();
-        if (ImGui::MenuItem(tr("Undo"), "Ctrl+Z", false, can_undo)) {
+        if (ImGui::MenuItem(tr("Undo"), key_hint(Action::Undo), false, can_undo)) {
             undo(e, false);
         }
-        if (ImGui::MenuItem(tr("Redo"), "Ctrl+Shift+Z", false, can_redo)) {
+        tip(nullptr, Action::Undo);
+        if (ImGui::MenuItem(tr("Redo"), key_hint(Action::Redo), false, can_redo)) {
             undo(e, true);
         }
+        tip(nullptr, Action::Redo);
+        const std::string repeat =
+            m_repeat.kind == RepeatOp::Command
+                ? std::format("{}: {}", tr("Repeat Last"), m_repeat.name)
+                : std::string(m_repeat.kind == RepeatOp::None ? tr("Repeat Last") : tr("Repeat Last: move"));
+        if (ImGui::MenuItem(repeat.c_str(), key_hint(Action::RepeatLast), false,
+                            m_repeat.kind != RepeatOp::None)) {
+            repeat_last(e, *m_frame_ev);
+        }
+        ImGui::Separator();
+        if (ImGui::MenuItem(tr("Search Commands..."), key_hint(Action::CommandSearch))) {
+            m_open_search = true;
+        }
+        tip(tr("Find any action of the editor or command of the engine and run it"), Action::CommandSearch);
         ImGui::Separator();
         if (ImGui::MenuItem(tr("Settings..."))) {
             m_show_settings = true;
@@ -378,6 +424,11 @@ void Editor::main_menu(VfEngine& e) {
             viewport_frame_model(e);
         }
         ImGui::Separator();
+        bool xray = e.view.xray;
+        if (ImGui::MenuItem(tr("X-Ray"), key_hint(Action::ToggleXRay), &xray)) {
+            run(e, "view.options", std::format("{{\"xray\":{}}}", xray ? "true" : "false"));
+        }
+        tip(nullptr, Action::ToggleXRay);
         ImGui::MenuItem(tr("Grid"), nullptr, &e.view.grid);
         ImGui::MenuItem(tr("Ambient Occlusion"), nullptr, &e.view.ao);
         ImGui::MenuItem(tr("Selection Highlight"), nullptr, &e.view.selection);
@@ -435,7 +486,7 @@ void Editor::status_bar(VfEngine& e) {
             ImGui::TextDisabled("|");
             ImGui::SameLine();
         }
-        ImGui::TextDisabled("%s  |  %s", tool_hint(),
+        ImGui::TextDisabled("%s  |  %s", tool_hint().c_str(),
                             tr("MMB: orbit  Shift+MMB: pan  Wheel: zoom  Numpad 1/3/7: views"));
         if (d) {
             const std::string right = std::format("{}: {}  {}: {}", tr("Voxels"), d->model.voxel_count(),
@@ -446,50 +497,6 @@ void Editor::status_bar(VfEngine& e) {
         ImGui::EndMenuBar();
     }
     ImGui::End();
-}
-
-void Editor::hotkeys(VfEngine& e, const platform::WindowEvents& ev) {
-    if (ImGui::GetIO().WantTextInput) {
-        return;
-    }
-    model::Document* d = e.models.active();
-    for (u32 i = 0; i < ev.key_count; ++i) {
-        const platform::KeyPress k = ev.keys[i];
-        const bool ctrl = (k.mods & platform::kModCtrl) != 0;
-        const bool shift = (k.mods & platform::kModShift) != 0;
-        if (!ctrl) {
-            continue;
-        }
-        switch (k.key) {
-        case platform::Key::Z:
-            undo(e, shift);
-            break;
-        case platform::Key::Y:
-            undo(e, true);
-            break;
-        case platform::Key::S:
-            if (d) {
-                save(e, d->id, shift);
-            }
-            break;
-        case platform::Key::O:
-            open_dialog(false);
-            break;
-        case platform::Key::N:
-            new_model(e);
-            break;
-        case platform::Key::W:
-            if (d) {
-                close_model(e, d->id);
-            }
-            break;
-        case platform::Key::Q:
-            request_quit(e);
-            break;
-        default:
-            break;
-        }
-    }
 }
 
 // ---- file actions ----
@@ -694,12 +701,34 @@ void Editor::unsaved_modal(VfEngine& e) {
 
 // ---- small windows ----
 
-void Editor::settings_window() {
-    ImGui::SetNextWindowSize(ImVec2(360, 0), ImGuiCond_FirstUseEver);
+void Editor::settings_window(VfEngine& e) {
+    ImGui::SetNextWindowSize(ImVec2(560 * m_ui.scale(), 520 * m_ui.scale()), ImGuiCond_FirstUseEver);
     if (!ImGui::Begin(m_title_settings.c_str(), &m_show_settings, ImGuiWindowFlags_NoDocking)) {
         ImGui::End();
         return;
     }
+    if (!m_show_settings) {
+        m_capture_action = Action::None; // closed while waiting for a key
+    }
+    if (!ImGui::BeginTabBar("##settings_tabs")) {
+        ImGui::End();
+        return;
+    }
+    if (ImGui::BeginTabItem(tr("Interface"))) {
+        interface_settings();
+        ImGui::EndTabItem();
+    }
+    if (ImGui::BeginTabItem(tr("Keys"))) {
+        keys_settings(e);
+        ImGui::EndTabItem();
+    } else {
+        m_capture_action = Action::None;
+    }
+    ImGui::EndTabBar();
+    ImGui::End();
+}
+
+void Editor::interface_settings() {
     const char* languages[] = {"Русский", "English"};
     int lang = m_ui.i18n().language() == ui::Language::Russian ? 0 : 1;
     if (ImGui::Combo(tr("Language"), &lang, languages, 2)) {
@@ -715,11 +744,21 @@ void Editor::settings_window() {
         m_ui.set_scale(static_cast<f32>(percent) / 100.0f);
         ImGui::MarkIniSettingsDirty();
     }
+    const char* themes[] = {tr("Dark"), tr("Light"), tr("High Contrast")};
+    int theme = static_cast<int>(m_ui.theme());
+    if (ImGui::Combo(tr("Theme"), &theme, themes, 3)) {
+        m_ui.set_theme(static_cast<ui::Theme>(theme));
+        m_theme_setting = ui::theme_code(m_ui.theme());
+        ImGui::MarkIniSettingsDirty();
+    }
+    if (ImGui::Checkbox(tr("Command names in tooltips"), &m_cmd_tooltips)) {
+        ImGui::MarkIniSettingsDirty();
+    }
+    tip(tr("Tooltips show the engine command a button runs: an agent can do the same through RPC"));
     if (ImGui::Button(tr("Reset Layout"))) {
         m_reset_layout = true;
     }
     ImGui::TextDisabled("%s", ImGui::GetIO().IniFilename);
-    ImGui::End();
 }
 
 void Editor::about_window() {
