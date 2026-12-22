@@ -189,7 +189,7 @@ bool WorldMeshes::store(const Gpu& gpu, const u32* head, u32 head_words, const s
 
 bool WorldMeshes::load_looks(const Gpu& gpu, const WorldScene& scene, u64 frame) {
     std::vector<std::string> warnings;
-    const WorldLooks looks = build_looks(*scene.registry, *scene.blocks, &warnings);
+    const WorldLooks looks = build_looks(*scene.registry, *scene.blocks, &warnings, scene.images);
     for (const std::string& w : warnings) {
         VF_WARN("render", "texture {}", w);
     }

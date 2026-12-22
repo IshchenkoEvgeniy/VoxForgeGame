@@ -866,7 +866,8 @@ render::Renderer* get_renderer(VfEngine& e, std::string* error) {
 }
 
 const char* shading_name(render::Shading s) {
-    return s == render::Shading::Solid ? "solid" : s == render::Shading::Studio ? "studio" : "sun";
+    constexpr const char* kNames[] = {"solid", "studio", "sun", "game"};
+    return kNames[static_cast<usize>(s)];
 }
 
 bool get_lighting(yyjson_val* p, render::Lighting* light, std::string* error) {
@@ -881,7 +882,9 @@ bool get_lighting(yyjson_val* p, render::Lighting* light, std::string* error) {
         }
         l.sun_yaw = static_cast<f32>(yyjson_get_num(yaw)) * kDeg;
         l.sun_pitch = static_cast<f32>(yyjson_get_num(pitch)) * kDeg;
-        l.shading = render::Shading::Sun;
+        if (l.shading != render::Shading::Game) {
+            l.shading = render::Shading::Sun;
+        }
     }
     std::string_view name = shading_name(l.shading);
     if (!params::get_str(p, "shading", &name, error, false) ||
@@ -889,13 +892,14 @@ bool get_lighting(yyjson_val* p, render::Lighting* light, std::string* error) {
         !params::get_bool(p, "glow", l.glow, &l.glow, error)) {
         return false;
     }
-    if (name != "solid" && name != "studio" && name != "sun") {
-        *error = "'shading' must be \"solid\", \"studio\" or \"sun\"";
+    if (name != "solid" && name != "studio" && name != "sun" && name != "game") {
+        *error = "'shading' must be \"solid\", \"studio\", \"sun\" or \"game\"";
         return false;
     }
     l.shading = name == "solid"    ? render::Shading::Solid
                 : name == "studio" ? render::Shading::Studio
-                                   : render::Shading::Sun;
+                : name == "sun"    ? render::Shading::Sun
+                                   : render::Shading::Game;
     *light = l;
     return true;
 }
@@ -922,7 +926,10 @@ void register_view_commands(VfEngine& e) {
          "Shading and overlays of the viewport. shading: solid (flat palette colours, for editing), studio "
          "(materials under a soft key light that follows the camera) or sun (materials under a sun fixed at "
          "sun "
-         "[yaw, pitch]); shadows and glow of emissive voxels belong to the last two. Overlays: grid (floor "
+         "[yaw, pitch]); shadows and glow of emissive voxels belong to these two; game: the sky, sun and "
+         "colours of "
+         "the voxel world, and the stand shows its blocks with the textures family.bake would write. "
+         "Overlays: grid (floor "
          "grid and axes, X red, Z blue), ao (voxel ambient occlusion), xray "
          "(the model see-through, selections visible behind it), selection (tint the selected voxels) and "
          "local "

@@ -73,7 +73,8 @@ struct Scene {
     std::vector<PartInstance> instances; // the parts to draw; ghosts after the others
     std::vector<Picture> pictures;
     Lighting light;
-    WorldScene world;         // shown instead of a model when `world.world` is set
+    WorldScene world;         // shown when `world.world` is set, together with `instances`
+    bool sky = true;          // behind a model in Shading::Game
     bool transparent = false; // offscreen: no background, the picture keeps alpha
 };
 

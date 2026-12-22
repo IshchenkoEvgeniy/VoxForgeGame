@@ -1,6 +1,7 @@
 #include "app/viewport.h"
 
 #include "app/engine.h"
+#include "app/stand.h"
 #include "core/log.h"
 #include "model/evaluate.h"
 #include "platform/platform.h"
@@ -498,6 +499,7 @@ render::Scene viewport_scene(VfEngine& e, bool evaluate) {
             s.selection_key = (d->id << 16) ^ part->id;
         }
     }
+    apply_game_look(e, &s);
     return s;
 }
 

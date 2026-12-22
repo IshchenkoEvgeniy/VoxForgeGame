@@ -356,6 +356,7 @@ constexpr Entry kRussian[] = {
     {"Shading", "Затенение"},
     {"Solid", "Простое"},
     {"Studio", "Студия"},
+    {"As in Game", "Как в игре"},
     {"Sun", "Солнце"},
     {"Shadows", "Тени"},
     {"Glow", "Свечение"},

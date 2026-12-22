@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/types.h"
+#include "model/image.h"
 #include "render/buffer.h"
 
 #include <span>
@@ -42,7 +43,8 @@ struct ModelQuad {
 static_assert(sizeof(ModelQuad) == 80);
 
 // The table and the pictures on the CPU. `size`: side of the pictures, a power of two up to 64.
-// Pictures that cannot be read become a checker; `warnings` says which.
+// Pictures come from files, or by file name from `images`; those that cannot be read become a checker;
+// `warnings` says which.
 struct WorldLooks {
     u32 size = 16;
     u32 layers = 0;
@@ -52,7 +54,7 @@ struct WorldLooks {
     static u32 layer_texels(u32 size);
 };
 WorldLooks build_looks(const world::VoxelRegistry& registry, const blocks::WorldBlocks& blocks,
-                       std::vector<std::string>* warnings);
+                       std::vector<std::string>* warnings, const model::ImageFiles* images = nullptr);
 // Bit per state: neighbours are seen through it (mesh_brick's `glass`).
 std::vector<u64> see_through_states(const world::VoxelRegistry& registry);
 

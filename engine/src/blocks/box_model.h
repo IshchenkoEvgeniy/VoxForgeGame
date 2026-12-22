@@ -62,9 +62,11 @@ struct BoxModel {
 // "element 3 'post': what is wrong"; true if the model can be shown and saved.
 [[nodiscard]] bool validate(const BoxModel& m, std::string* error);
 
-// `path` names the file in errors; textures are found relative to it. A missing picture is a warning.
+// `path` names the file in errors; textures are found relative to it, or by name in `images`.
+// A missing picture is a warning.
 [[nodiscard]] bool parse_box_model(std::string_view text, std::string_view path, BoxModel* out,
-                                   std::vector<std::string>* warnings, std::string* error);
+                                   std::vector<std::string>* warnings, std::string* error,
+                                   const model::ImageFiles* images = nullptr);
 std::string box_model_to_toml(const BoxModel& m, std::string_view path);
 // Blockbench projects (.bbmodel) and Java block models (.json). What has no counterpart is a warning.
 [[nodiscard]] bool import_blockbench(std::string_view json, std::string_view path, BoxModel* out,

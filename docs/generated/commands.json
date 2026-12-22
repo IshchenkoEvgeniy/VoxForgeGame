@@ -2957,7 +2957,8 @@
             "enum": [
               "solid",
               "studio",
-              "sun"
+              "sun",
+              "game"
             ],
             "type": "string"
           },
@@ -2971,7 +2972,7 @@
             "type": "integer"
           },
           "sun": {
-            "description": "[yaw, pitch] in degrees: where the sun stands (yaw 0: in front of the model); turns shading to sun",
+            "description": "[yaw, pitch] in degrees: where the sun stands (yaw 0: in front of the model); turns shading to sun, unless it is game",
             "items": {
               "type": "number"
             },
@@ -5929,7 +5930,7 @@
     },
     {
       "cost": "cheap",
-      "doc": "Shading and overlays of the viewport. shading: solid (flat palette colours, for editing), studio (materials under a soft key light that follows the camera) or sun (materials under a sun fixed at sun [yaw, pitch]); shadows and glow of emissive voxels belong to the last two. Overlays: grid (floor grid and axes, X red, Z blue), ao (voxel ambient occlusion), xray (the model see-through, selections visible behind it), selection (tint the selected voxels) and local (Local view: show only these parts; [] shows all; the model itself does not change). Without params returns the current values.",
+      "doc": "Shading and overlays of the viewport. shading: solid (flat palette colours, for editing), studio (materials under a soft key light that follows the camera) or sun (materials under a sun fixed at sun [yaw, pitch]); shadows and glow of emissive voxels belong to these two; game: the sky, sun and colours of the voxel world, and the stand shows its blocks with the textures family.bake would write. Overlays: grid (floor grid and axes, X red, Z blue), ao (voxel ambient occlusion), xray (the model see-through, selections visible behind it), selection (tint the selected voxels) and local (Local view: show only these parts; [] shows all; the model itself does not change). Without params returns the current values.",
       "flags": [
         "ai_exposed"
       ],
@@ -5964,7 +5965,8 @@
             "enum": [
               "solid",
               "studio",
-              "sun"
+              "sun",
+              "game"
             ],
             "type": "string"
           },
@@ -5972,7 +5974,7 @@
             "type": "boolean"
           },
           "sun": {
-            "description": "[yaw, pitch] in degrees: where the sun stands (yaw 0: in front of the model); turns shading to sun",
+            "description": "[yaw, pitch] in degrees: where the sun stands (yaw 0: in front of the model); turns shading to sun, unless it is game",
             "items": {
               "type": "number"
             },
@@ -6107,7 +6109,8 @@
             "enum": [
               "solid",
               "studio",
-              "sun"
+              "sun",
+              "game"
             ],
             "type": "string"
           },
@@ -6115,7 +6118,7 @@
             "type": "boolean"
           },
           "sun": {
-            "description": "[yaw, pitch] in degrees: where the sun stands (yaw 0: in front of the model); turns shading to sun",
+            "description": "[yaw, pitch] in degrees: where the sun stands (yaw 0: in front of the model); turns shading to sun, unless it is game",
             "items": {
               "type": "number"
             },
