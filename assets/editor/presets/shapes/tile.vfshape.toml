@@ -1,0 +1,9 @@
+format = 1
+name = "tile"
+description = "Thin floor tile or carpet"
+params = { thickness = 1 }
+
+[[element]]
+name = "body"
+from = [0, 0, 0]
+to = [16, "=thickness", 16]

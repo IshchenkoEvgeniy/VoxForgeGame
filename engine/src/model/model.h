@@ -56,6 +56,7 @@ struct Part {
     std::vector<Modifier> modifiers; // applied in order to the source, without changing it
     u32 next_modifier_id = 1;
     PartResult result; // derived: not saved, not hashed
+    Affine placed;     // derived too: where a view puts the part (faces of box models, app/boxes.h)
 
     bool modified() const { // has an enabled modifier
         for (const Modifier& m : modifiers) {

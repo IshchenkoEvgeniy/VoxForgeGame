@@ -214,7 +214,15 @@ bool start_rpc(VfEngine& e, std::string* error) {
 bool start_editor(VfEngine& e, std::string* error) {
     const std::string& file = e.args.editor_file;
     const bool vox = file.size() > 4 && file.compare(file.size() - 4, 4, ".vox") == 0;
-    const char* command = file.empty() ? "model.new" : vox ? "model.import" : "model.open";
+    const std::string_view name(file);
+    const char* command = file.empty()                         ? "model.new"
+                          : vox                                ? "model.import"
+                          : name.ends_with(blocks::kBenchExt)  ? "bench.open"
+                          : name.ends_with(blocks::kFamilyExt) ? "family.open"
+                          : name.ends_with(".vfmodel.toml")    ? "model.open"
+                          : name.ends_with(".toml") || name.ends_with(".bbmodel") || name.ends_with(".json")
+                              ? "box.open"
+                              : "model.open";
     JsonWriter params;
     params.begin_object();
     if (!file.empty()) {
@@ -230,6 +238,12 @@ bool start_editor(VfEngine& e, std::string* error) {
     if (r != VF_OK) {
         *error = std::format("--editor: {} failed: {}", command, *error);
         return false;
+    }
+    if (name.ends_with(blocks::kFamilyExt)) { // a family is shown on the stand
+        JsonWriter ignored;
+        if (execute_command(e, "user", "bench.layout", nullptr, ignored, error) != VF_OK) {
+            VF_WARN("editor", "bench.layout: {}", *error);
+        }
     }
     VF_INFO("editor", "editing {}", file.empty() ? std::string("a new model") : file);
     if (e.window) { // headless --editor only opens the model (agents work through commands)
@@ -460,7 +474,7 @@ int engine_run() {
     }
 
     int exit_code = 0;
-    if (!load_voxel_content(e, args.content)) {
+    if (!load_voxel_content(e, args.content) || !load_block_content(e, args.content)) {
         VF_ERROR("engine", "content packs have errors (see above)");
         exit_code = 2;
     }

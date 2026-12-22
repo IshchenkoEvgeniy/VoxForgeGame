@@ -1,0 +1,81 @@
+# Block model (docs/architecture/08-persistence-content.md). Units: 1/16 of a block.
+texture_size = [32, 32]
+
+[textures]
+iron = "oak_fence_iron.png"
+rail = "oak_fence_rail.png"
+wood = "oak_fence_wood.png"
+
+[[element]]
+name = "post"
+from = [6, 0, 6]
+to = [10, 15, 10]
+faces = { all = { texture = "#wood" } }
+
+[[element]]
+name = "cap"
+from = [5.5, 15, 5.5]
+to = [10.5, 16, 10.5]
+faces = { all = { texture = "#rail" } }
+
+[[element]]
+name = "band"
+from = [5.75, 11, 5.75]
+to = [10.25, 12, 10.25]
+faces = { all = { texture = "#iron" } }
+
+[[element]]
+name = "rail_north"
+from = [7.25, 10, 0]
+to = [8.75, 13, 6]
+faces = { all = { texture = "#rail" } }
+when = { north = true }
+
+[[element]]
+name = "rail_north"
+from = [7.25, 4, 0]
+to = [8.75, 7, 6]
+faces = { all = { texture = "#rail" } }
+when = { north = true }
+
+[[element]]
+name = "rail_south"
+from = [7.25, 10, 10]
+to = [8.75, 13, 16]
+faces = { all = { texture = "#rail" } }
+when = { south = true }
+
+[[element]]
+name = "rail_south"
+from = [7.25, 4, 10]
+to = [8.75, 7, 16]
+faces = { all = { texture = "#rail" } }
+when = { south = true }
+
+[[element]]
+name = "rail_west"
+from = [0, 10, 7.25]
+to = [6, 13, 8.75]
+faces = { all = { texture = "#rail" } }
+when = { west = true }
+
+[[element]]
+name = "rail_west"
+from = [0, 4, 7.25]
+to = [6, 7, 8.75]
+faces = { all = { texture = "#rail" } }
+when = { west = true }
+
+[[element]]
+name = "rail_east"
+from = [10, 10, 7.25]
+to = [16, 13, 8.75]
+faces = { all = { texture = "#rail" } }
+when = { east = true }
+
+[[element]]
+name = "rail_east"
+from = [10, 4, 7.25]
+to = [16, 7, 8.75]
+faces = { all = { texture = "#rail" } }
+when = { east = true }

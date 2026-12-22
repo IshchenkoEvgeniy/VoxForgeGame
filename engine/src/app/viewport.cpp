@@ -135,6 +135,9 @@ void model_instances(const model::Model& m, const model::Pose* pose, const model
                 in.transform = bones[i];
             }
         }
+        if (!p.placed.identity()) {
+            in.transform = in.transform * p.placed;
+        }
         out->push_back(in);
     }
 }

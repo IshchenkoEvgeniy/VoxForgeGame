@@ -21,6 +21,8 @@ constexpr ActionContext E = ActionContext::Edit;
 constexpr ActionContext O = ActionContext::Object;
 constexpr ActionContext B = ActionContext::Both;
 constexpr ActionContext P = ActionContext::Pose;
+constexpr ActionContext T = ActionContext::Stand;
+constexpr ActionContext X = ActionContext::Boxes;
 
 // Indexed by Action. Defaults follow Blender where it has the action, pixel editors for the tools
 // (ADR-035), and ADR-036 for Object mode.
@@ -107,6 +109,21 @@ constexpr ActionInfo kActions[] = {
     {"pose.previous_frame", "Previous Frame", P, "view.timeline", {k(Key::Left), kNone}},
     {"pose.next_key", "Next Key", P, "view.timeline", {k(Key::Up), kNone}},
     {"pose.previous_key", "Previous Key", P, "view.timeline", {k(Key::Down), kNone}},
+    {"stand.place", "Place Blocks", T, "bench.place", {k(Key::B), kNone}},
+    {"stand.erase", "Erase Blocks", T, "bench.place", {k(Key::E), kNone}},
+    {"stand.pick", "Pick a Block", T, "", {k(Key::I), kNone}},
+    {"stand.use", "Use Blocks", T, "bench.interact", {k(Key::U), kNone}},
+    {"stand.rotate", "Turn the Block", T, "", {k(Key::R), kNone}},
+    {"stand.next_state", "Next State", T, "", {k(Key::T), kNone}},
+    {"stand.layout", "Lay Out the Stand", T, "bench.layout", {k(Key::L), kNone}},
+    {"stand.check", "Check the Stand", T, "bench.check", {k(Key::C), kNone}},
+    {"box.edit", "Edit Boxes", X, "box.set", {k(Key::V), kNone}},
+    {"box.paint", "Paint Pixels", X, "box.texture.paint", {k(Key::B), kNone}},
+    {"box.fill", "Fill Area", X, "box.texture.paint", {k(Key::K), kNone}},
+    {"box.pick", "Pick Colour", X, "", {k(Key::I), kNone}},
+    {"box.add", "Add Box", X, "box.add", {k(Key::A, kModShift), kNone}},
+    {"box.duplicate", "Duplicate Box", X, "box.add", {k(Key::D, kModShift), kNone}},
+    {"box.delete", "Delete Box", X, "box.remove", {k(Key::X), k(Key::Delete)}},
 };
 static_assert(std::size(kActions) == kActionCount, "one entry per Action");
 
@@ -234,6 +251,10 @@ bool contexts_overlap(ActionContext a, ActionContext b) {
     if (a == ActionContext::Global || b == ActionContext::Global || a == b) {
         return true;
     }
+    const auto alone = [](ActionContext c) { return c == ActionContext::Stand || c == ActionContext::Boxes; };
+    if (alone(a) || alone(b)) {
+        return false;
+    }
     return a == ActionContext::Both || b == ActionContext::Both;
 }
 
@@ -261,12 +282,15 @@ bool Keymap::is_default(Action a) const {
 }
 
 Action Keymap::find(KeyBinding b, bool object_mode, bool pose_mode) const {
+    return find(b, pose_mode     ? ActionContext::Pose
+                   : object_mode ? ActionContext::Object
+                                 : ActionContext::Edit);
+}
+
+Action Keymap::find(KeyBinding b, ActionContext mode) const {
     if (!b.bound()) {
         return Action::None;
     }
-    const ActionContext mode = pose_mode     ? ActionContext::Pose
-                               : object_mode ? ActionContext::Object
-                                             : ActionContext::Edit;
     for (u32 i = 1; i < kActionCount; ++i) {
         if (!contexts_overlap(kActions[i].context, mode)) {
             continue;

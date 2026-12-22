@@ -1,0 +1,17 @@
+format = 1
+name = "column"
+description = "Full block with an axis: logs, columns"
+axis = "axis"
+material_rotates = true
+tags = ["block"]
+properties = { axis = ["x", "y", "z"] }
+default = { axis = "y" }
+
+[[rule]]
+type = "orient"
+axis = "face"
+
+[[element]]
+name = "body"
+from = [0, 0, 0]
+to = [16, 16, 16]

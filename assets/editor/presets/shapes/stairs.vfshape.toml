@@ -1,0 +1,51 @@
+format = 1
+name = "stairs"
+description = "Stairs rising towards `facing`; corners follow the neighbours"
+rotate = "facing"
+flip = { half = "top" }
+properties = { facing = ["north", "east", "south", "west"], half = ["bottom", "top"], shape = ["straight", "inner_l", "inner_r", "outer_l", "outer_r"] }
+params = { steps = 2 } # 1, 2, 4, 8 or 16
+
+[[rule]]
+type = "orient"
+facing = "look"
+half = "hit"
+
+[[rule]]
+type = "stair_corner"
+
+# Step i is 16 / steps high and starts i steps from the front.
+[[element]]
+name = "step"
+repeat = "=steps"
+from = [0, "=i * 16 / steps", 0]
+to = [16, "=(i + 1) * 16 / steps", "=16 - i * 16 / steps"]
+when = { shape = ["straight", "inner_l", "inner_r"] }
+
+[[element]]
+name = "side_left"
+repeat = "=steps"
+from = [0, "=i * 16 / steps", 0]
+to = ["=16 - i * 16 / steps", "=(i + 1) * 16 / steps", 16]
+when = { shape = "inner_l" }
+
+[[element]]
+name = "side_right"
+repeat = "=steps"
+from = ["=i * 16 / steps", "=i * 16 / steps", 0]
+to = [16, "=(i + 1) * 16 / steps", 16]
+when = { shape = "inner_r" }
+
+[[element]]
+name = "corner_left"
+repeat = "=steps"
+from = [0, "=i * 16 / steps", 0]
+to = ["=16 - i * 16 / steps", "=(i + 1) * 16 / steps", "=16 - i * 16 / steps"]
+when = { shape = "outer_l" }
+
+[[element]]
+name = "corner_right"
+repeat = "=steps"
+from = ["=i * 16 / steps", "=i * 16 / steps", 0]
+to = [16, "=(i + 1) * 16 / steps", "=16 - i * 16 / steps"]
+when = { shape = "outer_r" }

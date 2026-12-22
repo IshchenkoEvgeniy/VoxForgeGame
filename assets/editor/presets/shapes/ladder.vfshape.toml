@@ -1,0 +1,21 @@
+format = 1
+name = "ladder"
+description = "Ladder on the wall behind it"
+rotate = "facing"
+properties = { facing = ["north", "east", "south", "west"] }
+
+[[rule]]
+type = "orient"
+facing = "face"
+
+[[element]]
+name = "rail"
+repeat = 2
+from = ["=2 + i * 10", 0, 14]
+to = ["=4 + i * 10", 16, 16]
+
+[[element]]
+name = "rung"
+repeat = 4
+from = [4, "=1 + i * 4", 14]
+to = [12, "=3 + i * 4", 15]

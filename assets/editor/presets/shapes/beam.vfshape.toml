@@ -1,0 +1,17 @@
+format = 1
+name = "beam"
+description = "Beam or thin post along an axis"
+axis = "axis"
+material_rotates = true
+properties = { axis = ["x", "y", "z"] }
+default = { axis = "y" }
+params = { width = 8 }
+
+[[rule]]
+type = "orient"
+axis = "face"
+
+[[element]]
+name = "body"
+from = ["=8 - width / 2", 0, "=8 - width / 2"]
+to = ["=8 + width / 2", 16, "=8 + width / 2"]

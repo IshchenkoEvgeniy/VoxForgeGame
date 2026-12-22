@@ -1,0 +1,31 @@
+format = 1
+name = "fence"
+description = "Post with rails to the neighbours"
+collision_height = 24
+tags = ["fence"]
+properties = { north = [false, true], east = [false, true], south = [false, true], west = [false, true] }
+params = { post = 4, rail = 2, rail_height = 3, rail_low = 6, rail_high = 12 } # post and rail: even widths
+
+[[rule]]
+type = "connect_sides"
+tags = ["fence", "gate"]
+full_face = true
+
+[[element]]
+name = "post"
+from = ["=8 - post / 2", 0, "=8 - post / 2"]
+to = ["=8 + post / 2", 16, "=8 + post / 2"]
+
+[[element]]
+name = "rail_low"
+each_side = true
+from = ["=8 - rail / 2", "=rail_low", 0]
+to = ["=8 + rail / 2", "=rail_low + rail_height", "=8 - post / 2"]
+when = { north = true }
+
+[[element]]
+name = "rail_high"
+each_side = true
+from = ["=8 - rail / 2", "=rail_high", 0]
+to = ["=8 + rail / 2", "=rail_high + rail_height", "=8 - post / 2"]
+when = { north = true }

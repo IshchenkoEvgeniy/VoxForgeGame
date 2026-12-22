@@ -1,0 +1,124 @@
+#pragma once
+
+#include "blocks/shape.h"
+#include "model/model.h"
+
+#include <memory>
+
+// Block families (*.vfblocks.toml): one material in many shapes. Everything below the source data
+// is derived: change a colour or a template and every member changes (ADR-038, ADR-051).
+namespace vf::blocks {
+
+constexpr u32 kFamilyFormatVersion = 1;
+constexpr std::string_view kFamilyExt = ".vfblocks.toml";
+constexpr std::string_view kShapeExt = ".vfshape.toml";
+
+// The material of a slot: a 16x16x16 cube of voxels the shape is cut from, so the pattern goes on
+// from block to block. Drawn as a model, or generated from a colour.
+struct SlotMaterial {
+    std::string slot = "main";
+    std::string pattern = "solid"; // solid, planks, log, stone, bricks
+    std::string color = "#a0a0a0";
+    std::string color2; // bark, mortar; empty: from `color`
+    std::string model;  // a .vfmodel.toml of 16x16x16 voxels instead of the pattern (relative to the family)
+    friend bool operator==(const SlotMaterial&, const SlotMaterial&) = default;
+};
+bool is_pattern(std::string_view name);
+
+// A member: a shape and what differs from it.
+struct Member {
+    std::string shape;
+    std::string name;             // empty: <family>_<shape>
+    std::vector<Param> params;    // over the family's
+    std::vector<Property> values; // allowed values of properties (a slab without `double`)
+    bool own_rules = false, own_tags = false;
+    std::vector<Rule> rules; // instead of the shape's, with own_rules
+    std::vector<std::string> tags;
+};
+
+struct Family {
+    std::string name;
+    std::string path; // empty: never saved
+    std::vector<SlotMaterial> material;
+    std::vector<Param> params; // for every member whose shape has them
+    std::vector<Member> members;
+};
+
+struct StateGeometry {
+    std::vector<Box> boxes;
+    std::vector<u16> voxels; // kCellVoxels indices into BlockSet::palette, order x, z, y (fastest first)
+    u8 full_faces = 0;       // bit per Dir: this side covers the neighbour's completely
+    u8 height = 0;           // top of the geometry
+};
+constexpr usize cell_index(IVec3 p) {
+    return static_cast<usize>(p.x + p.z * kCell + p.y * kCell * kCell);
+}
+
+// A block type of a family, ready to use: states, geometry, rules resolved to property indices.
+struct BlockType {
+    std::string name; // "oak_stairs"
+    Shape shape;      // with the member's params, values, tags and rules
+    std::vector<StateGeometry> states;
+    std::vector<u64> tags; // hashes
+    struct BoundRule {
+        Rule::Kind kind;
+        std::vector<u64> tags;
+        bool full_face = false;
+        i32 property = -1;
+        i32 sides[4] = {-1, -1, -1, -1};
+        i32 up = -1;
+        const Rule* rule = nullptr; // in shape.rules
+    };
+    std::vector<BoundRule> rules;
+    i32 facing = -1, half = -1, corner = -1, axis = -1, interact = -1, tall = -1; // property indices
+
+    std::span<const Property> props() const { return shape.properties; }
+    u32 count() const { return static_cast<u32>(states.size()); }
+    const std::string& value(u32 state, i32 prop) const {
+        const u32 p = static_cast<u32>(prop);
+        return shape.properties[p].values[state_value(shape.properties, state, p)];
+    }
+    // Sets a property by text; false if it has no such value (or prop is -1).
+    bool set(u32* state, i32 prop, std::string_view value) const;
+    u8 dir(u32 state) const;                 // of `facing`; North without one
+    std::string state_name(u32 state) const; // "oak_stairs[facing=north,...]"
+    // "facing=north,half=top" over the default state.
+    bool parse_state(std::string_view text, u32* state, std::string* error) const;
+    BlockType() = default;
+    BlockType(const BlockType&) = delete;
+    BlockType& operator=(const BlockType&) = delete;
+};
+
+// A family built from its source.
+struct BlockSet {
+    std::vector<model::PaletteEntry> palette; // [0] empty
+    std::vector<std::unique_ptr<BlockType>> types;
+    std::vector<std::string> warnings; // slots without a material, ...
+    const BlockType* find(std::string_view name) const;
+};
+
+bool valid_family_name(std::string_view name);
+std::string member_name(const Family& f, const Member& m);
+[[nodiscard]] bool parse_family(std::string_view text, std::string_view path, Family* out,
+                                std::string* error);
+std::string family_to_toml(const Family& f);
+[[nodiscard]] bool build_family(const Family& f, std::span<const Shape> shapes, BlockSet* out,
+                                std::string* error);
+
+// The runtime form (chapter 08): block types and models with boxes and `when`.
+struct BakedElement {
+    std::string name, slot;
+    IVec3 from, to;
+    std::vector<Condition> when; // properties limited to some of their values
+};
+std::vector<BakedElement> bake_elements(const BlockType& t);
+struct BakedFile {
+    std::string path; // relative to the pack: voxels/oak.toml, models/oak_stairs.toml
+    std::string text;
+};
+constexpr std::string_view kBakedHeader = "# Generated by family.bake"; // such files are overwritten
+std::vector<BakedFile> bake_family(const Family& f, const BlockSet& set);
+
+u64 tag_hash(std::string_view s);
+
+} // namespace vf::blocks

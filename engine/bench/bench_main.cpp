@@ -306,6 +306,31 @@ void run_modifier(Bench& b) { // forget the key: the whole stack is computed aga
     vf::model::evaluate(m, &b.e.jobs);
 }
 
+// The planks family (7 shapes, 239 states) on its stand.
+void bench_family(Bench& b) {
+    std::string error;
+    vf::blocks::Family f;
+    f.name = "oak";
+    f.material.push_back({"main", "planks", "#b08650", "", ""});
+    for (const char* shape : {"block", "slab", "stairs", "fence", "gate", "wall", "tile"}) {
+        f.members.emplace_back();
+        f.members.back().shape = shape;
+    }
+    vf::blocks::Library& lib = b.e.blocks.library;
+    if (!lib.init(&error) || !lib.put_family(std::move(f), false, &error)) {
+        std::printf("family: %s\n", error.c_str());
+    }
+}
+
+void bench_layout(Bench& b) {
+    std::string error;
+    const std::vector<const vf::blocks::LoadedFamily*> all{b.e.blocks.library.families()[0].get()};
+    if (!b.e.blocks.bench.layout(all, &error)) {
+        std::printf("layout: %s\n", error.c_str());
+    }
+    b.e.blocks.open = true;
+}
+
 // A ball of 131k triangles, 1 unit in radius: the usual size of a downloaded model.
 const vf::model::Rig& bench_rig() {
     using namespace vf::model;
@@ -692,6 +717,71 @@ std::vector<Case> cases() {
              run_model_command(b, "model.brush", b.calls[k * 2 + (round & 1)]);
          },
          1000, 20},
+        {"blocks.build_family", "planks family rebuilt after an edit: 7 shapes, 239 states", 30.0,
+         [](Bench& b) { bench_family(b); },
+         [](Bench& b, u64) { return b.e.blocks.library.families()[0]->blocks.types.size() == 7; },
+         [](Bench& b) {
+             std::string error;
+             (void)b.e.blocks.library.put_family(b.e.blocks.library.families()[0]->source, true, &error);
+         },
+         50, 5},
+        {"blocks.stand_rebuild", "layout of the planks stand with its rules, shown as voxels again", 60.0,
+         [](Bench& b) { bench_family(b); },
+         [](Bench& b, u64) { return b.e.models.active()->model.parts[0].volume.count() > 0; },
+         [](Bench& b) {
+             bench_layout(b);
+             b.e.blocks.shown_revision = 0;
+             vf::sync_stand(b.e, true);
+         },
+         20, 2},
+        {"boxes.paint", "one pixel of a 32 px texture on a model of 64 boxes, shown again", 5.0,
+         [](Bench& b) {
+             if (!b.e.commands.find("box.new")) {
+                 vf::register_box_commands(b.e);
+             }
+             std::string list;
+             for (int k = 0; k < 64; ++k) {
+                 list += (k ? "," : "") +
+                         ("{\"from\":[" + std::to_string(k % 8 * 2) + ",0," + std::to_string(k / 8 * 2) +
+                          "],\"to\":[" + std::to_string(k % 8 * 2 + 1) + ",16," +
+                          std::to_string(k / 8 * 2 + 1) + "]}");
+             }
+             run_model_command(b, "box.new", "{\"discard\":true}");
+             run_model_command(b, "box.texture.add",
+                               "{\"slot\":\"main\",\"size\":[32,32],\"color\":\"#806040\"}");
+             run_model_command(b, "box.add", "{\"elements\":[" + list + "]}");
+         },
+         [](Bench& b, u64) { return b.e.boxes.plates.size() == 384 && b.e.boxes.undo.size() > 2; },
+         [](Bench& b) {
+             run_model_command(b, "box.texture.paint",
+                               b.iteration & 1
+                                   ? "{\"slot\":\"main\",\"points\":[[9,9]],\"color\":\"#ff0000\"}"
+                                   : "{\"slot\":\"main\",\"points\":[[9,9]],\"color\":\"#00ff00\"}");
+         },
+         200, 5},
+        {"blocks.place", "one block placed and removed on the planks stand: rules, voxels", 1.0,
+         [](Bench& b) {
+             bench_family(b);
+             bench_layout(b);
+             vf::sync_stand(b.e, true);
+         },
+         [](Bench& b, u64) { return b.e.models.active()->model.parts[0].volume.count() > 0; },
+         [](Bench& b) {
+             std::string error;
+             const vf::blocks::LoadedFamily* f = nullptr;
+             vf::blocks::Cell c;
+             vf::blocks::Bench& s = b.e.blocks.bench;
+             (void)b.e.blocks.library.resolve("oak_wall", &f, &c, &error);
+             s.begin();
+             (void)s.place({1, 4, 1}, *f, c, &error);
+             s.commit(false);
+             vf::sync_stand(b.e, false);
+             s.begin();
+             s.erase({1, 4, 1});
+             s.commit(false);
+             vf::sync_stand(b.e, false);
+         },
+         200, 20},
         {"modifier.hollow_256", "hollow with 2-voxel walls, whole 256^3 part, all threads", 30.0,
          [](Bench& b) { bench_modifier(b, vf::model::ModifierType::Hollow, {{{2}}}); },
          [](Bench& b, u64) { return b.e.models.active()->model.parts[0].result.volume.count() > 0; },

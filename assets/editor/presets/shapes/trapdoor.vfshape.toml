@@ -1,0 +1,25 @@
+format = 1
+name = "trapdoor"
+description = "Hatch at the floor or the ceiling, hinged at the side behind it"
+rotate = "facing"
+flip = { half = "top" }
+interact = "open"
+properties = { facing = ["north", "east", "south", "west"], half = ["bottom", "top"], open = [false, true] }
+params = { thickness = 3 }
+
+[[rule]]
+type = "orient"
+facing = "look_opposite"
+half = "hit"
+
+[[element]]
+name = "closed"
+from = [0, 0, 0]
+to = [16, "=thickness", 16]
+when = { open = false }
+
+[[element]]
+name = "opened"
+from = [0, 0, "=16 - thickness"]
+to = [16, 16, 16]
+when = { open = true }

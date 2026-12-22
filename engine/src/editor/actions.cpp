@@ -83,6 +83,10 @@ const char* context_label(ActionContext c) {
         return "Edit Mode";
     case ActionContext::Object:
         return "Object Mode";
+    case ActionContext::Stand:
+        return "Stand";
+    case ActionContext::Boxes:
+        return "Boxes";
     case ActionContext::Pose:
         return "Pose Mode";
     default:
@@ -120,7 +124,10 @@ void Editor::hotkeys(VfEngine& e, const platform::WindowEvents& ev) {
         return;
     }
     for (u32 i = 0; i < ev.key_count; ++i) {
-        const Action a = m_keymap.find({ev.keys[i].key, ev.keys[i].mods}, m_object_mode, m_pose_mode);
+        const Action a =
+            stand_active(e)   ? m_keymap.find({ev.keys[i].key, ev.keys[i].mods}, ActionContext::Stand)
+            : boxes_active(e) ? m_keymap.find({ev.keys[i].key, ev.keys[i].mods}, ActionContext::Boxes)
+                              : m_keymap.find({ev.keys[i].key, ev.keys[i].mods}, m_object_mode, m_pose_mode);
         if (a != Action::None) {
             do_action(e, a, ev);
         }
@@ -132,6 +139,12 @@ void Editor::hotkeys(VfEngine& e, const platform::WindowEvents& ev) {
 
 bool Editor::action_available(VfEngine& e, Action a) const {
     const ActionContext c = action_info(a).context;
+    if (stand_active(e) || c == ActionContext::Stand) {
+        return stand_active(e) && (c == ActionContext::Global || c == ActionContext::Stand);
+    }
+    if (boxes_active(e) || c == ActionContext::Boxes) {
+        return boxes_active(e) && (c == ActionContext::Global || c == ActionContext::Boxes);
+    }
     if ((c == ActionContext::Edit && (m_object_mode || m_pose_mode)) ||
         (c == ActionContext::Pose && !m_pose_mode)) {
         return false;
@@ -162,6 +175,25 @@ void Editor::do_action(VfEngine& e, Action a, const platform::WindowEvents& ev) 
     case Action::None:
     case Action::Count:
         break;
+    case Action::StandPlace:
+    case Action::StandErase:
+    case Action::StandPick:
+    case Action::StandUse:
+    case Action::StandRotate:
+    case Action::StandNextState:
+    case Action::StandLayout:
+    case Action::StandCheck:
+        stand_action(e, a);
+        break;
+    case Action::BoxEdit:
+    case Action::BoxPaint:
+    case Action::BoxFill:
+    case Action::BoxPick:
+    case Action::BoxAdd:
+    case Action::BoxDuplicate:
+    case Action::BoxDelete:
+        box_action(e, a);
+        break;
     case Action::FileNew:
         new_model(e);
         break;
@@ -169,17 +201,25 @@ void Editor::do_action(VfEngine& e, Action a, const platform::WindowEvents& ev) 
         open_dialog(false);
         break;
     case Action::FileSave:
-        if (d) {
+        if (stand_active(e)) {
+            save_stand(e, false);
+        } else if (boxes_active(e)) {
+            save_box(e, false);
+        } else if (d) {
             save(e, d->id, false);
         }
         break;
     case Action::FileSaveAs:
-        if (d) {
+        if (stand_active(e)) {
+            save_stand(e, true);
+        } else if (boxes_active(e)) {
+            save_box(e, true);
+        } else if (d) {
             save(e, d->id, true);
         }
         break;
     case Action::FileSaveIncremental:
-        if (d) {
+        if (d && !stand_active(e) && !boxes_active(e)) {
             save(e, d->id, false, true);
         }
         break;
@@ -204,10 +244,14 @@ void Editor::do_action(VfEngine& e, Action a, const platform::WindowEvents& ev) 
         repeat_last(e, ev);
         break;
     case Action::ToggleMode:
-        set_mode(e, !m_object_mode);
+        if (!stand_active(e) && !boxes_active(e)) {
+            set_mode(e, !m_object_mode);
+        }
         break;
     case Action::TogglePose:
-        set_pose_mode(e, !m_pose_mode);
+        if (!stand_active(e) && !boxes_active(e)) {
+            set_pose_mode(e, !m_pose_mode);
+        }
         break;
     case Action::LocalView:
         local_view(e);
@@ -517,7 +561,8 @@ void Editor::keys_settings(VfEngine& /*e*/) {
     ImGui::TableSetupColumn("##reset", ImGuiTableColumnFlags_WidthFixed, ImGui::GetFrameHeight());
     ImGui::TableHeadersRow();
     const ActionContext order[] = {ActionContext::Global, ActionContext::Both, ActionContext::Edit,
-                                   ActionContext::Object, ActionContext::Pose};
+                                   ActionContext::Object, ActionContext::Pose, ActionContext::Stand,
+                                   ActionContext::Boxes};
     for (const ActionContext ctx : order) {
         bool header = false;
         for (u32 i = 1; i < kActionCount; ++i) {

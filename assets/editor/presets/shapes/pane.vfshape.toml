@@ -1,0 +1,23 @@
+format = 1
+name = "pane"
+description = "Thin pane or grating joined to the neighbours"
+tags = ["pane"]
+properties = { north = [false, true], east = [false, true], south = [false, true], west = [false, true] }
+params = { thickness = 2 }
+
+[[rule]]
+type = "connect_sides"
+tags = ["pane", "wall"]
+full_face = true
+
+[[element]]
+name = "post"
+from = ["=8 - thickness / 2", 0, "=8 - thickness / 2"]
+to = ["=8 + thickness / 2", 16, "=8 + thickness / 2"]
+
+[[element]]
+name = "side"
+each_side = true
+from = ["=8 - thickness / 2", 0, 0]
+to = ["=8 + thickness / 2", 16, "=8 - thickness / 2"]
+when = { north = true }

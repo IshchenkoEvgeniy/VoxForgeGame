@@ -1,0 +1,62 @@
+format = 1
+name = "door"
+description = "Door of two blocks. Closed, it stands at the side you came from"
+rotate = "facing"
+tall = "half"
+interact = "open"
+properties = { facing = ["north", "east", "south", "west"], half = ["lower", "upper"], hinge = ["left", "right"], open = [false, true] }
+params = { thickness = 3, handle = 14 }
+
+[[rule]]
+type = "orient"
+facing = "look"
+
+[[rule]]
+type = "pair"
+property = "half"
+
+[[element]]
+name = "leaf"
+from = [0, 0, "=16 - thickness"]
+to = [16, 32, 16]
+when = { open = false }
+
+[[element]]
+name = "handle_right"
+slot = "accent"
+from = [13, "=handle", "=15 - thickness"]
+to = [14, "=handle + 3", "=16 - thickness"]
+when = { open = false, hinge = "left" }
+
+[[element]]
+name = "handle_left"
+slot = "accent"
+from = [2, "=handle", "=15 - thickness"]
+to = [3, "=handle + 3", "=16 - thickness"]
+when = { open = false, hinge = "right" }
+
+[[element]]
+name = "leaf_open_left"
+from = [0, 0, 0]
+to = ["=thickness", 32, 16]
+when = { open = true, hinge = "left" }
+
+[[element]]
+name = "handle_open_left"
+slot = "accent"
+from = ["=thickness", "=handle", 2]
+to = ["=thickness + 1", "=handle + 3", 3]
+when = { open = true, hinge = "left" }
+
+[[element]]
+name = "leaf_open_right"
+from = ["=16 - thickness", 0, 0]
+to = [16, 32, 16]
+when = { open = true, hinge = "right" }
+
+[[element]]
+name = "handle_open_right"
+slot = "accent"
+from = ["=15 - thickness", "=handle", 2]
+to = ["=16 - thickness", "=handle + 3", 3]
+when = { open = true, hinge = "right" }

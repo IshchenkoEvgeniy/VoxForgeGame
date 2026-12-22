@@ -5,6 +5,37 @@
 
 | Команда | Вид | Владелец | Описание |
 |---|---|---|---|
+| [`bench.ascii_slice`](#benchascii_slice) | query | engine | A layer of the stand as text, a character per block. |
+| [`bench.check`](#benchcheck) | query | engine | Looks for mistakes: in every state of the families on the stand (or of `family`) empty or badly turned geometry, slots that flicker, low collision; on the stand one-sided connections, lost door halves, unknown blocks. `coverage`: how many states of each block the stand shows. |
+| [`bench.clear`](#benchclear) | command | engine | Empties the stand (one undo step). |
+| [`bench.fill`](#benchfill) | command | engine | Fills a box of the stand (min, max inclusive) with a block or air. |
+| [`bench.info`](#benchinfo) | query | engine | The stand: size, number of blocks, models, file, hash. |
+| [`bench.inspect`](#benchinspect) | query | engine | A block of the stand: its state, which rules fired and why, covered sides, boxes. |
+| [`bench.interact`](#benchinteract) | command | engine | Uses a block: opens a door or a gate, presses a button. |
+| [`bench.layout`](#benchlayout) | command | engine | Clears the stand and arranges what checks the blocks of a family (default: of all open ones): their free states, fences and walls in lines, corners, T and crosses, next to full blocks and gates, stairs in inner and outer rings. The stand grows if needed. One undo step. |
+| [`bench.model.add`](#benchmodeladd) | command | engine | Puts a voxel model (a character, a chest) on the floor of a block, turned to `facing`, at rest or as it is at `frame` of `clip`. Neighbour rules do not see it. bench.show reads changed files again. |
+| [`bench.model.remove`](#benchmodelremove) | command | engine | Takes a model off the stand. |
+| [`bench.new`](#benchnew) | command | engine | Opens an empty test stand for blocks (default 24 x 12 x 24) and shows it. x east, y up, z south. An unsaved stand is replaced only with discard = true. |
+| [`bench.open`](#benchopen) | command | engine | Opens a stand (.vfbench.toml) and the families it uses. |
+| [`bench.place`](#benchplace) | command | engine | Places blocks ("air" removes) as a person would: `look` (where the person looks), `face` (the clicked side) and `hit_y` turn the block by its rules, unless the state names the property. Neighbours adapt: fences join, stairs make corners, doors take both halves. raw = true: exactly the given states, no rules. |
+| [`bench.redo`](#benchredo) | command | engine | Repeats what bench.undo took back. |
+| [`bench.save`](#benchsave) | command | engine | Saves the stand as .vfbench.toml (default: its own file). |
+| [`bench.show`](#benchshow) | control | engine | Shows the stand in the viewport (its tab may have been closed); mannequin puts a 1.8 m figure next to it. |
+| [`bench.undo`](#benchundo) | command | engine | Undoes the last change of the stand or of a family. |
+| [`box.add`](#boxadd) | command | engine | Adds boxes, in 1/16 of a block; angles in degrees about X, Y, Z around origin. One undo step. |
+| [`box.info`](#boxinfo) | query | engine | The open box model: textures, elements with faces and UV. |
+| [`box.new`](#boxnew) | command | engine | Starts a block model of boxes with textures: for what does not fit the 16-voxel grid of families (plants, thin and turned parts). The block is 0..16 on each axis, north is -Z. texture_size: pixels of new textures. |
+| [`box.open`](#boxopen) | command | engine | Opens a block model (models/*.toml), a Blockbench project (*.bbmodel) or a Java block model (*.json). |
+| [`box.redo`](#boxredo) | command | engine | Repeats what box.undo took back. |
+| [`box.remove`](#boxremove) | command | engine | Removes boxes. |
+| [`box.save`](#boxsave) | command | engine | Saves the model and its changed textures (PNG, in the textures/ of a pack or next to the model). |
+| [`box.set`](#boxset) | command | engine | Changes the given fields of boxes. One undo step; continue = true joins the previous box.set. |
+| [`box.show`](#boxshow) | command | engine | Shows the model in the viewport, as in a block state: elements whose `when` differs are hidden. |
+| [`box.texture.add`](#boxtextureadd) | command | engine | Adds a texture: a file, or a new picture of one colour. |
+| [`box.texture.paint`](#boxtexturepaint) | command | engine | Paints pixels: pencil (points), line (through points), rect (two corners, filled), fill (area of one colour), replace (the colour everywhere). continue = true joins the last stroke in the history. |
+| [`box.texture.pixels`](#boxtexturepixels) | query | engine | A texture as text: a letter per colour, '.' is see-through. |
+| [`box.texture.remove`](#boxtextureremove) | command | engine | Removes a texture from the model; its file stays. |
+| [`box.undo`](#boxundo) | command | engine | Undoes the last change of the box model. |
 | [`cmd.describe`](#cmddescribe) | query | engine | Full description of one command: doc, flags, cost and the JSON Schema of its params. |
 | [`cmd.list`](#cmdlist) | query | engine | Lists all commands and queries (engine and game) with one-line docs, sorted by name. |
 | [`ecs.components`](#ecscomponents) | query | engine | Lists component types (engine and game) with size, tag flag and live entity count; with schema=true also their JSON Schema. |
@@ -19,6 +50,16 @@
 | [`events.list`](#eventslist) | query | engine | Lists event channels with capacity per tick, events retained (last two ticks) and totals sent and dropped; with schema=true also their JSON Schema. |
 | [`events.read`](#eventsread) | query | engine | The newest retained events of a channel (events live two ticks), oldest first, each with the tick it was sent in. |
 | [`events.send`](#eventssend) | command | engine | Sends events as if a system had sent them (missing fields take defaults). Systems see them in their next run. |
+| [`family.bake`](#familybake) | command | engine | Writes a family into a content pack in the runtime form: voxels/<family>.toml (types and states) and models/<block>.toml (boxes with conditions). Overwrites only files it made itself. |
+| [`family.close`](#familyclose) | command | engine | Closes a family. Its blocks on the stand turn into magenta cubes until it is opened again. |
+| [`family.info`](#familyinfo) | query | engine | A family in detail: material, and for every block its properties, parameters, tags and neighbour rules. |
+| [`family.list`](#familylist) | query | engine | Open block families and their blocks. |
+| [`family.new`](#familynew) | command | engine | Makes a block family: one material in many shapes. By default a block, slab, stairs, fence, gate, wall and tile of planks. Blocks are named <family>_<shape>. |
+| [`family.open`](#familyopen) | command | engine | Opens a family file (.vfblocks.toml). |
+| [`family.put`](#familyput) | command | engine | Adds a block to a family (`shape`), or changes one (`block`): its parameters, allowed values of properties, tags and neighbour rules. `tags` and `rules` replace those of the shape; null brings them back. Rules: connect_sides {tags, full_face}, stair_corner, in_line {property, tags}, pair {property}, orient {facing: look\|look_opposite\|face, half: hit, axis: face}. |
+| [`family.remove`](#familyremove) | command | engine | Removes a block from a family. |
+| [`family.save`](#familysave) | command | engine | Saves a family as .vfblocks.toml (default: its own file). |
+| [`family.set`](#familyset) | command | engine | Changes the material of a family and the parameters of all its blocks; every block and the stand follow. Only the given keys change. |
 | [`game.reload`](#gamereload) | control | engine | Reloads the game module from disk now (state in engine resources survives). |
 | [`gpu.info`](#gpuinfo) | query | engine | The GPU in use (a discrete one is preferred): name, type, driver, Vulkan version, validation layers. Headless, the first call starts an offscreen GPU device. |
 | [`log.read`](#logread) | query | engine | Reads recent log records (newest `limit` matching, oldest first). Poll with since_seq = previous next_seq. |
@@ -108,6 +149,9 @@
 | [`resource.get`](#resourceget) | query | engine | Reads a resource as JSON; with schema=true also returns its JSON Schema. |
 | [`resource.list`](#resourcelist) | query | engine | Lists world resources (engine and game singletons). |
 | [`resource.set`](#resourceset) | command | engine | Changes fields of a game resource (partial update, validated against its schema). Journaled. |
+| [`shape.list`](#shapelist) | query | engine | Shape templates of block families: stairs, fence, door, ... with their states, parameters (in 1/16 of a block) and tags. With `shape`: one of them, also its neighbour rules and material slots. |
+| [`shape.load`](#shapeload) | command | engine | Adds a shape template from a .vfshape.toml file, or replaces the one of the same name; open families that use it are rebuilt. |
+| [`shape.preview`](#shapepreview) | command | engine | Opens one state of a shape as a new model: a part per element, the palette named by material slots. To draw a template by hand, change it, save it as a model and name the file in `model` of a .vfshape.toml. |
 | [`sim.pause`](#simpause) | control | engine | Pauses the simulation (ticks stop; RPC keeps working). |
 | [`sim.resume`](#simresume) | control | engine | Resumes real-time simulation. |
 | [`sim.set_speed`](#simset_speed) | control | engine | Sets the real-time speed multiplier (1 = tick_rate ticks per second). Ignored with --fast. |
@@ -141,6 +185,325 @@
 | [`world.stream_status`](#worldstream_status) | query | engine | Terrain and seed of the world, sources of interest, loaded, parked (edited, out of interest) and requested chunks. idle: every wanted chunk is loaded. |
 | [`world.terrains`](#worldterrains) | query | engine | Terrains of the loaded content packs (<pack>/worldgen/*.toml). |
 | [`world.voxel_types`](#worldvoxel_types) | query | engine | Voxel types of the loaded content packs with their properties, flags and slice symbols. |
+
+## `bench.ascii_slice`
+
+A layer of the stand as text, a character per block.
+
+Вид: query · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `y` | integer ≥ 0 | `0` |  |
+
+## `bench.check`
+
+Looks for mistakes: in every state of the families on the stand (or of `family`) empty or badly turned geometry, slots that flicker, low collision; on the stand one-sided connections, lost door halves, unknown blocks. `coverage`: how many states of each block the stand shows.
+
+Вид: query · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `family` | string | — |  |
+
+## `bench.clear`
+
+Empties the stand (one undo step).
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+Без параметров.
+
+## `bench.fill`
+
+Fills a box of the stand (min, max inclusive) with a block or air.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `block` | string | **обязателен** |  |
+| `max` | array of integer | **обязателен** | opposite corner, inclusive |
+| `min` | array of integer | **обязателен** | corner in blocks |
+
+## `bench.info`
+
+The stand: size, number of blocks, models, file, hash.
+
+Вид: query · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+Без параметров.
+
+## `bench.inspect`
+
+A block of the stand: its state, which rules fired and why, covered sides, boxes.
+
+Вид: query · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `pos` | array of integer | **обязателен** | [x, y, z] in blocks |
+
+## `bench.interact`
+
+Uses a block: opens a door or a gate, presses a button.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `pos` | array of integer | **обязателен** | [x, y, z] in blocks |
+
+## `bench.layout`
+
+Clears the stand and arranges what checks the blocks of a family (default: of all open ones): their free states, fences and walls in lines, corners, T and crosses, next to full blocks and gates, stairs in inner and outer rings. The stand grows if needed. One undo step.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `family` | string | — |  |
+
+## `bench.model.add`
+
+Puts a voxel model (a character, a chest) on the floor of a block, turned to `facing`, at rest or as it is at `frame` of `clip`. Neighbour rules do not see it. bench.show reads changed files again.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `clip` | string | — |  |
+| `facing` | "north" / "east" / "south" / "west" | `"south"` |  |
+| `frame` | integer ≥ 0 | `0` |  |
+| `path` | string | **обязателен** | *.vfmodel.toml |
+| `pos` | array of integer | **обязателен** | [x, y, z] in blocks |
+
+## `bench.model.remove`
+
+Takes a model off the stand.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `index` | integer ≥ 0 | **обязателен** | place in the models of bench.info |
+
+## `bench.new`
+
+Opens an empty test stand for blocks (default 24 x 12 x 24) and shows it. x east, y up, z south. An unsaved stand is replaced only with discard = true.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `discard` | boolean | `false` |  |
+| `size` | array of integer | — |  |
+
+## `bench.open`
+
+Opens a stand (.vfbench.toml) and the families it uses.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `discard` | boolean | `false` |  |
+| `path` | string | **обязателен** |  |
+
+## `bench.place`
+
+Places blocks ("air" removes) as a person would: `look` (where the person looks), `face` (the clicked side) and `hit_y` turn the block by its rules, unless the state names the property. Neighbours adapt: fences join, stairs make corners, doors take both halves. raw = true: exactly the given states, no rules.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `cells` | array of object | **обязателен** |  |
+| `face` | "north" / "east" / "south" / "west" / "up" / "down" | `"up"` |  |
+| `hit_y` | number 0..1 | `0` |  |
+| `look` | "north" / "east" / "south" / "west" | `"north"` |  |
+| `raw` | boolean | `false` |  |
+
+## `bench.redo`
+
+Repeats what bench.undo took back.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+Без параметров.
+
+## `bench.save`
+
+Saves the stand as .vfbench.toml (default: its own file).
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `path` | string | — |  |
+
+## `bench.show`
+
+Shows the stand in the viewport (its tab may have been closed); mannequin puts a 1.8 m figure next to it.
+
+Вид: control · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `mannequin` | boolean | — |  |
+
+## `bench.undo`
+
+Undoes the last change of the stand or of a family.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+Без параметров.
+
+## `box.add`
+
+Adds boxes, in 1/16 of a block; angles in degrees about X, Y, Z around origin. One undo step.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `elements` | array of object | **обязателен** |  |
+
+## `box.info`
+
+The open box model: textures, elements with faces and UV.
+
+Вид: query · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+Без параметров.
+
+## `box.new`
+
+Starts a block model of boxes with textures: for what does not fit the 16-voxel grid of families (plants, thin and turned parts). The block is 0..16 on each axis, north is -Z. texture_size: pixels of new textures.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `discard` | boolean | `false` |  |
+| `name` | string | — |  |
+| `texture_size` | array of integer 1..256 | `[16,16]` |  |
+
+## `box.open`
+
+Opens a block model (models/*.toml), a Blockbench project (*.bbmodel) or a Java block model (*.json).
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `discard` | boolean | `false` |  |
+| `path` | string | **обязателен** |  |
+
+## `box.redo`
+
+Repeats what box.undo took back.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+Без параметров.
+
+## `box.remove`
+
+Removes boxes.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `indices` | array of integer ≥ 0 | **обязателен** |  |
+
+## `box.save`
+
+Saves the model and its changed textures (PNG, in the textures/ of a pack or next to the model).
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `path` | string | — | <name>.toml |
+
+## `box.set`
+
+Changes the given fields of boxes. One undo step; continue = true joins the previous box.set.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `continue` | boolean | `false` |  |
+| `elements` | array of object | **обязателен** |  |
+
+## `box.show`
+
+Shows the model in the viewport, as in a block state: elements whose `when` differs are hidden.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `state` | object | — | property: value; {} shows everything |
+
+## `box.texture.add`
+
+Adds a texture: a file, or a new picture of one colour.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `color` | string | — | #rrggbb, #rrggbbaa or none |
+| `path` | string | — |  |
+| `size` | array of integer 1..256 | — |  |
+| `slot` | string | **обязателен** |  |
+
+## `box.texture.paint`
+
+Paints pixels: pencil (points), line (through points), rect (two corners, filled), fill (area of one colour), replace (the colour everywhere). continue = true joins the last stroke in the history.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `color` | string | **обязателен** |  |
+| `continue` | boolean | `false` |  |
+| `points` | array of array of integer | **обязателен** |  |
+| `slot` | string | **обязателен** |  |
+| `tool` | "pencil" / "line" / "rect" / "fill" / "replace" | `"pencil"` |  |
+
+## `box.texture.pixels`
+
+A texture as text: a letter per colour, '.' is see-through.
+
+Вид: query · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `slot` | string | **обязателен** |  |
+
+## `box.texture.remove`
+
+Removes a texture from the model; its file stays.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `slot` | string | **обязателен** |  |
+
+## `box.undo`
+
+Undoes the last change of the box model.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+Без параметров.
 
 ## `cmd.describe`
 
@@ -287,6 +650,122 @@ Sends events as if a system had sent them (missing fields take defaults). System
 |---|---|---|---|
 | `events` | array of object | **обязателен** |  |
 | `name` | string | **обязателен** |  |
+
+## `family.bake`
+
+Writes a family into a content pack in the runtime form: voxels/<family>.toml (types and states) and models/<block>.toml (boxes with conditions). Overwrites only files it made itself.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `family` | string | — | family name (default: the only open one) |
+| `pack` | string | **обязателен** | folder with pack.toml |
+
+## `family.close`
+
+Closes a family. Its blocks on the stand turn into magenta cubes until it is opened again.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `family` | string | — | family name (default: the only open one) |
+
+## `family.info`
+
+A family in detail: material, and for every block its properties, parameters, tags and neighbour rules.
+
+Вид: query · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `family` | string | — | family name (default: the only open one) |
+
+## `family.list`
+
+Open block families and their blocks.
+
+Вид: query · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+Без параметров.
+
+## `family.new`
+
+Makes a block family: one material in many shapes. By default a block, slab, stairs, fence, gate, wall and tile of planks. Blocks are named <family>_<shape>.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `color` | string | — | #rrggbb |
+| `color2` | string | — | seams, bark or mortar |
+| `material` | object | — | slot -> { pattern: solid\|planks\|log\|stone\|bricks, color: #rrggbb, color2 } or { model: 16x16x16 .vfmodel.toml }; null removes the slot |
+| `name` | string | **обязателен** |  |
+| `params` | object | — | shape parameters in voxels, 1/16 of a block; null: the default |
+| `pattern` | "solid" / "planks" / "log" / "stone" / "bricks" | `"planks"` |  |
+| `shapes` | array of string | — | see shape.list |
+
+## `family.open`
+
+Opens a family file (.vfblocks.toml).
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `path` | string | **обязателен** |  |
+
+## `family.put`
+
+Adds a block to a family (`shape`), or changes one (`block`): its parameters, allowed values of properties, tags and neighbour rules. `tags` and `rules` replace those of the shape; null brings them back. Rules: connect_sides {tags, full_face}, stair_corner, in_line {property, tags}, pair {property}, orient {facing: look|look_opposite|face, half: hit, axis: face}.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `block` | string | — | the block to change |
+| `family` | string | — | family name (default: the only open one) |
+| `name` | string | — | new name; <family>_<shape> without one |
+| `params` | object | — | shape parameters in voxels, 1/16 of a block; null: the default |
+| `rules` | any | — |  |
+| `shape` | string | — |  |
+| `tags` | any | — |  |
+| `values` | object | — | property -> values it keeps, {"half":["bottom","top"]} |
+
+## `family.remove`
+
+Removes a block from a family.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `block` | string | **обязателен** |  |
+| `family` | string | — | family name (default: the only open one) |
+
+## `family.save`
+
+Saves a family as .vfblocks.toml (default: its own file).
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `family` | string | — | family name (default: the only open one) |
+| `path` | string | — |  |
+
+## `family.set`
+
+Changes the material of a family and the parameters of all its blocks; every block and the stand follow. Only the given keys change.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `family` | string | — | family name (default: the only open one) |
+| `material` | object | — | slot -> { pattern: solid\|planks\|log\|stone\|bricks, color: #rrggbb, color2 } or { model: 16x16x16 .vfmodel.toml }; null removes the slot |
+| `params` | object | — | shape parameters in voxels, 1/16 of a block; null: the default |
 
 ## `game.reload`
 
@@ -1442,6 +1921,38 @@ Changes fields of a game resource (partial update, validated against its schema)
 |---|---|---|---|
 | `name` | string | **обязателен** |  |
 | `value` | object | **обязателен** | fields to change |
+
+## `shape.list`
+
+Shape templates of block families: stairs, fence, door, ... with their states, parameters (in 1/16 of a block) and tags. With `shape`: one of them, also its neighbour rules and material slots.
+
+Вид: query · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `shape` | string | — |  |
+
+## `shape.load`
+
+Adds a shape template from a .vfshape.toml file, or replaces the one of the same name; open families that use it are rebuilt.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `path` | string | **обязателен** |  |
+
+## `shape.preview`
+
+Opens one state of a shape as a new model: a part per element, the palette named by material slots. To draw a template by hand, change it, save it as a model and name the file in `model` of a .vfshape.toml.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `params` | object | — | shape parameters in voxels, 1/16 of a block; null: the default |
+| `shape` | string | **обязателен** |  |
+| `state` | string | — | facing=east,half=top; the rest at defaults |
 
 ## `sim.pause`
 

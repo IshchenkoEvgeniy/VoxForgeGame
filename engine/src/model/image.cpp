@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <format>
 #include <stb_image.h>
+#include <stb_image_write.h>
 #include <unordered_map>
 
 namespace vf::model {
@@ -144,6 +145,17 @@ bool load_image(std::string_view path, Image* out, std::string* error) {
         return false;
     }
     return true;
+}
+
+std::string encode_png(const Image& img) {
+    std::string out;
+    const auto append = [](void* ctx, void* data, int size) {
+        static_cast<std::string*>(ctx)->append(static_cast<const char*>(data), static_cast<usize>(size));
+    };
+    if (!stbi_write_png_to_func(append, &out, img.width, img.height, 4, img.pixels.data(), img.width * 4)) {
+        out.clear();
+    }
+    return out;
 }
 
 Image resize_image(const Image& img, i32 width, i32 height) {

@@ -1,6 +1,7 @@
 #include "model/model.h"
 
 #include <bit>
+#include <cmath>
 #include <cstring>
 
 namespace vf::model {
@@ -196,7 +197,16 @@ IBox Model::bounds() const {
             continue;
         }
         const IBox b = p.shown().bounds();
-        if (!b.empty()) {
+        if (!b.empty() && !p.placed.identity()) {
+            for (u32 i = 0; i < 8; ++i) {
+                const Vec3 c = p.placed.point({static_cast<f32>(i & 1 ? b.max.x + 1 : b.min.x),
+                                               static_cast<f32>(i & 2 ? b.max.y + 1 : b.min.y),
+                                               static_cast<f32>(i & 4 ? b.max.z + 1 : b.min.z)});
+                IVec3 v{static_cast<i32>(std::floor(c[0])), static_cast<i32>(std::floor(c[1])),
+                        static_cast<i32>(std::floor(c[2]))};
+                out.extend(IBox::point(v));
+            }
+        } else if (!b.empty()) {
             out.extend(IBox{b.min + p.offset, b.max + p.offset});
         }
     }

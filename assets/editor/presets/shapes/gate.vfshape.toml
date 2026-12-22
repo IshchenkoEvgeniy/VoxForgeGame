@@ -1,0 +1,69 @@
+format = 1
+name = "gate"
+description = "Fence gate: opens, lowered between walls"
+rotate = "facing"
+interact = "open"
+collision_height = 24
+tags = ["gate"]
+tag_sides = ["east", "west"]
+properties = { facing = ["north", "east", "south", "west"], in_wall = [false, true], open = [false, true] }
+params = { rail = 2, rail_height = 3, rail_low = 6, rail_high = 12, drop = 3 }
+
+[[rule]]
+type = "orient"
+facing = "look"
+
+[[rule]]
+type = "in_line"
+property = "in_wall"
+tags = ["wall"]
+
+[[element]]
+name = "post_left"
+from = [0, "=5 - in_wall * drop", "=8 - rail / 2"]
+to = [2, "=16 - in_wall * drop", "=8 + rail / 2"]
+
+[[element]]
+name = "post_right"
+from = [14, "=5 - in_wall * drop", "=8 - rail / 2"]
+to = [16, "=16 - in_wall * drop", "=8 + rail / 2"]
+
+[[element]]
+name = "bar_low"
+from = [2, "=rail_low - in_wall * drop", "=8 - rail / 2"]
+to = [14, "=rail_low + rail_height - in_wall * drop", "=8 + rail / 2"]
+when = { open = false }
+
+[[element]]
+name = "bar_high"
+from = [2, "=rail_high - in_wall * drop", "=8 - rail / 2"]
+to = [14, "=rail_high + rail_height - in_wall * drop", "=8 + rail / 2"]
+when = { open = false }
+
+[[element]]
+name = "middle"
+from = [6, "=rail_low + rail_height - in_wall * drop", "=8 - rail / 2"]
+to = [10, "=rail_high - in_wall * drop", "=8 + rail / 2"]
+when = { open = false }
+
+# Open: both leaves swing towards `facing`.
+[[element]]
+name = "leaf_low"
+repeat = 2
+from = ["=i * 14", "=rail_low - in_wall * drop", 1]
+to = ["=i * 14 + 2", "=rail_low + rail_height - in_wall * drop", "=8 - rail / 2"]
+when = { open = true }
+
+[[element]]
+name = "leaf_high"
+repeat = 2
+from = ["=i * 14", "=rail_high - in_wall * drop", 1]
+to = ["=i * 14 + 2", "=rail_high + rail_height - in_wall * drop", "=8 - rail / 2"]
+when = { open = true }
+
+[[element]]
+name = "leaf_end"
+repeat = 2
+from = ["=i * 14", "=rail_low + rail_height - in_wall * drop", 1]
+to = ["=i * 14 + 2", "=rail_high - in_wall * drop", 3]
+when = { open = true }

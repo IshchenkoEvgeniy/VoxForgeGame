@@ -1,0 +1,35 @@
+# Block family (docs/architecture/11-voxel-editor.md)
+format = 1
+name = "oak"
+
+[material.accent]
+pattern = "solid"
+color = "#5a5c64"
+
+[material.main]
+pattern = "planks"
+color = "#b08650"
+
+[[block]]
+shape = "block"
+
+[[block]]
+shape = "slab"
+
+[[block]]
+shape = "stairs"
+
+[[block]]
+shape = "fence"
+
+[[block]]
+shape = "gate"
+
+[[block]]
+shape = "door"
+
+[[block]]
+shape = "trapdoor"
+
+[[block]]
+shape = "ladder"

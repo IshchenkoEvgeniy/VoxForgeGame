@@ -1,0 +1,15 @@
+format = 1
+name = "slab_vertical"
+description = "Slab standing at one side of the block"
+rotate = "facing"
+properties = { facing = ["north", "east", "south", "west"] }
+params = { thickness = 8 }
+
+[[rule]]
+type = "orient"
+facing = "look"
+
+[[element]]
+name = "body"
+from = [0, 0, 0]
+to = [16, 16, "=thickness"]
