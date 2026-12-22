@@ -20,7 +20,7 @@
 #include <stdint.h>
 
 #define VF_ABI_MAJOR 0u
-#define VF_ABI_MINOR 7u
+#define VF_ABI_MINOR 8u
 
 #if defined(_WIN32)
 #define VF_DLL_EXPORT __declspec(dllexport)
@@ -356,7 +356,8 @@ typedef struct VfTransform {
     float scale; /* default 1                                                            */
 } VfTransform;
 
-/* Moves the transform every tick (POST_TICK), through everything: no collisions yet. */
+/* Moves the transform every tick (POST_TICK): through everything, or, with a core:body, along what it
+ * meets. */
 #define VF_COMPONENT_VELOCITY "core:velocity"
 typedef struct VfVelocity {
     VfVec3 linear; /* metres per second, world axes                                      */
@@ -405,6 +406,33 @@ typedef struct VfPersistent {
 /* Tag: never sleeps and never goes with its chunk (the hero). */
 #define VF_COMPONENT_AWAKE "core:awake"
 
+/* An upright box that collides with voxels: gravity, sliding along walls, steps, ladders. Moves the
+ * transform by core:velocity and stops the velocity at what it hits. Bodies pass through each other. */
+#define VF_COMPONENT_BODY "core:body"
+#define VF_BODY_GROUND    0x01u /* stands on something                                      */
+#define VF_BODY_WALL      0x02u /* something stopped it sideways in this tick               */
+#define VF_BODY_CEILING   0x04u
+#define VF_BODY_CLIMB     0x08u /* at a climbable block: no gravity, sinks at most at climb */
+#define VF_BODY_FLUID     0x10u
+#define VF_BODY_WAITING   0x20u /* its chunk is not loaded: it does not move                */
+typedef struct VfBody {
+    float width;    /* metres; default 0.6                                                */
+    float height;   /* default 1.8                                                        */
+    float step;     /* height it walks up without a jump; default 0.6                     */
+    float gravity;  /* metres per second squared; default 24                              */
+    float climb;    /* fastest way down at a ladder, m/s; 0: does not climb; default 3    */
+    uint32_t flags; /* engine: VF_BODY_*                                                  */
+    float landed;   /* engine: speed it hit the ground with in this tick, 0 otherwise     */
+} VfBody;
+
+/* Where somebody looks: for view.follow and physics.raycast. The game turns it. */
+#define VF_COMPONENT_LOOK "core:look"
+typedef struct VfLook {
+    float yaw;   /* degrees like VfTransform::rot.y: 0 looks to +Z, 90 to +X              */
+    float pitch; /* degrees, up is positive                                               */
+    float eye;   /* metres above the feet; default 1.6                                    */
+} VfLook;
+
 /* An animation reached one of the events of its clip ("step", "hit"). */
 #define VF_EVENT_CLIP "core:clip_event"
 typedef struct VfClipEvent {
@@ -425,6 +453,74 @@ typedef struct VfNearHit {
     float distance;
     uint32_t pad;
 } VfNearHit;
+
+/* rays_cast: the first thing along a ray. Blocks by their real shape (over a slab, past an open door),
+ * entities by the box of their core:body. */
+#define VF_RAY_BLOCKS       0x1u
+#define VF_RAY_ENTITIES     0x2u
+#define VF_RAY_MAX_DISTANCE 256.0f
+#define VF_RAY_HIT_NONE     0u
+#define VF_RAY_HIT_BLOCK    1u
+#define VF_RAY_HIT_ENTITY   2u
+typedef struct VfRayQuery {
+    VfDVec3 origin;
+    VfVec3 dir;      /* any length but zero                                               */
+    float max;       /* metres, up to 256                                                 */
+    VfEntity ignore; /* whose eye it is                                                   */
+    uint32_t flags;  /* VF_RAY_*                                                          */
+    uint32_t pad;
+} VfRayQuery;
+typedef struct VfRayHit {
+    VfEntity entity;
+    VfIVec3 voxel;
+    uint32_t state; /* of the voxel                                                       */
+    uint32_t kind;  /* VF_RAY_HIT_*                                                       */
+    uint32_t face;  /* +X -X +Y -Y +Z -Z; 6: the ray starts inside                        */
+    float distance;
+    uint32_t pad;
+} VfRayHit;
+
+/* ===================================================================================== */
+/* Input and modes (docs/architecture/10)                                                 */
+/* ===================================================================================== */
+
+/* What the player does, not which key it is: "mygame:jump". People change the keys, commands and
+ * scenarios feed the same actions (input.action). */
+#define VF_ACTION_BUTTON 0u
+#define VF_ACTION_MOTION 1u /* two axes summed over a tick: the mouse                      */
+typedef struct VfActionDesc {
+    uint32_t struct_size;
+    VfStr name;
+    uint32_t kind;     /* VF_ACTION_*                                                     */
+    const VfStr* keys; /* defaults: "W", "Space", "Shift", "MouseLeft", "WheelUp", "MouseMove" */
+    uint32_t key_count;
+    const VfStr* modes; /* heard only while one of them is on top of the stack; none: always */
+    uint32_t mode_count;
+    VfStr command; /* run when it is pressed, also while the game stands still; may be empty */
+    VfStr command_args_json;
+    VfStr doc;
+} VfActionDesc;
+
+#define VF_ACTION_DOWN     0x1u
+#define VF_ACTION_PRESSED  0x2u /* went down since the last tick, even if it is up again    */
+#define VF_ACTION_RELEASED 0x4u
+typedef struct VfActionState {
+    VfStr name;
+    float x, y; /* motion since the last tick: pixels, right and down                     */
+    uint32_t flags;
+    uint32_t pad;
+} VfActionState;
+
+/* A mode of the game: playing, an open inventory, a pause. Modes lie in a stack; the top one hears the
+ * actions. Systems of a mode (VfSystemDesc::mode) run while it is anywhere in the stack. */
+#define VF_MODE_CAPTURE_MOUSE 0x1u /* hides the cursor and keeps it while on top            */
+#define VF_MODE_PAUSE         0x2u /* the simulation stands still while it is in the stack  */
+typedef struct VfModeDesc {
+    uint32_t struct_size;
+    VfStr name;
+    uint32_t flags; /* VF_MODE_*                                                          */
+    VfStr doc;
+} VfModeDesc;
 
 /* ===================================================================================== */
 /* Logging                                                                               */
@@ -592,6 +688,15 @@ typedef struct VfEngineApi {
     /* Live entities with these numbers (core:persistent); 0: unknown or asleep. As of tick start. */
     VfResult (*entities_by_number)(VfSystemCtx* ctx, const uint64_t* numbers, uint32_t n,
                                    VfEntity* out_entities);
+
+    /* --- v0.8: bodies, input, modes --- */
+    /* Systems need VF_SYSTEM_FLAG_VOXEL_READ. Entities stand where they were at the start of the tick. */
+    VfResult (*rays_cast)(VfSystemCtx* ctx, const VfRayQuery* queries, uint32_t n, VfRayHit* out_hits);
+    /* Inside init. Modes come before the actions and systems that name them. */
+    VfResult (*mode_define)(VfEngine* e, const VfModeDesc* desc);
+    VfResult (*action_register)(VfEngine* e, const VfActionDesc* desc);
+    /* Every action as it is in this tick, valid until the call returns. */
+    VfResult (*input_read)(VfSystemCtx* ctx, const VfActionState** out_actions, uint32_t* out_count);
 } VfEngineApi;
 
 /* ===================================================================================== */

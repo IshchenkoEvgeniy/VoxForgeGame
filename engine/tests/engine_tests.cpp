@@ -59,6 +59,7 @@ int main(int argc, char** argv) {
         {"box", run_box_tests},
         {"plan", run_plan_tests},
         {"entity", run_entity_tests},
+        {"physics", run_physics_tests},
     };
     for (const auto& g : groups) { // all, or the ones named on the command line
         bool wanted = argc < 2;

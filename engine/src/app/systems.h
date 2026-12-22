@@ -51,6 +51,7 @@ struct SystemEntry {
     std::vector<SystemAccess> access;        // components and resources, read or write
     std::vector<std::string> run_after;      // names of systems of the same phase
     std::vector<std::string> run_before;
+    std::string mode; // runs only while this mode is in the stack; empty: always
     VfSystemFn fn = nullptr;
     void* user = nullptr;
     u32 owner = kOwnerEngine;

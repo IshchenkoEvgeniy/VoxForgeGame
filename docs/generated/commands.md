@@ -66,8 +66,15 @@
 | [`family.set`](#familyset) | command | engine | Changes the material of a family and the parameters of all its blocks; every block and the stand follow. Only the given keys change. |
 | [`game.reload`](#gamereload) | control | engine | Reloads the game module from disk now (state in engine resources survives). |
 | [`gpu.info`](#gpuinfo) | query | engine | The GPU in use (a discrete one is preferred): name, type, driver, Vulkan version, validation layers. Headless, the first call starts an offscreen GPU device. |
+| [`input.action`](#inputaction) | command | engine | Does what a key would do, without a keyboard: taps a button action, holds it (hold true, later false) or moves a motion. The game sees it in the next tick. An error if the mode on top does not hear the action. |
+| [`input.bind`](#inputbind) | control | engine | Changes the keys of an action; without keys back to the defaults. In a window the choice is saved for the player; headless it lasts until the end. |
+| [`input.list`](#inputlist) | query | engine | Actions of the game: keys, modes they are heard in, whether they are down now. |
 | [`log.read`](#logread) | query | engine | Reads recent log records (newest `limit` matching, oldest first). Poll with since_seq = previous next_seq. |
 | [`mem.stats`](#memstats) | query | engine | Live bytes and allocations per memory tag. |
+| [`mode.list`](#modelist) | query | engine | Modes of the game and the stack of them, bottom first: the one on top hears the actions. |
+| [`mode.pop`](#modepop) | command | engine | Takes the mode on top away. |
+| [`mode.push`](#modepush) | command | engine | Puts a mode on top: an inventory or a pause over the game. |
+| [`mode.switch`](#modeswitch) | command | engine | Replaces the whole stack by one mode; an empty name: no mode, the window is a viewer. |
 | [`model.activate`](#modelactivate) | command | engine | Makes a model the default target of model.* commands. |
 | [`model.ascii_slice`](#modelascii_slice) | query | engine | One layer of the model as text: a character per voxel ('.' empty, legend maps characters to colours). Axis z reads like the front view, x like the right view, y like the top view. |
 | [`model.bone.add`](#modelboneadd) | command | engine | Adds a bone: `head` is the joint, `tail` only shows where the bone points (model coordinates, voxels; fractions allowed). `parts` follow the bone; a part without a bone follows its parent part. At rest a bone has the axes of the model. |
@@ -148,6 +155,8 @@
 | [`model.transform_selection`](#modeltransform_selection) | command | engine | Moves the selected voxels: mirror along an axis, rotate by quarter turns (right-hand rule) around the selection centre, then move by an offset; copy=true keeps the originals. The selection follows. |
 | [`model.tube`](#modeltube) | command | engine | A round tube through points: pipes, ropes, horns, branches. Each point may have its own radius. |
 | [`model.undo`](#modelundo) | command | engine | Undoes the last `steps` changes of the model (each editing command is one step). |
+| [`physics.raycast`](#physicsraycast) | query | engine | The first thing along a ray: a block by its real shape (over a slab, through an open door) or an entity with a core:body. From the eye of an entity along its core:look, or from pos along dir. Returns hit (none, block, entity), distance, the face it came through, point. |
+| [`physics.shape`](#physicsshape) | query | engine | What a voxel state is to a core:body (solid) and to a ray (outline): boxes [[min], [max]] in blocks. A fence is 1.5 high to a body. |
 | [`plan.get`](#planget) | query | engine | Everything about some cards: tasks, notes, arrows, place. |
 | [`plan.info`](#planinfo) | query | engine | The plan in short: how many cards have each status, groups, and a line per card (tasks: done/all, waits_for: cards before it that are not done). plan.get tells more about some of them. |
 | [`plan.layout`](#planlayout) | command | engine | Places all cards anew: what comes first is lower, groups are blocks. Moves what people have arranged by hand: ask first. |
@@ -163,6 +172,7 @@
 | [`profiler.tick_stats`](#profilertick_stats) | query | engine | Wall-clock tick durations since the last reset (the last 4096 ticks at most): mean, p50, p99 and max in ms. reset=true starts a new window after reading. Profiling only: logic never sees wall time. |
 | [`resource.get`](#resourceget) | query | engine | Reads a resource as JSON; with schema=true also returns its JSON Schema. |
 | [`resource.list`](#resourcelist) | query | engine | Lists world resources (engine and game singletons). |
+| [`resource.reload`](#resourcereload) | command | engine | Reads resources/*.toml of the content packs again: tune numbers of the game while it runs. All or nothing; fields that the files do not name keep their values. |
 | [`resource.set`](#resourceset) | command | engine | Changes fields of a game resource (partial update, validated against its schema). Journaled. |
 | [`shape.list`](#shapelist) | query | engine | Shape templates of block families: stairs, fence, door, ... with their states, parameters (in 1/16 of a block) and tags. With `shape`: one of them, also its neighbour rules and material slots. |
 | [`shape.load`](#shapeload) | command | engine | Adds a shape template from a .vfshape.toml file, or replaces the one of the same name; open families that use it are rebuilt. |
@@ -182,7 +192,7 @@
 | [`view.render`](#viewrender) | query | engine | Renders a model to a file with materials and light (shading default studio), fitted to the picture. .png: one picture; `views` directions around the model and `frames` moments of `clip` make a sprite sheet (a row per direction, a column per frame, one scale). .gif: plays `clip` (at its speed, or `frames` in total) and/or turns the model (turntable; the default without a clip). `yaw` and `pitch` (degrees) replace those of `view`. The viewport does not change; view.screenshot shows the viewport itself. |
 | [`view.screenshot`](#viewscreenshot) | query | engine | Renders the active model (or the world after view.world show) offscreen (works headless) to a PNG file: view=current (the viewport camera; default), a named view fitted to the model (front, back, right, left, top, bottom, three_quarter, three_quarter_back) or turntable4 (front, right, back, left from 30 degrees above, tiled 2x2). width/height per view (default 512); grid overrides the overlay. The viewport camera is not moved. window=true instead captures the editor window as it looks (viewport and interface panels; windowed engine only). |
 | [`view.timeline`](#viewtimeline) | control | engine | What the viewport shows of the animation: clip (id or name; 0: none) at frame (fractions between frames), play (runs in real time), pose (false: the parts at rest), onion [before, after, step]: ghosts of nearby frames. Giving a clip or a frame turns pose on. view.screenshot and view.pick see the same. Without params returns the current state. |
-| [`view.world`](#viewworld) | control | engine | Shows the voxel world in the viewport instead of the active model (the window without --editor starts so). show; cut: a height, voxels at it and above are hidden and the cut stone gets a dark lid (false: off); fly: free flight (Tab in the window: WASD, Q, E, right button to look). The world has a camera of its own: view.camera moves the one that is shown, frame=true fits it to the first source of interest or to the loaded chunks. view.screenshot and view.pick follow. Only the view changes. Without params returns the current state. |
+| [`view.world`](#viewworld) | control | engine | Shows the voxel world in the viewport instead of the active model (the window without --editor starts so). show; cut: a height, voxels at it and above are hidden and the cut stone gets a dark lid (false: off); fly: free flight (Tab in the window: WASD, Q, E, right button to look). The world has a camera of its own: view.camera moves the one that is shown, frame=true fits it to the first source of interest or to the loaded chunks. view.screenshot and view.pick follow. Only the view changes. follow: the camera hangs behind the eye of an entity with core:look, distance metres away or nearer if a block is in the way. Without params returns the current state. |
 | [`world.create`](#worldcreate) | command | engine | Replaces the voxel world by a new one: empty, filled on demand by a terrain (world.generate, world.interest.set). Without 'terrain' nothing is generated. Unsaved voxels are lost. |
 | [`world.create_chunks`](#worldcreate_chunks) | command | engine | Loads the chunks (32^3) that a box touches, filled with air; loaded chunks stay as they are. Voxels can be edited only in loaded chunks. At most 131072 chunks per call. |
 | [`world.fill_box`](#worldfill_box) | command | engine | Fills a box with one voxel state (or a value of another channel). Returns how many voxels changed. Fails without changes if a part of the box is not loaded. |
@@ -839,6 +849,37 @@ The GPU in use (a discrete one is preferred): name, type, driver, Vulkan version
 
 Без параметров.
 
+## `input.action`
+
+Does what a key would do, without a keyboard: taps a button action, holds it (hold true, later false) or moves a motion. The game sees it in the next tick. An error if the mode on top does not hear the action.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `action` | string | **обязателен** | mygame:jump, see input.list |
+| `hold` | boolean | — | true: down until hold=false; left out: a tap |
+| `motion` | array of number | — | [right, down] in pixels, for motions |
+
+## `input.bind`
+
+Changes the keys of an action; without keys back to the defaults. In a window the choice is saved for the player; headless it lasts until the end.
+
+Вид: control · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `action` | string | **обязателен** |  |
+| `keys` | array of string | — | W, Space, Shift, MouseLeft, WheelUp...; [] = no key |
+
+## `input.list`
+
+Actions of the game: keys, modes they are heard in, whether they are down now.
+
+Вид: query · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+Без параметров.
+
 ## `log.read`
 
 Reads recent log records (newest `limit` matching, oldest first). Poll with since_seq = previous next_seq.
@@ -860,6 +901,42 @@ Live bytes and allocations per memory tag.
 Вид: query · владелец: engine · стоимость: cheap · флаги: ai_exposed
 
 Без параметров.
+
+## `mode.list`
+
+Modes of the game and the stack of them, bottom first: the one on top hears the actions.
+
+Вид: query · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+Без параметров.
+
+## `mode.pop`
+
+Takes the mode on top away.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+Без параметров.
+
+## `mode.push`
+
+Puts a mode on top: an inventory or a pause over the game.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `mode` | string | **обязателен** | mygame:play, see mode.list |
+
+## `mode.switch`
+
+Replaces the whole stack by one mode; an empty name: no mode, the window is a viewer.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `mode` | string | **обязателен** | mygame:play, see mode.list |
 
 ## `model.activate`
 
@@ -1930,6 +2007,31 @@ Undoes the last `steps` changes of the model (each editing command is one step).
 | `model` | integer ≥ 1 | — | model id (default: the active model) |
 | `steps` | integer ≥ 1 | `1` |  |
 
+## `physics.raycast`
+
+The first thing along a ray: a block by its real shape (over a slab, through an open door) or an entity with a core:body. From the eye of an entity along its core:look, or from pos along dir. Returns hit (none, block, entity), distance, the face it came through, point.
+
+Вид: query · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `blocks` | boolean | `true` |  |
+| `dir` | array of number | — |  |
+| `entities` | boolean | `true` |  |
+| `entity` | integer ≥ 0 | — | who looks; it does not see itself |
+| `max` | number 0..256 | `5` | metres |
+| `pos` | array of number | — |  |
+
+## `physics.shape`
+
+What a voxel state is to a core:body (solid) and to a ray (outline): boxes [[min], [max]] in blocks. A fence is 1.5 high to a body.
+
+Вид: query · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `state` | string | **обязателен** | nature:oak_slab[half=top] |
+
 ## `plan.get`
 
 Everything about some cards: tasks, notes, arrows, place.
@@ -2072,6 +2174,14 @@ Reads a resource as JSON; with schema=true also returns its JSON Schema.
 Lists world resources (engine and game singletons).
 
 Вид: query · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+Без параметров.
+
+## `resource.reload`
+
+Reads resources/*.toml of the content packs again: tune numbers of the game while it runs. All or nothing; fields that the files do not name keep their values.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
 
 Без параметров.
 
@@ -2319,14 +2429,16 @@ What the viewport shows of the animation: clip (id or name; 0: none) at frame (f
 
 ## `view.world`
 
-Shows the voxel world in the viewport instead of the active model (the window without --editor starts so). show; cut: a height, voxels at it and above are hidden and the cut stone gets a dark lid (false: off); fly: free flight (Tab in the window: WASD, Q, E, right button to look). The world has a camera of its own: view.camera moves the one that is shown, frame=true fits it to the first source of interest or to the loaded chunks. view.screenshot and view.pick follow. Only the view changes. Without params returns the current state.
+Shows the voxel world in the viewport instead of the active model (the window without --editor starts so). show; cut: a height, voxels at it and above are hidden and the cut stone gets a dark lid (false: off); fly: free flight (Tab in the window: WASD, Q, E, right button to look). The world has a camera of its own: view.camera moves the one that is shown, frame=true fits it to the first source of interest or to the loaded chunks. view.screenshot and view.pick follow. Only the view changes. follow: the camera hangs behind the eye of an entity with core:look, distance metres away or nearer if a block is in the way. Without params returns the current state.
 
 Вид: control · владелец: engine · стоимость: cheap · флаги: ai_exposed
 
 | Параметр | Тип | По умолчанию | Описание |
 |---|---|---|---|
 | `cut` | any | — |  |
+| `distance` | number 0..64 | `4` |  |
 | `fly` | boolean | — |  |
+| `follow` | any | — | entity, or false |
 | `show` | boolean | — |  |
 
 ## `world.create`

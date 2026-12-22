@@ -29,6 +29,7 @@ pub mod entity;
 mod error;
 pub mod event;
 pub mod game;
+pub mod input;
 pub mod jobs;
 pub mod log;
 pub mod profile;
@@ -40,12 +41,14 @@ pub mod voxel;
 pub use command::{CmdCtx, Command, CommandKind, JsonOut};
 pub use ecs::{Bundle, Component, Entity};
 pub use entity::{
-    Anim, Attach, Awake, ClipEvent, ModelRef, NearHit, NearQuery, Persistent, Transform, Velocity,
+    Anim, Attach, Awake, Body, ClipEvent, Look, ModelRef, NearHit, NearQuery, Persistent, RayHit, RayQuery,
+    Transform, Velocity,
 };
 pub use error::{Error, Result};
 pub use event::Event;
 pub use game::SystemBuilder;
 pub use game::{App, Game};
+pub use input::Input;
 pub use query::{Iter, OptRead, OptWrite, Query, Read, Write};
 pub use schema::{DVec3, IBox, IVec3, Schema, StringId, Vec3};
 pub use system::{Phase, Resource, SimTime, SysCtx, SystemFn};

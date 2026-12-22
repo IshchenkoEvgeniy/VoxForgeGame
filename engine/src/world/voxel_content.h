@@ -12,6 +12,7 @@
 //   <pack>/voxels/*.toml   one table per type: [granite] is "<pack>:granite"
 //   <pack>/models/<type>.toml  the geometry of a type (chapter 08); without one it is a cube
 //   <pack>/textures/*.png  pictures of the types: textures = "granite" or "<pack>:granite"
+//   <pack>/resources/*.toml values of the game's resources: ["mygame:movement"] walk = 4.3
 //   <pack>/worldgen/*.toml terrain recipes (worldgen/terrain.h)
 // Loading is strict: unknown keys, missing references and wrong types are errors with file and line.
 namespace vf::world {
@@ -24,8 +25,9 @@ struct ContentFile {
 struct ContentPack {
     ContentFile manifest;
     std::vector<ContentFile> voxels;
-    std::vector<ContentFile> models;   // block models of types by file name, parsed by blocks/world_blocks.h
-    std::vector<ContentFile> worldgen; // parsed by worldgen/terrain.h
+    std::vector<ContentFile> models;    // block models of types by file name, parsed by blocks/world_blocks.h
+    std::vector<ContentFile> worldgen;  // parsed by worldgen/terrain.h
+    std::vector<ContentFile> resources; // applied by app/voxels.cpp once the game is there
     std::string dir;
     std::vector<std::string> textures; // names of textures/*.png without the extension, sorted
 };

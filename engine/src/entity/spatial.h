@@ -17,6 +17,7 @@ class SpatialIndex {
     struct Item {
         VfDVec3 pos;
         VfEntity entity;
+        f32 width = 0, height = 0; // of its core:body; 0: none
     };
     struct Cell { // a chunk with entities
         IVec3 chunk;
@@ -25,7 +26,7 @@ class SpatialIndex {
 
     void clear();
     // Positions outside the world's coordinates (or not a number) are left out.
-    void add(VfEntity e, const VfDVec3& pos);
+    void add(VfEntity e, const VfDVec3& pos, f32 width = 0, f32 height = 0);
     void build(); // after the last add
 
     const std::vector<Cell>& cells() const { return m_cells; }
@@ -34,7 +35,13 @@ class SpatialIndex {
     // The nearest q.max entities within q.radius that `accept` takes; nearest first, then by id.
     template <class F> u32 near(const VfNearQuery& q, VfNearHit* out, F&& accept) const;
 
+    // Calls fn(item) for everything in the chunks that the box touches, in no useful order.
+    template <class F> void each_in(const f64 lo[3], const f64 hi[3], F&& fn) const;
+    f32 largest() const { return m_largest; } // the longest side of a body
+
   private:
+    static i32 chunk_of(f64 v);
+    template <class F> void each_cell(IVec3 lo, IVec3 hi, F&& look) const;
     const Cell* find(IVec3 chunk) const;
     static f64 distance(f64 squared);
     static bool closer(const VfNearHit& a, const VfNearHit& b) {
@@ -48,6 +55,7 @@ class SpatialIndex {
     std::vector<u32> m_cell_of; // by m_added
     std::vector<Cell> m_cells;
     std::vector<u32> m_table; // open addressing: index into m_cells + 1
+    f32 m_largest = 0;
     u32 slot_of(IVec3 chunk) const;
     void grow_table();
 };
@@ -69,6 +77,24 @@ template <class F> u32 SpatialIndex::near(const VfNearQuery& q, VfNearHit* out, 
             }
         }
     };
+    each_cell(lo, hi, look);
+    sort_hits(out, n);
+    return n;
+}
+
+template <class F> void SpatialIndex::each_in(const f64 lo[3], const f64 hi[3], F&& fn) const {
+    if (m_cells.empty()) {
+        return;
+    }
+    each_cell({chunk_of(lo[0]), chunk_of(lo[1]), chunk_of(lo[2])},
+              {chunk_of(hi[0]), chunk_of(hi[1]), chunk_of(hi[2])}, [&](const Cell& c) {
+                  for (u32 i = c.begin; i < c.begin + c.count; ++i) {
+                      fn(m_items[i]);
+                  }
+              });
+}
+
+template <class F> void SpatialIndex::each_cell(IVec3 lo, IVec3 hi, F&& look) const {
     const u64 wanted = static_cast<u64>(hi.x - lo.x + 1) * static_cast<u64>(hi.y - lo.y + 1) *
                        static_cast<u64>(hi.z - lo.z + 1);
     if (wanted >= m_cells.size()) {
@@ -89,8 +115,6 @@ template <class F> u32 SpatialIndex::near(const VfNearQuery& q, VfNearHit* out, 
             }
         }
     }
-    sort_hits(out, n);
-    return n;
 }
 
 } // namespace vf::entity

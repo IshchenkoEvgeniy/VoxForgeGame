@@ -46,6 +46,21 @@ u8 covered_faces(const std::vector<const BoxElement*>& shown) {
     return out;
 }
 
+// The box of an element in blocks; turned ones get the upright box around them.
+world::ShapeBox shape_box(const BoxElement& e) {
+    const model::Affine turn = element_matrix(e);
+    world::ShapeBox b{{1e9f, 1e9f, 1e9f}, {-1e9f, -1e9f, -1e9f}};
+    for (u32 i = 0; i < 8; ++i) {
+        const Vec3 p = turn.point({(i & 1) != 0 ? e.to[0] : e.from[0], (i & 2) != 0 ? e.to[1] : e.from[1],
+                                   (i & 4) != 0 ? e.to[2] : e.from[2]});
+        for (usize a = 0; a < 3; ++a) {
+            b.lo[a] = std::min(b.lo[a], p[a] / 16);
+            b.hi[a] = std::max(b.hi[a], p[a] / 16);
+        }
+    }
+    return b;
+}
+
 // The rule of the pack in terms of rules.h; the checks of check_shape apply.
 bool convert_rule(const world::VoxelRule& in, Rule* out, std::string* error) {
     bool known = false;
@@ -107,6 +122,8 @@ bool WorldBlocks::load(std::span<const world::ContentPack> packs, const world::V
     m_type_of.resize(states);
     m_models.resize(states);
     m_ruled.resize(states / 64 + 1);
+    m_collision.build(registry);
+    std::vector<world::ShapeBox> boxes;
     std::map<const model::Image*, i32> pictures;
     for (const world::VoxelType& vt : registry.types()) {
         auto t = std::make_unique<BlockType>();
@@ -171,6 +188,11 @@ bool WorldBlocks::load(std::span<const world::ContentPack> packs, const world::V
                 }
             }
             g.full_faces = covered_faces(shown);
+            boxes.clear();
+            for (const BoxElement* e : shown) {
+                boxes.push_back(shape_box(*e));
+            }
+            m_collision.set_model(state, vt.flags, boxes, static_cast<f32>(model->collision_height) / 16);
             ModelRange& range = m_models[state];
             range = {static_cast<u32>(m_quads.size()), 0, true};
             for (const BoxElement* e : shown) {

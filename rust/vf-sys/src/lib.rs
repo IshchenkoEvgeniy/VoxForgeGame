@@ -97,7 +97,7 @@ pub struct VfIBox {
 // ===================================================================================== constants
 
 pub const VF_ABI_MAJOR: u32 = 0;
-pub const VF_ABI_MINOR: u32 = 7;
+pub const VF_ABI_MINOR: u32 = 8;
 
 pub const VF_OK: VfResult = 0;
 pub const VF_ERR_UNKNOWN: VfResult = 1;
@@ -225,6 +225,8 @@ pub const VF_COMPONENT_ANIM: &str = "core:anim";
 pub const VF_COMPONENT_ATTACH: &str = "core:attach";
 pub const VF_COMPONENT_PERSISTENT: &str = "core:persistent";
 pub const VF_COMPONENT_AWAKE: &str = "core:awake";
+pub const VF_COMPONENT_BODY: &str = "core:body";
+pub const VF_COMPONENT_LOOK: &str = "core:look";
 pub const VF_EVENT_CLIP: &str = "core:clip_event";
 pub const VF_NEAR_MAX_RADIUS: f32 = 256.0;
 
@@ -302,6 +304,109 @@ pub struct VfNearHit {
     pub entity: u64,
     pub distance: f32,
     pub pad: u32,
+}
+
+pub const VF_BODY_GROUND: u32 = 0x01;
+pub const VF_BODY_WALL: u32 = 0x02;
+pub const VF_BODY_CEILING: u32 = 0x04;
+pub const VF_BODY_CLIMB: u32 = 0x08;
+pub const VF_BODY_FLUID: u32 = 0x10;
+pub const VF_BODY_WAITING: u32 = 0x20;
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct VfBody {
+    pub width: f32,
+    pub height: f32,
+    pub step: f32,
+    pub gravity: f32,
+    pub climb: f32,
+    pub flags: u32,
+    pub landed: f32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct VfLook {
+    pub yaw: f32,
+    pub pitch: f32,
+    pub eye: f32,
+}
+
+pub const VF_RAY_BLOCKS: u32 = 0x1;
+pub const VF_RAY_ENTITIES: u32 = 0x2;
+pub const VF_RAY_MAX_DISTANCE: f32 = 256.0;
+pub const VF_RAY_HIT_NONE: u32 = 0;
+pub const VF_RAY_HIT_BLOCK: u32 = 1;
+pub const VF_RAY_HIT_ENTITY: u32 = 2;
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct VfRayQuery {
+    pub origin: VfDVec3,
+    pub dir: VfVec3,
+    pub max: f32,
+    pub ignore: u64,
+    pub flags: u32,
+    pub pad: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct VfRayHit {
+    pub entity: u64,
+    pub voxel: VfIVec3,
+    pub state: u32,
+    pub kind: u32,
+    pub face: u32,
+    pub distance: f32,
+    pub pad: u32,
+}
+
+// ===================================================================================== input and modes
+
+pub const VF_ACTION_BUTTON: u32 = 0;
+pub const VF_ACTION_MOTION: u32 = 1;
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct VfActionDesc {
+    pub struct_size: u32,
+    pub name: VfStr,
+    pub kind: u32,
+    pub keys: *const VfStr,
+    pub key_count: u32,
+    pub modes: *const VfStr,
+    pub mode_count: u32,
+    pub command: VfStr,
+    pub command_args_json: VfStr,
+    pub doc: VfStr,
+}
+
+pub const VF_ACTION_DOWN: u32 = 0x1;
+pub const VF_ACTION_PRESSED: u32 = 0x2;
+pub const VF_ACTION_RELEASED: u32 = 0x4;
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct VfActionState {
+    pub name: VfStr,
+    pub x: f32,
+    pub y: f32,
+    pub flags: u32,
+    pub pad: u32,
+}
+
+pub const VF_MODE_CAPTURE_MOUSE: u32 = 0x1;
+pub const VF_MODE_PAUSE: u32 = 0x2;
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct VfModeDesc {
+    pub struct_size: u32,
+    pub name: VfStr,
+    pub flags: u32,
+    pub doc: VfStr,
 }
 
 // ===================================================================================== reflection
@@ -606,6 +711,12 @@ pub struct VfEngineApi {
         ) -> VfResult,
     >,
     pub entities_by_number: Option<unsafe extern "C" fn(Ctx, *const u64, u32, *mut VfEntity) -> VfResult>,
+
+    // --- v0.8 ---
+    pub rays_cast: Option<unsafe extern "C" fn(Ctx, *const VfRayQuery, u32, *mut VfRayHit) -> VfResult>,
+    pub mode_define: Option<unsafe extern "C" fn(E, *const VfModeDesc) -> VfResult>,
+    pub action_register: Option<unsafe extern "C" fn(E, *const VfActionDesc) -> VfResult>,
+    pub input_read: Option<unsafe extern "C" fn(Ctx, *mut *const VfActionState, *mut u32) -> VfResult>,
 }
 
 // ===================================================================================== game API
@@ -794,7 +905,11 @@ pub mod layout {
                 events_send,
                 events_read,
                 entities_near,
-                entities_by_number
+                entities_by_number,
+                rays_cast,
+                mode_define,
+                action_register,
+                input_read
             }
         );
         s!(o, VfSimTime { tick, dt, speed, paused, tick_rate });
@@ -807,9 +922,51 @@ pub mod layout {
         s!(o, VfClipEvent { who, name, clip });
         s!(o, VfNearQuery { center, radius, max });
         s!(o, VfNearHit { entity, distance, pad });
+        s!(o, VfBody { width, height, step, gravity, climb, flags, landed });
+        s!(o, VfLook { yaw, pitch, eye });
+        s!(o, VfRayQuery { origin, dir, max, ignore, flags, pad });
+        s!(o, VfRayHit { entity, voxel, state, kind, face, distance, pad });
+        s!(
+            o,
+            VfActionDesc {
+                struct_size,
+                name,
+                kind,
+                keys,
+                key_count,
+                modes,
+                mode_count,
+                command,
+                command_args_json,
+                doc
+            }
+        );
+        s!(o, VfActionState { name, x, y, flags, pad });
+        s!(o, VfModeDesc { struct_size, name, flags, doc });
         s!(o, VfGameApi { struct_size, abi_major, abi_minor, name, version, init, before_reload, shutdown });
 
         k!(o, VF_ABI_MAJOR, VF_ABI_MINOR);
+        k!(
+            o,
+            VF_BODY_GROUND,
+            VF_BODY_WALL,
+            VF_BODY_CEILING,
+            VF_BODY_CLIMB,
+            VF_BODY_FLUID,
+            VF_BODY_WAITING,
+            VF_RAY_BLOCKS,
+            VF_RAY_ENTITIES,
+            VF_RAY_HIT_NONE,
+            VF_RAY_HIT_BLOCK,
+            VF_RAY_HIT_ENTITY,
+            VF_ACTION_BUTTON,
+            VF_ACTION_MOTION,
+            VF_ACTION_DOWN,
+            VF_ACTION_PRESSED,
+            VF_ACTION_RELEASED,
+            VF_MODE_CAPTURE_MOUSE,
+            VF_MODE_PAUSE,
+        );
         k!(
             o,
             VF_OK,

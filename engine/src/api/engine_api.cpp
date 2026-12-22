@@ -3,6 +3,7 @@
 #include "api/engine_api.h"
 
 #include "app/engine.h"
+#include "app/physics.h"
 #include "command/commands.h"
 #include "core/log.h"
 #include "core/memory.h"
@@ -124,6 +125,11 @@ VfResult api_system_register(VfEngine* e, const VfSystemDesc* desc, VfSystemId* 
     if (!e->registration_open) {
         return fail(VF_ERR_WRONG_PHASE,
                     "system_register: systems can only be registered inside VfGameApi::init");
+    }
+    if (const std::string_view mode = to_view(desc->mode); !mode.empty() && !e->input.find_mode(mode)) {
+        return fail(VF_ERR_NOT_FOUND, "system_register: system '" + std::string(to_view(desc->name)) +
+                                          "': unknown mode '" + std::string(mode) +
+                                          "' (define modes before systems)");
     }
     std::string error;
     const VfResult r = e->systems.add(*desc, kOwnerGame, e->world, e->resources, out_id, &error);
@@ -828,6 +834,69 @@ VfResult api_voxels_raycast(VfSystemCtx* ctx, const VfDVec3* origins, const VfVe
     return VF_OK;
 }
 
+// ---- bodies, input, modes ----
+
+VfResult api_rays_cast(VfSystemCtx* ctx, const VfRayQuery* queries, uint32_t n, VfRayHit* out_hits) {
+    if (const VfResult r = check_voxels("rays_cast", ctx, world::kBlocks, false); r != VF_OK) {
+        return r;
+    }
+    if (n > 0 && (!queries || !out_hits)) {
+        return fail(VF_ERR_INVALID_ARG, "rays_cast: queries and out_hits must not be NULL");
+    }
+    for (uint32_t i = 0; i < n; ++i) {
+        const VfRayQuery& q = queries[i];
+        const double limit = voxel::kCoordLimit;
+        const float len = q.dir.x * q.dir.x + q.dir.y * q.dir.y + q.dir.z * q.dir.z;
+        if (!(std::fabs(q.origin.x) < limit && std::fabs(q.origin.y) < limit &&
+              std::fabs(q.origin.z) < limit && std::isfinite(len) && len > 0 && q.max >= 0 &&
+              q.max <= VF_RAY_MAX_DISTANCE)) {
+            return fail(VF_ERR_INVALID_ARG,
+                        "rays_cast: ray " + std::to_string(i) +
+                            ": origin out of range, dir is zero or not finite, or max not in 0..256");
+        }
+    }
+    if (!ctx->system) { // a command: entities may have moved since the tick
+        index_entities(*ctx->engine);
+    }
+    for (uint32_t i = 0; i < n; ++i) {
+        cast_ray(*ctx->engine, queries[i], &out_hits[i]);
+    }
+    return VF_OK;
+}
+
+VfResult api_mode_define(VfEngine* e, const VfModeDesc* desc) {
+    if (!e || !desc || desc->struct_size < sizeof(VfModeDesc)) {
+        return fail(VF_ERR_INVALID_ARG, "mode_define: engine and desc must be valid");
+    }
+    if (!e->registration_open) {
+        return fail(VF_ERR_WRONG_PHASE, "mode_define: modes can only be defined inside VfGameApi::init");
+    }
+    std::string error;
+    return e->input.define_mode(*desc, &error) ? VF_OK : fail(VF_ERR_INVALID_ARG, "mode_define: " + error);
+}
+
+VfResult api_action_register(VfEngine* e, const VfActionDesc* desc) {
+    if (!e || !desc || desc->struct_size < sizeof(VfActionDesc)) {
+        return fail(VF_ERR_INVALID_ARG, "action_register: engine and desc must be valid");
+    }
+    if (!e->registration_open) {
+        return fail(VF_ERR_WRONG_PHASE,
+                    "action_register: actions can only be registered inside VfGameApi::init");
+    }
+    std::string error;
+    return e->input.add_action(*desc, &error) ? VF_OK : fail(VF_ERR_INVALID_ARG, "action_register: " + error);
+}
+
+VfResult api_input_read(VfSystemCtx* ctx, const VfActionState** out_actions, uint32_t* out_count) {
+    if (!ctx || !out_actions || !out_count) {
+        return fail(VF_ERR_INVALID_ARG, "input_read: arguments must not be NULL");
+    }
+    const std::vector<VfActionState>& s = ctx->engine->input.states();
+    *out_actions = s.data();
+    *out_count = static_cast<uint32_t>(s.size());
+    return VF_OK;
+}
+
 // ---- commands ----
 
 VfResult api_command_register(VfEngine* e, const VfCommandDesc* desc) {
@@ -1049,6 +1118,12 @@ VfEngineApi make_api() {
     // v0.7
     a.entities_near = api_entities_near;
     a.entities_by_number = api_entities_by_number;
+
+    // v0.8
+    a.rays_cast = api_rays_cast;
+    a.mode_define = api_mode_define;
+    a.action_register = api_action_register;
+    a.input_read = api_input_read;
     return a;
 }
 

@@ -281,6 +281,21 @@ bool open_world(VfEngine& e, std::string* error) {
     return r == VF_OK;
 }
 
+bool start_command(VfEngine& e, std::string* error) {
+    const std::string& s = e.args.start;
+    const usize space = s.find(' ');
+    const std::string params = space == std::string::npos ? "{}" : s.substr(space + 1);
+    yyjson_doc* doc = yyjson_read(params.data(), params.size(), 0);
+    if (!doc) {
+        *error = std::format("'{}' is no JSON", params);
+        return false;
+    }
+    JsonWriter out;
+    const VfResult r = execute_command(e, "user", s.substr(0, space), yyjson_doc_get_root(doc), out, error);
+    yyjson_doc_free(doc);
+    return r == VF_OK;
+}
+
 void follow_camera(VfEngine& e) {
     constexpr const char* kName = "camera";
     constexpr i32 kRadius = 12, kHeight = 4;
@@ -337,7 +352,17 @@ int run_loop(VfEngine& e) {
                     VF_INFO("engine", "editor closed");
                     break;
                 }
+            } else if (!e.input.stack().empty()) { // the game plays: the viewer keeps its hands off
+                const bool escape = feed_window(e, events);
+                for (u32 i = 0; i < events.key_count; ++i) {
+                    events.quit_requested |= !escape && events.keys[i].key == platform::Key::Escape;
+                }
+                if (events.quit_requested) {
+                    VF_INFO("engine", "window closed");
+                    break;
+                }
             } else {
+                feed_window(e, events);
                 if (e.renderer->ready()) {
                     viewport_input(e, events, static_cast<f32>(e.renderer->height()));
                 }
@@ -350,6 +375,9 @@ int run_loop(VfEngine& e) {
                 }
             }
         }
+        if (e.window && !e.editor) {
+            platform::window_capture_mouse(e.window, e.input.captures_mouse());
+        }
         poll_world_save(e, false);
         if (rpc_on) {
             rpc::process_requests(e, e.rpc, kMaxRpcRequestsPerFrame); // between ticks
@@ -361,7 +389,7 @@ int run_loop(VfEngine& e) {
         accumulator += now - prev;
         prev = now;
 
-        if (e.paused) {
+        if (e.paused || e.input.paused()) {
             accumulator = 0;
         } else {
             for (int n = 0; !e.quit && (e.args.fast || accumulator >= tick_ns); ++n) {
@@ -397,7 +425,7 @@ int run_loop(VfEngine& e) {
             }
             // Between two ticks the picture lies between their states.
             e.view.tick_part =
-                e.paused || e.args.fast
+                e.paused || e.input.paused() || e.args.fast
                     ? 1.0f
                     : std::min(1.0f, static_cast<f32>(accumulator) / static_cast<f32>(tick_ns));
             render::Scene scene = viewport_scene(e, false);
@@ -423,7 +451,7 @@ int run_loop(VfEngine& e) {
                 title_time = t;
                 title_tick = e.tick;
             }
-        } else if (e.paused) {
+        } else if (e.paused || e.input.paused()) {
             platform::sleep_ns(kRpcPollNs);
         } else if (!e.args.fast && accumulator < tick_ns) {
             u64 wait = tick_ns - accumulator;
@@ -447,6 +475,7 @@ void run_tick(VfEngine& e) {
     update_time_resource(e);
     e.events.begin_tick(e.tick); // events live two ticks
     apply_pending_commands(e);
+    e.input.publish();                              // the actions of this tick
     e.voxels.streamer.tick(e.voxels.world, e.jobs); // chunks come and go only here
     begin_entity_tick(e);
     for (VfPhaseId phase : kPhases) {
@@ -552,6 +581,11 @@ int engine_run() {
             exit_code = 2;
         }
     }
+    if (exit_code == 0 && !load_content_resources(e, &error)) {
+        VF_ERROR("content", "{}", error);
+        exit_code = 2;
+    }
+    load_player_keys(e);
     // RPC starts after the game is loaded, so the first cmd.list already sees game commands.
     if (exit_code == 0 && !start_rpc(e, &error)) {
         VF_ERROR("rpc", "cannot start RPC server: {}", error);
@@ -567,6 +601,10 @@ int engine_run() {
     }
     if (exit_code == 0 && !args.world.empty() && !open_world(e, &error)) {
         VF_ERROR("engine", "--world: {}", error);
+        exit_code = 2;
+    }
+    if (exit_code == 0 && !args.start.empty() && !start_command(e, &error)) {
+        VF_ERROR("engine", "--start: {}", error);
         exit_code = 2;
     }
     if (exit_code == 0) {

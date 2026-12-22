@@ -816,6 +816,9 @@ std::vector<BakedFile> bake_family(const Family& f, const BlockSet& set) {
                 types.text += std::format("texture_axis = {}\n", quoted(sh.axis));
             }
         }
+        if (sh.climbable) {
+            types.text += "climbable = true\n";
+        }
         if (!sh.tags.empty()) {
             types.text += std::format("tags = {}\n", strings_toml(sh.tags));
             std::vector<std::string> sides;

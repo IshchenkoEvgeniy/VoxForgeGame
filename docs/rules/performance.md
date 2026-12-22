@@ -88,6 +88,7 @@ CPU-бюджеты симуляции от пресета не зависят.
   `mesh.brick_glass_256` (то же, половина цветов — стекло, 0.3 мс),
   `light.chunk` (свет чанка 32³, 3 мс), `world.settle_1k` (правила соседей, 5 мс),
   `blocks.stand_game` (стенд «как в игре» после правки семейства, 60 мс),
+  `physics.bodies_300`, `physics.rays_300` (тела и лучи, по 1 мс),
   `entities.tick_1k`, `entities.near_300`, `entities.pose_300`, `entities.sleep_1k` (сущности в мире, 1, 1,5, 2 и 10 мс),
   `events.10k_per_tick`, `ecs.churn_10k`. Новая горячая функция получает кейс (правило 8).
 - `cargo xtask scenario --perf` — сценарии с порогами `[perf]` (`max_tick_ms_mean`, `_p99`,

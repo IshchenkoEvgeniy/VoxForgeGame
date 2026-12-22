@@ -152,6 +152,16 @@ constexpr KeyInfo kKeys[] = {
 };
 static_assert(sizeof(kKeys) / sizeof(kKeys[0]) == static_cast<usize>(Key::Count), "kKeys must match Key");
 
+constexpr Button kMouseButtons[] = {kButtonMouseLeft, kButtonMouseMiddle, kButtonMouseRight, kButtonMouse4,
+                                    kButtonMouse5}; // by number of SDL, from 1
+
+Button map_modifier(SDL_Scancode sc) {
+    return sc == SDL_SCANCODE_LSHIFT || sc == SDL_SCANCODE_RSHIFT ? kButtonShift
+           : sc == SDL_SCANCODE_LCTRL || sc == SDL_SCANCODE_RCTRL ? kButtonCtrl
+           : sc == SDL_SCANCODE_LALT || sc == SDL_SCANCODE_RALT   ? kButtonAlt
+                                                                  : Button{0};
+}
+
 Key map_scancode(SDL_Scancode sc) {
     for (usize i = 1; i < static_cast<usize>(Key::Count); ++i) {
         if (kKeys[i].scancode == sc) {
@@ -187,6 +197,37 @@ Key key_from_name(std::string_view name) {
         }
     }
     return Key::None;
+}
+
+const char* button_name(Button b) {
+    constexpr const char* kNames[] = {"Shift",  "Ctrl",   "Alt",     "MouseLeft", "MouseRight", "MouseMiddle",
+                                      "Mouse4", "Mouse5", "WheelUp", "WheelDown", "MouseMove"};
+    static_assert(std::size(kNames) == kButtonCount - kButtonShift);
+    return b < kButtonShift   ? key_name(static_cast<Key>(b))
+           : b < kButtonCount ? kNames[b - kButtonShift]
+                              : "";
+}
+
+Button button_from_name(std::string_view name) {
+    const auto same = [&](std::string_view s) {
+        return s.size() == name.size() && std::equal(s.begin(), s.end(), name.begin(), [](char x, char y) {
+                   return SDL_tolower(static_cast<unsigned char>(x)) ==
+                          SDL_tolower(static_cast<unsigned char>(y));
+               });
+    };
+    for (Button b = 1; b < kButtonCount; ++b) {
+        if (same(button_name(b))) {
+            return b;
+        }
+    }
+    return 0;
+}
+
+void window_capture_mouse(Window* w, bool on) {
+    if (SDL_GetWindowRelativeMouseMode(w->window) != on) {
+        SDL_SetWindowRelativeMouseMode(w->window, on);
+        SDL_GetRelativeMouseState(nullptr, nullptr); // the way to the middle is no motion
+    }
 }
 
 void window_set_event_hook(Window* w, RawEventHook hook, void* user) {
@@ -237,16 +278,25 @@ void window_poll(Window* w, WindowEvents* out) {
             break;
         case SDL_EVENT_MOUSE_WHEEL:
             out->wheel += e.wheel.y;
+            if (e.wheel.y != 0) {
+                out->pressed.add(e.wheel.y > 0 ? kButtonWheelUp : kButtonWheelDown);
+            }
             break;
         case SDL_EVENT_MOUSE_BUTTON_DOWN:
             out->left_pressed |= e.button.button == SDL_BUTTON_LEFT;
             out->right_pressed |= e.button.button == SDL_BUTTON_RIGHT;
+            if (e.button.button >= 1 && e.button.button <= std::size(kMouseButtons)) {
+                out->pressed.add(kMouseButtons[e.button.button - 1]);
+            }
             break;
         case SDL_EVENT_MOUSE_BUTTON_UP:
             out->left_released |= e.button.button == SDL_BUTTON_LEFT;
             break;
         case SDL_EVENT_KEY_DOWN: {
             const Key k = map_scancode(e.key.scancode);
+            if (const Button b = map_modifier(e.key.scancode); !e.key.repeat && (b != 0 || k != Key::None)) {
+                out->pressed.add(b != 0 ? b : static_cast<Button>(k));
+            }
             if (!e.key.repeat && k != Key::None && out->key_count < WindowEvents::kMaxKeys) {
                 u8 mods = 0;
                 mods |= (e.key.mod & SDL_KMOD_SHIFT) ? kModShift : 0;
@@ -276,6 +326,20 @@ void window_poll(Window* w, WindowEvents* out) {
     const auto pair = [held](SDL_Scancode plus, SDL_Scancode minus) {
         return static_cast<i8>(static_cast<int>(held[plus]) - static_cast<int>(held[minus]));
     };
+    int key_count = 0;
+    const bool* all = SDL_GetKeyboardState(&key_count);
+    for (int sc = 0; sc < key_count; ++sc) {
+        if (all[sc]) {
+            const Button b = map_modifier(static_cast<SDL_Scancode>(sc));
+            out->held.add(b != 0 ? b : static_cast<Button>(map_scancode(static_cast<SDL_Scancode>(sc))));
+        }
+    }
+    for (u32 i = 0; i < std::size(kMouseButtons); ++i) {
+        if ((buttons & SDL_BUTTON_MASK(static_cast<int>(i) + 1)) != 0) {
+            out->held.add(kMouseButtons[i]);
+        }
+    }
+    out->held.remove(0); // a key without a name
     out->move_x = pair(SDL_SCANCODE_D, SDL_SCANCODE_A);
     out->move_y = pair(SDL_SCANCODE_E, SDL_SCANCODE_Q);
     out->move_z = pair(SDL_SCANCODE_S, SDL_SCANCODE_W);

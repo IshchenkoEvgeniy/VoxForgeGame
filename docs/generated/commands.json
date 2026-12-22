@@ -1752,6 +1752,87 @@
     },
     {
       "cost": "cheap",
+      "doc": "Does what a key would do, without a keyboard: taps a button action, holds it (hold true, later false) or moves a motion. The game sees it in the next tick. An error if the mode on top does not hear the action.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "command",
+      "name": "input.action",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "description": "mygame:jump, see input.list",
+            "type": "string"
+          },
+          "hold": {
+            "description": "true: down until hold=false; left out: a tap",
+            "type": "boolean"
+          },
+          "motion": {
+            "description": "[right, down] in pixels, for motions",
+            "items": {
+              "type": "number"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "type": "array"
+          }
+        },
+        "required": [
+          "action"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Changes the keys of an action; without keys back to the defaults. In a window the choice is saved for the player; headless it lasts until the end.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "control",
+      "name": "input.bind",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "type": "string"
+          },
+          "keys": {
+            "description": "W, Space, Shift, MouseLeft, WheelUp...; [] = no key",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 8,
+            "type": "array"
+          }
+        },
+        "required": [
+          "action"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Actions of the game: keys, modes they are heard in, whether they are down now.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "query",
+      "name": "input.list",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
       "doc": "Reads recent log records (newest `limit` matching, oldest first). Poll with since_seq = previous next_seq.",
       "flags": [
         "ai_exposed"
@@ -1808,6 +1889,82 @@
       "params": {
         "additionalProperties": false,
         "properties": {},
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Modes of the game and the stack of them, bottom first: the one on top hears the actions.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "query",
+      "name": "mode.list",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Takes the mode on top away.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "command",
+      "name": "mode.pop",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Puts a mode on top: an inventory or a pause over the game.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "command",
+      "name": "mode.push",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "mode": {
+            "description": "mygame:play, see mode.list",
+            "type": "string"
+          }
+        },
+        "required": [
+          "mode"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Replaces the whole stack by one mode; an empty name: no mode, the window is a viewer.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "command",
+      "name": "mode.switch",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "mode": {
+            "description": "mygame:play, see mode.list",
+            "type": "string"
+          }
+        },
+        "required": [
+          "mode"
+        ],
         "type": "object"
       }
     },
@@ -5557,6 +5714,81 @@
     },
     {
       "cost": "cheap",
+      "doc": "The first thing along a ray: a block by its real shape (over a slab, through an open door) or an entity with a core:body. From the eye of an entity along its core:look, or from pos along dir. Returns hit (none, block, entity), distance, the face it came through, point.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "query",
+      "name": "physics.raycast",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "blocks": {
+            "default": true,
+            "type": "boolean"
+          },
+          "dir": {
+            "items": {
+              "type": "number"
+            },
+            "maxItems": 3,
+            "minItems": 3,
+            "type": "array"
+          },
+          "entities": {
+            "default": true,
+            "type": "boolean"
+          },
+          "entity": {
+            "description": "who looks; it does not see itself",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "max": {
+            "default": 5,
+            "description": "metres",
+            "maximum": 256,
+            "minimum": 0,
+            "type": "number"
+          },
+          "pos": {
+            "items": {
+              "type": "number"
+            },
+            "maxItems": 3,
+            "minItems": 3,
+            "type": "array"
+          }
+        },
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "What a voxel state is to a core:body (solid) and to a ray (outline): boxes [[min], [max]] in blocks. A fence is 1.5 high to a body.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "query",
+      "name": "physics.shape",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "state": {
+            "description": "nature:oak_slab[half=top]",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
       "doc": "Everything about some cards: tasks, notes, arrows, place.",
       "flags": [
         "ai_exposed"
@@ -5966,6 +6198,21 @@
       ],
       "kind": "query",
       "name": "resource.list",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Reads resources/*.toml of the content packs again: tune numbers of the game while it runs. All or nothing; fields that the files do not name keep their values.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "command",
+      "name": "resource.reload",
       "owner": "engine",
       "params": {
         "additionalProperties": false,
@@ -6707,7 +6954,7 @@
     },
     {
       "cost": "cheap",
-      "doc": "Shows the voxel world in the viewport instead of the active model (the window without --editor starts so). show; cut: a height, voxels at it and above are hidden and the cut stone gets a dark lid (false: off); fly: free flight (Tab in the window: WASD, Q, E, right button to look). The world has a camera of its own: view.camera moves the one that is shown, frame=true fits it to the first source of interest or to the loaded chunks. view.screenshot and view.pick follow. Only the view changes. Without params returns the current state.",
+      "doc": "Shows the voxel world in the viewport instead of the active model (the window without --editor starts so). show; cut: a height, voxels at it and above are hidden and the cut stone gets a dark lid (false: off); fly: free flight (Tab in the window: WASD, Q, E, right button to look). The world has a camera of its own: view.camera moves the one that is shown, frame=true fits it to the first source of interest or to the loaded chunks. view.screenshot and view.pick follow. Only the view changes. follow: the camera hangs behind the eye of an entity with core:look, distance metres away or nearer if a block is in the way. Without params returns the current state.",
       "flags": [
         "ai_exposed"
       ],
@@ -6723,8 +6970,21 @@
               "boolean"
             ]
           },
+          "distance": {
+            "default": 4,
+            "maximum": 64,
+            "minimum": 0,
+            "type": "number"
+          },
           "fly": {
             "type": "boolean"
+          },
+          "follow": {
+            "description": "entity, or false",
+            "type": [
+              "integer",
+              "boolean"
+            ]
           },
           "show": {
             "type": "boolean"

@@ -2,6 +2,7 @@
 
 #include "api/engine_api.h"
 #include "app/engine.h"
+#include "app/physics.h"
 #include "core/assert.h"
 #include "core/log.h"
 #include "core/profiler.h"
@@ -19,6 +20,7 @@ constexpr VfStr str(std::string_view s) {
 }
 
 constexpr f32 kOne = 1.0f, kFade = 0.2f;
+constexpr f32 kWidth = 0.6f, kHeight = 1.8f, kStep = 0.6f, kGravity = 24.0f, kClimb = 3.0f, kEye = 1.6f;
 
 VfFieldDesc field(const char* name, u32 type, usize offset, const char* doc, const void* def = nullptr) {
     VfFieldDesc f{};
@@ -101,11 +103,13 @@ VfResult animate_system(VfSystemCtx* ctx, const VfIter* it, void*) {
     return result;
 }
 
-void add_system(VfEngine& e, const char* name, const std::vector<VfTermDesc>& terms, VfSystemFn fn) {
+void add_system(VfEngine& e, const char* name, const std::vector<VfTermDesc>& terms, VfSystemFn fn,
+                u32 flags = 0) {
     VfSystemDesc d{};
     d.struct_size = sizeof(VfSystemDesc);
     d.name = str(name);
     d.phase = VF_PHASE_POST_TICK;
+    d.flags = flags;
     d.terms = terms.data();
     d.term_count = static_cast<u32>(terms.size());
     d.fn = fn;
@@ -258,8 +262,9 @@ void build_index(VfEngine& e) {
     r.index.clear();
     e.world.query_each(r.q_transform, [&](const VfEntity* ids, u32 count, void* const* columns) {
         const auto* t = static_cast<const VfTransform*>(columns[0]);
+        const auto* b = static_cast<const VfBody*>(columns[1]);
         for (u32 i = 0; i < count; ++i) {
-            r.index.add(ids[i], t[i].pos);
+            r.index.add(ids[i], t[i].pos, b ? b[i].width : 0.0f, b ? b[i].height : 0.0f);
         }
     });
     r.index.build();
@@ -332,8 +337,9 @@ void register_entity_types(VfEngine& e) {
     const std::vector<VfFieldDesc> velocity = {
         field("linear", VF_FIELD_VEC3, offsetof(VfVelocity, linear), "metres per second, world axes"),
         field("turn", VF_FIELD_F32, offsetof(VfVelocity, turn), "degrees per second about Y")};
-    add(describe(VF_COMPONENT_VELOCITY, sizeof(VfVelocity), alignof(VfVelocity), 0, velocity,
-                 "Moves the transform every tick, through everything: no collisions yet."),
+    add(describe(
+            VF_COMPONENT_VELOCITY, sizeof(VfVelocity), alignof(VfVelocity), 0, velocity,
+            "Moves the transform every tick: through everything, or along what it meets with a core:body."),
         &r.velocity);
     const std::vector<VfFieldDesc> model = {
         field("model", VF_FIELD_STRING_ID, offsetof(VfModelRef, model), "pack:name, see entity.models")};
@@ -377,6 +383,30 @@ void register_entity_types(VfEngine& e) {
                  "Never sleeps and never goes with its chunk (the hero)."),
         &r.awake);
 
+    const std::vector<VfFieldDesc> body = {
+        field("width", VF_FIELD_F32, offsetof(VfBody, width), "metres", &kWidth),
+        field("height", VF_FIELD_F32, offsetof(VfBody, height), "metres", &kHeight),
+        field("step", VF_FIELD_F32, offsetof(VfBody, step), "height it walks up without a jump", &kStep),
+        field("gravity", VF_FIELD_F32, offsetof(VfBody, gravity), "metres per second squared", &kGravity),
+        field("climb", VF_FIELD_F32, offsetof(VfBody, climb),
+              "fastest way down at a ladder, m/s; 0: does not climb", &kClimb),
+        field(
+            "flags", VF_FIELD_U32, offsetof(VfBody, flags),
+            "engine: 1 ground, 2 wall, 4 ceiling, 8 at a ladder, 16 in a fluid, 32 its chunk is not loaded"),
+        field("landed", VF_FIELD_F32, offsetof(VfBody, landed),
+              "engine: speed it hit the ground with in this tick")};
+    add(describe(VF_COMPONENT_BODY, sizeof(VfBody), alignof(VfBody), 0, body,
+                 "An upright box that collides with voxels: gravity, sliding along walls, steps, ladders. "
+                 "Needs core:transform and core:velocity."),
+        &r.body);
+    const std::vector<VfFieldDesc> look = {
+        field("yaw", VF_FIELD_F32, offsetof(VfLook, yaw), "degrees, 0 looks to +Z, 90 to +X"),
+        field("pitch", VF_FIELD_F32, offsetof(VfLook, pitch), "degrees, up is positive"),
+        field("eye", VF_FIELD_F32, offsetof(VfLook, eye), "metres above the feet", &kEye)};
+    add(describe(VF_COMPONENT_LOOK, sizeof(VfLook), alignof(VfLook), 0, look,
+                 "Where somebody looks: for view.world follow and physics.raycast."),
+        &r.look);
+
     const std::vector<VfFieldDesc> clip = {
         field("who", VF_FIELD_ENTITY, offsetof(VfClipEvent, who), ""),
         field("name", VF_FIELD_STRING_ID, offsetof(VfClipEvent, name), "of the event: step, hit"),
@@ -392,7 +422,7 @@ void register_entity_types(VfEngine& e) {
         VF_VERIFY(q != 0, "an engine query was rejected");
         return q;
     };
-    r.q_transform = query({{r.transform, VF_ACCESS_READ}});
+    r.q_transform = query({{r.transform, VF_ACCESS_READ}, {r.body, VF_ACCESS_OPTIONAL_READ}});
     r.q_moved = query({{r.transform, VF_ACCESS_READ}, {r.previous, VF_ACCESS_WRITE}});
     r.q_new = query({{r.transform, VF_ACCESS_READ}, {r.previous, VF_ACCESS_WITHOUT}});
     r.q_numbers = query({{r.persistent, VF_ACCESS_READ}});
@@ -403,8 +433,17 @@ void register_entity_types(VfEngine& e) {
                        {r.anim, VF_ACCESS_OPTIONAL_READ},
                        {r.attach, VF_ACCESS_OPTIONAL_READ}});
     add_system(e, "core:move",
-               {{r.transform, VF_ACCESS_WRITE}, {r.velocity, VF_ACCESS_READ}, {r.attach, VF_ACCESS_WITHOUT}},
+               {{r.transform, VF_ACCESS_WRITE},
+                {r.velocity, VF_ACCESS_READ},
+                {r.attach, VF_ACCESS_WITHOUT},
+                {r.body, VF_ACCESS_WITHOUT}},
                move_system);
+    add_system(e, "core:physics",
+               {{r.transform, VF_ACCESS_WRITE},
+                {r.velocity, VF_ACCESS_WRITE},
+                {r.body, VF_ACCESS_WRITE},
+                {r.attach, VF_ACCESS_WITHOUT}},
+               body_system, VF_SYSTEM_FLAG_VOXEL_READ);
     add_system(e, "core:animate", {{r.model, VF_ACCESS_READ}, {r.anim, VF_ACCESS_WRITE}}, animate_system);
 }
 
@@ -413,10 +452,17 @@ void begin_entity_tick(VfEngine& e) {
         return; // tests without them
     }
     VF_PROFILE_SCOPE("entities");
+    const EntityRuntime& r = e.entities;
     give_numbers(e);
     wake_arrived(e);
     follow_holders(e);
     keep_previous(e);
+    if (e.view.follow != 0 && e.world.alive(e.view.follow)) {
+        if (const auto* l =
+                static_cast<const VfLook*>(e.world.get(e.view.follow, *e.world.component(r.look)))) {
+            e.view.follow_before = *l;
+        }
+    }
     build_index(e);
     leave_unloaded(e);
 }

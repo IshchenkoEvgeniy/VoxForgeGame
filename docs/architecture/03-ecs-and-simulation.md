@@ -59,7 +59,9 @@ Rust-типы — `vf::Transform`, `Velocity`, `ModelRef`, `Anim`, `Attach`, `Pe
 | Компонент | Что делает движок |
 |---|---|
 | `core:transform` | место в метрах, поворот в градусах (0 — лицом к +Z), масштаб |
-| `core:velocity` | двигает `transform` в `PostTick` (`core:move`), пока без столкновений |
+| `core:velocity` | двигает `transform` в `PostTick`: без тела насквозь (`core:move`), с телом вдоль препятствий (`core:physics`) |
+| `core:body` | коробка, которая сталкивается с блоками: размер, шаг, тяжесть; движок пишет флаги (земля, стена, лестница) и скорость удара о землю. Глава 06 «Физика» |
+| `core:look` | куда смотрит: поворот, наклон, высота глаз; для камеры `view.world {follow}` и луча `physics.raycast` |
 | `core:model` | модель `"пак:имя"` из `<пак>/entities/*.vfmodel.toml` |
 | `core:anim` | игра пишет `clip`, `speed`, `fade`, `restart`; движок ведёт время и переход (`core:animate`) |
 | `core:attach` | предмет на конце кости другой сущности |

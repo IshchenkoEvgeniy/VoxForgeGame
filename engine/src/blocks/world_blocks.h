@@ -2,6 +2,7 @@
 
 #include "blocks/box_model.h"
 #include "blocks/rules.h"
+#include "world/collision.h"
 #include "world/edits.h"
 #include "world/voxel_content.h"
 #include "world/voxel_registry.h"
@@ -43,6 +44,8 @@ class WorldBlocks {
     const std::vector<WorldQuad>& all_quads() const { return m_quads; }
     const std::vector<std::shared_ptr<const model::Image>>& pictures() const { return m_pictures; }
 
+    const world::CollisionShapes& collision() const { return m_collision; }
+
     // Rules. A cell of a state without tags, rules and models still has its full faces.
     bool has_rules() const { return m_has_rules; }
     Cell cell(u32 state) const;
@@ -64,6 +67,7 @@ class WorldBlocks {
     std::vector<WorldQuad> m_quads;
     std::vector<std::shared_ptr<const model::Image>> m_pictures;
     std::vector<std::string> m_warnings;
+    world::CollisionShapes m_collision;
     bool m_has_rules = false;
     std::vector<IVec3> m_cells; // reused by settle
 };

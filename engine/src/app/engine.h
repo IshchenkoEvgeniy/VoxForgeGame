@@ -5,6 +5,7 @@
 #include "app/entities.h"
 #include "app/events.h"
 #include "app/game_module.h"
+#include "app/input.h"
 #include "app/plan_doc.h"
 #include "app/resources.h"
 #include "app/stand.h"
@@ -68,6 +69,7 @@ struct VfEngine {
                           // the test stand (chapter 11)
     std::string command_source; // source and name of the executing native command (model history)
     std::string command_name;
+    vf::InputRuntime input; // actions and modes of the game (docs/architecture/10)
     vf::CommandJournal journal;
     vf::GameModule game;
     vf::rpc::Server rpc;

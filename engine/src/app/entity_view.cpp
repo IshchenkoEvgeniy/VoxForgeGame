@@ -248,6 +248,8 @@ void add_shadow(const VfEngine& e, const Drawn& d, render::EntityScene* s) {
 
 } // namespace
 
+constexpr f32 kOwnHead = 0.7f; // nearer to the eye it follows, the camera sees the model from within
+
 void show_entities(VfEngine& e, render::Scene* scene) {
     EntityRuntime& r = e.entities;
     if (r.transform == 0 || r.models.all().empty()) {
@@ -266,7 +268,8 @@ void show_entities(VfEngine& e, render::Scene* scene) {
         for (u32 i = 0; i < count; ++i) {
             const EntityModel* m = r.models.find(models[i].model);
             const bool held = attach && e.world.alive(attach[i].to);
-            if (!m || (!at && !held)) {
+            const bool inside = ids[i] == e.view.follow && scene->camera.distance < kOwnHead;
+            if (!m || (!at && !held) || inside) {
                 continue;
             }
             f32 distance = 0;

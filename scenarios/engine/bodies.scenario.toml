@@ -1,0 +1,168 @@
+description = "Bodies against blocks: a wall, stairs, a fence, a door that is closed and then open, a step up, a pit, rays; the same on any number of threads"
+
+[setup]
+game = "none"
+args = ["--content", "examples/content/nature"]
+
+[[step]]
+cmd = "world.create_chunks"
+args = { box = [[-32, -32, -32], [64, 32, 64]] }
+
+[[step]]
+cmd = "world.fill_box"
+args = { box = [[-32, -8, -32], [64, 0, 64]], state = "nature:stone" }
+
+[[step]]
+cmd = "physics.shape"
+args = { state = "nature:oak_slab" }
+expect = { solid = [[[0, 0, 0], [1, 0.5, 1]]], climbable = false }
+
+[[step]]
+cmd = "physics.shape"
+args = { state = "nature:oak_ladder" }
+expect = { climbable = true }
+
+# Everybody walks to +x at 3 m/s on a lane of its own. The wall at x = 6 stops the first one.
+
+[[step]]
+cmd = "world.fill_box"
+args = { box = [[6, 0, 0], [7, 3, 2]], state = "nature:stone" }
+
+[[step]]
+cmd = "entity.spawn"
+args = { components = { "core:transform" = { pos = [2.5, 0, 1] }, "core:velocity" = { linear = [3, 0, 0] }, "core:body" = {}, "core:persistent" = {} } }
+save = { wall = "/ids/0" }
+
+# Stairs, three up.
+[[step]]
+cmd = "world.set_voxels"
+args = { voxels = [{ pos = [4, 0, 5], state = "nature:oak_stairs[facing=east]" }, { pos = [5, 0, 5], state = "nature:stone" }, { pos = [5, 1, 5], state = "nature:oak_stairs[facing=east]" }] }
+
+[[step]]
+cmd = "world.fill_box"
+args = { box = [[6, 0, 5], [40, 2, 6]], state = "nature:stone" }
+
+[[step]]
+cmd = "entity.spawn"
+args = { components = { "core:transform" = { pos = [2.5, 0, 5.5] }, "core:velocity" = { linear = [3, 0, 0] }, "core:body" = {} } }
+save = { stairs = "/ids/0" }
+
+# A fence is 1.5 high: a jump does not help.
+[[step]]
+cmd = "world.fill_box"
+args = { box = [[6, 0, 8], [7, 1, 11]], state = "nature:oak_fence" }
+
+[[step]]
+cmd = "entity.spawn"
+args = { components = { "core:transform" = { pos = [4.5, 0, 9.5] }, "core:velocity" = { linear = [3, 7.7, 0] }, "core:body" = {} } }
+save = { fence = "/ids/0" }
+
+# A door in a wall.
+[[step]]
+cmd = "world.fill_box"
+args = { box = [[6, 0, 12], [7, 3, 17]], state = "nature:stone" }
+
+[[step]]
+cmd = "world.set_voxels"
+args = { voxels = [{ pos = [6, 0, 14], state = "nature:oak_door[facing=east,half=lower]" }, { pos = [6, 1, 14], state = "nature:oak_door[facing=east,half=upper]" }] }
+
+[[step]]
+cmd = "entity.spawn"
+args = { components = { "core:transform" = { pos = [2.5, 0, 14.5] }, "core:velocity" = { linear = [3, 0, 0] }, "core:body" = {} } }
+save = { door = "/ids/0" }
+
+# A jump onto a block.
+[[step]]
+cmd = "world.fill_box"
+args = { box = [[6, 0, 18], [40, 1, 21]], state = "nature:stone" }
+
+[[step]]
+cmd = "entity.spawn"
+args = { components = { "core:transform" = { pos = [4.9, 0, 19.5] }, "core:velocity" = { linear = [3, 7.7, 0] }, "core:body" = {} } }
+save = { jump = "/ids/0" }
+
+# A pit four deep.
+[[step]]
+cmd = "world.fill_box"
+args = { box = [[6, -4, 23], [8, 0, 26]], state = "core:air" }
+
+[[step]]
+cmd = "entity.spawn"
+args = { components = { "core:transform" = { pos = [2.5, 0, 24.5] }, "core:velocity" = { linear = [3, 0, 0] }, "core:body" = {} } }
+save = { pit = "/ids/0" }
+
+[[step]]
+run_ticks = 60
+
+[[step]]
+cmd = "entity.inspect"
+args = { id = "$wall" }
+expect = { components = { "core:transform" = { pos = { 0_min = 5.68, 0_max = 5.72, 1_min = -0.02, 1_max = 0.02, 2_min = 0.98, 2_max = 1.02 } }, "core:velocity" = { linear = [0, 0, 0] }, "core:body" = { flags = 1 } } }
+
+[[step]]
+cmd = "entity.inspect"
+args = { id = "$stairs" }
+expect = { components = { "core:transform" = { pos = { 0_min = 8.48, 0_max = 8.52, 1_min = 1.98, 1_max = 2.02, 2_min = 5.48, 2_max = 5.52 } }, "core:body" = { flags = 1 } } }
+
+[[step]]
+cmd = "entity.inspect"
+args = { id = "$fence" }
+expect = { components = { "core:transform" = { pos = { 0_max = 6.1 } } } }
+
+[[step]]
+cmd = "entity.inspect"
+args = { id = "$jump" }
+expect = { components = { "core:transform" = { pos = { 0_min = 10.88, 0_max = 10.92, 1_min = 0.98, 1_max = 1.02, 2_min = 19.48, 2_max = 19.52 } } } }
+
+[[step]]
+cmd = "entity.inspect"
+args = { id = "$pit" }
+expect = { components = { "core:transform" = { pos = { 0_min = 7.68, 0_max = 7.72, 1_min = -4.02, 1_max = -3.98, 2_min = 24.48, 2_max = 24.52 } } } }
+
+# The door holds until it opens. The body looks at it.
+
+[[step]]
+cmd = "entity.inspect"
+args = { id = "$door" }
+expect = { components = { "core:transform" = { pos = { 0_min = 5.68, 0_max = 5.72, 1_min = -0.02, 1_max = 0.02, 2_min = 14.48, 2_max = 14.52 } } } }
+
+[[step]]
+cmd = "entity.set"
+args = { id = "$door", components = { "core:look" = { yaw = 90 } } }
+
+[[step]]
+cmd = "physics.raycast"
+args = { entity = "$door" }
+expect = { hit = "block", voxel = [6, 1, 14], face = "-x" }
+
+[[step]]
+cmd = "world.set_voxels"
+args = { voxels = [{ pos = [6, 0, 14], state = "nature:oak_door[facing=east,half=lower,open=true]" }, { pos = [6, 1, 14], state = "nature:oak_door[facing=east,half=upper,open=true]" }] }
+
+[[step]]
+cmd = "physics.raycast"
+args = { entity = "$door", max = 8 }
+expect = { hit = "none" }
+
+[[step]]
+cmd = "entity.set"
+args = { id = "$door", components = { "core:velocity" = { linear = [3, 0, 0] } } }
+
+[[step]]
+run_ticks = 60
+
+[[step]]
+cmd = "entity.inspect"
+args = { id = "$door" }
+expect = { components = { "core:transform" = { pos = { 0_min = 11.68, 0_max = 11.72, 1_min = -0.02, 1_max = 0.02, 2_min = 14.48, 2_max = 14.52 } } } }
+
+# Rays also meet bodies.
+[[step]]
+cmd = "physics.raycast"
+args = { pos = [15, 1, 14.5], dir = [-1, 0, 0], max = 20 }
+expect = { hit = "entity", entity = "$door", face = "+x" }
+
+[[step]]
+cmd = "physics.raycast"
+args = { pos = [15, 1, 14.5] }
+expect_error = "give 'entity'"

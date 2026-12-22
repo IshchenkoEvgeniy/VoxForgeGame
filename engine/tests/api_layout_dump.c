@@ -196,6 +196,10 @@ int main(void) {
     F(VfEngineApi, events_read);
     F(VfEngineApi, entities_near);
     F(VfEngineApi, entities_by_number);
+    F(VfEngineApi, rays_cast);
+    F(VfEngineApi, mode_define);
+    F(VfEngineApi, action_register);
+    F(VfEngineApi, input_read);
 
     S(VfSimTime);
     F(VfSimTime, tick);
@@ -252,6 +256,62 @@ int main(void) {
     F(VfNearHit, entity);
     F(VfNearHit, distance);
     F(VfNearHit, pad);
+
+    S(VfBody);
+    F(VfBody, width);
+    F(VfBody, height);
+    F(VfBody, step);
+    F(VfBody, gravity);
+    F(VfBody, climb);
+    F(VfBody, flags);
+    F(VfBody, landed);
+
+    S(VfLook);
+    F(VfLook, yaw);
+    F(VfLook, pitch);
+    F(VfLook, eye);
+
+    S(VfRayQuery);
+    F(VfRayQuery, origin);
+    F(VfRayQuery, dir);
+    F(VfRayQuery, max);
+    F(VfRayQuery, ignore);
+    F(VfRayQuery, flags);
+    F(VfRayQuery, pad);
+
+    S(VfRayHit);
+    F(VfRayHit, entity);
+    F(VfRayHit, voxel);
+    F(VfRayHit, state);
+    F(VfRayHit, kind);
+    F(VfRayHit, face);
+    F(VfRayHit, distance);
+    F(VfRayHit, pad);
+
+    S(VfActionDesc);
+    F(VfActionDesc, struct_size);
+    F(VfActionDesc, name);
+    F(VfActionDesc, kind);
+    F(VfActionDesc, keys);
+    F(VfActionDesc, key_count);
+    F(VfActionDesc, modes);
+    F(VfActionDesc, mode_count);
+    F(VfActionDesc, command);
+    F(VfActionDesc, command_args_json);
+    F(VfActionDesc, doc);
+
+    S(VfActionState);
+    F(VfActionState, name);
+    F(VfActionState, x);
+    F(VfActionState, y);
+    F(VfActionState, flags);
+    F(VfActionState, pad);
+
+    S(VfModeDesc);
+    F(VfModeDesc, struct_size);
+    F(VfModeDesc, name);
+    F(VfModeDesc, flags);
+    F(VfModeDesc, doc);
 
     S(VfGameApi);
     F(VfGameApi, struct_size);
@@ -351,5 +411,23 @@ int main(void) {
     K(VF_LOG_INFO);
     K(VF_LOG_WARN);
     K(VF_LOG_ERROR);
+    K(VF_BODY_GROUND);
+    K(VF_BODY_WALL);
+    K(VF_BODY_CEILING);
+    K(VF_BODY_CLIMB);
+    K(VF_BODY_FLUID);
+    K(VF_BODY_WAITING);
+    K(VF_RAY_BLOCKS);
+    K(VF_RAY_ENTITIES);
+    K(VF_RAY_HIT_NONE);
+    K(VF_RAY_HIT_BLOCK);
+    K(VF_RAY_HIT_ENTITY);
+    K(VF_ACTION_BUTTON);
+    K(VF_ACTION_MOTION);
+    K(VF_ACTION_DOWN);
+    K(VF_ACTION_PRESSED);
+    K(VF_ACTION_RELEASED);
+    K(VF_MODE_CAPTURE_MOUSE);
+    K(VF_MODE_PAUSE);
     return 0;
 }

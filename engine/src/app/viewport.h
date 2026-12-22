@@ -1,5 +1,7 @@
 #pragma once
 
+#include "vf/vf_api.h"
+
 #include "core/math.h"
 #include "model/image.h"
 #include "model/rig.h"
@@ -66,7 +68,11 @@ struct ViewState {
     i32 cut_y = 0;
     bool fly = false;      // the camera turns around itself and moves with WASD, Q, E
     f32 fly_speed = 24.0f; // voxels per second
-    u64 input_ns = 0;      // of the last viewport_input
+    // The camera hangs behind the eye of an entity with core:look (its transform, body and look).
+    u64 follow = 0; // VfEntity
+    f32 follow_distance = 4.0f;
+    VfLook follow_before{}; // at the start of the tick, for a smooth picture
+    u64 input_ns = 0;       // of the last viewport_input
     // The 3D view inside the window (pixels): the whole window, or the central area of the editor
     // panels (set every frame by the editor). w = 0: not known yet (headless: kHeadless* size).
     i32 rect_x = 0, rect_y = 0;

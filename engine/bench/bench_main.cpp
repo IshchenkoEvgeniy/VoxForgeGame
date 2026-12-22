@@ -10,6 +10,7 @@
 //            [--update-baseline]
 #include "api/engine_api.h"
 #include "app/engine.h"
+#include "app/physics.h"
 #include "command/commands.h"
 #include "core/json.h"
 #include "core/strings.h"
@@ -362,6 +363,46 @@ void bench_entities(Bench& b, u32 n) {
         b.e.world.set(id, *b.e.world.component(r.anim), &anim);
         b.spawned.push_back(id);
     }
+}
+
+void bench_world(Bench& b);
+
+// Bodies on a floor with bumps, half of them against something.
+void bench_bodies(Bench& b, u32 n) {
+    vf::register_entity_types(b.e);
+    bench_world(b);
+    vf::world::EditBuffer edits;
+    for (int i = 0; i < 1500; ++i) {
+        const vf::IVec3 p{i * 37 % 64, 64 + i % 5 / 4, i * 61 % 64};
+        edits.fill({{p, p}, vf::world::kBlocks, 1});
+    }
+    const vf::world::EditBuffer* list[] = {&edits};
+    (void)vf::apply_voxel_edits(b.e, list);
+    const vf::EntityRuntime& r = b.e.entities;
+    for (u32 i = 0; i < n; ++i) {
+        VfEntity id = 0;
+        b.e.world.create(1, &id);
+        const VfTransform t{
+            {static_cast<double>(i % 20) * 3 + 2, 67, static_cast<double>(i / 20) * 3 + 2}, {}, 1};
+        const VfVelocity v{{static_cast<float>(i % 3) - 1, 0, static_cast<float>(i % 5) - 2}, 0};
+        const VfBody body{0.6f, 1.8f, 0.6f, 24, 3, 0, 0};
+        b.e.world.set(id, *b.e.world.component(r.transform), &t);
+        b.e.world.set(id, *b.e.world.component(r.velocity), &v);
+        b.e.world.set(id, *b.e.world.component(r.body), &body);
+    }
+}
+
+// Everybody fell to the floor and nobody through it.
+bool bench_stand(Bench& b) {
+    bool ok = true;
+    b.e.world.query_each(b.e.entities.q_transform, [&](const VfEntity*, u32 count, void* const* columns) {
+        const auto* t = static_cast<const VfTransform*>(columns[0]);
+        const auto* body = static_cast<const VfBody*>(columns[1]);
+        for (u32 i = 0; i < count; ++i) {
+            ok = ok && t[i].pos.y >= 64 && t[i].pos.y <= 66 && (body[i].flags & VF_BODY_GROUND) != 0;
+        }
+    });
+    return ok;
 }
 
 bool bench_walked(Bench& b) {
@@ -994,6 +1035,33 @@ std::vector<Case> cases() {
              b.e.systems.run_phase(b.e, VF_PHASE_POST_TICK, b.e.tick, b.e.dt);
          },
          500, 50},
+        {"physics.bodies_300", "300 bodies walk over uneven ground: core:physics", 1.0,
+         [](Bench& b) { bench_bodies(b, 300); }, [](Bench& b, u64) { return bench_stand(b); },
+         [](Bench& b) {
+             b.e.events.begin_tick(++b.e.tick);
+             b.e.systems.run_phase(b.e, VF_PHASE_POST_TICK, b.e.tick, b.e.dt);
+         },
+         500, 50},
+        {"physics.rays_300", "300 rays of 16 m through blocks and 300 bodies", 1.0,
+         [](Bench& b) {
+             bench_bodies(b, 300);
+             vf::index_entities(b.e);
+         },
+         [](Bench& b, u64 runs) { return b.quads >= runs * 100; },
+         [](Bench& b) {
+             for (u32 i = 0; i < 300; ++i) {
+                 VfRayQuery q{
+                     {static_cast<double>(i % 20) * 3 + 2, 68.5, static_cast<double>(i / 20) * 3 + 2},
+                     vf::look_direction(static_cast<float>(i * 37 % 360), -10),
+                     16,
+                     0,
+                     VF_RAY_BLOCKS | VF_RAY_ENTITIES,
+                     0};
+                 VfRayHit hit;
+                 b.quads += vf::cast_ray(b.e, q, &hit);
+             }
+         },
+         200, 20},
         {"entities.near_300", "300 searches, 16 nearest within 16 m among 1000 entities", 1.5,
          [](Bench& b) {
              bench_entities(b, 1000);

@@ -108,6 +108,33 @@ enum class Key : u8 {
     Count
 };
 
+// What an action of a game can be bound to: keys, and after them the modifiers alone and the mouse.
+using Button = u8;
+enum : Button {
+    kButtonShift = static_cast<Button>(Key::Count),
+    kButtonCtrl,
+    kButtonAlt,
+    kButtonMouseLeft,
+    kButtonMouseRight,
+    kButtonMouseMiddle,
+    kButtonMouse4,
+    kButtonMouse5,
+    kButtonWheelUp,
+    kButtonWheelDown,
+    kButtonMouseMove, // motions only
+    kButtonCount
+};
+static_assert(kButtonCount <= 128);
+const char* button_name(Button b);              // "W", "Shift", "MouseLeft", "WheelUp"; "" for 0
+Button button_from_name(std::string_view name); // case-insensitive; 0 if unknown
+
+struct ButtonSet {
+    u64 bits[2] = {};
+    void add(Button b) { bits[b >> 6] |= u64{1} << (b & 63); }
+    void remove(Button b) { bits[b >> 6] &= ~(u64{1} << (b & 63)); }
+    bool has(Button b) const { return (bits[b >> 6] >> (b & 63) & 1) != 0; }
+};
+
 // Modifier bits of a key press.
 enum : u8 { kModShift = 1, kModCtrl = 2, kModAlt = 4 };
 
@@ -137,11 +164,14 @@ struct WindowEvents {
     static constexpr u32 kMaxKeys = 16;
     u32 key_count = 0;
     KeyPress keys[kMaxKeys];
+    ButtonSet held, pressed; // now; went down during this poll (the wheel too), even if up again
 };
 
 Window* window_create(const char* title, int width, int height, std::string* error);
 void window_destroy(Window* window);
 void window_poll(Window* window, WindowEvents* out);
+// Hides the cursor and keeps it in the window: only motion counts. Let go while another window is active.
+void window_capture_mouse(Window* window, bool on);
 void window_set_title(Window* window, const char* title);
 void window_pixel_size(Window* window, int* width, int* height); // drawable size; 0 when minimised
 

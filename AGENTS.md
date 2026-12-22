@@ -87,7 +87,12 @@ boolean, hollow, thicken, smooth, noise, twist, bend, taper, recolor: правк
 Сущности в мире (4b, ADR-056): компоненты движка `core:transform/velocity/model/anim/attach/persistent/awake` ставятся через
 `entity.spawn/set`; `entity.models` (модели из `<пак>/entities/*.vfmodel.toml`, их кости и клипы), `entity.near {pos, radius, with}`,
 `entity.find {number}`, `entity.stats` (сколько живёт и спит). События клипов — `core:clip_event`. Из Rust: `vf::Transform` и другие,
-`ctx.near`, `ctx.by_number`. Столкновений пока нет.
+`ctx.near`, `ctx.by_number`.
+Тела (ADR-057): `core:body` сталкивается с блоками (стены, ступени, заборы, двери, лестницы), `core:look` — взгляд; `physics.raycast`
+{entity | pos, dir} — на что смотрит, `physics.shape {state}` — коробки блока. Из Rust: `vf::Body`, `vf::Look`, `ctx.rays`. Тела друг друга не толкают.
+Ввод и режимы (ADR-058): `input.list`, `input.action {action, hold | motion}` (сыграть без клавиатуры), `input.bind`; `mode.list/push/pop/switch`.
+Из Rust: `app.mode`, `app.action`, `ctx.input()`, `.mode("…")` у системы. Числа игры — `<пак>/resources/*.toml`, `resource.reload`.
+Камера за героем — `view.world {follow, distance}`. Команда при запуске — `vfhost --start "adventure.start"`.
 План проекта (ADR-055): `plan.open/new`, `plan.info` (кратко), `plan.get` (карточки целиком), `plan.next` (что делать сейчас),
 `plan.set` (карточки, задачи, стрелки, группы), `plan.remove/layout/undo/redo`, `plan.show` (страница «План» в окне, Ctrl+P). Файл `*.vfplan.toml`
 лежит в репозитории проекта, правка сразу пишется в него. План игры — `../VoxColony/docs/plan.vfplan.toml`: начиная карточку, поставьте `doing`,

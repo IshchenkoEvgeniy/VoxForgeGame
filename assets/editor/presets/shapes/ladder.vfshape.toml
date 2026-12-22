@@ -2,6 +2,7 @@ format = 1
 name = "ladder"
 description = "Ladder on the wall behind it"
 rotate = "facing"
+climbable = true
 properties = { facing = ["north", "east", "south", "west"] }
 
 [[rule]]

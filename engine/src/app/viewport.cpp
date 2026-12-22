@@ -1,6 +1,7 @@
 #include "app/viewport.h"
 
 #include "app/engine.h"
+#include "app/physics.h"
 #include "app/stand.h"
 #include "core/log.h"
 #include "model/evaluate.h"
@@ -434,9 +435,61 @@ ViewportHit viewport_pick(const VfEngine& e, render::Vec3 origin, render::Vec3 d
     return best;
 }
 
+namespace {
+
+// Behind the eye of the followed entity, as far as the blocks let it.
+void follow_entity(VfEngine& e) {
+    const EntityRuntime& r = e.entities;
+    const VfEntity id = e.view.follow;
+    if (id == 0 || r.transform == 0) {
+        return;
+    }
+    const auto get = [&](VfComponentId c) { return e.world.get(id, *e.world.component(c)); };
+    const bool alive = e.world.alive(id);
+    const auto* t = alive ? static_cast<const VfTransform*>(get(r.transform)) : nullptr;
+    const auto* l = alive ? static_cast<const VfLook*>(get(r.look)) : nullptr;
+    if (!t || !l) {
+        e.view.follow = 0;
+        return;
+    }
+    const auto* before = static_cast<const VfTransform*>(get(r.previous)); // same layout as core:previous
+    const VfTransform& from = before ? *before : *t;
+    const f32 part = e.view.tick_part;
+    const f64 k = static_cast<f64>(part);
+    const VfLook& was = e.view.follow_before;
+    const f32 turn = std::remainder(l->yaw - was.yaw, 360.0f);
+    const f32 yaw = was.yaw + turn * part, pitch = was.pitch + (l->pitch - was.pitch) * part;
+    const VfDVec3 eye{from.pos.x + (t->pos.x - from.pos.x) * k,
+                      from.pos.y + (t->pos.y - from.pos.y) * k + static_cast<f64>(l->eye),
+                      from.pos.z + (t->pos.z - from.pos.z) * k};
+    constexpr f32 kRadians = 3.14159265f / 180.0f, kWall = 0.2f, kNearest = 0.05f;
+    render::OrbitCamera& cam = e.view.camera;
+    cam.ortho = false;
+    cam.yaw = yaw * kRadians + 3.14159265f;
+    cam.pitch = -pitch * kRadians;
+    f32 distance = std::max(e.view.follow_distance, kNearest);
+    const VfVec3 ahead = look_direction(yaw, pitch);
+    VfRayQuery q{};
+    q.origin = eye;
+    q.dir = {-ahead.x, -ahead.y, -ahead.z};
+    q.max = distance + kWall;
+    q.flags = VF_RAY_BLOCKS;
+    VfRayHit hit;
+    if (std::abs(eye.x) < static_cast<f64>(voxel::kCoordLimit) &&
+        std::abs(eye.y) < static_cast<f64>(voxel::kCoordLimit) &&
+        std::abs(eye.z) < static_cast<f64>(voxel::kCoordLimit) && cast_ray(e, q, &hit)) {
+        distance = std::clamp(hit.distance - kWall, kNearest, distance);
+    }
+    cam.distance = distance;
+    cam.target = {static_cast<f32>(eye.x), static_cast<f32>(eye.y), static_cast<f32>(eye.z)};
+}
+
+} // namespace
+
 render::Scene viewport_scene(VfEngine& e, bool evaluate) {
     render::Scene s;
     if (e.view.world) {
+        follow_entity(e);
         if (!e.view.world_framed && e.voxels.world.chunk_count() != 0) {
             e.view.world_framed = true;
             e.view.camera.set_view(render::OrbitCamera::View::ThreeQuarter, false);
