@@ -6,12 +6,18 @@ import common;
 
 static const uint kOccupancyWords = 1229; // mesh::kOccupancyWords
 
-// 40 bytes; the int4 first keeps the layout identical in C++ (render/renderer.cpp, ModelPush).
+struct Instance { // render/renderer.cpp, InstanceData: rest -> posed model space
+    float4 row[3];
+    float4 tint; // colour of a ghost, its opacity
+};
+
+// 48 bytes; the int4 first keeps the layout identical in C++ (render/renderer.cpp, ModelPush).
 struct Push {
     int4 origin_base; // xyz: brick corner in model voxels (part offset applied); w: arena word offset
     FrameData* frame;
     uint* arena;
     uint* palette;    // RGBA8 per palette index (sRGB)
+    Instance* instance;
 };
 [[vk::push_constant]] Push push;
 
@@ -20,7 +26,8 @@ struct VsOut {
     float3 local;                       // brick-local position, voxels (0..32)
     nointerpolation uint face : FACE;
     nointerpolation uint color : COLOR;
-    float3 world;                       // model voxels
+    float3 world;                       // model voxels, at rest
+    nointerpolation float3 normal : NORMAL; // posed
 };
 
 static const float3 kNormal[6] = { float3(1, 0, 0), float3(-1, 0, 0), float3(0, 1, 0),
@@ -55,7 +62,15 @@ VsOut vs_main(uint vid : SV_VulkanVertexID) { // includes firstVertex (the face 
     VsOut o;
     o.local = local;
     o.world = local + float3(push.origin_base.xyz);
-    o.position = mul(push.frame.view_proj, float4(o.world, 1.0));
+    const Instance m = *push.instance;
+    const float4 at = float4(o.world, 1.0);
+    const float3 posed = float3(dot(m.row[0], at), dot(m.row[1], at), dot(m.row[2], at));
+    o.position = mul(push.frame.view_proj, float4(posed, 1.0));
+    // Normals go through the cofactors: right for any scale.
+    const float3 c0 = cross(m.row[1].xyz, m.row[2].xyz), c1 = cross(m.row[2].xyz, m.row[0].xyz),
+                 c2 = cross(m.row[0].xyz, m.row[1].xyz);
+    const float3 k = kNormal[face];
+    o.normal = normalize(float3(dot(c0, k), dot(c1, k), dot(c2, k)));
     o.face = face;
     o.color = b & 0xFFFF;
     return o;
@@ -102,7 +117,7 @@ float3 shade(VsOut i) {
     }
     const uint rgba = push.palette[i.color];
     const float3 albedo = srgb_to_linear(float3(rgba & 255, (rgba >> 8) & 255, (rgba >> 16) & 255) / 255.0);
-    const float3 n = kNormal[i.face];
+    const float3 n = normalize(i.normal);
     const float key = max(dot(n, f.light_dir.xyz), 0.0);
     const float fill = max(dot(n, normalize(float3(-0.6, 0.3, -0.4))), 0.0);
     const float sky = 0.5 + 0.5 * n.y;
@@ -123,6 +138,15 @@ float4 fs_main(VsOut i) : SV_Target {
 [shader("fragment")]
 float4 fs_xray(VsOut i) : SV_Target {
     return float4(shade(i), 0.45);
+}
+
+// Onion skin: another frame of the clip as a flat tinted ghost.
+[shader("fragment")]
+float4 fs_ghost(VsOut i) : SV_Target {
+    shade(i); // only for the clip box
+    const float4 t = push.instance.tint;
+    const float light = 0.55 + 0.45 * max(dot(normalize(i.normal), push.frame.light_dir.xyz), 0.0);
+    return float4(srgb_to_linear(t.rgb) * light, t.a);
 }
 
 // Selection highlight: the selection mask meshed like a part and drawn over the model with an

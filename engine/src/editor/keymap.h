@@ -13,9 +13,9 @@
 // the table and the file format without a window.
 namespace vf::editor {
 
-// Where an action's key works. Edit and Object are the two modes of the editor (Tab); Both is
-// either mode; Global also works with no model open.
-enum class ActionContext : u8 { Global, Edit, Object, Both };
+// Where an action's key works. Edit, Object (Tab) and Pose (Ctrl+Tab) are the modes of the editor;
+// Both is any mode; Global also works with no model open.
+enum class ActionContext : u8 { Global, Edit, Object, Both, Pose };
 
 // A key with exact modifiers (platform::kMod*). Key::None: not bound.
 struct KeyBinding {
@@ -48,6 +48,8 @@ enum class Action : u16 {
     RepeatLast,
     ToggleMode,
     ToggleXRay,
+    TogglePose,
+    LocalView,
     // Edit mode: tools
     ToolPencil,
     ToolEraser,
@@ -59,6 +61,7 @@ enum class Action : u16 {
     ToolSelectLasso,
     ToolSelectWand,
     ToolSelectFace,
+    ToolRuler,
     BrushSmaller,
     BrushBigger,
     SymmetryX,
@@ -90,6 +93,19 @@ enum class Action : u16 {
     DeleteParts,
     SelectAllParts,
     SelectNoParts,
+    // Pose mode
+    ScaleBones,
+    AddBone,
+    DeleteBone, // or the selected keys, with the mouse over the Timeline
+    SelectAllBones,
+    SelectNoBones,
+    InsertKey,
+    ResetPose,
+    PlayStop,
+    NextFrame,
+    PreviousFrame,
+    NextKey,
+    PreviousKey,
     Count
 };
 
@@ -121,7 +137,7 @@ class Keymap {
     void set(Action a, u32 slot, KeyBinding b) { m_keys[static_cast<u32>(a)][slot] = b; }
 
     // The action bound to `b` that works in the current mode (first in table order); None if none.
-    Action find(KeyBinding b, bool object_mode) const;
+    Action find(KeyBinding b, bool object_mode, bool pose_mode = false) const;
     // Another action whose key in some slot equals `a`'s key in `slot` in an overlapping context.
     Action conflict(Action a, u32 slot) const;
     // Text for menus and tooltips: the first bound key, "" if none.

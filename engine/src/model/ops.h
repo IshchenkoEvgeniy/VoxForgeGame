@@ -103,7 +103,9 @@ struct VolumeTransform {
     i32 axis = 1;
     f32 degrees = 0;
     f32 scale[3] = {1, 1, 1};
-    i32 mirror_axis = -1; // -1: none
+    i32 mirror_axis = -1;    // -1: none
+    bool has_center = false; // about `center` (volume coordinates), otherwise the centre of the bounds
+    f32 center[3] = {};
 };
 // True when the transform moves voxels without resampling.
 bool is_exact(const VolumeTransform& t);

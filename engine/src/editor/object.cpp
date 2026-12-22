@@ -133,6 +133,9 @@ void Editor::set_mode(VfEngine& e, bool object) {
     finish_stroke(e);
     end_modal(e, false);
     m_tool_drag = false;
+    if (m_pose_mode) {
+        set_pose_mode(e, false);
+    }
     m_object_mode = object;
 }
 
@@ -239,6 +242,10 @@ void Editor::apply_part_transform(VfEngine& e, const std::string& params) {
 // ---- modal G / R / S ----
 
 void Editor::begin_modal(VfEngine& e, u8 kind, const platform::WindowEvents& ev) {
+    if (m_pose_mode) {
+        begin_pose_modal(e, kind, ev);
+        return;
+    }
     model::Document* d = e.models.active();
     const model::Part* part = d ? d->model.find_part(d->active_part) : nullptr;
     if (!part || e.view.rect_w == 0) {
@@ -274,6 +281,16 @@ void Editor::begin_modal(VfEngine& e, u8 kind, const platform::WindowEvents& ev)
     m_modal_y0 = ev.mouse_y - static_cast<f32>(e.view.rect_y);
     m_modal_box = box;
     m_modal_pivot = box_centre(box);
+    if (!m_modal_edit && kind != kModalMove) { // where model.part.transform turns the part
+        const model::Bone* bone = d->model.rig.find_bone(model::part_bone(d->model, *part));
+        if (part->has_pivot) {
+            m_modal_pivot = Vec3{part->pivot[0], part->pivot[1], part->pivot[2]} +
+                            Vec3{static_cast<f32>(part->offset.x), static_cast<f32>(part->offset.y),
+                                 static_cast<f32>(part->offset.z)};
+        } else if (bone) {
+            m_modal_pivot = {bone->head[0], bone->head[1], bone->head[2]};
+        }
+    }
     m_modal_applied = {};
     m_modal_degrees = 0;
     m_modal_scale = 1;
@@ -327,6 +344,7 @@ void Editor::update_modal(VfEngine& e, const platform::WindowEvents& ev) {
             break;
         case platform::Key::Enter:
         case platform::Key::KpEnter:
+            apply_modal(e, ev); // digits typed in this very poll count too
             end_modal(e, true);
             return;
         case platform::Key::Escape:
@@ -351,7 +369,16 @@ void Editor::update_modal(VfEngine& e, const platform::WindowEvents& ev) {
         end_modal(e, false);
         return;
     }
+    apply_modal(e, ev);
+}
 
+// Shows the value typed so far, or the one under the mouse.
+void Editor::apply_modal(VfEngine& e, const platform::WindowEvents& ev) {
+    model::Document* d = e.models.find(m_modal_doc);
+    if (m_modal_pose) {
+        update_pose_modal(e, ev, typed(m_modal_number));
+        return;
+    }
     const f32 x = ev.mouse_x - static_cast<f32>(e.view.rect_x);
     const f32 y = ev.mouse_y - static_cast<f32>(e.view.rect_y);
     const Vec3 fwd = e.view.camera.forward();
@@ -447,6 +474,11 @@ void Editor::end_modal(VfEngine& e, bool confirm) {
     m_duplicate_move = false;
     model::Document* d = e.models.find(m_modal_doc);
     if (!d) {
+        m_modal_pose = false;
+        return;
+    }
+    if (m_modal_pose) {
+        end_pose_modal(e, kind, confirm);
         return;
     }
     if (kind == kModalMove) {
@@ -518,6 +550,11 @@ bool Editor::object_input(VfEngine& e, const platform::WindowEvents& ev, bool ov
         update_modal(e, ev);
         return true;
     }
+    cursor_input(e, ev, over_view);
+    if (m_pose_mode) {
+        pose_input(e, ev, over_view);
+        return true;
+    }
     if (!m_object_mode) {
         return false;
     }
@@ -543,7 +580,7 @@ void Editor::object_overlay(VfEngine& e) {
     }
     const ViewProjector proj = viewport_projector(e, e.view.rect_w, e.view.rect_h);
     Vec3 c[8];
-    if (m_modal == kModalRotate || m_modal == kModalScale) {
+    if (!m_modal_pose && (m_modal == kModalRotate || m_modal == kModalScale)) {
         box_corners(m_modal_box, c);
         const i32 axis = m_modal_axis;
         for (Vec3& p : c) {
@@ -581,7 +618,13 @@ void Editor::object_overlay(VfEngine& e) {
                                               : m_modal_axis == 1 ? " Y"
                                                                   : " Z")
                                            : "";
-        if (m_modal == kModalMove) {
+        if (m_modal_pose) {
+            text = std::format("{}{}: {}",
+                               tr(m_modal == kModalMove     ? "Move"
+                                  : m_modal == kModalRotate ? "Rotate"
+                                                            : "Scale"),
+                               ax, m_modal_text);
+        } else if (m_modal == kModalMove) {
             text = std::format("{}{}: {}, {}, {}", tr("Move"), ax, m_modal_applied.x, m_modal_applied.y,
                                m_modal_applied.z);
         } else if (m_modal == kModalRotate) {
@@ -610,7 +653,26 @@ void Editor::object_overlay(VfEngine& e) {
         draw_wire(e, proj, c,
                   id == d->active_part ? IM_COL32(255, 170, 60, 255) : IM_COL32(220, 120, 40, 200),
                   id == d->active_part ? 2.0f : 1.2f);
+        f32 px, py; // the point it turns about
+        if (id == d->active_part && p->has_pivot &&
+            proj.project({p->pivot[0] + static_cast<f32>(p->offset.x),
+                          p->pivot[1] + static_cast<f32>(p->offset.y),
+                          p->pivot[2] + static_cast<f32>(p->offset.z)},
+                         &px, &py)) {
+            ImGui::GetBackgroundDrawList()->AddCircleFilled(to_screen(e, px, py), 5,
+                                                            IM_COL32(255, 200, 80, 255));
+        }
     }
+}
+
+void Editor::local_view(VfEngine& e) {
+    std::string ids;
+    if (e.view.local.empty()) {
+        for (const u32 id : selected_parts(e)) {
+            ids += std::format("{}{}", ids.empty() ? "" : ",", id);
+        }
+    }
+    run(e, "view.options", std::format("{{\"local\":[{}]}}", ids));
 }
 
 // ---- navigation gizmo ----
@@ -723,8 +785,8 @@ void Editor::object_panel(VfEngine& e) {
         apply_part_transform(
             e, std::format("\"axis\":\"{}\",\"degrees\":{}", kAxisNames[m_xf_axis], m_xf_degrees));
     }
-    tip(tr("Rotate the voxels of the active part around the centre of its bounds"), Action::None,
-        "model.part.transform");
+    tip(tr("Turns the voxels of the active part about its pivot, the joint of its bone or its centre"),
+        Action::None, "model.part.transform");
     ImGui::SetNextItemWidth(136);
     ImGui::DragFloat("##scale", &m_xf_scale, 0.05f, 1.0f / 64.0f, 64.0f, "x %.2f");
     ImGui::SameLine();

@@ -17,6 +17,7 @@
 #include "model/file.h"
 #include "model/mesh_export.h"
 #include "model/ops.h"
+#include "model/rig.h"
 #include "model/tri_mesh.h"
 #include "model/voxelize.h"
 #include "platform/platform.h"
@@ -305,6 +306,31 @@ void run_modifier(Bench& b) { // forget the key: the whole stack is computed aga
 }
 
 // A ball of 131k triangles, 1 unit in radius: the usual size of a downloaded model.
+const vf::model::Rig& bench_rig() {
+    using namespace vf::model;
+    static const Rig rig = [] {
+        Rig r;
+        Clip c;
+        c.id = 1;
+        c.length = 310;
+        for (u32 i = 0; i < 64; ++i) {
+            const vf::f32 y = static_cast<vf::f32>(i);
+            r.bones.push_back({i + 1, std::format("bone{}", i), i / 2, {0, y, 0}, {0, y + 1, 0}});
+            for (const Channel ch : {Channel::Location, Channel::Rotation, Channel::Scale}) {
+                for (vf::i32 k = 0; k < 32; ++k) {
+                    Key key;
+                    key.frame = k * 10;
+                    key.value = {1.0f + 0.1f * static_cast<vf::f32>(k % 5), 1.5f, 1.0f};
+                    c.set_key(i + 1, ch, key);
+                }
+            }
+        }
+        r.clips.push_back(std::move(c));
+        return r;
+    }();
+    return rig;
+}
+
 const vf::model::TriMesh& bench_mesh() {
     static const vf::model::TriMesh mesh = [] {
         vf::model::TriMesh m;
@@ -619,6 +645,19 @@ std::vector<Case> cases() {
              }
          },
          20},
+        {"model.pose_64", "a clip of 64 bones, 3 channels x 32 keys each: curves -> pose -> bone matrices",
+         0.1, [](Bench&) { bench_rig(); }, [](Bench& b, u64) { return b.e.models.documents().empty(); },
+         [](Bench&) {
+             static vf::f32 frame = 0;
+             static vf::model::Pose pose;
+             static std::vector<vf::model::Affine> matrices;
+             frame = frame > 300 ? 0.0f : frame + 0.37f;
+             vf::model::apply_clip(bench_rig().clips[0], frame, &pose);
+             vf::model::bone_matrices(bench_rig(), pose, &matrices);
+             if (matrices.size() != 64 || matrices[63].identity()) {
+                 std::fprintf(stderr, "vf_bench: the pose was not evaluated\n");
+             }
+         }},
         {"model.brush_r8_256",
          "model.brush, sphere radius 8, one stamp on the surface of a 256^3 model through the "
          "command (params, undo step with zstd delta)",

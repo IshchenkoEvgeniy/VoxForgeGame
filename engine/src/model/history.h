@@ -26,6 +26,9 @@ struct PartMeta {
     bool visible = true, locked = false;
     std::vector<Modifier> modifiers;
     u32 next_modifier_id = 1;
+    u32 bone = 0;
+    bool has_pivot = false;
+    Vec3 pivot{};
     friend bool operator==(const PartMeta&, const PartMeta&) = default;
 };
 struct ModelMeta {
@@ -35,12 +38,18 @@ struct ModelMeta {
     std::vector<PartMeta> parts;
     u32 next_part_id = 0;
     u32 active_part = 0;
+    Rig rig;
+    std::vector<Reference> references;
+    u32 next_reference_id = 1;
+    Pose pose; // restored only by steps that changed it
 };
 bool meta_equal(const ModelMeta& a, const ModelMeta& b);
 ModelMeta capture_meta(const Document& d);
 // Restores metadata; parts missing from `meta` are dropped, parts missing from the model are
 // created empty (their voxels come back from brick deltas).
 void restore_meta(Document& d, const ModelMeta& meta);
+// Brings the document from one side of a step to the other: `from` and `to` are its two metas.
+void switch_meta(Document& d, const ModelMeta& from, const ModelMeta& to);
 
 // Brick deltas of one part in one step, packed into a zstd frame (ADR-031): per brick u64 key,
 // u8 flags (1 = existed before, 2 = exists after), then the bricks (voxel/brick_io.h) that exist.

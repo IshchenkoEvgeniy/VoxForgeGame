@@ -24,14 +24,17 @@ usize meta_bytes(const ModelMeta& m) {
     for (const PartMeta& p : m.parts) {
         n += sizeof(PartMeta) + p.name.size() + p.modifiers.size() * sizeof(Modifier);
     }
-    return n;
+    return n + m.rig.bytes() + m.references.size() * sizeof(Reference) +
+           m.pose.bones.size() * sizeof(BonePose);
 }
 
 } // namespace
 
 bool meta_equal(const ModelMeta& a, const ModelMeta& b) {
     if (a.name != b.name || a.voxel_size != b.voxel_size || a.next_part_id != b.next_part_id ||
-        a.active_part != b.active_part || a.parts != b.parts || a.palette.size() != b.palette.size()) {
+        a.active_part != b.active_part || a.parts != b.parts || !(a.rig == b.rig) ||
+        a.references != b.references || a.next_reference_id != b.next_reference_id || !(a.pose == b.pose) ||
+        a.palette.size() != b.palette.size()) {
         return false;
     }
     for (usize i = 0; i < a.palette.size(); ++i) {
@@ -51,9 +54,13 @@ ModelMeta capture_meta(const Document& d) {
     m.active_part = d.active_part;
     m.parts.reserve(d.model.parts.size());
     for (const Part& p : d.model.parts) {
-        m.parts.push_back(
-            {p.id, p.name, p.parent, p.offset, p.visible, p.locked, p.modifiers, p.next_modifier_id});
+        m.parts.push_back({p.id, p.name, p.parent, p.offset, p.visible, p.locked, p.modifiers,
+                           p.next_modifier_id, p.bone, p.has_pivot, p.pivot});
     }
+    m.rig = d.model.rig;
+    m.references = d.model.references;
+    m.next_reference_id = d.model.next_reference_id;
+    m.pose = d.pose;
     return m;
 }
 
@@ -79,9 +86,31 @@ void restore_meta(Document& d, const ModelMeta& meta) {
         p.locked = pm.locked;
         p.modifiers = pm.modifiers;
         p.next_modifier_id = pm.next_modifier_id;
+        p.bone = pm.bone;
+        p.has_pivot = pm.has_pivot;
+        p.pivot = pm.pivot;
         parts.push_back(std::move(p));
     }
     m.parts = std::move(parts);
+    m.rig = meta.rig;
+    m.references = meta.references;
+    m.next_reference_id = meta.next_reference_id;
+}
+
+void switch_meta(Document& d, const ModelMeta& from, const ModelMeta& to) {
+    const bool clips = !(from.rig == to.rig);
+    restore_meta(d, to);
+    if (!(from.pose == to.pose)) {
+        d.pose = to.pose;
+    }
+    std::erase_if(d.pose.bones, [&](const BonePose& p) { return !d.model.rig.find_bone(p.bone); });
+    const Clip* c = d.model.rig.find_clip(d.clip);
+    if (!c) {
+        d.clip = 0;
+        d.frame = 0;
+    } else if (clips && from.pose == to.pose) {
+        apply_clip(*c, d.frame, &d.pose); // the keys changed under the shown frame
+    }
 }
 
 namespace {
@@ -240,7 +269,7 @@ bool History::undo(Document& d) {
     }
     const HistoryStep& s = m_steps[--m_pos];
     if (s.has_meta) {
-        restore_meta(d, s.meta_before);
+        switch_meta(d, s.meta_after, s.meta_before);
     }
     for (const PartDelta& pd : s.parts) {
         if (Part* part = d.model.find_part(pd.part)) {
@@ -256,7 +285,7 @@ bool History::redo(Document& d) {
     }
     const HistoryStep& s = m_steps[m_pos++];
     if (s.has_meta) {
-        restore_meta(d, s.meta_after);
+        switch_meta(d, s.meta_before, s.meta_after);
     }
     for (const PartDelta& pd : s.parts) {
         if (Part* part = d.model.find_part(pd.part)) {

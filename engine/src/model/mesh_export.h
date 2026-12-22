@@ -11,11 +11,15 @@
 //
 // glTF: one node per part (parents kept, offsets as translations), colours from one palette texture
 // with nearest sampling, one material per kind of palette material (diffuse, metal, glass, emissive
-// with its roughness and strength). OBJ: one object per part, one material per colour.
+// with its roughness and strength). Bones are nodes too: a part hangs rigidly under the bone it follows.
+// Every clip is an animation with a key on every frame; frame-by-frame parts are switched by the scale
+// of a node of their own; clip events and the loop mode go into the animation's extras. OBJ: one object per
+// part, one material per colour.
 namespace vf::model {
 
 struct MeshStats {
     u64 parts = 0, quads = 0;
+    u64 bones = 0, clips = 0; // glTF
 };
 
 bool export_gltf(const Model& m, bool binary, std::string* out, MeshStats* stats, std::string* error);

@@ -571,9 +571,25 @@ bool transform_volume(const voxel::Volume& src, const VolumeTransform& t, u64 ma
         const IVec3 a = exact_map(sb.min, t, turns), b = exact_map(sb.max, t, turns);
         IBox nb{{std::min(a.x, b.x), std::min(a.y, b.y), std::min(a.z, b.z)},
                 {std::max(a.x, b.x), std::max(a.y, b.y), std::max(a.z, b.z)}};
-        const IVec3 shift{((sb.min.x + sb.max.x) - (nb.min.x + nb.max.x)) / 2,
-                          ((sb.min.y + sb.max.y) - (nb.min.y + nb.max.y)) / 2,
-                          ((sb.min.z + sb.max.z) - (nb.min.z + nb.max.z)) / 2};
+        IVec3 shift{((sb.min.x + sb.max.x) - (nb.min.x + nb.max.x)) / 2,
+                    ((sb.min.y + sb.max.y) - (nb.min.y + nb.max.y)) / 2,
+                    ((sb.min.z + sb.max.z) - (nb.min.z + nb.max.z)) / 2};
+        if (t.has_center) {
+            // exact_map is q = A p + o on voxel indices; the centre of voxel p is p + 0.5, and the
+            // wanted turn is q + 0.5 = A (p + 0.5 - c) + c.
+            const IVec3 o = exact_map({0, 0, 0}, t, turns);
+            const IVec3 ax = exact_map({1, 0, 0}, t, turns) - o, ay = exact_map({0, 1, 0}, t, turns) - o,
+                        az = exact_map({0, 0, 1}, t, turns) - o;
+            const f32 h[3] = {t.center[0] - 0.5f, t.center[1] - 0.5f, t.center[2] - 0.5f};
+            auto go = [&](f32 to, i32 from, i32 x, i32 y, i32 z) {
+                return static_cast<i32>(std::floor(to - static_cast<f32>(x) * h[0] -
+                                                   static_cast<f32>(y) * h[1] - static_cast<f32>(z) * h[2] +
+                                                   0.5f)) -
+                       from;
+            };
+            shift = {go(h[0], o.x, ax.x, ay.x, az.x), go(h[1], o.y, ax.y, ay.y, az.y),
+                     go(h[2], o.z, ax.z, ay.z, az.z)};
+        }
         nb = {nb.min + shift, nb.max + shift};
         if (!in_coord_range(nb)) {
             *error = "the transformed part would leave the model coordinate range";
@@ -615,9 +631,12 @@ bool transform_volume(const voxel::Volume& src, const VolumeTransform& t, u64 ma
             inv.m[i][j] = r.m[j][i] / s[i]; // (R S)^-1 = S^-1 R^T
         }
     }
-    const Vec3f c{(static_cast<f32>(sb.min.x) + static_cast<f32>(sb.max.x) + 1) * 0.5f,
-                  (static_cast<f32>(sb.min.y) + static_cast<f32>(sb.max.y) + 1) * 0.5f,
-                  (static_cast<f32>(sb.min.z) + static_cast<f32>(sb.max.z) + 1) * 0.5f};
+    Vec3f c{(static_cast<f32>(sb.min.x) + static_cast<f32>(sb.max.x) + 1) * 0.5f,
+            (static_cast<f32>(sb.min.y) + static_cast<f32>(sb.max.y) + 1) * 0.5f,
+            (static_cast<f32>(sb.min.z) + static_cast<f32>(sb.max.z) + 1) * 0.5f};
+    if (t.has_center) {
+        c = {t.center[0], t.center[1], t.center[2]};
+    }
     Vec3f lo{1e30f, 1e30f, 1e30f}, hi{-1e30f, -1e30f, -1e30f};
     for (u32 k = 0; k < 8; ++k) {
         const Vec3f corner{static_cast<f32>((k & 1) ? sb.max.x + 1 : sb.min.x),

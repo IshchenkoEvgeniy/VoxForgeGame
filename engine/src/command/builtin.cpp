@@ -637,6 +637,7 @@ void register_builtin_commands(VfEngine& e) {
     register_model_commands(e);
     register_modifier_commands(e);
     register_generate_commands(e);
+    register_rig_commands(e);
     register_view_commands(e);
     register_world_commands(e);
 }

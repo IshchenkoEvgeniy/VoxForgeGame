@@ -3,6 +3,7 @@
 #include "core/math.h"
 #include "core/types.h"
 #include "model/modifiers.h"
+#include "model/rig.h"
 #include "voxel/volume.h"
 
 #include <string>
@@ -45,7 +46,12 @@ struct Part {
     u32 parent = 0; // part id, 0 = root
     IVec3 offset{}; // integer translation in voxels (free transforms come with E2)
     bool visible = true;
-    bool locked = false;             // locked parts reject edits
+    bool locked = false; // locked parts reject edits
+    u32 bone = 0;        // the bone it follows (0: its parent's, if any)
+    // Point it turns and scales about (model.part.transform), in part coordinates. Without one: the
+    // head of its bone, or the centre of its bounds.
+    bool has_pivot = false;
+    Vec3 pivot{};
     voxel::Volume volume;            // source voxels: what editing commands change
     std::vector<Modifier> modifiers; // applied in order to the source, without changing it
     u32 next_modifier_id = 1;
@@ -65,12 +71,28 @@ struct Part {
     voxel::Volume& shown() { return modified() && result.key != 0 ? result.volume : volume; }
 };
 
+// A picture behind or in front of the model to work from (a drawing, a photo). Never exported.
+struct Reference {
+    u32 id = 0;
+    std::string name, path; // PNG or JPEG
+    u8 axis = 2;            // the plane it is parallel to: normal X, Y or Z
+    Vec3 center{};          // model coordinates
+    f32 width = 32;         // voxels; the height follows from the picture
+    f32 opacity = 0.5f;
+    bool flip = false; // mirrored
+    bool visible = true;
+    friend bool operator==(const Reference&, const Reference&) = default;
+};
+
 struct Model {
     std::string name = "untitled";
     f32 voxel_size = 1.0f / 16.0f;
     std::vector<PaletteEntry> palette; // [0] is the reserved empty entry
     std::vector<Part> parts;           // in creation order (outliner order)
     u32 next_part_id = 1;
+    Rig rig; // bones and animation clips
+    std::vector<Reference> references;
+    u32 next_reference_id = 1;
 
     // A new model: default palette and one empty part "body".
     static Model make_default(std::string_view name);

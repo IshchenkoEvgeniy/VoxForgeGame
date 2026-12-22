@@ -402,7 +402,7 @@ void file_tests(test::Runner& t) {
     Model plain = Model::make_default("old");
     fill_box(plain.parts[0].volume, {{0, 0, 0}, {9, 9, 9}}, EditMode::Add, 3);
     std::string old_text = model_to_toml(plain, 1, "f.vfmodel.bin"), old_bin = model_to_bin(plain);
-    old_text.replace(old_text.find("version = 2"), 11, "version = 1");
+    old_text.replace(old_text.find("version = 3"), 11, "version = 1");
     old_bin[4] = 1;
     u32 active = 0;
     VF_CHECK(t, model_from_files(old_text, "f.vfmodel.toml", old_bin, &back, &active, &error) &&

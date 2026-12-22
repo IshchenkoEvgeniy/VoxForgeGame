@@ -83,8 +83,10 @@ const char* context_label(ActionContext c) {
         return "Edit Mode";
     case ActionContext::Object:
         return "Object Mode";
+    case ActionContext::Pose:
+        return "Pose Mode";
     default:
-        return "Both Modes";
+        return "All Modes";
     }
 }
 
@@ -118,7 +120,7 @@ void Editor::hotkeys(VfEngine& e, const platform::WindowEvents& ev) {
         return;
     }
     for (u32 i = 0; i < ev.key_count; ++i) {
-        const Action a = m_keymap.find({ev.keys[i].key, ev.keys[i].mods}, m_object_mode);
+        const Action a = m_keymap.find({ev.keys[i].key, ev.keys[i].mods}, m_object_mode, m_pose_mode);
         if (a != Action::None) {
             do_action(e, a, ev);
         }
@@ -130,7 +132,8 @@ void Editor::hotkeys(VfEngine& e, const platform::WindowEvents& ev) {
 
 bool Editor::action_available(VfEngine& e, Action a) const {
     const ActionContext c = action_info(a).context;
-    if (c == ActionContext::Edit && m_object_mode) {
+    if ((c == ActionContext::Edit && (m_object_mode || m_pose_mode)) ||
+        (c == ActionContext::Pose && !m_pose_mode)) {
         return false;
     }
     if (c == ActionContext::Object && !m_object_mode) {
@@ -203,6 +206,12 @@ void Editor::do_action(VfEngine& e, Action a, const platform::WindowEvents& ev) 
     case Action::ToggleMode:
         set_mode(e, !m_object_mode);
         break;
+    case Action::TogglePose:
+        set_pose_mode(e, !m_pose_mode);
+        break;
+    case Action::LocalView:
+        local_view(e);
+        break;
     case Action::ToggleXRay:
         run(e, "view.options", std::format("{{\"xray\":{}}}", e.view.xray ? "false" : "true"));
         break;
@@ -216,6 +225,7 @@ void Editor::do_action(VfEngine& e, Action a, const platform::WindowEvents& ev) 
     case Action::ToolSelectLasso:
     case Action::ToolSelectWand:
     case Action::ToolSelectFace:
+    case Action::ToolRuler:
         select_tool(e, static_cast<u8>(static_cast<u32>(a) - static_cast<u32>(Action::ToolPencil)));
         break;
     case Action::BrushSmaller:
@@ -284,12 +294,12 @@ void Editor::do_action(VfEngine& e, Action a, const platform::WindowEvents& ev) 
         m_last_op_open = !m_last_op_open;
         break;
     case Action::Move:
-        if (m_object_mode || has_selection) {
+        if (m_pose_mode || m_object_mode || has_selection) {
             begin_modal(e, kModalMove, ev);
         }
         break;
     case Action::Rotate:
-        if (m_object_mode || has_selection) {
+        if (m_pose_mode || m_object_mode || has_selection) {
             begin_modal(e, kModalRotate, ev);
         }
         break;
@@ -333,6 +343,50 @@ void Editor::do_action(VfEngine& e, Action a, const platform::WindowEvents& ev) 
         break;
     case Action::SelectNoParts:
         select_part(e, 0, false);
+        break;
+    case Action::ScaleBones:
+        begin_modal(e, kModalScale, ev);
+        break;
+    case Action::AddBone:
+        add_bone(e);
+        break;
+    case Action::DeleteBone:
+        if (!m_tl_hovered || !delete_keys(e)) {
+            delete_bones(e);
+        }
+        break;
+    case Action::SelectAllBones:
+        select_bone(e, 0, false);
+        for (usize i = 0; d && i < d->model.rig.bones.size(); ++i) {
+            m_bone_sel.push_back(d->model.rig.bones[i].id);
+        }
+        break;
+    case Action::SelectNoBones:
+        select_bone(e, 0, false);
+        break;
+    case Action::InsertKey:
+        insert_keys(e, 7);
+        break;
+    case Action::ResetPose:
+        reset_pose(e);
+        break;
+    case Action::PlayStop:
+        toggle_play(e);
+        break;
+    case Action::NextFrame:
+    case Action::PreviousFrame: {
+        const model::Clip* c = d ? d->model.rig.find_clip(d->clip) : nullptr;
+        if (c) {
+            const f32 step = a == Action::NextFrame ? 1.0f : -1.0f;
+            show_frame(e, std::clamp(std::round(d->frame) + step, 0.0f, static_cast<f32>(c->length)));
+        }
+        break;
+    }
+    case Action::NextKey:
+        jump_key(e, 1);
+        break;
+    case Action::PreviousKey:
+        jump_key(e, -1);
         break;
     }
 }
@@ -454,7 +508,7 @@ void Editor::keys_settings(VfEngine& /*e*/) {
     ImGui::TableSetupColumn("##reset", ImGuiTableColumnFlags_WidthFixed, ImGui::GetFrameHeight());
     ImGui::TableHeadersRow();
     const ActionContext order[] = {ActionContext::Global, ActionContext::Both, ActionContext::Edit,
-                                   ActionContext::Object};
+                                   ActionContext::Object, ActionContext::Pose};
     for (const ActionContext ctx : order) {
         bool header = false;
         for (u32 i = 1; i < kActionCount; ++i) {

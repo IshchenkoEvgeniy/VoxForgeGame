@@ -263,9 +263,6 @@ void ModelMeshes::update_sources(const Gpu& gpu, std::span<const MeshSource> sou
     for (const MeshSource& part : sources) {
         PartCache& pc = m_parts[part.id];
         m_stats.pending += static_cast<u32>(pc.pending.size());
-        if (!part.visible) {
-            continue;
-        }
         keys.clear();
         for (const auto& [key, e] : pc.bricks) {
             keys.push_back(key);
@@ -275,12 +272,16 @@ void ModelMeshes::update_sources(const Gpu& gpu, std::span<const MeshSource> sou
             const Entry& e = pc.bricks.at(key);
             const IVec3 b = voxel::brick_from_key(key);
             BrickDraw d;
+            d.part = part.id;
             d.origin = IVec3{b.x * voxel::kBrickSize, b.y * voxel::kBrickSize, b.z * voxel::kBrickSize} +
                        part.offset;
             d.base = e.base;
             std::memcpy(d.face_start, e.face_start, sizeof(d.face_start));
             std::memcpy(d.face_count, e.face_count, sizeof(d.face_count));
             m_draws.push_back(d);
+            if (!part.visible) {
+                continue;
+            }
             ++m_stats.bricks;
             for (const u32 c : e.face_count) {
                 m_stats.quads += c;

@@ -548,6 +548,181 @@
     },
     {
       "cost": "cheap",
+      "doc": "Adds a bone: `head` is the joint, `tail` only shows where the bone points (model coordinates, voxels; fractions allowed). `parts` follow the bone; a part without a bone follows its parent part. At rest a bone has the axes of the model.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "command",
+      "name": "model.bone.add",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "head": {
+            "items": {
+              "type": "number"
+            },
+            "maxItems": 3,
+            "minItems": 3,
+            "type": "array"
+          },
+          "model": {
+            "description": "model id (default: the active model)",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "parent": {
+            "type": [
+              "integer",
+              "string"
+            ]
+          },
+          "parts": {
+            "items": {
+              "type": [
+                "integer",
+                "string"
+              ]
+            },
+            "type": "array"
+          },
+          "tail": {
+            "items": {
+              "type": "number"
+            },
+            "maxItems": 3,
+            "minItems": 3,
+            "type": "array"
+          }
+        },
+        "required": [
+          "name",
+          "head"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Bones of the skeleton with the parts that follow each.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "query",
+      "name": "model.bone.list",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "model": {
+            "description": "model id (default: the active model)",
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [],
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Removes a bone and its keys; its children and parts go to its parent.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "command",
+      "name": "model.bone.remove",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "bone": {
+            "type": [
+              "integer",
+              "string"
+            ]
+          },
+          "model": {
+            "description": "model id (default: the active model)",
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "bone"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Changes a bone; a new `head` moves the whole bone unless `tail` is given. `parts` replaces the list of parts that follow it. The parts stay in place: only the joint moves.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "command",
+      "name": "model.bone.set",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "bone": {
+            "type": [
+              "integer",
+              "string"
+            ]
+          },
+          "head": {
+            "items": {
+              "type": "number"
+            },
+            "maxItems": 3,
+            "minItems": 3,
+            "type": "array"
+          },
+          "model": {
+            "description": "model id (default: the active model)",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "parent": {
+            "type": [
+              "integer",
+              "string"
+            ]
+          },
+          "parts": {
+            "items": {
+              "type": [
+                "integer",
+                "string"
+              ]
+            },
+            "type": "array"
+          },
+          "tail": {
+            "items": {
+              "type": "number"
+            },
+            "maxItems": 3,
+            "minItems": 3,
+            "type": "array"
+          }
+        },
+        "required": [
+          "bone"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
       "doc": "Brush stroke through points (pencil, eraser, paint brush): a sphere swept along the segments, or a cube of half-size floor(radius) stamped at every voxel step. One point = one stamp.",
       "flags": [
         "ai_exposed"
@@ -619,6 +794,206 @@
         "required": [
           "points"
         ],
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Adds an animation clip and shows it. `from`: a copy of another clip. In a loop frame `length` is frame 0 again: put the same key on both.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "command",
+      "name": "model.clip.add",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "events": {
+            "description": "[{frame, name}]: replaces the whole list",
+            "items": {
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "fps": {
+            "default": 24,
+            "maximum": 240,
+            "minimum": 1,
+            "type": "number"
+          },
+          "from": {
+            "type": [
+              "integer",
+              "string"
+            ]
+          },
+          "length": {
+            "default": 24,
+            "description": "frames",
+            "maximum": 1000000,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "loop": {
+            "default": "loop",
+            "enum": [
+              "once",
+              "loop",
+              "pingpong"
+            ],
+            "type": "string"
+          },
+          "model": {
+            "description": "model id (default: the active model)",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "One clip with all its keys (default: the shown one).",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "query",
+      "name": "model.clip.get",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "clip": {
+            "type": [
+              "integer",
+              "string"
+            ]
+          },
+          "model": {
+            "description": "model id (default: the active model)",
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [],
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Animation clips of the model.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "query",
+      "name": "model.clip.list",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "model": {
+            "description": "model id (default: the active model)",
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [],
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Removes a clip.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "command",
+      "name": "model.clip.remove",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "clip": {
+            "type": [
+              "integer",
+              "string"
+            ]
+          },
+          "model": {
+            "description": "model id (default: the active model)",
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [],
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Changes a clip: name, fps, length, loop, events for the game (\"step\", \"hit\"). Keys stay where they are: see model.key.move.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "command",
+      "name": "model.clip.set",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "clip": {
+            "type": [
+              "integer",
+              "string"
+            ]
+          },
+          "events": {
+            "description": "[{frame, name}]: replaces the whole list",
+            "items": {
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "fps": {
+            "default": 24,
+            "maximum": 240,
+            "minimum": 1,
+            "type": "number"
+          },
+          "length": {
+            "default": 24,
+            "description": "frames",
+            "maximum": 1000000,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "loop": {
+            "default": "loop",
+            "enum": [
+              "once",
+              "loop",
+              "pingpong"
+            ],
+            "type": "string"
+          },
+          "model": {
+            "description": "model id (default: the active model)",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [],
         "type": "object"
       }
     },
@@ -1381,6 +1756,131 @@
         },
         "required": [
           "path"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Moves keys in time (all keys of the clip by default): frame = (frame - around) * scale + around + shift, rounded. Keys already on the new frames are replaced. copy: the old keys stay.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "command",
+      "name": "model.key.move",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "around": {
+            "default": 0,
+            "type": "number"
+          },
+          "clip": {
+            "type": [
+              "integer",
+              "string"
+            ]
+          },
+          "copy": {
+            "default": false,
+            "type": "boolean"
+          },
+          "keys": {
+            "description": "[{bone, channel, frame}] or [{part, frame}]",
+            "items": {
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "model": {
+            "description": "model id (default: the active model)",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "scale": {
+            "default": 1,
+            "type": "number"
+          },
+          "shift": {
+            "default": 0,
+            "type": "number"
+          }
+        },
+        "required": [],
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Removes keys of a clip, all or none.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "command",
+      "name": "model.key.remove",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "clip": {
+            "type": [
+              "integer",
+              "string"
+            ]
+          },
+          "keys": {
+            "description": "[{bone, channel, frame}] or [{part, frame}]",
+            "items": {
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "model": {
+            "description": "model id (default: the active model)",
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "keys"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Adds or changes keys of a clip, all or none. A key of a bone: {bone, channel: location|rotation|scale, frame, value: [x, y, z], interp: constant|linear|smooth|bezier (to the next key; default smooth), in, out: slopes per frame for bezier}; an existing key keeps what is not given. A key of a part: {part, frame, visible} (frame-by-frame animation out of parts).",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "command",
+      "name": "model.key.set",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "clip": {
+            "type": [
+              "integer",
+              "string"
+            ]
+          },
+          "keys": {
+            "description": "[{bone, channel, frame, value, interp}] or [{part, frame, visible}]",
+            "items": {
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "model": {
+            "description": "model id (default: the active model)",
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "keys"
         ],
         "type": "object"
       }
@@ -2206,7 +2706,7 @@
     },
     {
       "cost": "cheap",
-      "doc": "Changes a part: name, parent (0 = root), offset, visible, locked (locked parts refuse edits), active.",
+      "doc": "Changes a part: name, parent (0 = root), offset, visible, locked (locked parts refuse edits), active, bone (it follows this bone; 0: its parent's), pivot (the point it turns and scales about, part coordinates; null: none).",
       "flags": [
         "ai_exposed"
       ],
@@ -2218,6 +2718,12 @@
         "properties": {
           "active": {
             "type": "boolean"
+          },
+          "bone": {
+            "type": [
+              "integer",
+              "string"
+            ]
           },
           "locked": {
             "type": "boolean"
@@ -2251,6 +2757,12 @@
               "string"
             ]
           },
+          "pivot": {
+            "type": [
+              "array",
+              "null"
+            ]
+          },
           "visible": {
             "type": "boolean"
           }
@@ -2263,7 +2775,7 @@
     },
     {
       "cost": "cheap",
-      "doc": "Bakes a transform into a part's voxels around the centre of its bounds: mirror, then scale, then rotate by `degrees` around `axis` (right-hand rule). Quarter turns and mirrors at scale 1 are exact; other angles and scales resample with the nearest voxel (`exact` in the result).",
+      "doc": "Bakes a transform into a part's voxels: mirror, then scale, then rotate by `degrees` around `axis` (right-hand rule). Quarter turns and mirrors at scale 1 are exact; other angles and scales resample with the nearest voxel (`exact` in the result). center: auto (the part's pivot, else the joint of its bone, else the centre of its bounds), bounds, cursor (view.cursor) or a point.",
       "flags": [
         "ai_exposed"
       ],
@@ -2281,6 +2793,13 @@
               "z"
             ],
             "type": "string"
+          },
+          "center": {
+            "default": "auto",
+            "type": [
+              "string",
+              "array"
+            ]
           },
           "degrees": {
             "default": 0,
@@ -2354,6 +2873,124 @@
             ]
           }
         },
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "The pose the viewport shows: bones out of rest, and where every joint is.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "query",
+      "name": "model.pose.get",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "model": {
+            "description": "model id (default: the active model)",
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [],
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Puts bones (all by default) back to rest.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "command",
+      "name": "model.pose.reset",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "bones": {
+            "items": {
+              "type": [
+                "integer",
+                "string"
+              ]
+            },
+            "type": "array"
+          },
+          "model": {
+            "description": "model id (default: the active model)",
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [],
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Poses bones and turns Pose view on: location (voxels), rotation (degrees, about X, then Y, then Z of the parent), scale; channels not given stay. A pose is not saved with the model: write it into a clip with model.key.set.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "command",
+      "name": "model.pose.set",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "bones": {
+            "items": {
+              "properties": {
+                "bone": {
+                  "type": [
+                    "integer",
+                    "string"
+                  ]
+                },
+                "location": {
+                  "items": {
+                    "type": "number"
+                  },
+                  "maxItems": 3,
+                  "minItems": 3,
+                  "type": "array"
+                },
+                "rotation": {
+                  "items": {
+                    "type": "number"
+                  },
+                  "maxItems": 3,
+                  "minItems": 3,
+                  "type": "array"
+                },
+                "scale": {
+                  "items": {
+                    "type": "number"
+                  },
+                  "maxItems": 3,
+                  "minItems": 3,
+                  "type": "array"
+                }
+              },
+              "required": [
+                "bone"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "model": {
+            "description": "model id (default: the active model)",
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "bones"
+        ],
         "type": "object"
       }
     },
@@ -2622,6 +3259,194 @@
             "type": "integer"
           }
         },
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Hangs a picture (PNG, JPEG) in the viewport to model after. It is not part of the model: export leaves it out. The file is read from `path` every time the model is opened.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "command",
+      "name": "model.reference.add",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "axis": {
+            "default": "z",
+            "description": "normal of its plane",
+            "enum": [
+              "x",
+              "y",
+              "z"
+            ],
+            "type": "string"
+          },
+          "center": {
+            "items": {
+              "type": "number"
+            },
+            "maxItems": 3,
+            "minItems": 3,
+            "type": "array"
+          },
+          "flip": {
+            "type": "boolean"
+          },
+          "model": {
+            "description": "model id (default: the active model)",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "opacity": {
+            "default": 0.5,
+            "maximum": 1,
+            "minimum": 0,
+            "type": "number"
+          },
+          "path": {
+            "type": "string"
+          },
+          "visible": {
+            "type": "boolean"
+          },
+          "width": {
+            "default": 32,
+            "description": "voxels",
+            "type": "number"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Reference pictures of the model.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "query",
+      "name": "model.reference.list",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "model": {
+            "description": "model id (default: the active model)",
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [],
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Removes a reference picture (the file stays).",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "command",
+      "name": "model.reference.remove",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "model": {
+            "description": "model id (default: the active model)",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "reference": {
+            "type": [
+              "integer",
+              "string"
+            ]
+          }
+        },
+        "required": [
+          "reference"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Moves or changes a reference picture.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "command",
+      "name": "model.reference.set",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "axis": {
+            "default": "z",
+            "description": "normal of its plane",
+            "enum": [
+              "x",
+              "y",
+              "z"
+            ],
+            "type": "string"
+          },
+          "center": {
+            "items": {
+              "type": "number"
+            },
+            "maxItems": 3,
+            "minItems": 3,
+            "type": "array"
+          },
+          "flip": {
+            "type": "boolean"
+          },
+          "model": {
+            "description": "model id (default: the active model)",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "opacity": {
+            "default": 0.5,
+            "maximum": 1,
+            "minimum": 0,
+            "type": "number"
+          },
+          "path": {
+            "type": "string"
+          },
+          "reference": {
+            "type": [
+              "integer",
+              "string"
+            ]
+          },
+          "visible": {
+            "type": "boolean"
+          },
+          "width": {
+            "default": 32,
+            "description": "voxels",
+            "type": "number"
+          }
+        },
+        "required": [
+          "reference"
+        ],
         "type": "object"
       }
     },
@@ -3553,7 +4378,39 @@
     },
     {
       "cost": "cheap",
-      "doc": "Viewport overlays: grid (floor grid and axes, X red, Z blue), ao (voxel ambient occlusion), xray (the model see-through, selections visible behind it) and selection (tint the selected voxels). Without params returns the current values.",
+      "doc": "Reads or moves the 3D cursor: where new bones appear, a centre for model.part.transform. position (model voxels) or to: origin, part (centre of the active part), selection.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "control",
+      "name": "view.cursor",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "position": {
+            "items": {
+              "type": "number"
+            },
+            "maxItems": 3,
+            "minItems": 3,
+            "type": "array"
+          },
+          "to": {
+            "enum": [
+              "origin",
+              "part",
+              "selection"
+            ],
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Viewport overlays: grid (floor grid and axes, X red, Z blue), ao (voxel ambient occlusion), xray (the model see-through, selections visible behind it), selection (tint the selected voxels) and local (Local view: show only these parts; [] shows all; the model itself does not change). Without params returns the current values.",
       "flags": [
         "ai_exposed"
       ],
@@ -3568,6 +4425,15 @@
           },
           "grid": {
             "type": "boolean"
+          },
+          "local": {
+            "items": {
+              "type": [
+                "integer",
+                "string"
+              ]
+            },
+            "type": "array"
           },
           "selection": {
             "type": "boolean"
@@ -3678,6 +4544,46 @@
         "required": [
           "path"
         ],
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "What the viewport shows of the animation: clip (id or name; 0: none) at frame (fractions between frames), play (runs in real time), pose (false: the parts at rest), onion [before, after, step]: ghosts of nearby frames. Giving a clip or a frame turns pose on. view.screenshot and view.pick see the same. Without params returns the current state.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "control",
+      "name": "view.timeline",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "clip": {
+            "type": [
+              "integer",
+              "string"
+            ]
+          },
+          "frame": {
+            "minimum": 0,
+            "type": "number"
+          },
+          "onion": {
+            "items": {
+              "type": "integer"
+            },
+            "maxItems": 3,
+            "minItems": 2,
+            "type": "array"
+          },
+          "play": {
+            "type": "boolean"
+          },
+          "pose": {
+            "type": "boolean"
+          }
+        },
         "type": "object"
       }
     },

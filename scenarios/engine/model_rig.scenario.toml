@@ -1,0 +1,227 @@
+description = "skeleton, poses, clips and keys: a walking figure made by commands; parts turn about joints, picking sees the pose, undo, errors"
+
+[setup]
+game = "none"
+seed = 1
+
+[[step]]
+cmd = "model.new"
+args = { name = "walker" }
+
+# Body, head, two legs and two arms, each its own part.
+[[step]]
+cmd = "model.part.set"
+args = { part = 1, name = "body" }
+
+[[step]]
+cmd = "model.fill_box"
+args = { min = [-4, 12, -2], max = [3, 23, 1], color = "blue" }
+
+[[step]]
+cmd = "model.part.add"
+args = { name = "head", parent = "body" }
+
+[[step]]
+cmd = "model.fill_box"
+args = { part = "head", min = [-3, 24, -3], max = [2, 29, 2], color = "skin" }
+
+[[step]]
+cmd = "model.part.add"
+args = { name = "leg.L", parent = "body" }
+
+[[step]]
+cmd = "model.fill_box"
+args = { part = "leg.L", min = [0, 0, -2], max = [3, 11, 1], color = "wood" }
+
+[[step]]
+cmd = "model.part.add"
+args = { name = "leg.R", parent = "body" }
+
+[[step]]
+cmd = "model.fill_box"
+args = { part = "leg.R", min = [-4, 0, -2], max = [-1, 11, 1], color = "wood" }
+
+[[step]]
+cmd = "model.bone.add"
+args = { name = "hips", head = [0, 12, 0], tail = [0, 24, 0], parts = ["body"] }
+expect = { id = 1, parts = ["body"] }
+
+[[step]]
+cmd = "model.bone.add"
+args = { name = "thigh.L", parent = "hips", head = [2, 12, 0], tail = [2, 0, 0], parts = ["leg.L"] }
+
+[[step]]
+cmd = "model.bone.add"
+args = { name = "thigh.R", parent = "hips", head = [-2, 12, 0], tail = [-2, 0, 0], parts = ["leg.R"] }
+
+# A quarter turn forward about X: the foot (y = 0) comes to the height of the joint, in front.
+[[step]]
+cmd = "model.pose.set"
+args = { bones = [{ bone = "thigh.L", rotation = [-90, 0, 0] }] }
+
+[[step]]
+cmd = "view.pick"
+args = { origin = [1.5, 13, 60], direction = [0, 0, -1] }
+expect = { hit = true, part = "leg.L", voxel = [1, 0, 0] }
+
+# The head has no bone: it follows the body. Moving the hips moves everything.
+[[step]]
+cmd = "model.pose.set"
+args = { bones = [{ bone = "hips", location = [100, 0, 0] }] }
+expect = { heads = { "thigh.R" = [98, 12, 0] } }
+
+[[step]]
+cmd = "view.pick"
+args = { origin = [100.5, 26.5, 60], direction = [0, 0, -1] }
+expect = { hit = true, part = "head" }
+
+[[step]]
+cmd = "model.undo"
+
+[[step]]
+cmd = "model.pose.get"
+expect = { heads = { "thigh.R" = [-2, 12, 0] } }
+
+[[step]]
+cmd = "model.pose.reset"
+
+# A one second walk: the legs swing against each other, the body bobs twice.
+[[step]]
+cmd = "model.clip.add"
+args = { name = "walk", fps = 24, length = 24, events = [{ frame = 18, name = "step" }, { frame = 6, name = "step" }] }
+expect = { id = 1, shown = true, events = [{ frame = 6, name = "step" }, { frame = 18, name = "step" }] }
+
+[[step]]
+cmd = "model.key.set"
+args = { clip = "walk", keys = [
+    { bone = "thigh.L", channel = "rotation", frame = 0, value = [-35, 0, 0] },
+    { bone = "thigh.L", channel = "rotation", frame = 12, value = [35, 0, 0] },
+    { bone = "thigh.L", channel = "rotation", frame = 24, value = [-35, 0, 0] },
+    { bone = "thigh.R", channel = "rotation", frame = 0, value = [35, 0, 0] },
+    { bone = "thigh.R", channel = "rotation", frame = 12, value = [-35, 0, 0] },
+    { bone = "thigh.R", channel = "rotation", frame = 24, value = [35, 0, 0] },
+    { bone = "hips", channel = "location", frame = 0, value = [0, -2, 0], interp = "linear" },
+    { bone = "hips", channel = "location", frame = 6, value = [0, 0, 0], interp = "linear" },
+    { bone = "hips", channel = "location", frame = 12, value = [0, -2, 0], interp = "linear" },
+    { bone = "hips", channel = "location", frame = 18, value = [0, 0, 0], interp = "linear" },
+    { bone = "hips", channel = "location", frame = 24, value = [0, -2, 0] },
+] }
+expect = { key_count = 11 }
+
+[[step]]
+cmd = "view.timeline"
+args = { frame = 3 }
+expect = { clip = 1, frame = 3, playing = false, pose = true }
+
+[[step]]
+cmd = "model.pose.get"
+expect = { heads = { hips = [0, 11, 0] } }
+
+# Halfway through the swing the legs are straight.
+[[step]]
+cmd = "view.timeline"
+args = { frame = 6 }
+
+[[step]]
+cmd = "view.pick"
+args = { origin = [1.5, 0.5, 60], direction = [0, 0, -1] }
+expect = { hit = true, part = "leg.L", voxel = [1, 0, 1] }
+
+[[step]]
+cmd = "model.key.move"
+args = { scale = 2 }
+
+[[step]]
+cmd = "model.clip.set"
+args = { length = 48 }
+expect = { key_count = 11, length = 48 }
+
+[[step]]
+cmd = "model.clip.get"
+expect = { keys = [{ bone = "hips", channel = "location", frame = 0, value = [0, -2, 0], interp = "linear" }] }
+
+# A part can be shown by frames.
+[[step]]
+cmd = "model.key.set"
+args = { keys = [{ part = "head", frame = 0, visible = true }, { part = "head", frame = 10, visible = false }] }
+
+[[step]]
+cmd = "view.timeline"
+args = { frame = 10 }
+
+[[step]]
+cmd = "view.pick"
+args = { origin = [0.5, 26.5, 60], direction = [0, 0, -1] }
+expect = { hit = false }
+
+[[step]]
+cmd = "view.timeline"
+args = { pose = false }
+
+[[step]]
+cmd = "view.pick"
+args = { origin = [0.5, 26.5, 60], direction = [0, 0, -1] }
+expect = { hit = true, part = "head" }
+
+# Removing a bone: its children and parts go to its parent; undo brings the keys back.
+[[step]]
+cmd = "model.bone.remove"
+args = { bone = "thigh.L" }
+
+[[step]]
+cmd = "model.clip.get"
+expect = { key_count = 10 }
+
+[[step]]
+cmd = "model.undo"
+
+[[step]]
+cmd = "model.clip.get"
+expect = { key_count = 13 }
+
+# A part turns about its joint, not about its middle.
+[[step]]
+cmd = "model.part.transform"
+args = { part = "leg.L", axis = "x", degrees = 180 }
+
+[[step]]
+cmd = "model.stats"
+args = { part = "leg.L" }
+expect = { bounds = { min = [0, 12, -2], max = [3, 23, 1] } }
+
+[[step]]
+cmd = "view.options"
+args = { local = ["leg.R"] }
+
+[[step]]
+cmd = "view.pick"
+args = { origin = [0.5, 26.5, 60], direction = [0, 0, -1] }
+expect = { hit = false }
+
+[[step]]
+cmd = "view.options"
+args = { local = [] }
+
+[[step]]
+cmd = "view.cursor"
+args = { to = "part" }
+
+[[step]]
+cmd = "model.bone.set"
+args = { bone = "hips", parent = "thigh.R" }
+expect_error = "cycle"
+
+[[step]]
+cmd = "model.key.set"
+args = { keys = [{ bone = "hips", channel = "scale", frame = 0, value = [0, 1, 1] }] }
+expect_error = "keys[0]: a scale must lie in"
+
+[[step]]
+cmd = "model.key.remove"
+args = { keys = [{ bone = "hips", channel = "location", frame = 1 }] }
+expect_error = "no such key at frame 1"
+
+[[step]]
+cmd = "model.reference.add"
+args = { path = "no_such_picture.png" }
+expect_error = "no_such_picture.png"

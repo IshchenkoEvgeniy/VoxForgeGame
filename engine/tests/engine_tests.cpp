@@ -47,6 +47,7 @@ int main() {
     run_modifier_tests(t);
     run_generate_tests(t);
     run_mesh_file_tests(t);
+    run_rig_tests(t);
 
     vf::log::shutdown();
     std::printf("%d checks, %d failures\n", t.checks, t.failures);

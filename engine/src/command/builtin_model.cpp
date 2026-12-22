@@ -420,6 +420,12 @@ VfResult model_export(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* 
     if (!vox) {
         out.key("quads");
         out.u64(stats.quads);
+        if (!path.ends_with(".obj")) {
+            out.key("bones");
+            out.u64(stats.bones);
+            out.key("clips");
+            out.u64(stats.clips);
+        }
     }
     out.key("voxels");
     out.u64(d->model.voxel_count());
@@ -440,6 +446,20 @@ constexpr std::string_view kRecipeCommands[] = {
     "model.part.separate",
     "model.part.join",
     "model.part.transform",
+    "model.bone.add",
+    "model.bone.set",
+    "model.bone.remove",
+    "model.pose.set",
+    "model.pose.reset",
+    "model.clip.add",
+    "model.clip.set",
+    "model.clip.remove",
+    "model.key.set",
+    "model.key.remove",
+    "model.key.move",
+    "model.reference.add",
+    "model.reference.set",
+    "model.reference.remove",
     "model.modifier.add",
     "model.modifier.set",
     "model.modifier.remove",
@@ -851,6 +871,19 @@ void write_part(JsonWriter& out, const Document& d, const Part& p) {
     out.boolean(p.visible);
     out.key("locked");
     out.boolean(p.locked);
+    if (p.bone != 0) {
+        const model::Bone* b = d.model.rig.find_bone(p.bone);
+        out.key("bone");
+        out.string(b ? b->name : "");
+    }
+    if (p.has_pivot) {
+        out.key("pivot");
+        out.begin_array();
+        for (const f32 x : p.pivot) {
+            out.f64(static_cast<f64>(x));
+        }
+        out.end_array();
+    }
     out.key("active");
     out.boolean(p.id == d.active_part);
     out.key("voxels");
@@ -928,6 +961,9 @@ u32 add_part_like(Document& d, const Part& like, std::string name) {
     part.name = std::move(name);
     part.parent = like.parent;
     part.offset = like.offset;
+    part.bone = like.bone;
+    part.has_pivot = like.has_pivot;
+    part.pivot = like.pivot;
     const u32 id = part.id;
     d.model.parts.push_back(std::move(part));
     if (d.history.recording()) {
@@ -1103,6 +1139,7 @@ VfResult model_part_join(VfEngine& e, yyjson_val* p, JsonWriter& out, std::strin
         }
         std::erase_if(d->model.parts, [&](const Part& x) { return x.id == id; });
         model::replace_operand(d->model, id, into_id);
+        d->model.rig.part_removed(id);
     }
     d->active_part = into_id;
     d->dirty = true;
@@ -1117,8 +1154,18 @@ VfResult model_part_join(VfEngine& e, yyjson_val* p, JsonWriter& out, std::strin
     return VF_OK;
 }
 
+bool vec3f_from(yyjson_val* v, model::Vec3* out) {
+    bool ok = yyjson_is_arr(v) && yyjson_arr_size(v) == 3;
+    for (usize i = 0; ok && i < 3; ++i) {
+        yyjson_val* x = yyjson_arr_get(v, i);
+        ok = yyjson_is_num(x) && std::abs(yyjson_get_num(x)) <= model::kModelCoordLimit;
+        (*out)[i] = ok ? static_cast<f32>(yyjson_get_num(x)) : 0.0f;
+    }
+    return ok;
+}
+
 VfResult model_part_transform(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* error) {
-    if (!check_keys(p, {"model", "part", "axis", "degrees", "scale", "mirror"}, error))
+    if (!check_keys(p, {"model", "part", "axis", "degrees", "scale", "mirror", "center"}, error))
         return VF_ERR_INVALID_ARG;
     Document* d = get_doc(e, p, error);
     if (!d)
@@ -1153,6 +1200,30 @@ VfResult model_part_transform(VfEngine& e, yyjson_val* p, JsonWriter& out, std::
         const Part* src = pv ? part_from(*d, pv, error) : d->model.find_part(d->active_part);
         if (!src)
             return VF_ERR_NOT_FOUND;
+        model::Vec3 center{};
+        yyjson_val* cv = params::get(p, "center");
+        const std::string_view cs = cv && yyjson_is_str(cv) ? yyjson_get_str(cv) : cv ? "" : "auto";
+        const model::Bone* bone = d->model.rig.find_bone(model::part_bone(d->model, *src));
+        auto local = [&](const model::Vec3& at) {
+            return model::Vec3{at[0] - static_cast<f32>(src->offset.x),
+                               at[1] - static_cast<f32>(src->offset.y),
+                               at[2] - static_cast<f32>(src->offset.z)};
+        };
+        t.has_center = true;
+        if (cv && yyjson_is_arr(cv) && vec3f_from(cv, &center)) {
+        } else if (cs == "cursor") {
+            center = local(e.view.cursor);
+        } else if (cs == "auto" && src->has_pivot) {
+            center = src->pivot;
+        } else if (cs == "auto" && bone) {
+            center = local(bone->head);
+        } else if (cs == "auto" || cs == "bounds") {
+            t.has_center = false;
+        } else {
+            *error = "'center' must be \"auto\", \"bounds\", \"cursor\" or [x, y, z] in part coordinates";
+            return VF_ERR_INVALID_ARG;
+        }
+        std::copy(center.begin(), center.end(), t.center);
         if (!model::transform_volume(src->volume, t, kMaxBoxBricks, &result, error))
             return VF_ERR_INVALID_ARG;
     }
@@ -1220,6 +1291,7 @@ VfResult model_part_remove(VfEngine& e, yyjson_val* p, JsonWriter& out, std::str
     }
     std::erase_if(d->model.parts, [&](const Part& x) { return x.id == id; });
     model::replace_operand(d->model, id, 0);
+    d->model.rig.part_removed(id);
     if (d->active_part == id) {
         d->active_part = d->model.parts.back().id;
     }
@@ -1236,7 +1308,9 @@ VfResult model_part_remove(VfEngine& e, yyjson_val* p, JsonWriter& out, std::str
 }
 
 VfResult model_part_set(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* error) {
-    if (!check_keys(p, {"model", "part", "name", "parent", "offset", "visible", "locked", "active"}, error))
+    if (!check_keys(
+            p, {"model", "part", "name", "parent", "offset", "visible", "locked", "active", "bone", "pivot"},
+            error))
         return VF_ERR_INVALID_ARG;
     Document* d = get_doc(e, p, error);
     if (!d)
@@ -1278,6 +1352,30 @@ VfResult model_part_set(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string
         *error = "a model always has an active part: activate another part instead of deactivating this one";
         return VF_ERR_INVALID_ARG;
     }
+    u32 bone = part->bone;
+    if (yyjson_val* bv = params::get(p, "bone")) {
+        const model::Bone* b =
+            yyjson_is_uint(bv)  ? d->model.rig.find_bone(static_cast<u32>(yyjson_get_uint(bv)))
+            : yyjson_is_str(bv) ? d->model.rig.find_bone(std::string_view(yyjson_get_str(bv)))
+                                : nullptr;
+        if (!b && !(yyjson_is_uint(bv) && yyjson_get_uint(bv) == 0)) {
+            *error = "no such bone (see model.bone.list); 0 follows no bone";
+            return VF_ERR_NOT_FOUND;
+        }
+        bone = b ? b->id : 0;
+    }
+    bool has_pivot = part->has_pivot;
+    model::Vec3 pivot = part->pivot;
+    if (yyjson_val* pv2 = params::get(p, "pivot")) {
+        has_pivot = !yyjson_is_null(pv2);
+        if (has_pivot && !vec3f_from(pv2, &pivot)) {
+            *error = "'pivot' must be [x, y, z] in part coordinates (fractions allowed), or null";
+            return VF_ERR_INVALID_ARG;
+        }
+    }
+    part->bone = bone;
+    part->has_pivot = has_pivot;
+    part->pivot = pivot;
     part->name = std::string(name);
     part->offset = offset;
     part->visible = visible;
@@ -2558,27 +2656,33 @@ void register_model_commands(VfEngine& e) {
          "false}",
          recorded<model_part_join>},
         {"model.part.transform", CmdKind::Command, kModelEdit,
-         "Bakes a transform into a part's voxels around the centre of its bounds: mirror, then scale, "
+         "Bakes a transform into a part's voxels: mirror, then scale, "
          "then rotate by `degrees` around `axis` (right-hand rule). Quarter turns and mirrors at scale 1 "
-         "are exact; other angles and scales resample with the nearest voxel (`exact` in the result).",
+         "are exact; other angles and scales resample with the nearest voxel (`exact` in the result). "
+         "center: "
+         "auto (the part's pivot, else the joint of its bone, else the centre of its bounds), bounds, cursor "
+         "(view.cursor) or a point.",
          "{\"type\":\"object\",\"properties\":{" VF_M_MODEL "," VF_M_PART_EDIT
          ",\"axis\":{\"type\":\"string\",\"enum\":[\"x\",\"y\",\"z\"],\"default\":\"y\"},"
          "\"degrees\":{\"type\":\"number\",\"default\":0},"
          "\"scale\":{\"type\":[\"number\",\"array\"],\"items\":{\"type\":\"number\"},\"description\":"
          "\"factor "
          "or [sx, sy, sz], 1/64..64\"},"
-         "\"mirror\":{\"type\":\"string\",\"enum\":[\"x\",\"y\",\"z\"]}},\"additionalProperties\":false}",
+         "\"mirror\":{\"type\":\"string\",\"enum\":[\"x\",\"y\",\"z\"]},"
+         "\"center\":{\"type\":[\"string\",\"array\"],\"default\":\"auto\"}},\"additionalProperties\":false}",
          recorded<model_part_transform>},
         {"model.part.set", CmdKind::Command, kModelEdit,
          "Changes a part: name, parent (0 = root), offset, visible, locked (locked parts refuse "
-         "edits), active.",
+         "edits), active, bone (it follows this bone; 0: its parent's), pivot (the point it turns and scales "
+         "about, part coordinates; null: none).",
          "{\"type\":\"object\",\"properties\":{" VF_M_MODEL
          ",\"part\":{\"type\":[\"integer\",\"string\"]},\"name\":{\"type\":\"string\"},\"parent\":{"
          "\"type\":[\"integer\",\"string\"]}," VF_M_VEC3(
-             "offset",
-             "translation in voxels") ",\"visible\":{\"type\":\"boolean\"},\"locked\":{\"type\":"
-                                      "\"boolean\"},\"active\":{\"type\":\"boolean\"}},\"required\":["
-                                      "\"part\"],\"additionalProperties\":false}",
+             "offset", "translation in voxels") ",\"visible\":{\"type\":\"boolean\"},\"locked\":{\"type\":"
+                                                "\"boolean\"},\"active\":{\"type\":\"boolean\"},\"bone\":{"
+                                                "\"type\":[\"integer\",\"string\"]},"
+                                                "\"pivot\":{\"type\":[\"array\",\"null\"]}},\"required\":["
+                                                "\"part\"],\"additionalProperties\":false}",
          recorded<model_part_set>},
         {"model.part.list", CmdKind::Query, VF_CMD_FLAG_AI_EXPOSED,
          "Parts with flags, offsets, voxel counts and bounds.",

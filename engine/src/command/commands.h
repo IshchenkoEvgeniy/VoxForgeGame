@@ -96,6 +96,7 @@ void register_builtin_commands(VfEngine& e);  // builtin.cpp
 void register_ecs_commands(VfEngine& e);      // builtin_ecs.cpp
 void register_model_commands(VfEngine& e);    // builtin_model.cpp
 void register_modifier_commands(VfEngine& e); // builtin_modifier.cpp
+void register_rig_commands(VfEngine& e);      // bones, poses, clips, references (builtin_rig.cpp)
 void register_generate_commands(VfEngine& e); // sculpt, generators, colouring (builtin_generate.cpp)
 void register_view_commands(VfEngine& e);     // builtin_view.cpp
 void register_world_commands(VfEngine& e);    // builtin_world.cpp

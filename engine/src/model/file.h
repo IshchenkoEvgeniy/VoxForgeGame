@@ -13,7 +13,8 @@
 // Saving compacts the volumes first, so equal models give byte-identical files.
 namespace vf::model {
 
-constexpr u32 kModelFormatVersion = 2; // 2: modifiers (ADR-046); version 1 is still read
+// 2: modifiers (ADR-046); 3: bones, clips, pivots, references (ADR-049). Older versions are read.
+constexpr u32 kModelFormatVersion = 3;
 constexpr std::string_view kModelExt = ".vfmodel.toml";
 constexpr std::string_view kModelBinExt = ".vfmodel.bin";
 

@@ -20,6 +20,14 @@ struct VfEngine;
 // and every action lands in the command journal and the model history.
 namespace vf::editor {
 
+struct TimelineKey { // a key of a bone's channel, or of a part's visibility
+    u32 bone = 0, part = 0;
+    model::Channel channel = model::Channel::Location;
+    i32 frame = 0;
+    friend bool operator==(const TimelineKey&, const TimelineKey&) = default;
+};
+enum class TimelineDrag : u8 { None, Scrub, Keys, Event, Box, Value };
+
 class Editor {
   public:
     bool init(VfEngine& e, std::string* error);
@@ -45,10 +53,18 @@ class Editor {
     const char* tr(const char* english) const { return m_ui.tr(english); }
 
   private:
-    friend struct SettingsAccess; // ImGui ini handler (editor.cpp)
+    friend struct SettingsAccess;   // ImGui ini handler (editor.cpp)
+    friend struct EditorTestAccess; // engine/tests/rig_tests.cpp
     // Pending action after the "unsaved changes" question.
     enum class Pending : u8 { None, Quit, Close };
-    enum DialogTag : u32 { kDialogOpen = 1, kDialogSaveAs, kDialogImport, kDialogExport, kDialogImage };
+    enum DialogTag : u32 {
+        kDialogOpen = 1,
+        kDialogSaveAs,
+        kDialogImport,
+        kDialogExport,
+        kDialogImage,
+        kDialogReference
+    };
 
     void dockspace(VfEngine& e);
     void build_default_layout(u32 dock_id);
@@ -105,6 +121,7 @@ class Editor {
     void sculpt_press(VfEngine& e, const platform::WindowEvents& ev, f32 x, f32 y);
     void sculpt_move(VfEngine& e, const platform::WindowEvents& ev, f32 x, f32 y);
     void tool_input(VfEngine& e, const platform::WindowEvents& ev, bool over_view);
+    bool ruler_point(const VfEngine& e, f32 x, f32 y, render::Vec3* out) const;
     void tool_overlay(VfEngine& e);
     void add_menu(VfEngine& e);
     void last_op_panel(VfEngine& e);
@@ -125,6 +142,7 @@ class Editor {
     bool axis_gizmo(VfEngine& e, const platform::WindowEvents& ev, bool over_view); // true: clicked
     void begin_modal(VfEngine& e, u8 kind, const platform::WindowEvents& ev);
     void update_modal(VfEngine& e, const platform::WindowEvents& ev);
+    void apply_modal(VfEngine& e, const platform::WindowEvents& ev);
     void end_modal(VfEngine& e, bool confirm);
     void set_mode(VfEngine& e, bool object);
     void select_part(VfEngine& e, u32 part, bool add);
@@ -133,6 +151,39 @@ class Editor {
     void join_parts(VfEngine& e);
     void apply_part_transform(VfEngine& e, const std::string& params);
     std::vector<u32> selected_parts(const VfEngine& e) const;
+
+    void local_view(VfEngine& e); // only the selected parts, or all again
+    void references_panel(VfEngine& e);
+
+    // Pose mode (pose.cpp, E4.1).
+    std::vector<u32> selected_bones(const VfEngine& e) const;
+    u32 active_bone(const VfEngine& e) const; // the last selected, 0: none
+    void select_bone(VfEngine& e, u32 bone, bool add);
+    void set_pose_mode(VfEngine& e, bool on);
+    void end_pose_drag(VfEngine& e);
+    void insert_keys(VfEngine& e, u32 channels);
+    void add_bone(VfEngine& e);
+    void delete_bones(VfEngine& e);
+    void reset_pose(VfEngine& e);
+    void begin_pose_modal(VfEngine& e, u8 kind, const platform::WindowEvents& ev);
+    void update_pose_modal(VfEngine& e, const platform::WindowEvents& ev, f32 number);
+    void end_pose_modal(VfEngine& e, u8 kind, bool confirm);
+    void cursor_input(VfEngine& e, const platform::WindowEvents& ev, bool over_view);
+    void pose_input(VfEngine& e, const platform::WindowEvents& ev, bool over_view);
+    void pose_overlay(VfEngine& e);
+    void bone_rows(VfEngine& e, const model::Rig& rig, u32 parent, u32 depth);
+    void pose_panel(VfEngine& e);
+
+    // Timeline (timeline.cpp, E4.2).
+    void timeline(VfEngine& e);
+    void timeline_bar(VfEngine& e);
+    void key_menu(VfEngine& e, const model::Clip& c);
+    void event_menu(VfEngine& e, const model::Clip& c);
+    void send_events(VfEngine& e, const model::Clip& c, const std::vector<model::ClipEvent>& events);
+    void show_frame(VfEngine& e, f32 frame);
+    void toggle_play(VfEngine& e);
+    void jump_key(VfEngine& e, i32 direction);
+    bool delete_keys(VfEngine& e); // the selected ones; false: none
 
     void new_model(VfEngine& e);
     void open_dialog(bool import_vox);
@@ -168,6 +219,7 @@ class Editor {
         SelectLasso,
         SelectWand,
         SelectFace,
+        Ruler,
         Count
     };
     Tool m_tool = Tool::Pencil;
@@ -220,8 +272,44 @@ class Editor {
     u32 m_modal_doc = 0;
     f32 m_modal_degrees = 0, m_modal_scale = 1;         // current value of R / S
     std::vector<std::pair<u32, IVec3>> m_modal_offsets; // move: parts and their offsets at the start
-    IBox m_modal_box{};                                 // R / S preview: the box being transformed
-    i32 m_xf_axis = 1;                                  // Object panel: exact transform of the active part
+    // The same transforms on bones: what they started from, and the text shown at the mouse.
+    struct PoseStart {
+        model::BonePose pose;
+        model::Affine parent; // posed matrix of the parent bone
+    };
+    bool m_modal_pose = false;
+    std::vector<PoseStart> m_pose_start;
+    std::string m_modal_sent, m_modal_text;
+    // Pose mode.
+    bool m_pose_mode = false;
+    std::vector<u32> m_bone_sel; // of m_bone_sel_doc; the last one is active
+    u32 m_bone_sel_doc = 0;
+    bool m_auto_key = false;
+    u32 m_pose_group = 0;                     // model whose history group a drag in the panel holds open
+    model::Vec3 m_bone_head{}, m_bone_tail{}; // being dragged in the panel
+    bool m_bone_head_drag = false, m_bone_tail_drag = false;
+    // Timeline: view, selection, the drag under way.
+    bool m_show_timeline = true;
+    bool m_tl_curves = false, m_tl_hovered = false;
+    i32 m_tl_channel = 1;                               // model::Channel of the graph
+    u32 m_tl_doc = 0, m_tl_clip = 0;                    // the clip the view below was set up for
+    f32 m_tl_start = 0, m_tl_zoom = 0, m_tl_scroll = 0; // first frame, pixels per frame, pixels
+    f32 m_tl_low = 0, m_tl_high = 1;                    // values of the graph
+    std::vector<TimelineKey> m_keys_sel;
+    TimelineDrag m_tl_drag = TimelineDrag::None;
+    f32 m_tl_x = 0, m_tl_y = 0; // where it started
+    TimelineKey m_tl_grab{};    // Value: the dragged key, its component and handle (-1, 0, 1)
+    model::Key m_tl_key;        // and its new state
+    i32 m_tl_component = 0, m_tl_handle = 0;
+    usize m_tl_event = 0;
+    char m_event_name[64] = {};
+    model::Reference m_ref_edit; // the picture whose value is being dragged in the panel
+    bool m_ref_dragging = false;
+    // Ruler (view pixels are not kept: the points stay in the model).
+    bool m_ruler = false, m_ruler_drag = false;
+    render::Vec3 m_ruler_a{}, m_ruler_b{};
+    IBox m_modal_box{}; // R / S preview: the box being transformed
+    i32 m_xf_axis = 1;  // Object panel: exact transform of the active part
     f32 m_xf_degrees = 90, m_xf_scale = 2;
 
     // Shift+A primitive and its "last operation" panel: changing a value redoes the primitive.
@@ -337,7 +425,7 @@ class Editor {
     std::string m_title_tools;
     std::string m_title_outliner, m_title_properties, m_title_palette, m_title_history, m_title_settings,
         m_title_about;
-    std::string m_title_form;
+    std::string m_title_form, m_title_timeline;
     std::string m_language_setting = "ru";
     f32 m_scale_setting = 1.0f;
     std::string m_theme_setting = "dark";

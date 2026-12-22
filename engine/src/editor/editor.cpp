@@ -76,6 +76,12 @@ struct SettingsAccess {
             ed->m_show_tools = i != 0;
         } else if (std::sscanf(line, "history=%d", &i) == 1) {
             ed->m_show_history = i != 0;
+        } else if (std::sscanf(line, "timeline=%d", &i) == 1) {
+            ed->m_show_timeline = i != 0;
+        } else if (std::sscanf(line, "curves=%d", &i) == 1) {
+            ed->m_tl_curves = i != 0;
+        } else if (std::sscanf(line, "auto_key=%d", &i) == 1) {
+            ed->m_auto_key = i != 0;
         } else if (std::sscanf(line, "theme=%15s", text) == 1) {
             ed->m_theme_setting = text;
         } else if (std::sscanf(line, "command_tooltips=%d", &i) == 1) {
@@ -102,6 +108,8 @@ struct SettingsAccess {
         buf->appendf("theme=%s\n", ui::theme_code(ed->m_ui.theme()));
         buf->appendf("command_tooltips=%d\n", ed->m_cmd_tooltips ? 1 : 0);
         buf->appendf("autosave_minutes=%d\n", ed->m_autosave_min);
+        buf->appendf("timeline=%d\ncurves=%d\nauto_key=%d\n", ed->m_show_timeline ? 1 : 0,
+                     ed->m_tl_curves ? 1 : 0, ed->m_auto_key ? 1 : 0);
         buf->appendf("tools=%d\n", ed->m_show_tools ? 1 : 0);
         buf->appendf("outliner=%d\nproperties=%d\npalette=%d\nhistory=%d\n\n", ed->m_show_outliner ? 1 : 0,
                      ed->m_show_properties ? 1 : 0, ed->m_show_palette ? 1 : 0, ed->m_show_history ? 1 : 0);
@@ -159,6 +167,7 @@ void Editor::apply_language() {
     m_title_history = std::string(tr("History")) + "###history";
     m_title_settings = std::string(tr("Settings")) + "###settings";
     m_title_about = std::string(tr("About VoxForge")) + "###about";
+    m_title_timeline = std::string(tr("Timeline")) + "###timeline";
     m_title_form = std::string(tr("Command")) + "###cmdform";
 }
 
@@ -198,7 +207,14 @@ void Editor::frame(VfEngine& e, const platform::WindowEvents& ev) {
     dialog_results(e);
     m_in_frame = true;
     m_frame_ev = &ev;
+    // In Pose mode Space and the arrows run the clip: they must not press the focused button too.
+    ImGuiIO& nav = ImGui::GetIO();
+    nav.ConfigFlags = m_pose_mode ? nav.ConfigFlags & ~ImGuiConfigFlags_NavEnableKeyboard
+                                  : nav.ConfigFlags | ImGuiConfigFlags_NavEnableKeyboard;
     m_ui.begin_frame();
+    if (e.view.pose != m_pose_mode && m_modal == kModalNone && !m_stroke) {
+        set_pose_mode(e, e.view.pose); // an agent showed a clip, or put the parts at rest
+    }
 
     main_menu(e);
     status_bar(e);
@@ -217,6 +233,12 @@ void Editor::frame(VfEngine& e, const platform::WindowEvents& ev) {
     }
     if (m_show_history) {
         history(e);
+    }
+    if (m_show_timeline && m_pose_mode) {
+        timeline(e);
+    } else {
+        m_tl_hovered = false;
+        m_tl_drag = TimelineDrag::None;
     }
     if (m_focus_properties > 0) { // a new default layout shows the Properties tab, not History
         --m_focus_properties;
@@ -249,7 +271,7 @@ void Editor::frame(VfEngine& e, const platform::WindowEvents& ev) {
     }
 
     // The viewport: the central area between the panels, in drawable pixels.
-    const ImGuiIO& io = ImGui::GetIO();
+    const ImGuiIO& io = nav;
     const ImGuiViewport* vp = ImGui::GetMainViewport();
     if (const ImGuiDockNode* c = ImGui::DockBuilderGetCentralNode(m_dock_id)) {
         const f32 sx = io.DisplayFramebufferScale.x, sy = io.DisplayFramebufferScale.y;
@@ -298,6 +320,7 @@ void Editor::frame(VfEngine& e, const platform::WindowEvents& ev) {
         tool_overlay(e);
     }
     object_overlay(e);
+    pose_overlay(e);
     last_op_panel(e);
 
     m_ui.end_frame();
@@ -314,7 +337,7 @@ void Editor::viewport_hover(VfEngine& e, const platform::WindowEvents& ev) {
 }
 
 void Editor::dockspace(VfEngine& /*e*/) {
-    m_dock_id = ImGui::GetID("vf_main_dock_v7"); // v7: the Tools panel (E2.2) joined the default layout
+    m_dock_id = ImGui::GetID("vf_main_dock_v8"); // v8: the Timeline (E4.2) joined the default layout
     if (m_reset_layout || !ImGui::DockBuilderGetNode(m_dock_id)) {
         build_default_layout(m_dock_id);
         m_reset_layout = false;
@@ -331,11 +354,14 @@ void Editor::build_default_layout(u32 id) {
     ImGui::DockBuilderSetNodePos(id, vp->WorkPos);
     ImGui::DockBuilderSetNodeSize(id, vp->WorkSize);
     ImGuiID center = id;
-    // Left: tools over the palette. Right: outliner over properties and history (tabs).
+    // Below: the Timeline (Pose mode only). Left: tools over the palette. Right: outliner over properties and
+    // history (tabs).
+    ImGuiID bottom = ImGui::DockBuilderSplitNode(center, ImGuiDir_Down, 0.3f, nullptr, &center);
     ImGuiID right = ImGui::DockBuilderSplitNode(center, ImGuiDir_Right, 0.22f, nullptr, &center);
     ImGuiID right_bottom = ImGui::DockBuilderSplitNode(right, ImGuiDir_Down, 0.6f, nullptr, &right);
     ImGuiID left = ImGui::DockBuilderSplitNode(center, ImGuiDir_Left, 0.19f, nullptr, &center);
     ImGuiID left_bottom = ImGui::DockBuilderSplitNode(left, ImGuiDir_Down, 0.42f, nullptr, &left);
+    ImGui::DockBuilderDockWindow("###timeline", bottom);
     ImGui::DockBuilderDockWindow("###outliner", right);
     ImGui::DockBuilderDockWindow("###properties", right_bottom);
     ImGui::DockBuilderDockWindow("###history", right_bottom);
@@ -385,6 +411,11 @@ void Editor::main_menu(VfEngine& e) {
             platform::window_file_dialog(m_window, kDialogImage, false, kImageFilters, 1, nullptr);
         }
         tip(tr("Every pixel becomes a voxel of the active part"), Action::None, "model.image");
+        if (ImGui::MenuItem(tr("Reference Picture..."), nullptr, false, d != nullptr)) {
+            platform::window_file_dialog(m_window, kDialogReference, false, kImageFilters, 1, nullptr);
+        }
+        tip(tr("A drawing or a photo behind the model, facing the current view"), Action::None,
+            "model.reference.add");
         if (ImGui::MenuItem(tr("Export..."), nullptr, false, d != nullptr)) {
             export_dialog(e);
         }
@@ -461,6 +492,14 @@ void Editor::main_menu(VfEngine& e) {
             run(e, "view.options", std::format("{{\"xray\":{}}}", xray ? "true" : "false"));
         }
         tip(nullptr, Action::ToggleXRay);
+        if (ImGui::MenuItem(tr("Local View"), key_hint(Action::LocalView), !e.view.local.empty())) {
+            local_view(e);
+        }
+        tip(tr("Show only the selected parts"), Action::LocalView);
+        if (ImGui::MenuItem(tr("Pose Mode"), key_hint(Action::TogglePose), m_pose_mode)) {
+            set_pose_mode(e, !m_pose_mode);
+        }
+        tip(tr("Bones, poses and animation"), Action::TogglePose);
         ImGui::MenuItem(tr("Grid"), nullptr, &e.view.grid);
         ImGui::MenuItem(tr("Ambient Occlusion"), nullptr, &e.view.ao);
         ImGui::MenuItem(tr("Selection Highlight"), nullptr, &e.view.selection);
@@ -473,9 +512,11 @@ void Editor::main_menu(VfEngine& e) {
         ImGui::MenuItem(tr("Properties"), nullptr, &m_show_properties);
         ImGui::MenuItem(tr("Palette"), nullptr, &m_show_palette);
         ImGui::MenuItem(tr("History"), nullptr, &m_show_history);
+        ImGui::MenuItem(tr("Timeline (Pose Mode)"), nullptr, &m_show_timeline);
         if (ImGui::MenuItem(tr("Reset Layout"))) {
             m_reset_layout = true;
-            m_show_tools = m_show_outliner = m_show_properties = m_show_palette = m_show_history = true;
+            m_show_tools = m_show_outliner = m_show_properties = m_show_palette = m_show_history =
+                m_show_timeline = true;
         }
         ImGui::EndMenu();
     }
@@ -601,6 +642,33 @@ void Editor::dialog_results(VfEngine& e) {
     case kDialogImage:
         open_command_form(e, "model.image", "path", path);
         break;
+    case kDialogReference: {
+        const model::Document* d = e.models.active();
+        if (!d) {
+            break;
+        }
+        // Behind the model as it is seen now, as large as the model.
+        const render::Vec3 f = e.view.camera.forward();
+        const f32 v[3] = {f.x, f.y, f.z};
+        const i32 axis = std::abs(v[0]) > std::abs(v[1]) && std::abs(v[0]) > std::abs(v[2]) ? 0
+                         : std::abs(v[1]) > std::abs(v[2])                                  ? 1
+                                                                                            : 2;
+        const IBox b = d->model.bounds().empty() ? IBox{{-8, 0, -8}, {7, 15, 7}} : d->model.bounds();
+        const f32 lo[3] = {static_cast<f32>(b.min.x), static_cast<f32>(b.min.y), static_cast<f32>(b.min.z)};
+        const f32 hi[3] = {static_cast<f32>(b.max.x + 1), static_cast<f32>(b.max.y + 1),
+                           static_cast<f32>(b.max.z + 1)};
+        f32 c[3], width = 0;
+        for (i32 i = 0; i < 3; ++i) {
+            c[i] = i != axis ? (lo[i] + hi[i]) * 0.5f : v[i] > 0 ? hi[i] + 1 : lo[i] - 1;
+            width = i != axis ? std::max(width, hi[i] - lo[i]) : width;
+        }
+        run(e, "model.reference.add",
+            std::format(
+                "{{\"model\":{},\"path\":{},\"axis\":\"{}\",\"center\":[{},{},{}],\"width\":{},\"flip\":{}}}",
+                d->id, jstr(path), static_cast<char>('x' + axis), c[0], c[1], c[2], width,
+                axis != 1 && v[axis] > 0 ? "true" : "false"));
+        break;
+    }
     case kDialogSaveAs: {
         path = model_path(std::move(path));
         if (run(e, "model.save", std::format("{{\"model\":{},\"path\":{}}}", m_dialog_doc, jstr(path)))) {

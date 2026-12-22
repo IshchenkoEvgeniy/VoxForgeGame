@@ -42,8 +42,9 @@ constexpr ToolInfo kTools[] = {
     {"Lasso select", "Drag: select in a freehand outline  Shift: add  Ctrl: subtract"},
     {"Wand", "Click: connected voxels  Shift: add  Ctrl: subtract"},
     {"Face select", "Click: the flat face under the cursor  Shift: add  Ctrl: subtract  Alt+E: extrude"},
+    {"Ruler", "Drag: measure between two points of the model or the floor"},
 };
-static_assert(std::size(kTools) == 10, "one entry per tool");
+static_assert(std::size(kTools) == 11, "one entry per tool");
 
 std::string vec3(IVec3 v) {
     return std::format("[{},{},{}]", v.x, v.y, v.z);
@@ -99,6 +100,17 @@ void draw_box(const VfEngine& e, const ViewProjector& proj, IVec3 min, IVec3 max
 std::string Editor::tool_hint() const {
     if (m_modal != kModalNone) {
         return tr("X/Y/Z: axis  digits: value  Ctrl: fine steps  LMB/Enter: apply  RMB/Esc: cancel");
+    }
+    if (m_pose_mode) {
+        std::string out = tr("Pose: LMB select a bone  Shift+RMB: 3D cursor");
+        for (const Action a :
+             {Action::Move, Action::Rotate, Action::InsertKey, Action::PlayStop, Action::TogglePose}) {
+            const std::string key = m_keymap.hint(a);
+            if (!key.empty()) {
+                out += std::format("  {} {}", key, tr(action_info(a).label));
+            }
+        }
+        return out;
     }
     if (m_object_mode) {
         // The keys come from the keymap: a remapped key shows up here too.
@@ -262,25 +274,40 @@ void Editor::tools_panel(VfEngine& e) {
         return;
     }
     const f32 w = ImGui::GetContentRegionAvail().x;
-    // Mode switch (Tab), like Blender's Edit / Object mode.
-    const f32 half = (w - ImGui::GetStyle().ItemSpacing.x) * 0.5f;
-    for (int m = 0; m < 2; ++m) {
-        if (m == 1) {
+    // Mode switch (Tab, Ctrl+Tab), like Blender's Edit / Object / Pose modes.
+    const f32 third = (w - ImGui::GetStyle().ItemSpacing.x * 2) / 3.0f;
+    static constexpr const char* kModeNames[] = {"Edit Mode", "Object Mode", "Pose Mode"};
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(1, ImGui::GetStyle().FramePadding.y));
+    const int current = m_pose_mode ? 2 : m_object_mode ? 1 : 0;
+    for (int m = 0; m < 3; ++m) {
+        if (m > 0) {
             ImGui::SameLine();
         }
-        const bool on = m_object_mode == (m == 1);
+        const bool on = m == current;
         if (on) {
             ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
         }
-        if (ImGui::Button(m == 0 ? tr("Edit Mode") : tr("Object Mode"), ImVec2(half, 0)) && !on) {
-            set_mode(e, m == 1);
+        if (ImGui::Button(tr(kModeNames[m]), ImVec2(third, 0)) && !on) {
+            if (m == 2) {
+                set_pose_mode(e, true);
+            } else {
+                set_mode(e, m == 1);
+            }
         }
         if (on) {
             ImGui::PopStyleColor();
         }
+        tip(m == 2 ? tr("Bones, poses and animation")
+                   : tr("Switch between Edit (voxels) and Object (whole parts)"),
+            m == 2 ? Action::TogglePose : Action::ToggleMode);
     }
-    tip(tr("Switch between Edit (voxels) and Object (whole parts)"), Action::ToggleMode);
+    ImGui::PopStyleVar();
     ImGui::Separator();
+    if (m_pose_mode) {
+        pose_panel(e);
+        ImGui::End();
+        return;
+    }
     if (m_object_mode) {
         object_panel(e);
         ImGui::Separator();
@@ -377,6 +404,22 @@ void Editor::tools_panel(VfEngine& e) {
     ImGui::End();
 }
 
+// The corner of the voxel grid nearest to what is under the mouse: a surface, or the floor.
+bool Editor::ruler_point(const VfEngine& e, f32 x, f32 y, Vec3* out) const {
+    Vec3 o, dir, p;
+    viewport_ray(e, x, y, e.view.rect_w, e.view.rect_h, &o, &dir);
+    const ViewportHit h = viewport_pick(e, o, dir);
+    if (h.hit) {
+        p = o + render::normalize(dir) * h.t;
+    } else if (std::abs(dir.y) > 1e-6f && -o.y / dir.y > 0) {
+        p = o + dir * (-o.y / dir.y);
+    } else {
+        return false;
+    }
+    *out = {std::round(p.x), std::round(p.y), std::round(p.z)};
+    return true;
+}
+
 // ---- mouse ----
 
 void Editor::tool_input(VfEngine& e, const platform::WindowEvents& ev, bool over_view) {
@@ -384,6 +427,11 @@ void Editor::tool_input(VfEngine& e, const platform::WindowEvents& ev, bool over
     const f32 x = ev.mouse_x - static_cast<f32>(e.view.rect_x);
     const f32 y = ev.mouse_y - static_cast<f32>(e.view.rect_y);
 
+    if (m_ruler_drag) {
+        ruler_point(e, x, y, &m_ruler_b);
+        m_ruler_drag = ev.left;
+        return;
+    }
     // Continue or finish what a press started (even outside the view: the drag keeps going).
     if (m_sculpting) {
         sculpt_move(e, ev, x, y);
@@ -505,6 +553,10 @@ void Editor::tool_input(VfEngine& e, const platform::WindowEvents& ev, bool over
         m_drag_y0 = m_drag_y1 = y;
         m_lasso.assign({x, y});
         break;
+    case Tool::Ruler:
+        m_ruler = m_ruler_drag = ruler_point(e, x, y, &m_ruler_a);
+        m_ruler_b = m_ruler_a;
+        break;
     case Tool::SelectWand:
     case Tool::SelectFace:
         select_click(e, x, y, select_mode(ev.shift, ev.ctrl));
@@ -535,6 +587,28 @@ void Editor::tool_overlay(VfEngine& e) {
             }
             pts.push_back(to_screen(e, m_drag_x1, m_drag_y1));
             dl->AddPolyline(pts.data(), static_cast<int>(pts.size()), line, 1.5f, ImDrawFlags_Closed);
+        }
+        return;
+    }
+    if (m_tool == Tool::Ruler) {
+        const ViewProjector proj = viewport_projector(e, e.view.rect_w, e.view.rect_h);
+        f32 ax, ay, bx, by;
+        if (m_ruler && proj.project(m_ruler_a, &ax, &ay) && proj.project(m_ruler_b, &bx, &by)) {
+            const ImU32 color = IM_COL32(255, 230, 120, 255);
+            const ImVec2 a = to_screen(e, ax, ay), b = to_screen(e, bx, by);
+            dl->AddLine(a, b, color, 2);
+            dl->AddCircleFilled(a, 4, color);
+            dl->AddCircleFilled(b, 4, color);
+            const Vec3 v = m_ruler_b - m_ruler_a;
+            const f32 len = render::length(v);
+            const std::string text =
+                std::format("{:.1f}  ({:.2f} {})   X {:.0f}  Y {:.0f}  Z {:.0f}", len,
+                            len * d->model.voxel_size, tr("m"), std::abs(v.x), std::abs(v.y), std::abs(v.z));
+            const ImVec2 at{(a.x + b.x) * 0.5f + 10, (a.y + b.y) * 0.5f + 6},
+                size = ImGui::CalcTextSize(text.c_str());
+            dl->AddRectFilled({at.x - 4, at.y - 2}, {at.x + size.x + 4, at.y + size.y + 2},
+                              IM_COL32(20, 20, 22, 200), 3);
+            dl->AddText(at, color, text.c_str());
         }
         return;
     }

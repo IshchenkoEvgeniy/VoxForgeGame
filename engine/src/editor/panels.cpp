@@ -312,11 +312,86 @@ void Editor::properties(VfEngine& e) {
         p = d ? d->model.find_part(id) : nullptr;
         if (p) {
             ImGui::Text("%s: %llu", tr("Voxels"), static_cast<unsigned long long>(p->volume.count()));
+            const model::Vec3 c = e.view.cursor;
+            if (ImGui::Button(tr("Pivot to Cursor"))) {
+                run(e, "model.part.set",
+                    std::format("{{\"model\":{},\"part\":{},\"pivot\":[{},{},{}]}}", doc, id,
+                                c[0] - static_cast<f32>(p->offset.x), c[1] - static_cast<f32>(p->offset.y),
+                                c[2] - static_cast<f32>(p->offset.z)));
+            }
+            tip(tr("The part turns and scales about the 3D cursor (Shift+RMB)"), Action::None,
+                "model.part.set");
+            p = e.models.find(doc)->model.find_part(id);
+            if (p && p->has_pivot) {
+                ImGui::SameLine();
+                if (ImGui::Button(tr("Clear Pivot"))) {
+                    run(e, "model.part.set",
+                        std::format("{{\"model\":{},\"part\":{},\"pivot\":null}}", doc, id));
+                }
+            }
         }
         ImGui::PopID();
         modifiers_panel(e, doc, id);
     }
+    references_panel(e);
     ImGui::End();
+}
+
+void Editor::references_panel(VfEngine& e) {
+    const model::Document* d = e.models.active();
+    if (!d || d->model.references.empty() || !ImGui::CollapsingHeader(tr("Reference Pictures"))) {
+        return;
+    }
+    const std::vector<model::Reference> list = d->model.references; // commands below change the model's
+    for (const model::Reference& r : list) {
+        ImGui::PushID(static_cast<int>(r.id));
+        auto set = [&](const std::string& field) {
+            run(e, "model.reference.set",
+                std::format("{{\"model\":{},\"reference\":{},{}}}", d->id, r.id, field));
+        };
+        bool visible = r.visible;
+        if (ImGui::Checkbox(r.name.c_str(), &visible)) {
+            set(std::format("\"visible\":{}", visible));
+        }
+        ImGui::SameLine();
+        if (ImGui::SmallButton(tr("Delete"))) {
+            run(e, "model.reference.remove", std::format("{{\"model\":{},\"reference\":{}}}", d->id, r.id));
+        }
+        // One value is dragged at a time: it is kept here until the drag ends.
+        model::Reference& edit = m_ref_edit;
+        const bool editing = m_ref_dragging && edit.id == r.id;
+        model::Reference v = editing ? edit : r;
+        bool active = false, done = false;
+        std::string field;
+        ImGui::DragFloat3(tr("Center"), v.center.data(), 0.1f, 0, 0, "%.1f");
+        active |= ImGui::IsItemActive();
+        if (ImGui::IsItemDeactivatedAfterEdit()) {
+            field = std::format("\"center\":[{},{},{}]", v.center[0], v.center[1], v.center[2]);
+            done = true;
+        }
+        ImGui::DragFloat(tr("Width"), &v.width, 0.1f, 0.01f, 1e6f, "%.1f", ImGuiSliderFlags_AlwaysClamp);
+        active |= ImGui::IsItemActive();
+        if (ImGui::IsItemDeactivatedAfterEdit()) {
+            field = std::format("\"width\":{}", v.width);
+            done = true;
+        }
+        ImGui::SliderFloat(tr("Opacity"), &v.opacity, 0, 1, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+        active |= ImGui::IsItemActive();
+        if (ImGui::IsItemDeactivatedAfterEdit()) {
+            field = std::format("\"opacity\":{}", v.opacity);
+            done = true;
+        }
+        if (active) {
+            m_ref_dragging = true;
+            edit = v;
+        } else if (editing) {
+            m_ref_dragging = false;
+        }
+        if (done) {
+            set(field);
+        }
+        ImGui::PopID();
+    }
 }
 
 // ---- palette: the current colour for tools, colour editing ----

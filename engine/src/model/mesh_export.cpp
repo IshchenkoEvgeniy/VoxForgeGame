@@ -4,6 +4,8 @@
 #include "mesh/mesher.h"
 
 #include <algorithm>
+#include <array>
+#include <cmath>
 #include <cstring>
 #include <format>
 #include <map>
@@ -110,6 +112,46 @@ bool nothing(const MeshStats& s, std::string* error) {
     return false;
 }
 
+// ---- skeleton and animations ----
+
+// Unit quaternion x, y, z, w of a pure rotation.
+std::array<f32, 4> quaternion(const Affine& r) {
+    const auto& m = r.m;
+    std::array<f32, 4> q{};
+    const f32 trace = m[0][0] + m[1][1] + m[2][2];
+    if (trace > 0) {
+        const f32 s = std::sqrt(trace + 1) * 2;
+        q = {(m[2][1] - m[1][2]) / s, (m[0][2] - m[2][0]) / s, (m[1][0] - m[0][1]) / s, s / 4};
+    } else {
+        const usize i = m[0][0] > m[1][1] && m[0][0] > m[2][2] ? 0 : m[1][1] > m[2][2] ? 1 : 2;
+        const usize j = (i + 1) % 3, k = (i + 2) % 3;
+        const f32 s = std::sqrt(1 + m[i][i] - m[j][j] - m[k][k]) * 2;
+        q[i] = s / 4;
+        q[j] = (m[j][i] + m[i][j]) / s;
+        q[k] = (m[k][i] + m[i][k]) / s;
+        q[3] = (m[k][j] - m[j][k]) / s;
+    }
+    const f32 len = std::sqrt(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]);
+    for (f32& x : q) {
+        x /= len;
+    }
+    return q;
+}
+
+// Is the part switched on and off by any clip?
+bool animated_visibility(const Model& m, u32 part) {
+    for (const Clip& c : m.rig.clips) {
+        for (const VisibleTrack& t : c.visible) {
+            if (t.part == part) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+constexpr u64 kMaxAnimationFloats = 16'000'000;
+
 } // namespace
 
 bool export_gltf(const Model& m, bool binary, std::string* out, MeshStats* stats, std::string* error) {
@@ -117,8 +159,10 @@ bool export_gltf(const Model& m, bool binary, std::string* out, MeshStats* stats
     std::vector<std::vector<Quad>> quads(n);
     auto scratch = std::make_unique<mesh::Scratch>();
     *stats = {};
+    std::vector<u8> switched(n);
     for (usize i = 0; i < n; ++i) {
-        if (m.parts[i].visible) {
+        switched[i] = animated_visibility(m, m.parts[i].id);
+        if (m.parts[i].visible || switched[i]) {
             part_quads(m.parts[i], scratch.get(), &quads[i]);
             stats->quads += quads[i].size();
             stats->parts += !quads[i].empty();
@@ -154,6 +198,28 @@ bool export_gltf(const Model& m, bool binary, std::string* out, MeshStats* stats
     i32 nodes = 0;
     for (usize i = 0; i < n; ++i) {
         node[i] = used[i] ? nodes++ : -1;
+    }
+    // Bones follow the parts; then a mesh node for each part that clips switch on and off.
+    const Rig& rig = m.rig;
+    const i32 first_bone = nodes;
+    nodes += static_cast<i32>(rig.bones.size());
+    auto bone_index = [&](u32 id) {
+        for (usize i = 0; i < rig.bones.size(); ++i) {
+            if (rig.bones[i].id == id) {
+                return static_cast<i32>(i);
+            }
+        }
+        return -1;
+    };
+    std::vector<i32> hang(n, -1), mesh_node(n, -1); // bone a part hangs under; -1: under its parent part
+    for (usize i = 0; i < n; ++i) {
+        const u32 bone = part_bone(m, m.parts[i]);
+        if (bone != 0 && (parent[i] < 0 || part_bone(m, m.parts[static_cast<usize>(parent[i])]) != bone)) {
+            hang[i] = bone_index(bone);
+        }
+        if (node[i] >= 0 && switched[i]) {
+            mesh_node[i] = nodes++;
+        }
     }
 
     // The palette as a texture, 256 colours a row.
@@ -221,8 +287,10 @@ bool export_gltf(const Model& m, bool binary, std::string* out, MeshStats* stats
             views.key("byteStride");
             views.u64(stride);
         }
-        views.key("target");
-        views.u64(target);
+        if (target != 0) {
+            views.key("target");
+            views.u64(target);
+        }
         views.end_object();
         return view_count++;
     };
@@ -327,6 +395,170 @@ bool export_gltf(const Model& m, bool binary, std::string* out, MeshStats* stats
         meshes.end_object();
         list = {};
     }
+    // Animations: every frame is sampled, so any player shows the same motion.
+    JsonWriter animations;
+    animations.begin_array();
+    u64 floats = 0;
+    for (const Clip& c : rig.clips) {
+        const usize frames = static_cast<usize>(c.length) + 1;
+        std::vector<u32> bones;
+        for (const Track& t : c.tracks) {
+            if (bones.empty() || bones.back() != t.bone) {
+                bones.push_back(t.bone);
+            }
+        }
+        floats += u64{frames} * (1 + bones.size() * 10);
+        if (floats > kMaxAnimationFloats) {
+            *error = std::format("clip '{}' is too long to export ({} frames)", c.name, c.length);
+            return false;
+        }
+        std::vector<std::pair<const VisibleTrack*, usize>> shown; // with the part's index
+        for (const VisibleTrack& t : c.visible) {
+            const i32 i = index_of(t.part);
+            if (i >= 0 && mesh_node[static_cast<usize>(i)] >= 0) {
+                shown.emplace_back(&t, static_cast<usize>(i));
+            }
+        }
+        if (bones.empty() && shown.empty()) {
+            continue;
+        }
+        auto times = [&](usize count, auto&& frame_of) {
+            const usize offset = bin.size();
+            for (usize i = 0; i < count; ++i) {
+                append_f32(bin, static_cast<f32>(frame_of(i)) / c.fps);
+            }
+            const u32 a = add_accessor(add_view(offset, 0, 0), 0, 5126, count, "SCALAR");
+            accessors.key("min");
+            accessors.begin_array();
+            accessors.f64(static_cast<f64>(static_cast<f32>(frame_of(usize{0})) / c.fps));
+            accessors.end_array();
+            accessors.key("max");
+            accessors.begin_array();
+            accessors.f64(static_cast<f64>(static_cast<f32>(frame_of(count - 1)) / c.fps));
+            accessors.end_array();
+            accessors.end_object();
+            return a;
+        };
+        JsonWriter samplers, channels;
+        samplers.begin_array();
+        channels.begin_array();
+        u32 sampler = 0;
+        auto add_channel = [&](u32 input, u32 output, const char* interpolation, i32 target,
+                               const char* path) {
+            samplers.begin_object();
+            samplers.key("input");
+            samplers.u64(input);
+            samplers.key("output");
+            samplers.u64(output);
+            samplers.key("interpolation");
+            samplers.string(interpolation);
+            samplers.end_object();
+            channels.begin_object();
+            channels.key("sampler");
+            channels.u64(sampler++);
+            channels.key("target");
+            channels.begin_object();
+            channels.key("node");
+            channels.i64(target);
+            channels.key("path");
+            channels.string(path);
+            channels.end_object();
+            channels.end_object();
+        };
+        if (!bones.empty()) {
+            const u32 input = times(frames, [](usize i) { return i; });
+            std::vector<Pose> poses(frames);
+            for (usize f = 0; f < frames; ++f) {
+                apply_clip(c, static_cast<f32>(f), &poses[f]);
+            }
+            for (const u32 id : bones) {
+                const i32 index = bone_index(id);
+                const Bone& b = rig.bones[static_cast<usize>(index)];
+                const Bone* up = rig.find_bone(b.parent);
+                for (const Channel ch : {Channel::Location, Channel::Rotation, Channel::Scale}) {
+                    if (!c.find_track(id, ch)) {
+                        continue;
+                    }
+                    const usize offset = bin.size();
+                    std::array<f32, 4> last{0, 0, 0, 1};
+                    for (usize f = 0; f < frames; ++f) {
+                        const BonePose p = poses[f].get(id);
+                        if (ch == Channel::Rotation) {
+                            std::array<f32, 4> q = quaternion(rotation_matrix(p.rotation));
+                            // The nearer of the two equal quaternions: players blend the short way.
+                            const f32 d = q[0] * last[0] + q[1] * last[1] + q[2] * last[2] + q[3] * last[3];
+                            for (f32& x : q) {
+                                x = d < 0 ? -x : x;
+                                append_f32(bin, x);
+                            }
+                            last = q;
+                        } else {
+                            for (usize a = 0; a < 3; ++a) {
+                                append_f32(bin,
+                                           ch == Channel::Scale
+                                               ? p.scale[a]
+                                               : (b.head[a] - (up ? up->head[a] : 0) + p.location[a]) * vs);
+                            }
+                        }
+                    }
+                    const u32 output = add_accessor(add_view(offset, 0, 0), 0, 5126, frames,
+                                                    ch == Channel::Rotation ? "VEC4" : "VEC3");
+                    accessors.end_object();
+                    add_channel(input, output, "LINEAR", first_bone + index,
+                                ch == Channel::Location   ? "translation"
+                                : ch == Channel::Rotation ? "rotation"
+                                                          : "scale");
+                }
+            }
+        }
+        for (const auto& [t, i] : shown) {
+            // The first key also holds before it; a clip starts at 0 in every player.
+            const usize lead = t->keys.front().frame > 0 ? 1 : 0;
+            const usize count = t->keys.size() + lead;
+            const u32 input = times(count, [&](usize k) { return k < lead ? 0 : t->keys[k - lead].frame; });
+            const usize offset = bin.size();
+            for (usize k = 0; k < count; ++k) {
+                for (u32 a = 0; a < 3; ++a) {
+                    append_f32(bin, t->keys[k < lead ? 0 : k - lead].visible ? 1.0f : 0.0f);
+                }
+            }
+            const u32 output = add_accessor(add_view(offset, 0, 0), 0, 5126, count, "VEC3");
+            accessors.end_object();
+            add_channel(input, output, "STEP", mesh_node[i], "scale");
+        }
+        samplers.end_array();
+        channels.end_array();
+        animations.begin_object();
+        animations.key("name");
+        animations.string(c.name);
+        animations.key("samplers");
+        animations.raw(samplers.str());
+        animations.key("channels");
+        animations.raw(channels.str());
+        animations.key("extras");
+        animations.begin_object();
+        animations.key("loop");
+        animations.string(loop_name(c.loop));
+        animations.key("duration");
+        animations.f64(static_cast<f64>(static_cast<f32>(c.length) / c.fps));
+        animations.key("events");
+        animations.begin_array();
+        for (const ClipEvent& ev : c.events) {
+            animations.begin_object();
+            animations.key("time");
+            animations.f64(static_cast<f64>(static_cast<f32>(ev.frame) / c.fps));
+            animations.key("name");
+            animations.string(ev.name);
+            animations.end_object();
+        }
+        animations.end_array();
+        animations.end_object();
+        animations.end_object();
+        ++stats->clips;
+    }
+    animations.end_array();
+    stats->bones = rig.bones.size();
+
     views.end_array();
     accessors.end_array();
     meshes.end_array();
@@ -353,8 +585,13 @@ bool export_gltf(const Model& m, bool binary, std::string* out, MeshStats* stats
     j.key("nodes");
     j.begin_array();
     for (usize i = 0; i < n; ++i) {
-        if (node[i] >= 0 && parent[i] < 0) {
+        if (node[i] >= 0 && parent[i] < 0 && hang[i] < 0) {
             j.i64(node[i]);
+        }
+    }
+    for (usize i = 0; i < rig.bones.size(); ++i) {
+        if (rig.bones[i].parent == 0) {
+            j.i64(first_bone + static_cast<i32>(i));
         }
     }
     j.end_array();
@@ -367,24 +604,33 @@ bool export_gltf(const Model& m, bool binary, std::string* out, MeshStats* stats
             continue;
         }
         const Part& p = m.parts[i];
-        const IVec3 base = parent[i] >= 0 ? m.parts[static_cast<usize>(parent[i])].offset : IVec3{};
-        const IVec3 t = p.offset - base; // part offsets are in model coordinates, node ones relative
+        // Part offsets are in model coordinates, node ones relative to the parent node.
+        Vec3 t{static_cast<f32>(p.offset.x), static_cast<f32>(p.offset.y), static_cast<f32>(p.offset.z)};
+        if (hang[i] >= 0) {
+            for (usize a = 0; a < 3; ++a) {
+                t[a] -= rig.bones[static_cast<usize>(hang[i])].head[a];
+            }
+        } else if (parent[i] >= 0) {
+            const IVec3 base = m.parts[static_cast<usize>(parent[i])].offset;
+            t = {t[0] - static_cast<f32>(base.x), t[1] - static_cast<f32>(base.y),
+                 t[2] - static_cast<f32>(base.z)};
+        }
         j.begin_object();
         j.key("name");
         j.string(p.name);
         j.key("translation");
         j.begin_array();
-        for (const i32 x : {t.x, t.y, t.z}) {
-            j.f64(static_cast<f64>(static_cast<f32>(x) * vs));
+        for (const f32 x : t) {
+            j.f64(static_cast<f64>(x * vs));
         }
         j.end_array();
-        if (mesh_of[i] >= 0) {
+        if (mesh_of[i] >= 0 && mesh_node[i] < 0) {
             j.key("mesh");
             j.i64(mesh_of[i]);
         }
         bool open = false;
         for (usize k = 0; k < n; ++k) {
-            if (node[k] >= 0 && parent[k] == static_cast<i32>(i)) {
+            if (node[k] >= 0 && parent[k] == static_cast<i32>(i) && hang[k] < 0) {
                 if (!open) {
                     j.key("children");
                     j.begin_array();
@@ -393,12 +639,74 @@ bool export_gltf(const Model& m, bool binary, std::string* out, MeshStats* stats
                 j.i64(node[k]);
             }
         }
+        if (mesh_node[i] >= 0) {
+            if (!open) {
+                j.key("children");
+                j.begin_array();
+                open = true;
+            }
+            j.i64(mesh_node[i]);
+        }
         if (open) {
             j.end_array();
         }
         j.end_object();
     }
+    for (usize i = 0; i < rig.bones.size(); ++i) {
+        const Bone& b = rig.bones[i];
+        const Bone* up = rig.find_bone(b.parent);
+        j.begin_object();
+        j.key("name");
+        j.string(b.name);
+        j.key("translation");
+        j.begin_array();
+        for (usize a = 0; a < 3; ++a) {
+            j.f64(static_cast<f64>((b.head[a] - (up ? up->head[a] : 0)) * vs));
+        }
+        j.end_array();
+        std::vector<i32> children;
+        for (usize k = 0; k < rig.bones.size(); ++k) {
+            if (rig.bones[k].parent == b.id) {
+                children.push_back(first_bone + static_cast<i32>(k));
+            }
+        }
+        for (usize k = 0; k < n; ++k) {
+            if (node[k] >= 0 && hang[k] == static_cast<i32>(i)) {
+                children.push_back(node[k]);
+            }
+        }
+        if (!children.empty()) {
+            j.key("children");
+            j.begin_array();
+            for (const i32 k : children) {
+                j.i64(k);
+            }
+            j.end_array();
+        }
+        j.end_object();
+    }
+    for (usize i = 0; i < n; ++i) {
+        if (mesh_node[i] < 0) {
+            continue;
+        }
+        j.begin_object();
+        j.key("name");
+        j.string(m.parts[i].name + ".mesh");
+        if (mesh_of[i] >= 0) {
+            j.key("mesh");
+            j.i64(mesh_of[i]);
+        }
+        if (!m.parts[i].visible) {
+            j.key("scale");
+            j.raw("[0,0,0]");
+        }
+        j.end_object();
+    }
     j.end_array();
+    if (stats->clips > 0) {
+        j.key("animations");
+        j.raw(animations.str());
+    }
     j.key("materials");
     j.begin_array();
     for (const auto& [kind, roughness, emission, transparent] : material_list) {

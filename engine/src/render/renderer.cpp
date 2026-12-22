@@ -7,6 +7,7 @@
 #include "shaders/background.spv.h"
 #include "shaders/grid.spv.h"
 #include "shaders/model.spv.h"
+#include "shaders/reference.spv.h"
 
 #include <VkBootstrap.h>
 #include <cmath>
@@ -33,9 +34,23 @@ struct FrameData {
 // engine/shaders/model.slang (Push).
 struct ModelPush {
     i32 origin_base[4];
-    u64 frame, arena, palette;
+    u64 frame, arena, palette, instance;
 };
-static_assert(sizeof(ModelPush) == 40);
+static_assert(sizeof(ModelPush) == 48);
+struct InstanceData {
+    f32 rows[3][4];
+    f32 tint[4];
+};
+// engine/shaders/reference.slang.
+struct PictureData {
+    f32 corner[4], right[4], down[4];
+    i32 size[2];
+    f32 opacity, pad;
+};
+static_assert(sizeof(InstanceData) == 64 && sizeof(PictureData) == 64);
+struct PicturePush {
+    u64 frame, pixels, picture;
+};
 constexpr u32 kPushBytes = 48;
 
 f32 srgb_to_linear(f32 c) {
@@ -380,6 +395,16 @@ bool Renderer::create_pipelines(std::string* error) {
          {VK_NULL_HANDLE, true, false, true, false, "fs_xray", false},
          &m_xray_pipeline,
          "x-ray"},
+        {shaders::k_model,
+         shaders::k_model_size,
+         {VK_NULL_HANDLE, true, false, true, true, "fs_ghost", false},
+         &m_ghost_pipeline,
+         "onion skin"},
+        {shaders::k_reference,
+         shaders::k_reference_size,
+         {VK_NULL_HANDLE, true, false, true, false},
+         &m_reference_pipeline,
+         "reference"},
     };
     for (const Item& it : items) {
         PipelineDesc d = it.desc;
@@ -399,8 +424,8 @@ bool Renderer::create_pipelines(std::string* error) {
 }
 
 void Renderer::destroy_pipelines() {
-    for (VkPipeline* p :
-         {&m_bg_pipeline, &m_model_pipeline, &m_grid_pipeline, &m_select_pipeline, &m_xray_pipeline}) {
+    for (VkPipeline* p : {&m_bg_pipeline, &m_model_pipeline, &m_grid_pipeline, &m_select_pipeline,
+                          &m_xray_pipeline, &m_ghost_pipeline, &m_reference_pipeline}) {
         if (*p != VK_NULL_HANDLE) {
             vkDestroyPipeline(m_gpu.device(), *p, nullptr);
             *p = VK_NULL_HANDLE;
@@ -424,6 +449,39 @@ Renderer::Frame& Renderer::begin_slot() {
         f.timed = false;
     }
     return f;
+}
+
+// Pixels of the pictures shown now; those unused for a while are dropped once the GPU is done.
+bool Renderer::upload_pictures(const Scene& scene, u64 frame, u64 completed) {
+    for (usize i = 0; i < m_pixels.size();) {
+        const bool shown = std::any_of(scene.pictures.begin(), scene.pictures.end(),
+                                       [&](const Picture& p) { return p.key == m_pixels[i].key; });
+        if (!shown && m_pixels[i].used <= completed) {
+            m_pixels[i].buffer.destroy(m_gpu);
+            m_pixels.erase(m_pixels.begin() + static_cast<std::ptrdiff_t>(i));
+        } else {
+            m_pixels[i].used = shown ? frame : m_pixels[i].used;
+            ++i;
+        }
+    }
+    for (const Picture& p : scene.pictures) {
+        if (std::any_of(m_pixels.begin(), m_pixels.end(), [&](const Pixels& x) { return x.key == p.key; })) {
+            continue;
+        }
+        Pixels x;
+        x.key = p.key;
+        x.used = frame;
+        std::string error;
+        const usize bytes = p.image->pixels.size() * 4;
+        if (!x.buffer.create(m_gpu, bytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, &error)) {
+            VF_WARN("render", "reference picture: {}", error);
+            return false;
+        }
+        std::memcpy(x.buffer.mapped, p.image->pixels.data(), bytes);
+        x.buffer.flush(m_gpu, 0, bytes);
+        m_pixels.push_back(x);
+    }
+    return true;
 }
 
 void Renderer::record_scene(Frame& f, Scene& scene, VkImage color, VkImageView color_view, const Image& depth,
@@ -488,6 +546,45 @@ void Renderer::record_scene(Frame& f, Scene& scene, VkImage color, VkImageView c
             }
             f.palette.flush(m_gpu, 0, n * 4);
             f.palette_hash = h;
+        }
+    }
+
+    // Instance 0 is the identity (the selection mask); pictures follow the instances.
+    const bool pictures = upload_pictures(scene, frame, completed) && !scene.pictures.empty();
+    bool instances = true;
+    {
+        const usize count = 1 + scene.instances.size() + (pictures ? scene.pictures.size() : 0);
+        const usize bytes = count * sizeof(InstanceData);
+        if (f.instances.size < bytes) { // this slot's previous frame is done: safe to replace
+            f.instances.destroy(m_gpu);
+            std::string error;
+            instances = f.instances.create(m_gpu, bytes * 2, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, &error);
+            if (!instances) {
+                VF_WARN("render", "part transforms: {}", error);
+            }
+        }
+        if (instances) {
+            InstanceData* dst = reinterpret_cast<InstanceData*>(f.instances.mapped);
+            const model::Affine unit;
+            std::memcpy(dst->rows, unit.m, sizeof(dst->rows));
+            ++dst;
+            for (const PartInstance& in : scene.instances) {
+                std::memcpy(dst->rows, in.transform.m, sizeof(dst->rows));
+                std::memcpy(dst->tint, in.tint, sizeof(dst->tint));
+                ++dst;
+            }
+            for (usize i = 0; pictures && i < scene.pictures.size(); ++i, ++dst) {
+                const Picture& p = scene.pictures[i];
+                PictureData pd{};
+                std::copy(p.corner.begin(), p.corner.end(), pd.corner);
+                std::copy(p.right.begin(), p.right.end(), pd.right);
+                std::copy(p.down.begin(), p.down.end(), pd.down);
+                pd.size[0] = p.image->width;
+                pd.size[1] = p.image->height;
+                pd.opacity = p.opacity;
+                std::memcpy(dst, &pd, sizeof(pd));
+            }
+            f.instances.flush(m_gpu, 0, bytes);
         }
     }
 
@@ -560,18 +657,20 @@ void Renderer::record_scene(Frame& f, Scene& scene, VkImage color, VkImageView c
     m_stats.draws = 0;
     m_stats.quads_drawn = 0;
     const bool ortho = scene.camera.ortho;
-    const f32 e[3] = {eye.x, eye.y, eye.z};
-    const f32 fw[3] = {f_dir.x, f_dir.y, f_dir.z};
-    auto draw_meshes = [&](const ModelMeshes& meshes, VkPipeline pipeline) {
-        if (!scene.model || meshes.draws().empty()) {
-            return;
-        }
-        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
+    // Draws the bricks of one part (0: all of them) with the transform of instance `index`.
+    auto draw_part = [&](const ModelMeshes& meshes, u32 part, usize index, const model::Affine& m) {
+        const model::Affine to_part = inverse(m); // face groups are culled in the part's own space
+        const model::Vec3 e = to_part.point({eye.x, eye.y, eye.z});
+        const model::Vec3 fw = to_part.vector({f_dir.x, f_dir.y, f_dir.z});
         ModelPush push{};
+        push.instance = f.instances.address + index * sizeof(InstanceData);
         push.frame = f.frame_data.address;
         push.arena = meshes.arena_address();
         push.palette = f.palette.address;
         for (const BrickDraw& d : meshes.draws()) {
+            if (part != 0 && d.part != part) {
+                continue;
+            }
             push.origin_base[0] = d.origin.x;
             push.origin_base[1] = d.origin.y;
             push.origin_base[2] = d.origin.z;
@@ -598,6 +697,17 @@ void Renderer::record_scene(Frame& f, Scene& scene, VkImage color, VkImageView c
             }
         }
     };
+    auto draw_instances = [&](bool ghosts, VkPipeline pipeline) {
+        if (!scene.model || !instances) {
+            return;
+        }
+        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
+        for (usize i = 0; i < scene.instances.size(); ++i) {
+            if (scene.instances[i].ghost == ghosts) {
+                draw_part(m_meshes, scene.instances[i].part, i + 1, scene.instances[i].transform);
+            }
+        }
+    };
     auto draw_grid = [&] {
         if (!scene.grid) {
             return;
@@ -610,10 +720,28 @@ void Renderer::record_scene(Frame& f, Scene& scene, VkImage color, VkImageView c
     if (scene.xray) { // the see-through model writes no depth: the grid goes under it
         draw_grid();
     }
-    draw_meshes(m_meshes, scene.xray ? m_xray_pipeline : m_model_pipeline);
-    draw_meshes(m_selection_meshes, m_select_pipeline);
+    draw_instances(true, m_ghost_pipeline); // under the model: its own colours stay readable
+    draw_instances(false, scene.xray ? m_xray_pipeline : m_model_pipeline);
+    if (scene.model && instances && !m_selection_meshes.draws().empty()) {
+        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_select_pipeline);
+        draw_part(m_selection_meshes, 0, 0, model::Affine{});
+    }
     if (!scene.xray) {
         draw_grid();
+    }
+    if (pictures && instances) {
+        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_reference_pipeline);
+        for (usize i = 0; i < scene.pictures.size(); ++i) {
+            for (const Pixels& x : m_pixels) {
+                if (x.key == scene.pictures[i].key) {
+                    const PicturePush push{f.frame_data.address, x.buffer.address,
+                                           f.instances.address +
+                                               (1 + scene.instances.size() + i) * sizeof(InstanceData)};
+                    vkCmdPushConstants(cmd, m_layout, kStages, 0, sizeof(push), &push);
+                    vkCmdDraw(cmd, 6, 1, 0, 0);
+                }
+            }
+        }
     }
     vkCmdEndRendering(cmd);
     if (m_timestamps != VK_NULL_HANDLE) {
@@ -843,6 +971,10 @@ void Renderer::shutdown() {
     vkDeviceWaitIdle(dev);
     m_meshes.shutdown(m_gpu);
     m_selection_meshes.shutdown(m_gpu);
+    for (Pixels& x : m_pixels) {
+        x.buffer.destroy(m_gpu);
+    }
+    m_pixels.clear();
     destroy_pipelines();
     if (m_layout != VK_NULL_HANDLE) {
         vkDestroyPipelineLayout(dev, m_layout, nullptr);
@@ -864,6 +996,7 @@ void Renderer::shutdown() {
         }
         f.frame_data.destroy(m_gpu);
         f.palette.destroy(m_gpu);
+        f.instances.destroy(m_gpu);
         f = Frame{};
     }
     destroy_image(&m_off_color);

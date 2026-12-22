@@ -1,8 +1,13 @@
 #pragma once
 
 #include "core/math.h"
+#include "model/image.h"
+#include "model/rig.h"
 #include "render/camera.h"
 #include "render/math3d.h"
+
+#include <string>
+#include <vector>
 
 struct VfEngine;
 namespace vf::platform {
@@ -28,12 +33,32 @@ struct ViewState {
     bool xray = false;     // the model see-through (Alt+Z)
     bool clip = false;     // show only clip_box (MagicaVoxel-style section)
     IBox clip_box{};
+    bool pose = false;    // show the pose of the document (Pose mode), not the parts at rest
+    bool playing = false; // the shown clip runs (real time: the view only, never the simulation)
+    u64 play_ns = 0;      // when it started
+    f64 play_from = 0;    // and at which second of the clip
+    i32 onion_before = 0, onion_after = 0, onion_step = 2; // ghosts of frames around the shown one
+    std::vector<u32> local;                                // Local view: only these parts (empty: all)
+    model::Vec3 cursor{}; // 3D cursor: where bones appear, a centre for transforms
+    // Reference pictures of the shown model, read when they are first drawn (reduced to 1024 px).
+    struct PictureFile {
+        u32 key = 0, doc = 0;
+        std::string path;
+        bool ok = false;
+        model::Image image;
+    };
+    std::vector<PictureFile> pictures;
+    u32 next_picture_key = 1;
     u32 framed_doc = 0; // the document the camera was last fitted to (fitted once, on first sight)
     // The 3D view inside the window (pixels): the whole window, or the central area of the editor
     // panels (set every frame by the editor). w = 0: not known yet (headless: kHeadless* size).
     i32 rect_x = 0, rect_y = 0;
     u32 rect_w = 0, rect_h = 0;
 };
+
+// The clip runs from the shown frame; stopping keeps the frame it got to.
+void viewport_play(VfEngine& e, bool play);
+bool viewport_shows(const VfEngine& e, u32 part); // not hidden by Local view
 
 // Mouse and keys of the window -> camera (Blender: MMB orbit, Shift+MMB pan, Ctrl+MMB or wheel
 // zoom, Alt+LMB as MMB; numpad 1/3/7 views, Ctrl for the opposite side, 5 perspective/ortho,
@@ -50,7 +75,7 @@ void viewport_frame_model(VfEngine& e);
 // The nearest visible voxel on a ray (model coordinates), honouring hidden parts and the clip box.
 struct ViewportHit {
     bool hit = false;
-    IVec3 voxel{};
+    IVec3 voxel{};  // at rest, whatever the pose
     IVec3 normal{}; // face entered; voxel + normal is where a new voxel goes
     u16 value = 0;
     f32 t = 0;

@@ -26,9 +26,17 @@ struct Document {
     bool dirty = false;  // changed since open/save
     Origin origin = Origin::New;
     std::string origin_palette = "default"; // model.new palette (Origin::New)
+    // What the viewport shows in Pose mode: the pose, and the clip and frame it was taken from. Not
+    // saved; undo brings a pose back only in steps that changed it.
+    Pose pose;
+    u32 clip = 0; // 0: none
+    f32 frame = 0;
     History history;
     Selection selection; // editor state: not saved, not in the history
 };
+
+// Shows a clip at a frame: the pose follows it. Another clip starts from rest. 0: no clip.
+void show_clip(Document& d, u32 clip, f32 frame);
 
 class Session {
   public:

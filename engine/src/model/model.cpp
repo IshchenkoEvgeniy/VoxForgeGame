@@ -233,6 +233,27 @@ u64 Model::hash() const {
             }
         }
     }
+    for (const Part& p : parts) { // models without a rig keep their hash
+        if (p.bone != 0 || p.has_pivot) {
+            h = mix(h, u64{p.id} << 32 | p.bone);
+            for (usize c = 0; c < 3; ++c) {
+                h = mix(h, p.has_pivot ? std::bit_cast<u32>(p.pivot[c]) : 0x7FC00000u);
+            }
+        }
+    }
+    if (!rig.empty()) {
+        h = rig.hash(h);
+    }
+    if (next_reference_id != 1) {
+        h = mix(h, next_reference_id);
+        for (const Reference& r : references) {
+            h = mix_str(mix_str(mix(h, r.id), r.name), r.path);
+            h = mix(h, u64{r.axis} | (r.flip ? 16u : 0u) | (r.visible ? 32u : 0u));
+            for (const f32 x : {r.center[0], r.center[1], r.center[2], r.width, r.opacity}) {
+                h = mix(h, std::bit_cast<u32>(x));
+            }
+        }
+    }
     return h;
 }
 

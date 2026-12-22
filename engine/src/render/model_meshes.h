@@ -29,6 +29,7 @@ namespace vf::render {
 
 // Arena words of one brick: occupancy (mesh::kOccupancyWords), then 2 words per quad.
 struct BrickDraw {
+    u32 part = 0; // MeshSource::id
     IVec3 origin; // model voxel coordinates of the brick's corner, part offset applied
     u32 base = 0; // arena word offset
     u32 face_start[6] = {};
@@ -40,7 +41,7 @@ struct MeshSource {
     u32 id = 0;                      // stable key of the volume (part id)
     voxel::Volume* volume = nullptr; // change tracking is turned on and consumed
     IVec3 offset{};                  // added to the brick origins (model coordinates)
-    bool visible = true;             // meshed but not drawn when false
+    bool visible = true;             // counted in the statistics (what to draw is up to the caller)
     u32 variant = 0;                 // another value: another volume under the same id, mesh it all
 };
 
@@ -68,7 +69,7 @@ class ModelMeshes {
     void update_sources(const Gpu& gpu, std::span<const MeshSource> sources, u32 doc, jobs::Pool& pool,
                         u64 frame, u64 completed);
 
-    // Visible bricks, sorted (deterministic order).
+    // All bricks in a fixed order: by source, then by position.
     const std::vector<BrickDraw>& draws() const { return m_draws; }
     VkDeviceAddress arena_address() const { return m_arena.address; }
     const MeshStats& stats() const { return m_stats; }

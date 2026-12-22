@@ -2,6 +2,8 @@
 
 #include "core/math.h"
 #include "core/types.h"
+#include "model/image.h"
+#include "model/rig.h"
 #include "render/buffer.h"
 #include "render/camera.h"
 #include "render/gpu.h"
@@ -28,6 +30,22 @@ namespace vf::render {
 
 constexpr u32 kFramesInFlight = 2;
 
+// A part drawn once: where its pose puts it (Scene::instances).
+struct PartInstance {
+    u32 part = 0;
+    model::Affine transform; // model space at rest -> posed
+    bool ghost = false;      // onion skin: flat, see-through, in the tint
+    f32 tint[4] = {1, 1, 1, 1};
+};
+
+// A reference picture hanging in the model's space.
+struct Picture {
+    u32 key = 0;                           // another key: other pixels
+    const model::Image* image = nullptr;   // valid during the call
+    model::Vec3 corner{}, right{}, down{}; // top-left corner and the two sides
+    f32 opacity = 1;
+};
+
 // What to draw. The model's meshes are brought up to date by the call (changed bricks only).
 struct Scene {
     OrbitCamera camera;
@@ -50,6 +68,8 @@ struct Scene {
     voxel::Volume* selection = nullptr;
     IVec3 selection_offset{};
     u32 selection_key = 0;
+    std::vector<PartInstance> instances; // the parts to draw; ghosts after the others
+    std::vector<Picture> pictures;
 };
 
 // Drawn over the scene in the same frame (the editor interface): `record` gets the command buffer
@@ -118,6 +138,7 @@ class Renderer {
         VkSemaphore acquired = VK_NULL_HANDLE;
         HostBuffer frame_data; // FrameData of this slot
         HostBuffer palette;    // RGBA8 per palette index
+        HostBuffer instances;  // InstanceData per instance (0: at rest), then PictureData
         u64 palette_hash = 0;
         u64 frame_index = 0; // frame last recorded in this slot
         bool timed = false;  // has timestamps to read
@@ -136,6 +157,7 @@ class Renderer {
     void read_rgba(usize bytes, std::vector<u8>* rgba); // from m_readback, BGRA -> RGBA
     // Waits for the slot's previous use, then begins its command buffer.
     Frame& begin_slot();
+    bool upload_pictures(const Scene& scene, u64 frame, u64 completed);
     void record_scene(Frame& f, Scene& scene, VkImage color, VkImageView color_view, const Image& depth,
                       VkExtent2D extent);
 
@@ -168,6 +190,15 @@ class Renderer {
     VkPipeline m_grid_pipeline = VK_NULL_HANDLE;
     VkPipeline m_select_pipeline = VK_NULL_HANDLE;
     VkPipeline m_xray_pipeline = VK_NULL_HANDLE;
+    VkPipeline m_ghost_pipeline = VK_NULL_HANDLE;
+    VkPipeline m_reference_pipeline = VK_NULL_HANDLE;
+
+    struct Pixels { // of a reference picture
+        u32 key = 0;
+        HostBuffer buffer;
+        u64 used = 0; // last frame that drew it
+    };
+    std::vector<Pixels> m_pixels;
 
     ModelMeshes m_meshes;
     ModelMeshes m_selection_meshes; // the selection mask (Scene::selection)

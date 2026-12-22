@@ -20,6 +20,7 @@ constexpr ActionContext G = ActionContext::Global;
 constexpr ActionContext E = ActionContext::Edit;
 constexpr ActionContext O = ActionContext::Object;
 constexpr ActionContext B = ActionContext::Both;
+constexpr ActionContext P = ActionContext::Pose;
 
 // Indexed by Action. Defaults follow Blender where it has the action, pixel editors for the tools
 // (ADR-035), and ADR-036 for Object mode.
@@ -38,6 +39,8 @@ constexpr ActionInfo kActions[] = {
     {"edit.repeat", "Repeat Last", G, "", {k(Key::R, kModShift), kNone}},
     {"view.toggle_mode", "Switch Edit / Object Mode", G, "", {k(Key::Tab), kNone}},
     {"view.xray", "X-Ray", G, "view.options", {k(Key::Z, kModAlt), kNone}},
+    {"view.pose_mode", "Pose Mode", G, "view.timeline", {k(Key::Tab, kModCtrl), kNone}},
+    {"view.local", "Local View", G, "view.options", {k(Key::Slash), kNone}},
 
     {"tool.pencil", "Pencil", E, "model.brush", {k(Key::B), kNone}},
     {"tool.eraser", "Eraser", E, "model.brush", {k(Key::E), kNone}},
@@ -49,6 +52,7 @@ constexpr ActionInfo kActions[] = {
     {"tool.select_lasso", "Lasso select", E, "model.select", {k(Key::Q), kNone}},
     {"tool.select_wand", "Wand", E, "model.select", {k(Key::W), kNone}},
     {"tool.select_face", "Face select", E, "model.select", {k(Key::F), kNone}},
+    {"tool.ruler", "Ruler", E, "", {k(Key::U), kNone}},
     {"brush.smaller", "Smaller Brush", E, "", {k(Key::LeftBracket), kNone}},
     {"brush.bigger", "Bigger Brush", E, "", {k(Key::RightBracket), kNone}},
     {"brush.symmetry_x", "Symmetry X", E, "", {k(Key::X, kModShift), kNone}},
@@ -88,6 +92,19 @@ constexpr ActionInfo kActions[] = {
     {"object.delete", "Delete Parts", O, "model.part.remove", {k(Key::X), k(Key::Delete)}},
     {"object.select_all", "Select All Parts", O, "", {k(Key::A), kNone}},
     {"object.select_none", "Select No Parts", O, "", {k(Key::A, kModAlt), kNone}},
+
+    {"pose.scale", "Scale Bones", P, "model.pose.set", {k(Key::S), kNone}},
+    {"pose.add_bone", "Add Bone", P, "model.bone.add", {k(Key::A, kModShift), kNone}},
+    {"pose.delete", "Delete Bones or Keys", P, "model.bone.remove", {k(Key::X), k(Key::Delete)}},
+    {"pose.select_all", "Select All Bones", P, "", {k(Key::A), kNone}},
+    {"pose.select_none", "Select No Bones", P, "", {k(Key::A, kModAlt), kNone}},
+    {"pose.insert_key", "Insert Key", P, "model.key.set", {k(Key::I), kNone}},
+    {"pose.reset", "Reset Pose", P, "model.pose.reset", {k(Key::R, kModAlt), kNone}},
+    {"pose.play", "Play / Stop", P, "view.timeline", {k(Key::Space), kNone}},
+    {"pose.next_frame", "Next Frame", P, "view.timeline", {k(Key::Right), kNone}},
+    {"pose.previous_frame", "Previous Frame", P, "view.timeline", {k(Key::Left), kNone}},
+    {"pose.next_key", "Next Key", P, "view.timeline", {k(Key::Up), kNone}},
+    {"pose.previous_key", "Previous Key", P, "view.timeline", {k(Key::Down), kNone}},
 };
 static_assert(std::size(kActions) == kActionCount, "one entry per Action");
 
@@ -241,11 +258,13 @@ bool Keymap::is_default(Action a) const {
     return true;
 }
 
-Action Keymap::find(KeyBinding b, bool object_mode) const {
+Action Keymap::find(KeyBinding b, bool object_mode, bool pose_mode) const {
     if (!b.bound()) {
         return Action::None;
     }
-    const ActionContext mode = object_mode ? ActionContext::Object : ActionContext::Edit;
+    const ActionContext mode = pose_mode     ? ActionContext::Pose
+                               : object_mode ? ActionContext::Object
+                                             : ActionContext::Edit;
     for (u32 i = 1; i < kActionCount; ++i) {
         if (!contexts_overlap(kActions[i].context, mode)) {
             continue;
