@@ -2,6 +2,466 @@
   "commands": [
     {
       "cost": "cheap",
+      "doc": "A layer of the stand as text, a character per block.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "query",
+      "name": "bench.ascii_slice",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "y": {
+            "default": 0,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Looks for mistakes: in every state of the families on the stand (or of `family`) empty or badly turned geometry, slots that flicker, low collision; on the stand one-sided connections, lost door halves, unknown blocks. `coverage`: how many states of each block the stand shows.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "query",
+      "name": "bench.check",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "family": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Empties the stand (one undo step).",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "command",
+      "name": "bench.clear",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Fills a box of the stand (min, max inclusive) with a block or air.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "command",
+      "name": "bench.fill",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "block": {
+            "type": "string"
+          },
+          "max": {
+            "description": "opposite corner, inclusive",
+            "items": {
+              "type": "integer"
+            },
+            "maxItems": 3,
+            "minItems": 3,
+            "type": "array"
+          },
+          "min": {
+            "description": "corner in blocks",
+            "items": {
+              "type": "integer"
+            },
+            "maxItems": 3,
+            "minItems": 3,
+            "type": "array"
+          }
+        },
+        "required": [
+          "min",
+          "max",
+          "block"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "The stand: size, number of blocks, models, file, hash.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "query",
+      "name": "bench.info",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "A block of the stand: its state, which rules fired and why, covered sides, boxes.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "query",
+      "name": "bench.inspect",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "pos": {
+            "description": "[x, y, z] in blocks",
+            "items": {
+              "type": "integer"
+            },
+            "maxItems": 3,
+            "minItems": 3,
+            "type": "array"
+          }
+        },
+        "required": [
+          "pos"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Uses a block: opens a door or a gate, presses a button.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "command",
+      "name": "bench.interact",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "pos": {
+            "description": "[x, y, z] in blocks",
+            "items": {
+              "type": "integer"
+            },
+            "maxItems": 3,
+            "minItems": 3,
+            "type": "array"
+          }
+        },
+        "required": [
+          "pos"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Clears the stand and arranges what checks the blocks of a family (default: of all open ones): their free states, fences and walls in lines, corners, T and crosses, next to full blocks and gates, stairs in inner and outer rings. The stand grows if needed. One undo step.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "command",
+      "name": "bench.layout",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "family": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Puts a voxel model (a character, a chest) on the floor of a block, turned to `facing`, at rest or as it is at `frame` of `clip`. Neighbour rules do not see it. bench.show reads changed files again.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "command",
+      "name": "bench.model.add",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "clip": {
+            "type": "string"
+          },
+          "facing": {
+            "default": "south",
+            "enum": [
+              "north",
+              "east",
+              "south",
+              "west"
+            ],
+            "type": "string"
+          },
+          "frame": {
+            "default": 0,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "path": {
+            "description": "*.vfmodel.toml",
+            "type": "string"
+          },
+          "pos": {
+            "description": "[x, y, z] in blocks",
+            "items": {
+              "type": "integer"
+            },
+            "maxItems": 3,
+            "minItems": 3,
+            "type": "array"
+          }
+        },
+        "required": [
+          "path",
+          "pos"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Takes a model off the stand.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "command",
+      "name": "bench.model.remove",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "index": {
+            "description": "place in the models of bench.info",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "index"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Opens an empty test stand for blocks (default 24 x 12 x 24) and shows it. x east, y up, z south. An unsaved stand is replaced only with discard = true.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "command",
+      "name": "bench.new",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "discard": {
+            "default": false,
+            "type": "boolean"
+          },
+          "size": {
+            "items": {
+              "type": "integer"
+            },
+            "maxItems": 3,
+            "minItems": 3,
+            "type": "array"
+          }
+        },
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Opens a stand (.vfbench.toml) and the families it uses.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "command",
+      "name": "bench.open",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "discard": {
+            "default": false,
+            "type": "boolean"
+          },
+          "path": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Places blocks (\"air\" removes) as a person would: `look` (where the person looks), `face` (the clicked side) and `hit_y` turn the block by its rules, unless the state names the property. Neighbours adapt: fences join, stairs make corners, doors take both halves. raw = true: exactly the given states, no rules.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "command",
+      "name": "bench.place",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "cells": {
+            "items": {
+              "properties": {
+                "block": {
+                  "description": "family:block[property=value,...] or air",
+                  "type": "string"
+                },
+                "pos": {
+                  "description": "[x, y, z] in blocks",
+                  "items": {
+                    "type": "integer"
+                  },
+                  "maxItems": 3,
+                  "minItems": 3,
+                  "type": "array"
+                }
+              },
+              "required": [
+                "pos",
+                "block"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "face": {
+            "default": "up",
+            "enum": [
+              "north",
+              "east",
+              "south",
+              "west",
+              "up",
+              "down"
+            ],
+            "type": "string"
+          },
+          "hit_y": {
+            "default": 0,
+            "maximum": 1,
+            "minimum": 0,
+            "type": "number"
+          },
+          "look": {
+            "default": "north",
+            "enum": [
+              "north",
+              "east",
+              "south",
+              "west"
+            ],
+            "type": "string"
+          },
+          "raw": {
+            "default": false,
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "cells"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Repeats what bench.undo took back.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "command",
+      "name": "bench.redo",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Saves the stand as .vfbench.toml (default: its own file).",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "command",
+      "name": "bench.save",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "path": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Shows the stand in the viewport (its tab may have been closed); mannequin puts a 1.8 m figure next to it.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "control",
+      "name": "bench.show",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "mannequin": {
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Undoes the last change of the stand or of a family.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "command",
+      "name": "bench.undo",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
       "doc": "Full description of one command: doc, flags, cost and the JSON Schema of its params.",
       "flags": [
         "ai_exposed"
@@ -366,6 +826,318 @@
           "name",
           "events"
         ],
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Writes a family into a content pack in the runtime form: voxels/<family>.toml (types and states) and models/<block>.toml (boxes with conditions). Overwrites only files it made itself.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "command",
+      "name": "family.bake",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "family": {
+            "description": "family name (default: the only open one)",
+            "type": "string"
+          },
+          "pack": {
+            "description": "folder with pack.toml",
+            "type": "string"
+          }
+        },
+        "required": [
+          "pack"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Closes a family. Its blocks on the stand turn into magenta cubes until it is opened again.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "command",
+      "name": "family.close",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "family": {
+            "description": "family name (default: the only open one)",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "A family in detail: material, and for every block its properties, parameters, tags and neighbour rules.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "query",
+      "name": "family.info",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "family": {
+            "description": "family name (default: the only open one)",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Open block families and their blocks.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "query",
+      "name": "family.list",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Makes a block family: one material in many shapes. By default a block, slab, stairs, fence, gate, wall and tile of planks. Blocks are named <family>_<shape>.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "command",
+      "name": "family.new",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "color": {
+            "description": "#rrggbb",
+            "type": "string"
+          },
+          "color2": {
+            "description": "seams, bark or mortar",
+            "type": "string"
+          },
+          "material": {
+            "description": "slot -> { pattern: solid|planks|log|stone|bricks, color: #rrggbb, color2 } or { model: 16x16x16 .vfmodel.toml }; null removes the slot",
+            "type": "object"
+          },
+          "name": {
+            "type": "string"
+          },
+          "params": {
+            "additionalProperties": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "description": "shape parameters in voxels, 1/16 of a block; null: the default",
+            "type": "object"
+          },
+          "pattern": {
+            "default": "planks",
+            "enum": [
+              "solid",
+              "planks",
+              "log",
+              "stone",
+              "bricks"
+            ],
+            "type": "string"
+          },
+          "shapes": {
+            "description": "see shape.list",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Opens a family file (.vfblocks.toml).",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "command",
+      "name": "family.open",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "path": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Adds a block to a family (`shape`), or changes one (`block`): its parameters, allowed values of properties, tags and neighbour rules. `tags` and `rules` replace those of the shape; null brings them back. Rules: connect_sides {tags, full_face}, stair_corner, in_line {property, tags}, pair {property}, orient {facing: look|look_opposite|face, half: hit, axis: face}.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "command",
+      "name": "family.put",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "block": {
+            "description": "the block to change",
+            "type": "string"
+          },
+          "family": {
+            "description": "family name (default: the only open one)",
+            "type": "string"
+          },
+          "name": {
+            "description": "new name; <family>_<shape> without one",
+            "type": "string"
+          },
+          "params": {
+            "additionalProperties": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "description": "shape parameters in voxels, 1/16 of a block; null: the default",
+            "type": "object"
+          },
+          "rules": {
+            "items": {
+              "type": "object"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "shape": {
+            "type": "string"
+          },
+          "tags": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "values": {
+            "description": "property -> values it keeps, {\"half\":[\"bottom\",\"top\"]}",
+            "type": "object"
+          }
+        },
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Removes a block from a family.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "command",
+      "name": "family.remove",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "block": {
+            "type": "string"
+          },
+          "family": {
+            "description": "family name (default: the only open one)",
+            "type": "string"
+          }
+        },
+        "required": [
+          "block"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Saves a family as .vfblocks.toml (default: its own file).",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "command",
+      "name": "family.save",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "family": {
+            "description": "family name (default: the only open one)",
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Changes the material of a family and the parameters of all its blocks; every block and the stand follow. Only the given keys change.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "command",
+      "name": "family.set",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "family": {
+            "description": "family name (default: the only open one)",
+            "type": "string"
+          },
+          "material": {
+            "description": "slot -> { pattern: solid|planks|log|stone|bricks, color: #rrggbb, color2 } or { model: 16x16x16 .vfmodel.toml }; null removes the slot",
+            "type": "object"
+          },
+          "params": {
+            "additionalProperties": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "description": "shape parameters in voxels, 1/16 of a block; null: the default",
+            "type": "object"
+          }
+        },
         "type": "object"
       }
     },
@@ -4305,6 +5077,83 @@
         "required": [
           "name",
           "value"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Shape templates of block families: stairs, fence, door, ... with their states, parameters (in 1/16 of a block) and tags. With `shape`: one of them, also its neighbour rules and material slots.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "query",
+      "name": "shape.list",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "shape": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Adds a shape template from a .vfshape.toml file, or replaces the one of the same name; open families that use it are rebuilt.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "command",
+      "name": "shape.load",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "path": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Opens one state of a shape as a new model: a part per element, the palette named by material slots. To draw a template by hand, change it, save it as a model and name the file in `model` of a .vfshape.toml.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "command",
+      "name": "shape.preview",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "params": {
+            "additionalProperties": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "description": "shape parameters in voxels, 1/16 of a block; null: the default",
+            "type": "object"
+          },
+          "shape": {
+            "type": "string"
+          },
+          "state": {
+            "description": "facing=east,half=top; the rest at defaults",
+            "type": "string"
+          }
+        },
+        "required": [
+          "shape"
         ],
         "type": "object"
       }

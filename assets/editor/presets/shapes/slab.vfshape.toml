@@ -1,0 +1,22 @@
+format = 1
+name = "slab"
+description = "Slab: bottom, top or double"
+flip = { half = "top" }
+properties = { half = ["bottom", "top", "double"] }
+params = { height = 8 }
+
+[[rule]]
+type = "orient"
+half = "hit"
+
+[[element]]
+name = "body"
+from = [0, 0, 0]
+to = [16, "=height", 16]
+when = { half = ["bottom", "top"] }
+
+[[element]]
+name = "double"
+from = [0, 0, 0]
+to = [16, 16, 16]
+when = { half = "double" }

@@ -2,6 +2,7 @@
 
 #include "core/types.h"
 
+#include <map>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -47,6 +48,10 @@ constexpr u32 kMaxRepeat = 10'000;
 // Errors name `source` and the line.
 bool recipe_expand(std::string_view text, std::string_view source, yyjson_val* overrides, Recipe* out,
                    std::string* error);
+
+// The arithmetic of recipes on its own: "height - 1" with the given variables.
+bool recipe_eval(std::string_view expr, const std::map<std::string, f64, std::less<>>& vars, f64* out,
+                 std::string* error);
 
 // A recipe as TOML text (steps with plain values: no parameters). Parses back with recipe_expand.
 std::string recipe_to_toml(const Recipe& r);

@@ -1,0 +1,154 @@
+description = "Phase 3 E6a: the planks family from one material, the stand with its layout, neighbour rules and check, files, baking into a content pack"
+
+[setup]
+commands = [
+    { cmd = "family.new", args = { name = "oak", pattern = "planks", color = "#b08650" } },
+]
+
+# The exit criterion of the stage: seven shapes of one material, every state checked.
+[[step]]
+cmd = "family.list"
+expect = { families = [{ family = "oak", states = 239 }] }
+
+[[step]]
+cmd = "bench.layout"
+
+[[step]]
+cmd = "bench.check"
+expect = { ok = true, errors = 0, warnings = 0, types = 7, states = 239 }
+
+# A thicker post for the whole family: the stand follows, undo brings it back.
+[[step]]
+cmd = "family.set"
+args = { params = { post = 6 } }
+
+[[step]]
+cmd = "bench.check"
+expect = { ok = true, warnings = 0 }
+
+[[step]]
+cmd = "bench.undo"
+
+[[step]]
+cmd = "family.info"
+expect = { params = {} }
+
+# Placed like a person does.
+[[step]]
+cmd = "bench.new"
+expect_error = "unsaved changes"
+
+[[step]]
+cmd = "bench.new"
+args = { size = [8, 4, 8], discard = true }
+expect = { blocks = 0 }
+
+[[step]]
+cmd = "bench.place"
+args = { cells = [{ pos = [1, 0, 1], block = "oak_fence" }, { pos = [2, 0, 1], block = "oak_fence" }, { pos = [3, 0, 1], block = "oak_gate[facing=north]" }] }
+expect = { changed = 3, blocks = 3 }
+
+[[step]]
+cmd = "bench.inspect"
+args = { pos = [2, 0, 1] }
+expect = { block = "oak:oak_fence[east=true,north=false,south=false,west=true]", settled = true, height = 16 }
+
+[[step]]
+cmd = "bench.interact"
+args = { pos = [3, 0, 1] }
+expect = { changed = 1 }
+
+[[step]]
+cmd = "bench.inspect"
+args = { pos = [3, 0, 1] }
+expect = { state = { open = "true" } }
+
+# The rule of a block is data: a fence that no longer joins gates.
+[[step]]
+cmd = "family.put"
+args = { block = "oak_fence", rules = [{ type = "connect_sides", tags = ["fence"], full_face = true }] }
+
+[[step]]
+cmd = "bench.check"
+expect = { errors = 0, warnings = 1, issues = [{ code = "raw_state" }] }
+
+[[step]]
+cmd = "family.put"
+args = { block = "oak_fence", rules = [{ type = "grow" }] }
+expect_error = "unknown rule 'grow'"
+
+[[step]]
+cmd = "family.put"
+args = { shape = "door" }
+
+[[step]]
+cmd = "bench.place"
+args = { cells = [{ pos = [5, 0, 5], block = "oak_door" }], look = "west" }
+expect = { changed = 2 }
+
+[[step]]
+cmd = "bench.inspect"
+args = { pos = [5, 1, 5] }
+expect = { state = { half = "upper", facing = "west" } }
+
+[[step]]
+cmd = "bench.place"
+args = { cells = [{ pos = [5, 1, 5], block = "air" }] }
+expect = { changed = 2 }
+
+# A model among the blocks: the miner of the examples, in the middle of a stroke.
+[[step]]
+cmd = "bench.model.add"
+args = { path = "examples/models/miner.vfmodel.toml", pos = [6, 0, 2], facing = "west", clip = "mine", frame = 14 }
+expect = { models = [{ facing = "west", clip = "mine", frame = 14 }] }
+
+[[step]]
+cmd = "bench.model.add"
+args = { path = "examples/models/miner.vfmodel.toml", pos = [6, 0, 2], clip = "swim" }
+expect_error = "clips: "
+
+[[step]]
+cmd = "bench.model.add"
+args = { path = "examples/models/miner.vfmodel.toml", pos = [60, 0, 2] }
+expect_error = "outside the stand"
+
+# Files: the stand needs the file of its family.
+[[step]]
+cmd = "bench.save"
+args = { path = "target/vf-scenario-out/oak.vfbench.toml" }
+expect_error = "call family.save first"
+
+[[step]]
+cmd = "family.save"
+args = { path = "target/vf-scenario-out/oak.vfblocks.toml" }
+
+[[step]]
+cmd = "bench.save"
+args = { path = "target/vf-scenario-out/oak.vfbench.toml" }
+
+[[step]]
+cmd = "family.close"
+expect = { closed = "oak", unsaved_changes = false }
+
+[[step]]
+cmd = "bench.check"
+expect = { errors = 3 }
+
+[[step]]
+cmd = "bench.open"
+args = { path = "target/vf-scenario-out/oak.vfbench.toml" }
+expect = { blocks = 3, models = [{ facing = "west", clip = "mine", frame = 14 }] }
+
+[[step]]
+cmd = "bench.check"
+expect = { errors = 0 }
+
+[[step]]
+cmd = "family.bake"
+args = { pack = "target" }
+expect_error = "not a content pack"
+
+[[step]]
+cmd = "shape.preview"
+args = { shape = "stairs", state = "shape=inner_l" }
+expect = { parts = 2, voxels = 6144 }

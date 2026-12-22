@@ -4,6 +4,7 @@
 #include "app/events.h"
 #include "app/game_module.h"
 #include "app/resources.h"
+#include "app/stand.h"
 #include "app/systems.h"
 #include "app/viewport.h"
 #include "app/voxels.h"
@@ -57,6 +58,7 @@ struct VfEngine {
     vf::jobs::Pool jobs;       // tick systems and background jobs (docs/architecture/07)
     vf::model::Session models; // open voxel model documents (editor core, docs/architecture/11)
     vf::model::BackgroundEvaluator modifiers; // modifier results of the model in the window
+    vf::BlocksRuntime blocks;                 // block families and the test stand (chapter 11)
     std::string command_source; // source and name of the executing native command (model history)
     std::string command_name;
     vf::CommandJournal journal;

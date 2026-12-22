@@ -8,11 +8,16 @@
 #include "platform/window.h"
 #include "ui/ui.h"
 
+#include <map>
 #include <string>
 #include <string_view>
 #include <vector>
 
 struct VfEngine;
+namespace vf::blocks {
+struct BlockType;
+struct LoadedFamily;
+} // namespace vf::blocks
 
 // The model editor's interface (phase 3 E2; chapter 11, "Функции", ADR-034): docked panels around
 // the 3D viewport, menus, hotkeys, notifications. The editor only shows state and turns the
@@ -55,6 +60,7 @@ class Editor {
   private:
     friend struct SettingsAccess;   // ImGui ini handler (editor.cpp)
     friend struct EditorTestAccess; // engine/tests/rig_tests.cpp
+    friend struct StandTestAccess;  // engine/tests/blocks_tests.cpp
     // Pending action after the "unsaved changes" question.
     enum class Pending : u8 { None, Quit, Close };
     enum DialogTag : u32 {
@@ -63,7 +69,10 @@ class Editor {
         kDialogImport,
         kDialogExport,
         kDialogImage,
-        kDialogReference
+        kDialogReference,
+        kDialogSaveFamily,
+        kDialogSaveStand,
+        kDialogStandModel
     };
 
     void dockspace(VfEngine& e);
@@ -133,7 +142,7 @@ class Editor {
     void run_primitive(VfEngine& e, bool replace_last);
     void extrude(VfEngine& e);
     void paste(VfEngine& e);
-    std::string tool_hint() const;
+    std::string tool_hint(const VfEngine& e) const;
 
     // Object mode and modal transforms (object.cpp, E2.3).
     bool object_input(VfEngine& e, const platform::WindowEvents& ev, bool over_view); // true: consumed
@@ -167,6 +176,27 @@ class Editor {
     void reset_pose(VfEngine& e);
     void mirror_pose(VfEngine& e);
     void check_model(VfEngine& e);
+
+    // The stand of block families (stand.cpp, E6a): used while it is the shown model.
+    void stand_tools(VfEngine& e, f32 width);
+    void stand_properties(VfEngine& e);
+    void stand_input(VfEngine& e, const platform::WindowEvents& ev, bool over_view);
+    void stand_overlay(VfEngine& e);
+    void stand_action(VfEngine& e, Action a);
+    void stand_check(VfEngine& e);
+    std::string stand_hint(const VfEngine& e) const;
+    const blocks::BlockType* stand_block(const VfEngine& e, const blocks::LoadedFamily** family) const;
+    std::string stand_block_name(const VfEngine& e) const; // with the chosen state
+    void blocks_menu(VfEngine& e);
+    void save_family(VfEngine& e, const std::string& name);
+    void save_stand(VfEngine& e, bool save_as);
+    struct UnsavedBlocks {
+        std::string name;
+        bool has_path;
+        const char* command;
+        std::string params;
+    };
+    std::vector<UnsavedBlocks> unsaved_blocks(const VfEngine& e) const;
     void begin_pose_modal(VfEngine& e, u8 kind, const platform::WindowEvents& ev);
     void update_pose_modal(VfEngine& e, const platform::WindowEvents& ev, f32 number);
     void end_pose_modal(VfEngine& e, u8 kind, bool confirm);
@@ -313,6 +343,24 @@ class Editor {
     IBox m_modal_box{}; // R / S preview: the box being transformed
     i32 m_xf_axis = 1;  // Object panel: exact transform of the active part
     f32 m_xf_degrees = 90, m_xf_scale = 2;
+
+    // Stand: tool (place, erase, pick, use), the chosen block and the properties set by hand.
+    struct StandIssue {
+        bool error = false, has_pos = false;
+        IVec3 pos{};
+        std::string text;
+    };
+    u8 m_stand_tool = 0;
+    std::string m_stand_block; // "oak:oak_fence"
+    std::map<std::string, std::string> m_stand_state;
+    bool m_stand_raw = false, m_stand_labels = true;
+    bool m_stand_hit = false, m_stand_marked = false;
+    IVec3 m_stand_target{}, m_stand_mark{};
+    std::vector<StandIssue> m_stand_issues;
+    std::string m_stand_color_key; // material whose colour is being dragged
+    f32 m_stand_rgb[3] = {};
+    std::string m_dialog_family;
+    std::string m_stand_model; // the model file that Place puts down instead of a block
 
     // Shift+A primitive and its "last operation" panel: changing a value redoes the primitive.
     struct LastPrimitive {

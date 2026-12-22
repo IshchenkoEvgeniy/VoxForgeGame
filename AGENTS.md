@@ -79,6 +79,9 @@ boolean, hollow, thicken, smooth, noise, twist, bend, taper, recolor: правк
 `model.import/export` (там же `.glb/.gltf/.obj`: экспорт сетки и вокселизация чужой модели — `resolution` или `voxel_size`, `fill`, `split`, `colors`), лепка `model.sculpt` (draw, clay, smooth, flatten, inflate, grab, pinch, crease), скелет и анимация (ADR-049) `model.bone.list/add/set/remove`, `model.pose.get/set/reset`,
 `model.clip.list/get/add/set/remove`, `model.key.set/remove/move`, привязка части `model.part.set {bone, pivot}`,
 зеркало `model.pose.mirror`, `model.clip.mirror`, проверка `model.check` (мерцающие перекрытия частей), картинки-образцы `model.reference.*`, показ кадра `view.timeline`, 3D-курсор `view.cursor`; генераторы `model.lathe/tube/image/gradient/color_noise`, рецепты `model.recipe.run/record`.
+Блоки (E6a, ADR-051): формы `shape.list/load/preview`; семейства из одного материала `family.new/list/info/open/save/close/set/put/remove`,
+`family.bake {pack}` (типы и модели в контент-пак); стенд `bench.new/open/save/info/show/place/fill/clear/interact/inspect/ascii_slice/undo/redo`,
+модели среди блоков `bench.model.add/remove`, `bench.layout` (сам расставляет всё для проверки) и `bench.check` (ошибки форм, соединений, состояний). Мир правила соседей пока не вызывает.
 Источник правок: клиент RPC называет себя `rpc.auth {client}` → его команды идут как `ai:<имя>` в журнале и истории
 (`vf-mcp` — по имени MCP-клиента, `vfctl --client <имя>` или `VF_CLIENT`, сценарий — `[setup] client`).
 Вьюпорт и редактор (фаза 3, E1–E2): `vfhost --editor [file]` — окно редактора с панелями (ImGui) и моделью; `view.camera`,

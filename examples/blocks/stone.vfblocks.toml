@@ -1,0 +1,26 @@
+# Block family (docs/architecture/11-voxel-editor.md)
+format = 1
+name = "stone"
+
+[material.accent]
+pattern = "solid"
+color = "#5a5c64"
+
+[material.main]
+pattern = "stone"
+color = "#8d9199"
+
+[[block]]
+shape = "block"
+
+[[block]]
+shape = "slab"
+
+[[block]]
+shape = "stairs"
+
+[[block]]
+shape = "wall"
+
+[[block]]
+shape = "plate"

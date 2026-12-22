@@ -14,8 +14,9 @@
 namespace vf::editor {
 
 // Where an action's key works. Edit, Object (Tab) and Pose (Ctrl+Tab) are the modes of the editor;
-// Both is any mode; Global also works with no model open.
-enum class ActionContext : u8 { Global, Edit, Object, Both, Pose };
+// Both is any of them; Stand: the test stand of block families is shown; Global also works with no model
+// open.
+enum class ActionContext : u8 { Global, Edit, Object, Both, Pose, Stand };
 
 // A key with exact modifiers (platform::kMod*). Key::None: not bound.
 struct KeyBinding {
@@ -108,6 +109,15 @@ enum class Action : u16 {
     PreviousFrame,
     NextKey,
     PreviousKey,
+    // The stand (stand.cpp)
+    StandPlace,
+    StandErase,
+    StandPick,
+    StandUse,
+    StandRotate,
+    StandNextState,
+    StandLayout,
+    StandCheck,
     Count
 };
 
@@ -139,7 +149,7 @@ class Keymap {
     void set(Action a, u32 slot, KeyBinding b) { m_keys[static_cast<u32>(a)][slot] = b; }
 
     // The action bound to `b` that works in the current mode (first in table order); None if none.
-    Action find(KeyBinding b, bool object_mode, bool pose_mode = false) const;
+    Action find(KeyBinding b, bool object_mode, bool pose_mode = false, bool stand = false) const;
     // Another action whose key in some slot equals `a`'s key in `slot` in an overlapping context.
     Action conflict(Action a, u32 slot) const;
     // Text for menus and tooltips: the first bound key, "" if none.

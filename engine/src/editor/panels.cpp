@@ -235,6 +235,11 @@ void Editor::properties(VfEngine& e) {
         ImGui::End();
         return;
     }
+    if (stand_active(e)) {
+        stand_properties(e);
+        ImGui::End();
+        return;
+    }
     if (ImGui::CollapsingHeader(tr("Model"), ImGuiTreeNodeFlags_DefaultOpen)) {
         const IBox b = d->model.bounds();
         if (ImGui::BeginTable("##model", 2)) {
@@ -397,7 +402,8 @@ void Editor::references_panel(VfEngine& e) {
 // ---- palette: the current colour for tools, colour editing ----
 
 void Editor::palette(VfEngine& e) {
-    if (!begin_panel(m_title_palette, &m_show_palette)) {
+    if (!begin_panel(m_title_palette, &m_show_palette) ||
+        stand_active(e)) { // its colours come from the families
         ImGui::End();
         return;
     }

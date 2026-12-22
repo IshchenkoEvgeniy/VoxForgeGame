@@ -216,6 +216,11 @@ void Editor::frame(VfEngine& e, const platform::WindowEvents& ev) {
         set_pose_mode(e, e.view.pose); // an agent showed a clip, or put the parts at rest
     }
 
+    if (stand_active(e) && (m_object_mode || m_pose_mode)) { // blocks have neither parts nor bones
+        set_pose_mode(e, false);
+        set_mode(e, false);
+    }
+
     main_menu(e);
     status_bar(e);
     dockspace(e);
@@ -315,13 +320,18 @@ void Editor::frame(VfEngine& e, const platform::WindowEvents& ev) {
     if (m_modal == kModalNone && axis_gizmo(e, ev, over_view)) {
         tool_ev.left_pressed = false; // the click went to the gizmo
     }
-    if (!object_input(e, tool_ev, over_view)) {
-        tool_input(e, tool_ev, over_view);
-        tool_overlay(e);
+    if (stand_active(e) && !m_stroke && m_modal == kModalNone) {
+        stand_input(e, tool_ev, over_view);
+        stand_overlay(e);
+    } else {
+        if (!object_input(e, tool_ev, over_view)) {
+            tool_input(e, tool_ev, over_view);
+            tool_overlay(e);
+        }
+        object_overlay(e);
+        pose_overlay(e);
+        last_op_panel(e);
     }
-    object_overlay(e);
-    pose_overlay(e);
-    last_op_panel(e);
 
     m_ui.end_frame();
     m_in_frame = false;
@@ -446,8 +456,10 @@ void Editor::main_menu(VfEngine& e) {
         ImGui::EndMenu();
     }
     if (ImGui::BeginMenu(tr("Edit"))) {
-        const bool can_undo = d && d->history.position() > 0;
-        const bool can_redo = d && d->history.position() < d->history.steps().size();
+        const bool stand = stand_active(e);
+        const bool can_undo = stand ? !e.blocks.undo.empty() : d && d->history.position() > 0;
+        const bool can_redo =
+            stand ? !e.blocks.redo.empty() : d && d->history.position() < d->history.steps().size();
         if (ImGui::MenuItem(tr("Undo"), key_hint(Action::Undo), false, can_undo)) {
             undo(e, false);
         }
@@ -475,6 +487,7 @@ void Editor::main_menu(VfEngine& e) {
         }
         ImGui::EndMenu();
     }
+    blocks_menu(e);
     if (ImGui::BeginMenu(tr("View"))) {
         render::OrbitCamera& cam = e.view.camera;
         if (ImGui::MenuItem(tr("Front"), "Numpad1")) {
@@ -619,7 +632,7 @@ void Editor::status_bar(VfEngine& e) {
             ImGui::TextDisabled("|");
             ImGui::SameLine();
         }
-        ImGui::TextDisabled("%s  |  %s", tool_hint().c_str(),
+        ImGui::TextDisabled("%s  |  %s", tool_hint(e).c_str(),
                             tr("MMB: orbit  Shift+MMB: pan  Wheel: zoom  Numpad 1/3/7: views"));
         if (d) {
             const std::string right = std::format("{}: {}  {}: {}", tr("Voxels"), d->model.voxel_count(),
@@ -689,8 +702,31 @@ void Editor::dialog_results(VfEngine& e) {
     }
     switch (tag) {
     case kDialogOpen:
-        run(e, ends_with(path, ".vox") ? "model.import" : "model.open",
+        run(e,
+            ends_with(path, blocks::kFamilyExt)  ? "family.open"
+            : ends_with(path, blocks::kBenchExt) ? "bench.open"
+            : ends_with(path, ".vox")            ? "model.import"
+                                                 : "model.open",
             std::format("{{\"path\":{}}}", jstr(path)));
+        break;
+    case kDialogSaveFamily:
+    case kDialogSaveStand: {
+        const std::string_view ext = tag == kDialogSaveFamily ? blocks::kFamilyExt : blocks::kBenchExt;
+        if (!ends_with(path, ext)) {
+            path =
+                path.substr(0, ends_with(path, ".toml") ? path.size() - 5 : path.size()) + std::string(ext);
+        }
+        if (tag == kDialogSaveFamily
+                ? run(e, "family.save",
+                      std::format("{{\"family\":{},\"path\":{}}}", jstr(m_dialog_family), jstr(path)))
+                : run(e, "bench.save", std::format("{{\"path\":{}}}", jstr(path)))) {
+            notify(std::format("{} {}", tr("Saved"), path), false);
+        }
+        break;
+    }
+    case kDialogStandModel:
+        m_stand_model = path;
+        m_stand_tool = 0;
         break;
     case kDialogImport:
         if (model::is_mesh_path(path)) { // the size in voxels is the person's choice
@@ -775,12 +811,23 @@ void Editor::request_quit(VfEngine& e) {
             return;
         }
     }
+    if (!unsaved_blocks(e).empty()) {
+        m_pending = Pending::Quit;
+        m_open_unsaved = true;
+        return;
+    }
     m_quit = true;
 }
 
 void Editor::undo(VfEngine& e, bool redo, u64 steps) {
     const model::Document* d = e.models.active();
     if (!d || steps == 0) {
+        return;
+    }
+    if (stand_active(e)) {
+        if (!(redo ? e.blocks.redo : e.blocks.undo).empty()) {
+            run(e, redo ? "bench.redo" : "bench.undo", "{}");
+        }
         return;
     }
     const bool possible =
@@ -825,13 +872,18 @@ void Editor::unsaved_modal(VfEngine& e) {
             }
         }
     } else if (m_pending == Pending::Quit) {
-        ImGui::TextUnformatted(tr("These models have unsaved changes:"));
+        ImGui::TextUnformatted(tr("Not saved yet:"));
+        const std::vector<UnsavedBlocks> blocks = unsaved_blocks(e);
         bool all_have_paths = true;
         for (const auto& d : e.models.documents()) {
             if (d->dirty) {
                 ImGui::BulletText("%s%s", d->model.name.c_str(), d->path.empty() ? tr(" (never saved)") : "");
                 all_have_paths &= !d->path.empty();
             }
+        }
+        for (const UnsavedBlocks& b : blocks) {
+            ImGui::BulletText("%s%s", b.name.c_str(), b.has_path ? "" : tr(" (never saved)"));
+            all_have_paths &= b.has_path;
         }
         ImGui::Spacing();
         ImGui::BeginDisabled(!all_have_paths);
@@ -842,12 +894,15 @@ void Editor::unsaved_modal(VfEngine& e) {
                     ok &= run(e, "model.save", std::format("{{\"model\":{}}}", d->id));
                 }
             }
+            for (const UnsavedBlocks& b : blocks) {
+                ok = ok && run(e, b.command, b.params);
+            }
             m_quit = ok;
             close = true;
         }
         ImGui::EndDisabled();
         if (!all_have_paths && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-            ImGui::SetTooltip("%s", tr("Save the new models with File > Save As first"));
+            ImGui::SetTooltip("%s", tr("Give the new files a name first (File and Blocks menus)"));
         }
         ImGui::SameLine();
         if (ImGui::Button(tr("Quit Without Saving"))) {

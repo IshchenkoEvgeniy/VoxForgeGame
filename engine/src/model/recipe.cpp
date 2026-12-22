@@ -687,6 +687,15 @@ bool recipe_expand(std::string_view text, std::string_view source, yyjson_val* o
     return true;
 }
 
+bool recipe_eval(std::string_view expr, const std::map<std::string, f64, std::less<>>& vars, f64* out,
+                 std::string* error) {
+    Scope scope;
+    for (const auto& [name, v] : vars) {
+        scope[name].num = v;
+    }
+    return Expr(expr, scope).eval(out, error);
+}
+
 std::string recipe_to_toml(const Recipe& r) {
     std::string s;
     s += "# VoxForge model recipe (docs/architecture/11-voxel-editor.md): model.recipe.run replays it.\n";

@@ -1,0 +1,10 @@
+format = 1
+name = "plate"
+description = "Pressure plate"
+interact = "powered"
+properties = { powered = [false, true] }
+
+[[element]]
+name = "body"
+from = [1, 0, 1]
+to = [15, "=2 - powered", 15]

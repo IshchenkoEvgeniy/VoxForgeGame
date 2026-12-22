@@ -640,6 +640,7 @@ void register_builtin_commands(VfEngine& e) {
     register_rig_commands(e);
     register_view_commands(e);
     register_render_commands(e);
+    register_blocks_commands(e);
     register_world_commands(e);
 }
 

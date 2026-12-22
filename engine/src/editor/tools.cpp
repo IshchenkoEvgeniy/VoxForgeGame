@@ -97,7 +97,10 @@ void draw_box(const VfEngine& e, const ViewProjector& proj, IVec3 min, IVec3 max
 
 } // namespace
 
-std::string Editor::tool_hint() const {
+std::string Editor::tool_hint(const VfEngine& e) const {
+    if (stand_active(e)) {
+        return stand_hint(e);
+    }
     if (m_modal != kModalNone) {
         return tr("X/Y/Z: axis  digits: value  Ctrl: fine steps  LMB/Enter: apply  RMB/Esc: cancel");
     }
@@ -274,6 +277,11 @@ void Editor::tools_panel(VfEngine& e) {
         return;
     }
     const f32 w = ImGui::GetContentRegionAvail().x;
+    if (stand_active(e)) {
+        stand_tools(e, w);
+        ImGui::End();
+        return;
+    }
     // Mode switch (Tab, Ctrl+Tab), like Blender's Edit / Object / Pose modes.
     const f32 third = (w - ImGui::GetStyle().ItemSpacing.x * 2) / 3.0f;
     static constexpr const char* kModeNames[] = {"Edit Mode", "Object Mode", "Pose Mode"};

@@ -1,0 +1,40 @@
+format = 1
+name = "wall"
+description = "Thick wall: a post where it turns or ends, higher under a block"
+collision_height = 24
+tags = ["wall"]
+properties = { north = ["none", "low", "tall"], east = ["none", "low", "tall"], south = ["none", "low", "tall"], west = ["none", "low", "tall"], up = [false, true] }
+default = { up = true }
+params = { post = 8, width = 6, height = 14 }
+
+[[rule]]
+type = "connect_sides"
+tags = ["wall", "gate", "pane"]
+full_face = true
+
+[[element]]
+name = "post"
+from = ["=8 - post / 2", 0, "=8 - post / 2"]
+to = ["=8 + post / 2", 16, "=8 + post / 2"]
+when = { up = true }
+
+# Only when set by hand: the rules always give a lonely wall its post.
+[[element]]
+name = "stub"
+from = ["=8 - width / 2", 0, "=8 - width / 2"]
+to = ["=8 + width / 2", "=height", "=8 + width / 2"]
+when = { up = false, north = "none", east = "none", south = "none", west = "none" }
+
+[[element]]
+name = "side_low"
+each_side = true
+from = ["=8 - width / 2", 0, 0]
+to = ["=8 + width / 2", "=height", 8]
+when = { north = "low" }
+
+[[element]]
+name = "side_tall"
+each_side = true
+from = ["=8 - width / 2", 0, 0]
+to = ["=8 + width / 2", 16, 8]
+when = { north = "tall" }

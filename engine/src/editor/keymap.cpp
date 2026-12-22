@@ -21,6 +21,7 @@ constexpr ActionContext E = ActionContext::Edit;
 constexpr ActionContext O = ActionContext::Object;
 constexpr ActionContext B = ActionContext::Both;
 constexpr ActionContext P = ActionContext::Pose;
+constexpr ActionContext T = ActionContext::Stand;
 
 // Indexed by Action. Defaults follow Blender where it has the action, pixel editors for the tools
 // (ADR-035), and ADR-036 for Object mode.
@@ -107,6 +108,14 @@ constexpr ActionInfo kActions[] = {
     {"pose.previous_frame", "Previous Frame", P, "view.timeline", {k(Key::Left), kNone}},
     {"pose.next_key", "Next Key", P, "view.timeline", {k(Key::Up), kNone}},
     {"pose.previous_key", "Previous Key", P, "view.timeline", {k(Key::Down), kNone}},
+    {"stand.place", "Place Blocks", T, "bench.place", {k(Key::B), kNone}},
+    {"stand.erase", "Erase Blocks", T, "bench.place", {k(Key::E), kNone}},
+    {"stand.pick", "Pick a Block", T, "", {k(Key::I), kNone}},
+    {"stand.use", "Use Blocks", T, "bench.interact", {k(Key::U), kNone}},
+    {"stand.rotate", "Turn the Block", T, "", {k(Key::R), kNone}},
+    {"stand.next_state", "Next State", T, "", {k(Key::T), kNone}},
+    {"stand.layout", "Lay Out the Stand", T, "bench.layout", {k(Key::L), kNone}},
+    {"stand.check", "Check the Stand", T, "bench.check", {k(Key::C), kNone}},
 };
 static_assert(std::size(kActions) == kActionCount, "one entry per Action");
 
@@ -234,6 +243,9 @@ bool contexts_overlap(ActionContext a, ActionContext b) {
     if (a == ActionContext::Global || b == ActionContext::Global || a == b) {
         return true;
     }
+    if (a == ActionContext::Stand || b == ActionContext::Stand) {
+        return false;
+    }
     return a == ActionContext::Both || b == ActionContext::Both;
 }
 
@@ -260,11 +272,12 @@ bool Keymap::is_default(Action a) const {
     return true;
 }
 
-Action Keymap::find(KeyBinding b, bool object_mode, bool pose_mode) const {
+Action Keymap::find(KeyBinding b, bool object_mode, bool pose_mode, bool stand) const {
     if (!b.bound()) {
         return Action::None;
     }
-    const ActionContext mode = pose_mode     ? ActionContext::Pose
+    const ActionContext mode = stand         ? ActionContext::Stand
+                               : pose_mode   ? ActionContext::Pose
                                : object_mode ? ActionContext::Object
                                              : ActionContext::Edit;
     for (u32 i = 1; i < kActionCount; ++i) {

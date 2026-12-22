@@ -1,0 +1,17 @@
+# Block family (docs/architecture/11-voxel-editor.md)
+format = 1
+name = "spruce"
+
+[material.accent]
+pattern = "solid"
+color = "#5a5c64"
+
+[material.main]
+pattern = "log"
+color = "#6b4a2f"
+
+[[block]]
+shape = "column"
+
+[[block]]
+shape = "beam"

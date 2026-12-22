@@ -1,0 +1,15 @@
+format = 1
+name = "button"
+description = "Button on the wall behind it"
+rotate = "facing"
+interact = "powered"
+properties = { facing = ["north", "east", "south", "west"], powered = [false, true] }
+
+[[rule]]
+type = "orient"
+facing = "face"
+
+[[element]]
+name = "body"
+from = [5, 6, "=14 + powered"]
+to = [11, 10, 16]
