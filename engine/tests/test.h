@@ -40,4 +40,5 @@ void run_rig_tests(vf::test::Runner& t);
 void run_render_tests(vf::test::Runner& t);
 void run_blocks_tests(vf::test::Runner& t);
 void run_box_tests(vf::test::Runner& t);
+void run_plan_tests(vf::test::Runner& t);
 void run_world_view_tests(vf::test::Runner& t);

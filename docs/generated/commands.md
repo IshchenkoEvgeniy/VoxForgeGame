@@ -144,6 +144,17 @@
 | [`model.transform_selection`](#modeltransform_selection) | command | engine | Moves the selected voxels: mirror along an axis, rotate by quarter turns (right-hand rule) around the selection centre, then move by an offset; copy=true keeps the originals. The selection follows. |
 | [`model.tube`](#modeltube) | command | engine | A round tube through points: pipes, ropes, horns, branches. Each point may have its own radius. |
 | [`model.undo`](#modelundo) | command | engine | Undoes the last `steps` changes of the model (each editing command is one step). |
+| [`plan.get`](#planget) | query | engine | Everything about some cards: tasks, notes, arrows, place. |
+| [`plan.info`](#planinfo) | query | engine | The plan in short: how many cards have each status, groups, and a line per card (tasks: done/all, waits_for: cards before it that are not done). plan.get tells more about some of them. |
+| [`plan.layout`](#planlayout) | command | engine | Places all cards anew: what comes first is lower, groups are blocks. Moves what people have arranged by hand: ask first. |
+| [`plan.new`](#plannew) | command | engine | Starts a project plan: a map of cards with a status, tasks and arrows to what they open. One text file in the repository of the project; every edit is written to it at once. |
+| [`plan.next`](#plannext) | query | engine | What can be worked on now: cards with nothing unfinished before them; those in progress first, then ready, then planned. |
+| [`plan.open`](#planopen) | command | engine | Opens a project plan (*.vfplan.toml). |
+| [`plan.redo`](#planredo) | command | engine | Repeats what plan.undo took back. |
+| [`plan.remove`](#planremove) | command | engine | Removes cards with their arrows, and groups (their cards stay). |
+| [`plan.set`](#planset) | command | engine | Adds and changes cards and groups, all as one undo step; an error changes nothing. A card with an unknown or no id is new (needs a title) and gets a free place. Only given fields change. after: ids of the cards that come first (add_after, remove_after change the list). tasks replaces the list and keeps the ticks; add_tasks, remove_tasks, done, undone name tasks by exact text or number from 1. Set status yourself: ticking tasks does not change it. |
+| [`plan.show`](#planshow) | control | engine | Shows the Plan page of the editor window, or with show = false the viewport again. card: selects it and brings it to the middle. |
+| [`plan.undo`](#planundo) | command | engine | Undoes the last change of the plan. |
 | [`profiler.frame_stats`](#profilerframe_stats) | query | engine | Rendering statistics: frames drawn, frame interval (mean, p99, fps; window only), CPU time to update meshes and record the last frame, its GPU time, draw calls and quads drawn, and the model's meshes (bricks, quads, bricks meshed last frame, pending, mesh time, GPU arena use); world: the same for the chunks of the voxel world. |
 | [`profiler.tick_stats`](#profilertick_stats) | query | engine | Wall-clock tick durations since the last reset (the last 4096 ticks at most): mean, p50, p99 and max in ms. reset=true starts a new window after reading. Profiling only: logic never sees wall time. |
 | [`resource.get`](#resourceget) | query | engine | Reads a resource as JSON; with schema=true also returns its JSON Schema. |
@@ -1875,6 +1886,114 @@ Undoes the last `steps` changes of the model (each editing command is one step).
 |---|---|---|---|
 | `model` | integer ≥ 1 | — | model id (default: the active model) |
 | `steps` | integer ≥ 1 | `1` |  |
+
+## `plan.get`
+
+Everything about some cards: tasks, notes, arrows, place.
+
+Вид: query · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `cards` | array of string | **обязателен** |  |
+
+## `plan.info`
+
+The plan in short: how many cards have each status, groups, and a line per card (tasks: done/all, waits_for: cards before it that are not done). plan.get tells more about some of them.
+
+Вид: query · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `group` | string | — |  |
+| `status` | "idea" / "planned" / "ready" / "doing" / "done" | — |  |
+
+## `plan.layout`
+
+Places all cards anew: what comes first is lower, groups are blocks. Moves what people have arranged by hand: ask first.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+Без параметров.
+
+## `plan.new`
+
+Starts a project plan: a map of cards with a status, tasks and arrows to what they open. One text file in the repository of the project; every edit is written to it at once.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `path` | string | **обязателен** | <name>.vfplan.toml |
+| `title` | string | — |  |
+
+## `plan.next`
+
+What can be worked on now: cards with nothing unfinished before them; those in progress first, then ready, then planned.
+
+Вид: query · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+Без параметров.
+
+## `plan.open`
+
+Opens a project plan (*.vfplan.toml).
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `path` | string | **обязателен** |  |
+
+## `plan.redo`
+
+Repeats what plan.undo took back.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+Без параметров.
+
+## `plan.remove`
+
+Removes cards with their arrows, and groups (their cards stay).
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `cards` | array of string | — |  |
+| `groups` | array of string | — |  |
+
+## `plan.set`
+
+Adds and changes cards and groups, all as one undo step; an error changes nothing. A card with an unknown or no id is new (needs a title) and gets a free place. Only given fields change. after: ids of the cards that come first (add_after, remove_after change the list). tasks replaces the list and keeps the ticks; add_tasks, remove_tasks, done, undone name tasks by exact text or number from 1. Set status yourself: ticking tasks does not change it.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `cards` | array of object | — |  |
+| `groups` | array of object | — |  |
+| `title` | string | — |  |
+
+## `plan.show`
+
+Shows the Plan page of the editor window, or with show = false the viewport again. card: selects it and brings it to the middle.
+
+Вид: control · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `card` | string | — |  |
+| `show` | boolean | `true` |  |
+
+## `plan.undo`
+
+Undoes the last change of the plan.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+Без параметров.
 
 ## `profiler.frame_stats`
 

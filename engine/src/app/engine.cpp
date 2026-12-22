@@ -219,6 +219,7 @@ bool start_editor(VfEngine& e, std::string* error) {
                           : vox                                ? "model.import"
                           : name.ends_with(blocks::kBenchExt)  ? "bench.open"
                           : name.ends_with(blocks::kFamilyExt) ? "family.open"
+                          : name.ends_with(plan::kPlanExt)     ? "plan.open"
                           : name.ends_with(".vfmodel.toml")    ? "model.open"
                           : name.ends_with(".toml") || name.ends_with(".bbmodel") || name.ends_with(".json")
                               ? "box.open"
@@ -239,7 +240,8 @@ bool start_editor(VfEngine& e, std::string* error) {
         *error = std::format("--editor: {} failed: {}", command, *error);
         return false;
     }
-    if (name.ends_with(blocks::kFamilyExt)) { // a family is shown on the stand
+    e.plan.shown = name.ends_with(plan::kPlanExt); // a plan has its own page
+    if (name.ends_with(blocks::kFamilyExt)) {      // a family is shown on the stand
         JsonWriter ignored;
         if (execute_command(e, "user", "bench.layout", nullptr, ignored, error) != VF_OK) {
             VF_WARN("editor", "bench.layout: {}", *error);

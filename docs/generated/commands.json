@@ -5457,6 +5457,347 @@
     },
     {
       "cost": "cheap",
+      "doc": "Everything about some cards: tasks, notes, arrows, place.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "query",
+      "name": "plan.get",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "cards": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "cards"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "The plan in short: how many cards have each status, groups, and a line per card (tasks: done/all, waits_for: cards before it that are not done). plan.get tells more about some of them.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "query",
+      "name": "plan.info",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "group": {
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "idea",
+              "planned",
+              "ready",
+              "doing",
+              "done"
+            ],
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Places all cards anew: what comes first is lower, groups are blocks. Moves what people have arranged by hand: ask first.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "command",
+      "name": "plan.layout",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Starts a project plan: a map of cards with a status, tasks and arrows to what they open. One text file in the repository of the project; every edit is written to it at once.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "command",
+      "name": "plan.new",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "path": {
+            "description": "<name>.vfplan.toml",
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "What can be worked on now: cards with nothing unfinished before them; those in progress first, then ready, then planned.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "query",
+      "name": "plan.next",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Opens a project plan (*.vfplan.toml).",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "command",
+      "name": "plan.open",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "path": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Repeats what plan.undo took back.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "command",
+      "name": "plan.redo",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Removes cards with their arrows, and groups (their cards stay).",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "command",
+      "name": "plan.remove",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "cards": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "groups": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Adds and changes cards and groups, all as one undo step; an error changes nothing. A card with an unknown or no id is new (needs a title) and gets a free place. Only given fields change. after: ids of the cards that come first (add_after, remove_after change the list). tasks replaces the list and keeps the ticks; add_tasks, remove_tasks, done, undone name tasks by exact text or number from 1. Set status yourself: ticking tasks does not change it.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "command",
+      "name": "plan.set",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "cards": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "add_after": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "add_tasks": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "after": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "done": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "foundation": {
+                  "type": "boolean"
+                },
+                "group": {
+                  "type": "string"
+                },
+                "id": {
+                  "type": "string"
+                },
+                "notes": {
+                  "type": "string"
+                },
+                "pos": {
+                  "items": {
+                    "type": "number"
+                  },
+                  "maxItems": 2,
+                  "minItems": 2,
+                  "type": "array"
+                },
+                "remove_after": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "remove_tasks": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "status": {
+                  "enum": [
+                    "idea",
+                    "planned",
+                    "ready",
+                    "doing",
+                    "done"
+                  ],
+                  "type": "string"
+                },
+                "tasks": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "title": {
+                  "type": "string"
+                },
+                "undone": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                }
+              },
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "groups": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "title"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Shows the Plan page of the editor window, or with show = false the viewport again. card: selects it and brings it to the middle.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "control",
+      "name": "plan.show",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "card": {
+            "type": "string"
+          },
+          "show": {
+            "default": true,
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Undoes the last change of the plan.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "command",
+      "name": "plan.undo",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
       "doc": "Rendering statistics: frames drawn, frame interval (mean, p99, fps; window only), CPU time to update meshes and record the last frame, its GPU time, draw calls and quads drawn, and the model's meshes (bricks, quads, bricks meshed last frame, pending, mesh time, GPU arena use); world: the same for the chunks of the voxel world.",
       "flags": [
         "ai_exposed"

@@ -23,6 +23,7 @@ constexpr ActionContext B = ActionContext::Both;
 constexpr ActionContext P = ActionContext::Pose;
 constexpr ActionContext T = ActionContext::Stand;
 constexpr ActionContext X = ActionContext::Boxes;
+constexpr ActionContext L = ActionContext::Plan;
 
 // Indexed by Action. Defaults follow Blender where it has the action, pixel editors for the tools
 // (ADR-035), and ADR-036 for Object mode.
@@ -44,6 +45,7 @@ constexpr ActionInfo kActions[] = {
     {"view.shading", "Next Shading", G, "view.options", {k(Key::Z, kModShift), kNone}},
     {"view.pose_mode", "Pose Mode", G, "view.timeline", {k(Key::Tab, kModCtrl), kNone}},
     {"view.local", "Local View", G, "view.options", {k(Key::Slash), kNone}},
+    {"view.plan", "Project Plan", G, "plan.show", {k(Key::P, kModCtrl), kNone}},
 
     {"tool.pencil", "Pencil", E, "model.brush", {k(Key::B), kNone}},
     {"tool.eraser", "Eraser", E, "model.brush", {k(Key::E), kNone}},
@@ -124,6 +126,9 @@ constexpr ActionInfo kActions[] = {
     {"box.add", "Add Box", X, "box.add", {k(Key::A, kModShift), kNone}},
     {"box.duplicate", "Duplicate Box", X, "box.add", {k(Key::D, kModShift), kNone}},
     {"box.delete", "Delete Box", X, "box.remove", {k(Key::X), k(Key::Delete)}},
+    {"plan.add", "Add Card", L, "plan.set", {k(Key::A, kModShift), k(Key::N)}},
+    {"plan.delete", "Delete Card", L, "plan.remove", {k(Key::Delete), k(Key::X)}},
+    {"plan.fit", "Show All", L, "", {k(Key::Home), kNone}},
 };
 static_assert(std::size(kActions) == kActionCount, "one entry per Action");
 
@@ -251,7 +256,9 @@ bool contexts_overlap(ActionContext a, ActionContext b) {
     if (a == ActionContext::Global || b == ActionContext::Global || a == b) {
         return true;
     }
-    const auto alone = [](ActionContext c) { return c == ActionContext::Stand || c == ActionContext::Boxes; };
+    const auto alone = [](ActionContext c) {
+        return c == ActionContext::Stand || c == ActionContext::Boxes || c == ActionContext::Plan;
+    };
     if (alone(a) || alone(b)) {
         return false;
     }

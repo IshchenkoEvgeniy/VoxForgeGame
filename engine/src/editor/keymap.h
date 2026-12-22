@@ -16,7 +16,7 @@ namespace vf::editor {
 // Where an action's key works. Edit, Object (Tab) and Pose (Ctrl+Tab) are the modes of the editor;
 // Both is any of them; Stand: the test stand of block families is shown; Boxes: a box model is shown; Global
 // also works with no model open.
-enum class ActionContext : u8 { Global, Edit, Object, Both, Pose, Stand, Boxes };
+enum class ActionContext : u8 { Global, Edit, Object, Both, Pose, Stand, Boxes, Plan };
 
 // A key with exact modifiers (platform::kMod*). Key::None: not bound.
 struct KeyBinding {
@@ -52,6 +52,7 @@ enum class Action : u16 {
     CycleShading,
     TogglePose,
     LocalView,
+    TogglePlan,
     // Edit mode: tools
     ToolPencil,
     ToolEraser,
@@ -126,6 +127,10 @@ enum class Action : u16 {
     BoxAdd,
     BoxDuplicate,
     BoxDelete,
+    // The Plan page (plan_page.cpp)
+    PlanAdd,
+    PlanDelete,
+    PlanFit,
     Count
 };
 

@@ -90,6 +90,8 @@ struct SettingsAccess {
             ed->m_cmd_tooltips = i != 0;
         } else if (std::strncmp(line, "library=", 8) == 0) {
             ed->m_library.folder = line + 8;
+        } else if (std::strncmp(line, "plan=", 5) == 0) {
+            ed->m_plan.last_path = line + 5;
         } else if (std::sscanf(line, "show_library=%d", &i) == 1) {
             ed->m_show_library = i != 0;
         } else if (std::sscanf(line, "autosave_minutes=%d", &i) == 1) {
@@ -119,6 +121,7 @@ struct SettingsAccess {
         buf->appendf("tools=%d\n", ed->m_show_tools ? 1 : 0);
         buf->appendf("library=%s\nshow_library=%d\n", ed->m_library.folder.c_str(),
                      ed->m_show_library ? 1 : 0);
+        buf->appendf("plan=%s\n", ed->m_plan.last_path.c_str());
         buf->appendf("outliner=%d\nproperties=%d\npalette=%d\nhistory=%d\n\n", ed->m_show_outliner ? 1 : 0,
                      ed->m_show_properties ? 1 : 0, ed->m_show_palette ? 1 : 0, ed->m_show_history ? 1 : 0);
     }
@@ -232,32 +235,39 @@ void Editor::frame(VfEngine& e, const platform::WindowEvents& ev) {
 
     main_menu(e);
     status_bar(e);
-    dockspace(e);
-    if (m_show_tools) {
+    const bool plan_shown = plan_page_active(e);
+    dockspace(e, plan_shown);
+    if (plan_shown) {
+        if (m_stroke) {
+            finish_stroke(e);
+        }
+        plan_page(e);
+    }
+    if (!plan_shown && m_show_tools) {
         tools_panel(e);
     }
-    if (m_show_outliner) {
+    if (!plan_shown && m_show_outliner) {
         outliner(e);
     }
-    if (m_show_properties) {
+    if (!plan_shown && m_show_properties) {
         properties(e);
     }
-    if (m_show_palette) {
+    if (!plan_shown && m_show_palette) {
         palette(e);
     }
-    if (m_show_history) {
+    if (!plan_shown && m_show_history) {
         history(e);
     }
-    if (m_show_library) {
+    if (!plan_shown && m_show_library) {
         library(e);
     }
-    if (m_show_timeline && m_pose_mode) {
+    if (!plan_shown && m_show_timeline && m_pose_mode) {
         timeline(e);
     } else {
         m_tl_hovered = false;
         m_tl_drag = TimelineDrag::None;
     }
-    if (m_focus_properties > 0) { // a new default layout shows the Properties tab, not History
+    if (!plan_shown && m_focus_properties > 0) { // a new default layout shows the Properties tab, not History
         --m_focus_properties;
         ImGui::SetWindowFocus(m_title_properties.c_str());
     }
@@ -285,6 +295,15 @@ void Editor::frame(VfEngine& e, const platform::WindowEvents& ev) {
     if (!m_stroke && m_modal == kModalNone) { // not in the middle of a gesture
         m_autosave.set_interval_minutes(static_cast<u32>(m_autosave_min));
         m_autosave.update(e.models, platform::now_ns());
+    }
+
+    if (plan_shown) { // it covers the viewport
+        m_hover = ViewportHit{};
+        m_drag_view = false;
+        m_ui.end_frame();
+        m_in_frame = false;
+        m_frame_ev = nullptr;
+        return;
     }
 
     // The viewport: the central area between the panels, in drawable pixels.
@@ -361,13 +380,15 @@ void Editor::viewport_hover(VfEngine& e, const platform::WindowEvents& ev) {
     m_hover = viewport_pick(e, origin, dir, 0, d && !m_object_mode ? d->active_part : 0);
 }
 
-void Editor::dockspace(VfEngine& /*e*/) {
+void Editor::dockspace(VfEngine& /*e*/, bool hidden) {
     m_dock_id = ImGui::GetID("vf_main_dock_v8"); // v8: the Timeline (E4.2) joined the default layout
     if (m_reset_layout || !ImGui::DockBuilderGetNode(m_dock_id)) {
         build_default_layout(m_dock_id);
         m_reset_layout = false;
     }
-    ImGui::DockSpaceOverViewport(m_dock_id, ImGui::GetMainViewport(), ImGuiDockNodeFlags_PassthruCentralNode);
+    ImGui::DockSpaceOverViewport(m_dock_id, ImGui::GetMainViewport(),
+                                 ImGuiDockNodeFlags_PassthruCentralNode |
+                                     (hidden ? ImGuiDockNodeFlags_KeepAliveOnly : ImGuiDockNodeFlags_None));
 }
 
 void Editor::build_default_layout(u32 id) {
@@ -472,10 +493,12 @@ void Editor::main_menu(VfEngine& e) {
     }
     if (ImGui::BeginMenu(tr("Edit"))) {
         const bool stand = stand_active(e);
-        const bool can_undo = stand             ? !e.blocks.undo.empty()
+        const bool can_undo = e.plan.shown      ? !e.plan.undo.empty()
+                              : stand           ? !e.blocks.undo.empty()
                               : boxes_active(e) ? !e.boxes.undo.empty()
                                                 : d && d->history.position() > 0;
-        const bool can_redo = stand             ? !e.blocks.redo.empty()
+        const bool can_redo = e.plan.shown      ? !e.plan.redo.empty()
+                              : stand           ? !e.blocks.redo.empty()
                               : boxes_active(e) ? !e.boxes.redo.empty()
                                                 : d && d->history.position() < d->history.steps().size();
         if (ImGui::MenuItem(tr("Undo"), key_hint(Action::Undo), false, can_undo)) {
@@ -582,6 +605,10 @@ void Editor::main_menu(VfEngine& e) {
         ImGui::MenuItem(tr("Palette"), nullptr, &m_show_palette);
         ImGui::MenuItem(tr("History"), nullptr, &m_show_history);
         ImGui::MenuItem(tr("Library"), nullptr, &m_show_library);
+        if (ImGui::MenuItem(tr("Project Plan"), key_hint(Action::TogglePlan), e.plan.shown)) {
+            toggle_plan(e);
+        }
+        tip(tr("What to make and in which order: cards, tasks, arrows"), Action::TogglePlan, "plan.show");
         ImGui::MenuItem(tr("Timeline (Pose Mode)"), nullptr, &m_show_timeline);
         if (ImGui::MenuItem(tr("Reset Layout"))) {
             m_reset_layout = true;
@@ -633,7 +660,7 @@ void Editor::status_bar(VfEngine& e) {
         return;
     }
     if (ImGui::BeginMenuBar()) {
-        const model::Document* d = e.models.active();
+        const model::Document* d = e.plan.shown ? nullptr : e.models.active();
         if (m_hover.hit && d && !boxes_active(e)) {
             ImGui::Text("%d, %d, %d", m_hover.voxel.x, m_hover.voxel.y, m_hover.voxel.z);
             if (m_hover.value < d->model.palette.size()) {
@@ -653,8 +680,14 @@ void Editor::status_bar(VfEngine& e) {
             ImGui::TextDisabled("|");
             ImGui::SameLine();
         }
-        ImGui::TextDisabled("%s  |  %s", tool_hint(e).c_str(),
-                            tr("MMB: orbit  Shift+MMB: pan  Wheel: zoom  Numpad 1/3/7: views"));
+        if (e.plan.shown) {
+            ImGui::TextDisabled("%s",
+                                tr("LMB: choose, move  Dot above a card: arrow  Double click: new card  "
+                                   "RMB, MMB: pan  Wheel: zoom"));
+        } else {
+            ImGui::TextDisabled("%s  |  %s", tool_hint(e).c_str(),
+                                tr("MMB: orbit  Shift+MMB: pan  Wheel: zoom  Numpad 1/3/7: views"));
+        }
         if (d) {
             const std::string right =
                 boxes_active(e) ? std::format("{}: {}  {}: {}", tr("Boxes"), e.boxes.model.elements.size(),
@@ -725,7 +758,16 @@ void Editor::dialog_results(VfEngine& e) {
         return;
     }
     switch (tag) {
+    case kDialogOpenPlan:
+    case kDialogNewPlan:
+        plan_file(e, path, tag == kDialogNewPlan);
+        break;
     case kDialogOpen:
+        if (ends_with(path, plan::kPlanExt)) {
+            plan_file(e, path, false);
+            break;
+        }
+        e.plan.shown = false;
         run(e,
             ends_with(path, blocks::kFamilyExt)  ? "family.open"
             : ends_with(path, blocks::kBenchExt) ? "bench.open"
@@ -861,6 +903,12 @@ void Editor::request_quit(VfEngine& e) {
 }
 
 void Editor::undo(VfEngine& e, bool redo, u64 steps) {
+    if (e.plan.shown) {
+        if (!(redo ? e.plan.redo : e.plan.undo).empty()) {
+            run(e, redo ? "plan.redo" : "plan.undo", "{}");
+        }
+        return;
+    }
     const model::Document* d = e.models.active();
     if (!d || steps == 0) {
         return;

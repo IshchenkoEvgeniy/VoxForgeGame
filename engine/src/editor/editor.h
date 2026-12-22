@@ -68,6 +68,28 @@ struct LibraryUi {
     ~LibraryUi();
 };
 
+// The Plan page (plan_page.cpp).
+struct PlanUi {
+    enum class Drag : u8 { None, Pan, Cards, Link };
+    struct Frame { // of a group, on the map
+        std::string id;
+        f32 x0, y0, x1, y1;
+    };
+    f32 x = 0, y = 0, zoom = 1; // the point of the map in the middle
+    bool fit = true;
+    i32 settle = 0;              // frames that fit goes on for
+    std::string path, last_path; // shown; the one of the last session
+    std::string selected, next_selected, hovered, filter;
+    bool select = false;     // next_selected becomes selected at the end of the frame
+    bool edit_title = false; // the title field takes the keyboard
+    Drag drag = Drag::None;
+    std::vector<std::string> dragged;
+    std::string link;   // the card an arrow is pulled from
+    f32 dx = 0, dy = 0; // of the dragged cards
+    std::vector<Frame> frames;
+    char task[512] = {};
+};
+
 class Editor {
   public:
     bool init(VfEngine& e, std::string* error);
@@ -97,6 +119,7 @@ class Editor {
     friend struct EditorTestAccess; // engine/tests/rig_tests.cpp
     friend struct BoxTestAccess;    // engine/tests/box_tests.cpp
     friend struct StandTestAccess;  // engine/tests/blocks_tests.cpp
+    friend struct PlanTestAccess;   // engine/tests/plan_tests.cpp
     // Pending action after the "unsaved changes" question.
     enum class Pending : u8 { None, Quit, Close };
     enum DialogTag : u32 {
@@ -110,10 +133,12 @@ class Editor {
         kDialogSaveStand,
         kDialogStandModel,
         kDialogSaveBox,
-        kDialogLibrary
+        kDialogLibrary,
+        kDialogOpenPlan,
+        kDialogNewPlan
     };
 
-    void dockspace(VfEngine& e);
+    void dockspace(VfEngine& e, bool hidden);
     void build_default_layout(u32 dock_id);
     void main_menu(VfEngine& e);
     void status_bar(VfEngine& e);
@@ -122,6 +147,7 @@ class Editor {
     void hotkeys(VfEngine& e, const platform::WindowEvents& ev);
     void do_action(VfEngine& e, Action a, const platform::WindowEvents& ev);
     bool action_available(VfEngine& e, Action a) const; // in the current mode, with what it needs
+    static bool plan_action_available(Action a);        // while the Plan page is shown
     void select_tool(VfEngine& e, u8 tool);
     void repeat_last(VfEngine& e, const platform::WindowEvents& ev);
     void remember_repeat(std::string_view name, std::string_view params);
@@ -132,6 +158,17 @@ class Editor {
     // Tooltip of the last item: text, its key and (if enabled) the command it runs.
     void tip(const char* text, Action a = Action::None, const char* command = nullptr);
     const char* key_hint(Action a); // for menus: "" if unbound; valid until the next call
+
+    // The Plan page over the whole window (plan_page.cpp, ADR-055).
+    bool plan_page_active(const VfEngine& e) const;
+    void toggle_plan(VfEngine& e);
+    void plan_file(VfEngine& e, std::string path, bool create);
+    void plan_page(VfEngine& e);
+    void plan_canvas(VfEngine& e, f32 width, f32 height);
+    void plan_card(VfEngine& e);
+    void plan_add(VfEngine& e, f32 x, f32 y, const std::string& after);
+    bool plan_edit(VfEngine& e, const std::string& card, const std::string& fields);
+    void plan_action(VfEngine& e, Action a);
 
     // F3 command search and the command form (command_search.cpp, E2.4).
     void command_search(VfEngine& e);
@@ -419,6 +456,7 @@ class Editor {
     BoxUi m_box;
     LibraryUi m_library;
     bool m_show_library = false;
+    PlanUi m_plan;
 
     // Shift+A primitive and its "last operation" panel: changing a value redoes the primitive.
     struct LastPrimitive {
