@@ -3,6 +3,7 @@
 #include "core/assert.h"
 #include "core/log.h"
 #include "core/memory.h"
+#include "core/strings.h"
 
 #include <algorithm>
 #include <cstring>
@@ -50,6 +51,16 @@ u64 hash_bytes(const void* data, usize size, u64 h) {
 u64 hash_value(const reflect::TypeInfo& type, const void* src, u64 h) {
     const auto* base = static_cast<const u8*>(src);
     for (const reflect::FieldInfo& f : type.fields) {
+        if (f.type == VF_FIELD_STRING_ID) { // the text: ids depend on what was interned before
+            for (u32 i = 0; i < f.array_len; ++i) {
+                u32 id;
+                std::memcpy(&id, base + f.offset + usize{i} * sizeof(id), sizeof(id));
+                const std::string_view s = strings::get(id);
+                h = hash_bytes(s.data(), s.size(), h);
+                h = hash_bytes("", 1, h);
+            }
+            continue;
+        }
         h = hash_bytes(base + f.offset, static_cast<usize>(f.elem_size) * f.array_len, h);
     }
     return h;

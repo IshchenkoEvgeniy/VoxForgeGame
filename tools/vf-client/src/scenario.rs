@@ -33,6 +33,9 @@
 //! requires = ["gpu"]              # skip (not fail) when the engine has no Vulkan GPU (view.screenshot)
 //! ```
 //!
+//! A `cmd` step may keep parts of its result for later steps and asserts: `save = { hero = "/ids/0" }`
+//! (a JSON pointer); the string `"$hero"` in later `args` and `expect` stands for the value.
+//!
 //! `expect` is a subset match: objects need only the listed keys, arrays need each listed element
 //! to match some element. Key suffixes `_min` / `_max` compare numbers; `count`, `count_min`,
 //! `count_max` against an array compare its length.
@@ -186,8 +189,9 @@ fn run_inner(
         // [perf] measures only the steps, not the launch and setup.
         client.call("profiler.tick_stats", json!({ "reset": true })).map_err(|e| format!("[perf]: {e}"))?;
     }
+    let mut saved = Map::new();
     for (i, step) in doc["step"].as_array().cloned().unwrap_or_default().iter().enumerate() {
-        if let Err(e) = run_step(&mut client, step) {
+        if let Err(e) = with_saved(step, &saved).and_then(|s| run_step(&mut client, &s, &mut saved)) {
             report.failures.push(format!("step[{i}]: {e}"));
             break; // later steps usually depend on earlier ones
         }
@@ -199,6 +203,7 @@ fn run_inner(
 
     if report.failures.is_empty() {
         for (i, a) in doc["assert"].as_array().cloned().unwrap_or_default().iter().enumerate() {
+            let a = &with_saved(a, &saved).map_err(|e| format!("assert[{i}]: {e}"))?;
             let query = a["query"].as_str().ok_or(format!("assert[{i}]: missing 'query'"))?;
             let result = client.call(query, a.get("args").cloned().unwrap_or(json!({})));
             match result {
@@ -225,7 +230,21 @@ fn run_inner(
     Ok(())
 }
 
-fn run_step(client: &mut Client, step: &Value) -> Result<(), String> {
+/// `v` with every string "$name" replaced by the saved value.
+fn with_saved(v: &Value, saved: &Map<String, Value>) -> Result<Value, String> {
+    Ok(match v {
+        Value::String(s) if s.starts_with('$') => {
+            saved.get(&s[1..]).cloned().ok_or(format!("'{s}' was not saved by an earlier step"))?
+        }
+        Value::Array(a) => Value::Array(a.iter().map(|x| with_saved(x, saved)).collect::<Result<_, _>>()?),
+        Value::Object(o) => Value::Object(
+            o.iter().map(|(k, x)| Ok((k.clone(), with_saved(x, saved)?))).collect::<Result<_, String>>()?,
+        ),
+        other => other.clone(),
+    })
+}
+
+fn run_step(client: &mut Client, step: &Value, saved: &mut Map<String, Value>) -> Result<(), String> {
     if let Some(n) = step.get("run_ticks") {
         let n = n.as_u64().ok_or("run_ticks must be a positive integer")?;
         let mut left = n;
@@ -262,6 +281,13 @@ fn run_step(client: &mut Client, step: &Value) -> Result<(), String> {
     }
     let cmd = step["cmd"].as_str().ok_or("a step needs run_ticks, run_until or cmd")?;
     let result = client.call(cmd, step.get("args").cloned().unwrap_or(json!({})));
+    if let (Ok(v), Some(names)) = (&result, step.get("save")) {
+        for (name, path) in names.as_object().ok_or("save must be a table")? {
+            let value = path.as_str().and_then(|p| v.pointer(p));
+            let value = value.ok_or(format!("{cmd}: save: no {path} in {v}"))?;
+            saved.insert(name.clone(), value.clone());
+        }
+    }
     match (result, step.get("expect_error")) {
         (Ok(v), None) => match step.get("expect") {
             Some(exp) => matches(exp, &v, "").map_err(|e| format!("{cmd}: {e}; actual: {v}")),
@@ -408,8 +434,17 @@ pub fn collect_files(p: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::matches;
+    use super::{matches, with_saved};
     use serde_json::json;
+
+    #[test]
+    fn saved_values() {
+        let saved = json!({ "hero": 7 });
+        let step = json!({ "args": { "to": "$hero", "ids": ["$hero", "x"] } });
+        let want = json!({ "args": { "to": 7, "ids": [7, "x"] } });
+        assert_eq!(with_saved(&step, saved.as_object().unwrap()).unwrap(), want);
+        assert!(with_saved(&json!("$nobody"), saved.as_object().unwrap()).is_err());
+    }
 
     #[test]
     fn subset_object_and_bounds() {

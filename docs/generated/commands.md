@@ -43,10 +43,14 @@
 | [`engine.shutdown`](#engineshutdown) | control | engine | Stops the engine after the current request (clean shutdown, logs flushed). |
 | [`engine.status`](#enginestatus) | query | engine | Engine overview: ABI, build, uptime, simulation state, loaded game, registry sizes. |
 | [`entity.destroy`](#entitydestroy) | command | engine | Destroys entities; ids that are not alive are counted, not errors. |
+| [`entity.find`](#entityfind) | query | engine | The entity with a number (core:persistent): its id, or the chunk it sleeps in while that is not loaded. |
 | [`entity.inspect`](#entityinspect) | query | engine | All components of one entity with their values (tags as true). |
+| [`entity.models`](#entitymodels) | query | engine | Models for core:model (<pack>/entities/*.vfmodel.toml) with size, bones for core:attach and clips for core:anim. |
+| [`entity.near`](#entitynear) | query | engine | Entities with core:transform around a point, nearest first, with their distance, position and model. |
 | [`entity.remove`](#entityremove) | command | engine | Removes components from an entity. |
 | [`entity.set`](#entityset) | command | engine | Adds components to an entity or changes fields of existing ones (partial update). |
 | [`entity.spawn`](#entityspawn) | command | engine | Creates `count` entities with the given components (missing fields take defaults). Returns their ids. |
+| [`entity.stats`](#entitystats) | query | engine | How many entities live and sleep; how many fell asleep, woke or went with their chunk so far. |
 | [`events.list`](#eventslist) | query | engine | Lists event channels with capacity per tick, events retained (last two ticks) and totals sent and dropped; with schema=true also their JSON Schema. |
 | [`events.read`](#eventsread) | query | engine | The newest retained events of a channel (events live two ticks), oldest first, each with the tick it was sent in. |
 | [`events.send`](#eventssend) | command | engine | Sends events as if a system had sent them (missing fields take defaults). Systems see them in their next run. |
@@ -589,6 +593,16 @@ Destroys entities; ids that are not alive are counted, not errors.
 |---|---|---|---|
 | `ids` | array of integer ≥ 1 | **обязателен** |  |
 
+## `entity.find`
+
+The entity with a number (core:persistent): its id, or the chunk it sleeps in while that is not loaded.
+
+Вид: query · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `number` | integer ≥ 1 | **обязателен** |  |
+
 ## `entity.inspect`
 
 All components of one entity with their values (tags as true).
@@ -598,6 +612,27 @@ All components of one entity with their values (tags as true).
 | Параметр | Тип | По умолчанию | Описание |
 |---|---|---|---|
 | `id` | integer ≥ 1 | **обязателен** | entity id |
+
+## `entity.models`
+
+Models for core:model (<pack>/entities/*.vfmodel.toml) with size, bones for core:attach and clips for core:anim.
+
+Вид: query · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+Без параметров.
+
+## `entity.near`
+
+Entities with core:transform around a point, nearest first, with their distance, position and model.
+
+Вид: query · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `limit` | integer 1..1000 | `20` |  |
+| `pos` | array of number | **обязателен** | metres |
+| `radius` | number 0..256 | `16` |  |
+| `with` | array of string | — | only entities with these components |
 
 ## `entity.remove`
 
@@ -631,6 +666,14 @@ Creates `count` entities with the given components (missing fields take defaults
 |---|---|---|---|
 | `components` | object | — | {"<component>": {<fields>} \| null (defaults) \| true (tag)} |
 | `count` | integer 1..100000 | `1` |  |
+
+## `entity.stats`
+
+How many entities live and sleep; how many fell asleep, woke or went with their chunk so far.
+
+Вид: query · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+Без параметров.
 
 ## `events.list`
 

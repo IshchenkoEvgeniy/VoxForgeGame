@@ -1115,6 +1115,29 @@
     },
     {
       "cost": "cheap",
+      "doc": "The entity with a number (core:persistent): its id, or the chunk it sleeps in while that is not loaded.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "query",
+      "name": "entity.find",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "number": {
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "number"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
       "doc": "All components of one entity with their values (tags as true).",
       "flags": [
         "ai_exposed"
@@ -1133,6 +1156,68 @@
         },
         "required": [
           "id"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Models for core:model (<pack>/entities/*.vfmodel.toml) with size, bones for core:attach and clips for core:anim.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "query",
+      "name": "entity.models",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Entities with core:transform around a point, nearest first, with their distance, position and model.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "query",
+      "name": "entity.near",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "limit": {
+            "default": 20,
+            "maximum": 1000,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "pos": {
+            "description": "metres",
+            "items": {
+              "type": "number"
+            },
+            "maxItems": 3,
+            "minItems": 3,
+            "type": "array"
+          },
+          "radius": {
+            "default": 16,
+            "maximum": 256,
+            "minimum": 0,
+            "type": "number"
+          },
+          "with": {
+            "description": "only entities with these components",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "pos"
         ],
         "type": "object"
       }
@@ -1224,6 +1309,21 @@
             "type": "integer"
           }
         },
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "How many entities live and sleep; how many fell asleep, woke or went with their chunk so far.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "query",
+      "name": "entity.stats",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {},
         "type": "object"
       }
     },

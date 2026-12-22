@@ -828,6 +828,12 @@ VfResult profiler_frame_stats(VfEngine& e, yyjson_val* p, JsonWriter& out, std::
     out.u64(s.world.lit);
     out.key("dark");
     out.u64(s.world.dark);
+    out.key("entity_parts");
+    out.u64(s.entities.parts);
+    out.key("entity_quads");
+    out.u64(s.entities.quads);
+    out.key("entity_draws");
+    out.u64(s.entities.draws);
     out.key("mesh_ms");
     out.f64(s.world.mesh_ms);
     out.key("memory_mb");

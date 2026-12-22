@@ -32,7 +32,7 @@
  L6  api/            C ABI: реализация vf_api.h, валидация, ловушки ошибок
  L5  app/ editor/    главный цикл, режимы, загрузка игры, hot reload, headless; редактор моделей
  L4  command/ rpc/   реестр команд и запросов, консоль, JSON-RPC сервер, реплеи
- L3  render/ physics/ nav/ sim/ audio/ ui/ worldgen/ save/ net/      (подсистемы)
+ L3  render/ physics/ nav/ sim/ audio/ ui/ worldgen/ entity/ save/ net/  (подсистемы)
  L2  world/  ecs/  mesh/  assets/  voxel/  model/  blocks/  plan/     (модель данных)
  L1  jobs/  platform/  reflect/                                       (инфраструктура)
  L0  core/   память, контейнеры, математика, строки, лог, профайлер, хэши
@@ -56,6 +56,7 @@
 | voxel | кирпичи 32³ и палитровое хранилище, DDA-raycast; общие для мира и моделей | 04, 11 |
 | world | чанки, палитры, каналы, правки, события, стриминг, несколько миров | 04 |
 | model | воксельная модель: части, палитра и материалы, кости, анимации, операции, `.vfmodel`, `.vox` | 11 |
+| entity | сущности в мире: поиск рядом, модели с клипами, сон выгруженных | 03 |
 | mesh | binary greedy мешинг, модели форм, AO, LOD-меши | 05 |
 | render | Vulkan 1.3, render graph, вершинный pull, MDI, GPU-куллинг, срез по Z | 05 |
 | sim | фиксированный тик, фазы, клеточные автоматы (жидкости, огонь), случайные тики | 03, 06 |

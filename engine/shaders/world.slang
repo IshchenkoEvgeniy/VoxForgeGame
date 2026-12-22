@@ -2,45 +2,11 @@
 // draw for everything visible, pictures from a buffer (variant and turn chosen per voxel here, so
 // greedy quads stay large), voxel AO, sun and sky, distance haze. Also the sky behind it.
 import common;
+import world_common;
 
 static const uint kOccupancyWords = 1229; // mesh::kOccupancyWords
 static const uint kNoLayer = 0xFFFF;
 
-struct Item { // render/world_meshes.h
-    int3 origin; // of the chunk, relative to WorldFrame.anchor
-    uint kind;   // 0 cubes, 1 lid of the cut, 2 block models
-    uint* data;  // occupancy bits (only cubes), then quads
-    uint* light; // null: light_value everywhere
-    uint light_value;
-    uint3 pad;
-};
-struct StateLook { // render/world_textures.h
-    uint face[6];
-    uint color;
-    uint light;
-};
-struct ModelQuad { // render/world_textures.h
-    float3 corner;
-    uint layer;
-    float3 right;
-    uint state;
-    float3 down;
-    uint face;
-    float2 uv, uv_right, uv_down, pad;
-};
-struct WorldFrame { // render/renderer.cpp
-    float4x4 view_proj;
-    float4x4 inv_view_proj;
-    float4 eye;     // relative to the anchor; w: 1 = orthographic
-    float4 forward; // w: distance at which haze is strong
-    float4 sun;     // towards it
-    int4 anchor;    // w: voxels at this height and above are cut away (relative)
-    uint4 options;  // x: AO, y: side of the pictures, z: texels per layer, w: 1 = cut open
-    Item* items;
-    StateLook* states;
-    uint* texels;
-    ModelQuad* quads;
-};
 [[vk::push_constant]] ConstantBuffer<WorldFrame*> frame;
 
 static const float3 kNormal[6] = { float3(1, 0, 0), float3(-1, 0, 0), float3(0, 1, 0),
@@ -149,9 +115,6 @@ uint light_bits(Item item, int3 local) {
     const uint k = i.x | i.z << 2 | i.y << 4;
     return (item.light[e + (k >> 1)] >> ((k & 1) * 16)) & 0xFFFF;
 }
-float4 light_of(uint v) { // rgb of lamps, a: sky
-    return float4((v >> 4) & 15, (v >> 8) & 15, (v >> 12) & 15, v & 15) / 15.0;
-}
 // Between the centres of the four cells in front of the face; walls do not count.
 float4 smooth_light(Item item, float3 local, uint face) {
     const uint axis = face >> 1;
@@ -172,10 +135,6 @@ float4 smooth_light(Item item, float3 local, uint face) {
     return weight > 0 ? sum / weight : float4(0);
 }
 
-float4 unpack(uint c) {
-    return float4(srgb_to_linear(float3(c & 255, (c >> 8) & 255, (c >> 16) & 255) / 255.0), float(c >> 24) / 255.0);
-}
-
 float4 texel(WorldFrame* f, uint layer, uint level, float2 uv) {
     const uint side = max(f.options.y >> level, 1u);
     uint at = layer * f.options.z;
@@ -185,14 +144,6 @@ float4 texel(WorldFrame* f, uint layer, uint level, float2 uv) {
     }
     const uint2 p = min(uint2(uv * float(side)), uint2(side - 1));
     return unpack(f.texels[at + p.y * side + p.x]);
-}
-
-float3 sky(WorldFrame* f, float3 d) {
-    const float up = saturate(d.y);
-    float3 c = lerp(float3(0.62, 0.74, 0.86), float3(0.16, 0.34, 0.68), pow(up, 0.6));
-    c = lerp(c, float3(0.42, 0.47, 0.52), saturate(-d.y * 3.0)); // below the horizon
-    const float k = saturate(dot(d, f.sun.xyz));
-    return c + float3(1.0, 0.85, 0.6) * (pow(k, 64.0) * 0.25 + smoothstep(0.9994, 0.9997, k) * 4.0);
 }
 
 [shader("fragment")]

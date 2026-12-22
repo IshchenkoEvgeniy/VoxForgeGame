@@ -84,6 +84,10 @@ boolean, hollow, thicken, smooth, noise, twist, bend, taper, recolor: правк
 модели среди блоков `bench.model.add/remove`, `bench.layout` (сам расставляет всё для проверки) и `bench.check` (ошибки форм, соединений, состояний).
 Модели из боксов с текстурами (E6b, ADR-052): `box.new/open/save/info/show` (`open` читает и `.bbmodel`, Java JSON),
 боксы `box.add/set/remove`, картинки `box.texture.add/remove/paint/pixels`, `box.undo/redo`.
+Сущности в мире (4b, ADR-056): компоненты движка `core:transform/velocity/model/anim/attach/persistent/awake` ставятся через
+`entity.spawn/set`; `entity.models` (модели из `<пак>/entities/*.vfmodel.toml`, их кости и клипы), `entity.near {pos, radius, with}`,
+`entity.find {number}`, `entity.stats` (сколько живёт и спит). События клипов — `core:clip_event`. Из Rust: `vf::Transform` и другие,
+`ctx.near`, `ctx.by_number`. Столкновений пока нет.
 План проекта (ADR-055): `plan.open/new`, `plan.info` (кратко), `plan.get` (карточки целиком), `plan.next` (что делать сейчас),
 `plan.set` (карточки, задачи, стрелки, группы), `plan.remove/layout/undo/redo`, `plan.show` (страница «План» в окне, Ctrl+P). Файл `*.vfplan.toml`
 лежит в репозитории проекта, правка сразу пишется в него. План игры — `../VoxColony/docs/plan.vfplan.toml`: начиная карточку, поставьте `doing`,

@@ -79,6 +79,8 @@ class WorldMeshes {
     VkDeviceAddress states() const { return m_states.address; }
     VkDeviceAddress quads() const { return m_quads.address; }
     VkDeviceAddress texels() const { return m_texels.address; }
+    // The light of a chunk for shaders (world.slang, light_bits): an address, or one value everywhere.
+    void light_of(IVec3 chunk, u64* address, u32* value) const;
     u32 texture_size() const { return m_texture_size; }
     const WorldStats& stats() const { return m_stats; }
 

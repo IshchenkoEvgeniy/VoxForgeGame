@@ -20,9 +20,12 @@
 //! vf::export_game!(MyGame);
 //! ```
 
+extern crate self as vf; // the derive macros name this crate
+
 pub mod command;
 pub mod ecs;
 mod engine;
+pub mod entity;
 mod error;
 pub mod event;
 pub mod game;
@@ -36,6 +39,9 @@ pub mod voxel;
 
 pub use command::{CmdCtx, Command, CommandKind, JsonOut};
 pub use ecs::{Bundle, Component, Entity};
+pub use entity::{
+    Anim, Attach, Awake, ClipEvent, ModelRef, NearHit, NearQuery, Persistent, Transform, Velocity,
+};
 pub use error::{Error, Result};
 pub use event::Event;
 pub use game::SystemBuilder;

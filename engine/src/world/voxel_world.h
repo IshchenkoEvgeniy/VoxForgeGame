@@ -178,6 +178,10 @@ class VoxelWorld {
         }
     }
 
+    // For what lives in chunks: chunks that became loaded since the last call, by key. Returns true if
+    // there were too many to remember: look at everything. Main thread.
+    bool take_arrivals(std::vector<u64>* out);
+
     usize memory_bytes() const;
     // Contents of the saved (not derived) channels, loaded and parked. Independent of storage and edit
     // history; chunks that hold only defaults do not count.
@@ -201,7 +205,9 @@ class VoxelWorld {
     std::map<u64, std::unique_ptr<Chunk>> m_parked;
     bool m_tracking = false, m_all_changed = false;
     std::unordered_map<u64, ChunkChange> m_changed; // bounded by kMaxTracked
-    std::unordered_map<u64, u32> m_by_key;          // never iterated for results: see sorted_chunks
+    std::vector<u64> m_arrivals;                    // bounded by kMaxArrivals
+    bool m_all_arrived = false;
+    std::unordered_map<u64, u32> m_by_key; // never iterated for results: see sorted_chunks
 };
 
 template <class F> void VoxelWorld::for_loaded(const IBox& box, F&& fn) const {

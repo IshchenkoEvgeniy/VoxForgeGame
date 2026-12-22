@@ -20,7 +20,7 @@
 #include <stdint.h>
 
 #define VF_ABI_MAJOR 0u
-#define VF_ABI_MINOR 6u
+#define VF_ABI_MINOR 7u
 
 #if defined(_WIN32)
 #define VF_DLL_EXPORT __declspec(dllexport)
@@ -343,6 +343,90 @@ typedef struct VfSimTime {
 } VfSimTime;
 
 /* ===================================================================================== */
+/* Engine-defined components of entities in the world (v0.7)                             */
+/* docs/architecture/03-ecs-and-simulation.md, "Сущности в мире". Names "core:*" belong  */
+/* to the engine: games use these components but cannot register such names.             */
+/* ===================================================================================== */
+
+/* Where an entity stands. The picture moves smoothly between the ticks. */
+#define VF_COMPONENT_TRANSFORM "core:transform"
+typedef struct VfTransform {
+    VfDVec3 pos; /* metres (1 voxel = 1 m); the origin of the model: feet, in the middle */
+    VfVec3 rot;  /* degrees about X, then Y, then Z; y = 0 looks to +Z, 90 to +X         */
+    float scale; /* default 1                                                            */
+} VfTransform;
+
+/* Moves the transform every tick (POST_TICK), through everything: no collisions yet. */
+#define VF_COMPONENT_VELOCITY "core:velocity"
+typedef struct VfVelocity {
+    VfVec3 linear; /* metres per second, world axes                                      */
+    float turn;    /* degrees per second about Y                                         */
+} VfVelocity;
+
+/* The voxel model that is drawn: "pack:name" of <pack>/entities/<name>.vfmodel.toml. */
+#define VF_COMPONENT_MODEL "core:model"
+typedef struct VfModelRef {
+    VfStringId model;
+} VfModelRef;
+
+/* Plays clips of the model. The game writes the first four fields, the engine the others. */
+#define VF_COMPONENT_ANIM "core:anim"
+typedef struct VfAnim {
+    VfStringId clip;    /* wanted clip; empty: the model at rest                          */
+    float speed;        /* default 1                                                      */
+    float fade;         /* seconds from the old clip to the new one; default 0.2          */
+    uint32_t restart;   /* 1: start the clip again; the engine sets it back to 0          */
+    VfStringId playing; /* engine: the clip that plays                                    */
+    float time;         /* engine: seconds since its start (loops wrap around)            */
+    VfStringId from;    /* engine: the clip that fades out                                */
+    float from_time;
+    float blend;       /* engine: 0..1, share of `playing`                              */
+    uint32_t finished; /* engine: 1 when a clip that plays once has ended                 */
+} VfAnim;
+
+/* Held by another entity: an item in a hand. Drawn at the end (tail) of the bone and moves with it;
+ * the transform of the item, if it has one, follows the holder. */
+#define VF_COMPONENT_ATTACH "core:attach"
+typedef struct VfAttach {
+    VfEntity to;
+    VfStringId bone; /* empty: the origin of the holder                                   */
+    VfVec3 offset;   /* metres, axes of the bone                                          */
+    VfVec3 rot;      /* degrees                                                           */
+    float scale;     /* default 1                                                         */
+} VfAttach;
+
+/* The entity is part of the world: it has a number for life, sleeps while its chunk is not loaded
+ * and wakes with it. Entities without it are gone when their chunk is unloaded. */
+#define VF_COMPONENT_PERSISTENT "core:persistent"
+typedef struct VfPersistent {
+    uint64_t number; /* 0: the engine gives one at the start of the next tick             */
+} VfPersistent;
+
+/* Tag: never sleeps and never goes with its chunk (the hero). */
+#define VF_COMPONENT_AWAKE "core:awake"
+
+/* An animation reached one of the events of its clip ("step", "hit"). */
+#define VF_EVENT_CLIP "core:clip_event"
+typedef struct VfClipEvent {
+    VfEntity who;
+    VfStringId name;
+    VfStringId clip;
+} VfClipEvent;
+
+/* entities_near: the entities with a transform within `radius` of `center`. */
+#define VF_NEAR_MAX_RADIUS 256.0f
+typedef struct VfNearQuery {
+    VfDVec3 center;
+    float radius;
+    uint32_t max; /* the nearest so many                                                  */
+} VfNearQuery;
+typedef struct VfNearHit {
+    VfEntity entity;
+    float distance;
+    uint32_t pad;
+} VfNearHit;
+
+/* ===================================================================================== */
 /* Logging                                                                               */
 /* ===================================================================================== */
 
@@ -497,6 +581,17 @@ typedef struct VfEngineApi {
     VfResult (*events_send)(VfSystemCtx* ctx, VfEventId id, const void* data, uint32_t n);
     /* *out_data points to *out_count events, valid only during the current call. */
     VfResult (*events_read)(VfSystemCtx* ctx, VfEventId id, const void** out_data, uint32_t* out_count);
+
+    /* --- v0.7: entities in the world ---
+     * Searches around many points at once. Positions are those at the start of the tick (in commands:
+     * the current ones). Hits of query i begin at out_hits[sum of max of the queries before it],
+     * nearest first; out_counts[i] tells how many. `with` filters by components. */
+    VfResult (*entities_near)(VfSystemCtx* ctx, const VfNearQuery* queries, uint32_t n,
+                              const VfComponentId* with, uint32_t with_count, VfNearHit* out_hits,
+                              uint32_t hit_capacity, uint32_t* out_counts);
+    /* Live entities with these numbers (core:persistent); 0: unknown or asleep. As of tick start. */
+    VfResult (*entities_by_number)(VfSystemCtx* ctx, const uint64_t* numbers, uint32_t n,
+                                   VfEntity* out_entities);
 } VfEngineApi;
 
 /* ===================================================================================== */

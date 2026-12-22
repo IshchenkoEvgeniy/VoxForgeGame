@@ -61,6 +61,7 @@ struct ViewState {
     bool world = false;
     bool world_framed = false;         // its camera was fitted once
     render::OrbitCamera hidden_camera; // of what is not shown now: the model or the world
+    f32 tick_part = 1;                 // how far the time is from the last but one tick to the last one
     bool cut = false;                  // only voxels below cut_y
     i32 cut_y = 0;
     bool fly = false;      // the camera turns around itself and moves with WASD, Q, E

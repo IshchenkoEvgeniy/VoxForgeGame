@@ -1,0 +1,286 @@
+description = "Entities in the world: 200 walk alike on any number of threads, clip events, an item in a hand, search, sleep with the chunk, the picture"
+
+[setup]
+game = "none"
+args = ["--content", "examples/content/nature"]
+
+[options]
+requires = ["gpu"] # only for the pictures at the end
+
+[[step]]
+cmd = "entity.models"
+args = {}
+expect = { models = [{ name = "nature:miner", bones = ["hand.R"], clips = [{ name = "walk", events = ["step"] }] }] }
+
+[[step]]
+cmd = "world.create"
+args = { terrain = "nature:valley", seed = 7 }
+
+[[step]]
+cmd = "world.interest.set"
+args = { name = "hero", pos = [0, 40, 0], radius = 2, height = 2 }
+
+[[step]]
+run_until = { query = "world.stream_status", expect = { idle = true }, max_ticks = 2000, every = 10 }
+
+[[step]]
+cmd = "world.fill_box"
+args = { box = [[-24, 40, -24], [24, 72, 24]], state = "core:air" }
+
+[[step]]
+cmd = "world.fill_box"
+args = { box = [[-24, 39, -24], [24, 40, 24]], state = "nature:stone" }
+
+# The hero never sleeps; a slime in the hand goes along.
+
+[[step]]
+cmd = "entity.spawn"
+args = { components = { "core:transform" = { pos = [0.5, 40, 0.5] }, "core:model" = { model = "nature:miner" }, "core:anim" = { clip = "mine" }, "core:awake" = true } }
+save = { hero = "/ids/0" }
+
+[[step]]
+cmd = "entity.spawn"
+args = { components = { "core:transform" = {}, "core:model" = { model = "nature:slime" }, "core:attach" = { to = "$hero", bone = "hand.L", scale = 0.4 } } }
+
+# 40 groups of five: each group walks its own way.
+
+[[step]]
+cmd = "entity.spawn"
+args = { count = 5, components = { "core:transform" = { pos = [-3.0, 40, 0.9], rot = [0, 155, 0] }, "core:velocity" = { linear = [0.59, 0, -1.27], turn = 17 }, "core:model" = { model = "nature:slime" }, "core:anim" = { clip = "hop" }, "core:persistent" = {} } }
+
+[[step]]
+cmd = "entity.spawn"
+args = { count = 5, components = { "core:transform" = { pos = [5.5, 40, -4.9], rot = [0, 337, 0] }, "core:velocity" = { linear = [-0.55, 0, 1.29], turn = 18 }, "core:model" = { model = "nature:miner" }, "core:anim" = { clip = "walk" }, "core:persistent" = {} } }
+
+[[step]]
+cmd = "entity.spawn"
+args = { count = 5, components = { "core:transform" = { pos = [-2.6, 40, -2.5], rot = [0, 168, 0] }, "core:velocity" = { linear = [0.29, 0, -1.37], turn = 1 }, "core:model" = { model = "nature:miner" }, "core:anim" = { clip = "walk" }, "core:persistent" = {} } }
+
+[[step]]
+cmd = "entity.spawn"
+args = { count = 5, components = { "core:transform" = { pos = [7.7, 40, -8.9], rot = [0, 121, 0] }, "core:velocity" = { linear = [1.20, 0, -0.72], turn = -19 }, "core:model" = { model = "nature:slime" }, "core:anim" = { clip = "hop" }, "core:persistent" = {} } }
+
+[[step]]
+cmd = "entity.spawn"
+args = { count = 5, components = { "core:transform" = { pos = [10.2, 40, -2.6], rot = [0, 57, 0] }, "core:velocity" = { linear = [1.17, 0, 0.76], turn = -13 }, "core:model" = { model = "nature:miner" }, "core:anim" = { clip = "walk" }, "core:persistent" = {} } }
+
+[[step]]
+cmd = "entity.spawn"
+args = { count = 5, components = { "core:transform" = { pos = [-4.9, 40, -4.8], rot = [0, 173, 0] }, "core:velocity" = { linear = [0.17, 0, -1.39], turn = -6 }, "core:model" = { model = "nature:miner" }, "core:anim" = { clip = "walk" }, "core:persistent" = {} } }
+
+[[step]]
+cmd = "entity.spawn"
+args = { count = 5, components = { "core:transform" = { pos = [11.2, 40, 9.0], rot = [0, 17, 0] }, "core:velocity" = { linear = [0.41, 0, 1.34], turn = 12 }, "core:model" = { model = "nature:slime" }, "core:anim" = { clip = "hop" }, "core:persistent" = {} } }
+
+[[step]]
+cmd = "entity.spawn"
+args = { count = 5, components = { "core:transform" = { pos = [4.8, 40, -4.3], rot = [0, 107, 0] }, "core:velocity" = { linear = [1.34, 0, -0.41], turn = -14 }, "core:model" = { model = "nature:miner" }, "core:anim" = { clip = "walk" }, "core:persistent" = {} } }
+
+[[step]]
+cmd = "entity.spawn"
+args = { count = 5, components = { "core:transform" = { pos = [1.6, 40, -4.7], rot = [0, 8, 0] }, "core:velocity" = { linear = [0.19, 0, 1.39], turn = -6 }, "core:model" = { model = "nature:miner" }, "core:anim" = { clip = "walk" }, "core:persistent" = {} } }
+
+[[step]]
+cmd = "entity.spawn"
+args = { count = 5, components = { "core:transform" = { pos = [9.1, 40, 4.1], rot = [0, 239, 0] }, "core:velocity" = { linear = [-1.20, 0, -0.72], turn = -15 }, "core:model" = { model = "nature:slime" }, "core:anim" = { clip = "hop" }, "core:persistent" = {} } }
+
+[[step]]
+cmd = "entity.spawn"
+args = { count = 5, components = { "core:transform" = { pos = [5.6, 40, -7.9], rot = [0, 329, 0] }, "core:velocity" = { linear = [-0.72, 0, 1.20], turn = -3 }, "core:model" = { model = "nature:miner" }, "core:anim" = { clip = "walk" }, "core:persistent" = {} } }
+
+[[step]]
+cmd = "entity.spawn"
+args = { count = 5, components = { "core:transform" = { pos = [9.4, 40, -2.5], rot = [0, 106, 0] }, "core:velocity" = { linear = [1.35, 0, -0.39], turn = -20 }, "core:model" = { model = "nature:miner" }, "core:anim" = { clip = "walk" }, "core:persistent" = {} } }
+
+[[step]]
+cmd = "entity.spawn"
+args = { count = 5, components = { "core:transform" = { pos = [-4.1, 40, 0.5], rot = [0, 58, 0] }, "core:velocity" = { linear = [1.19, 0, 0.74], turn = 0 }, "core:model" = { model = "nature:slime" }, "core:anim" = { clip = "hop" }, "core:persistent" = {} } }
+
+[[step]]
+cmd = "entity.spawn"
+args = { count = 5, components = { "core:transform" = { pos = [-11.9, 40, -10.1], rot = [0, 124, 0] }, "core:velocity" = { linear = [1.16, 0, -0.78], turn = 8 }, "core:model" = { model = "nature:miner" }, "core:anim" = { clip = "walk" }, "core:persistent" = {} } }
+
+[[step]]
+cmd = "entity.spawn"
+args = { count = 5, components = { "core:transform" = { pos = [-7.9, 40, 10.7], rot = [0, 326, 0] }, "core:velocity" = { linear = [-0.78, 0, 1.16], turn = 17 }, "core:model" = { model = "nature:miner" }, "core:anim" = { clip = "walk" }, "core:persistent" = {} } }
+
+[[step]]
+cmd = "entity.spawn"
+args = { count = 5, components = { "core:transform" = { pos = [-3.5, 40, 1.4], rot = [0, 296, 0] }, "core:velocity" = { linear = [-1.26, 0, 0.61], turn = 8 }, "core:model" = { model = "nature:slime" }, "core:anim" = { clip = "hop" }, "core:persistent" = {} } }
+
+[[step]]
+cmd = "entity.spawn"
+args = { count = 5, components = { "core:transform" = { pos = [2.5, 40, 5.0], rot = [0, 126, 0] }, "core:velocity" = { linear = [1.13, 0, -0.82], turn = 15 }, "core:model" = { model = "nature:miner" }, "core:anim" = { clip = "walk" }, "core:persistent" = {} } }
+
+[[step]]
+cmd = "entity.spawn"
+args = { count = 5, components = { "core:transform" = { pos = [10.0, 40, 8.6], rot = [0, 271, 0] }, "core:velocity" = { linear = [-1.40, 0, 0.02], turn = -14 }, "core:model" = { model = "nature:miner" }, "core:anim" = { clip = "walk" }, "core:persistent" = {} } }
+
+[[step]]
+cmd = "entity.spawn"
+args = { count = 5, components = { "core:transform" = { pos = [-2.6, 40, 10.5], rot = [0, 256, 0] }, "core:velocity" = { linear = [-1.36, 0, -0.34], turn = -20 }, "core:model" = { model = "nature:slime" }, "core:anim" = { clip = "hop" }, "core:persistent" = {} } }
+
+[[step]]
+cmd = "entity.spawn"
+args = { count = 5, components = { "core:transform" = { pos = [-8.7, 40, -4.5], rot = [0, 227, 0] }, "core:velocity" = { linear = [-1.02, 0, -0.95], turn = 10 }, "core:model" = { model = "nature:miner" }, "core:anim" = { clip = "walk" }, "core:persistent" = {} } }
+
+[[step]]
+cmd = "entity.spawn"
+args = { count = 5, components = { "core:transform" = { pos = [-8.8, 40, -0.5], rot = [0, 17, 0] }, "core:velocity" = { linear = [0.41, 0, 1.34], turn = 2 }, "core:model" = { model = "nature:miner" }, "core:anim" = { clip = "walk" }, "core:persistent" = {} } }
+
+[[step]]
+cmd = "entity.spawn"
+args = { count = 5, components = { "core:transform" = { pos = [3.9, 40, 2.4], rot = [0, 219, 0] }, "core:velocity" = { linear = [-0.88, 0, -1.09], turn = 1 }, "core:model" = { model = "nature:slime" }, "core:anim" = { clip = "hop" }, "core:persistent" = {} } }
+
+[[step]]
+cmd = "entity.spawn"
+args = { count = 5, components = { "core:transform" = { pos = [0.3, 40, -8.6], rot = [0, 130, 0] }, "core:velocity" = { linear = [1.07, 0, -0.90], turn = 16 }, "core:model" = { model = "nature:miner" }, "core:anim" = { clip = "walk" }, "core:persistent" = {} } }
+
+[[step]]
+cmd = "entity.spawn"
+args = { count = 5, components = { "core:transform" = { pos = [-7.7, 40, -7.0], rot = [0, 252, 0] }, "core:velocity" = { linear = [-1.33, 0, -0.43], turn = 18 }, "core:model" = { model = "nature:miner" }, "core:anim" = { clip = "walk" }, "core:persistent" = {} } }
+
+[[step]]
+cmd = "entity.spawn"
+args = { count = 5, components = { "core:transform" = { pos = [7.0, 40, 5.9], rot = [0, 268, 0] }, "core:velocity" = { linear = [-1.40, 0, -0.05], turn = 14 }, "core:model" = { model = "nature:slime" }, "core:anim" = { clip = "hop" }, "core:persistent" = {} } }
+
+[[step]]
+cmd = "entity.spawn"
+args = { count = 5, components = { "core:transform" = { pos = [-10.5, 40, -10.5], rot = [0, 175, 0] }, "core:velocity" = { linear = [0.12, 0, -1.39], turn = 17 }, "core:model" = { model = "nature:miner" }, "core:anim" = { clip = "walk" }, "core:persistent" = {} } }
+
+[[step]]
+cmd = "entity.spawn"
+args = { count = 5, components = { "core:transform" = { pos = [-10.0, 40, 4.6], rot = [0, 171, 0] }, "core:velocity" = { linear = [0.22, 0, -1.38], turn = -6 }, "core:model" = { model = "nature:miner" }, "core:anim" = { clip = "walk" }, "core:persistent" = {} } }
+
+[[step]]
+cmd = "entity.spawn"
+args = { count = 5, components = { "core:transform" = { pos = [3.1, 40, -1.5], rot = [0, 6, 0] }, "core:velocity" = { linear = [0.15, 0, 1.39], turn = 18 }, "core:model" = { model = "nature:slime" }, "core:anim" = { clip = "hop" }, "core:persistent" = {} } }
+
+[[step]]
+cmd = "entity.spawn"
+args = { count = 5, components = { "core:transform" = { pos = [-3.9, 40, -4.5], rot = [0, 258, 0] }, "core:velocity" = { linear = [-1.37, 0, -0.29], turn = -1 }, "core:model" = { model = "nature:miner" }, "core:anim" = { clip = "walk" }, "core:persistent" = {} } }
+
+[[step]]
+cmd = "entity.spawn"
+args = { count = 5, components = { "core:transform" = { pos = [0.4, 40, 3.3], rot = [0, 315, 0] }, "core:velocity" = { linear = [-0.99, 0, 0.99], turn = 14 }, "core:model" = { model = "nature:miner" }, "core:anim" = { clip = "walk" }, "core:persistent" = {} } }
+
+[[step]]
+cmd = "entity.spawn"
+args = { count = 5, components = { "core:transform" = { pos = [-3.0, 40, 5.3], rot = [0, 170, 0] }, "core:velocity" = { linear = [0.24, 0, -1.38], turn = -6 }, "core:model" = { model = "nature:slime" }, "core:anim" = { clip = "hop" }, "core:persistent" = {} } }
+
+[[step]]
+cmd = "entity.spawn"
+args = { count = 5, components = { "core:transform" = { pos = [-10.8, 40, 4.1], rot = [0, 53, 0] }, "core:velocity" = { linear = [1.12, 0, 0.84], turn = 19 }, "core:model" = { model = "nature:miner" }, "core:anim" = { clip = "walk" }, "core:persistent" = {} } }
+
+[[step]]
+cmd = "entity.spawn"
+args = { count = 5, components = { "core:transform" = { pos = [-6.7, 40, -4.8], rot = [0, 39, 0] }, "core:velocity" = { linear = [0.88, 0, 1.09], turn = 11 }, "core:model" = { model = "nature:miner" }, "core:anim" = { clip = "walk" }, "core:persistent" = {} } }
+
+[[step]]
+cmd = "entity.spawn"
+args = { count = 5, components = { "core:transform" = { pos = [11.0, 40, -11.4], rot = [0, 104, 0] }, "core:velocity" = { linear = [1.36, 0, -0.34], turn = 9 }, "core:model" = { model = "nature:slime" }, "core:anim" = { clip = "hop" }, "core:persistent" = {} } }
+
+[[step]]
+cmd = "entity.spawn"
+args = { count = 5, components = { "core:transform" = { pos = [-0.8, 40, 7.9], rot = [0, 62, 0] }, "core:velocity" = { linear = [1.24, 0, 0.66], turn = -11 }, "core:model" = { model = "nature:miner" }, "core:anim" = { clip = "walk" }, "core:persistent" = {} } }
+
+[[step]]
+cmd = "entity.spawn"
+args = { count = 5, components = { "core:transform" = { pos = [5.5, 40, -2.5], rot = [0, 321, 0] }, "core:velocity" = { linear = [-0.88, 0, 1.09], turn = 16 }, "core:model" = { model = "nature:miner" }, "core:anim" = { clip = "walk" }, "core:persistent" = {} } }
+
+[[step]]
+cmd = "entity.spawn"
+args = { count = 5, components = { "core:transform" = { pos = [8.3, 40, -5.1], rot = [0, 149, 0] }, "core:velocity" = { linear = [0.72, 0, -1.20], turn = -4 }, "core:model" = { model = "nature:slime" }, "core:anim" = { clip = "hop" }, "core:persistent" = {} } }
+
+[[step]]
+cmd = "entity.spawn"
+args = { count = 5, components = { "core:transform" = { pos = [-2.4, 40, -9.8], rot = [0, 237, 0] }, "core:velocity" = { linear = [-1.17, 0, -0.76], turn = -17 }, "core:model" = { model = "nature:miner" }, "core:anim" = { clip = "walk" }, "core:persistent" = {} } }
+
+[[step]]
+cmd = "entity.spawn"
+args = { count = 5, components = { "core:transform" = { pos = [-1.3, 40, 1.5], rot = [0, 309, 0] }, "core:velocity" = { linear = [-1.09, 0, 0.88], turn = 12 }, "core:model" = { model = "nature:miner" }, "core:anim" = { clip = "walk" }, "core:persistent" = {} } }
+
+[[step]]
+cmd = "entity.spawn"
+args = { count = 5, components = { "core:transform" = { pos = [10.1, 40, -7.6], rot = [0, 188, 0] }, "core:velocity" = { linear = [-0.19, 0, -1.39], turn = 8 }, "core:model" = { model = "nature:slime" }, "core:anim" = { clip = "hop" }, "core:persistent" = {} } }
+
+[[step]]
+run_ticks = 90
+
+[[step]]
+cmd = "entity.stats"
+args = {}
+expect = { entities = 202, asleep = 0, next_number = 201 }
+
+# "step" of the walk clip comes at the frames 0 and 12.
+
+[[step]]
+run_until = { query = "events.read", args = { name = "core:clip_event" }, expect = { events = [{ value = { name = "step", clip = "walk" } }] }, max_ticks = 30, every = 1 }
+
+[[step]]
+cmd = "entity.near"
+args = { pos = [0.5, 40, 0.5], radius = 0.1, with = ["core:attach"] }
+expect = { count = 1, entities = [{ model = "nature:slime", pos = [0.5, 40.0] }] }
+
+[[step]]
+cmd = "entity.near"
+args = { pos = [0.5, 40, 0.5], radius = 60, with = ["core:persistent"], limit = 1000 }
+expect = { count = 200 }
+
+[[step]]
+cmd = "entity.near"
+args = { pos = [0, 0, 0], radius = 300 }
+expect_error = "0..256"
+
+[[step]]
+cmd = "ecs.query"
+args = { with = ["core:transform"], limit = 1 }
+
+[[step]]
+cmd = "view.world"
+args = { show = true }
+
+[[step]]
+cmd = "view.camera"
+args = { target = [0, 40, 0], distance = 26, yaw = 30, pitch = 35 }
+
+[[step]]
+cmd = "view.screenshot"
+args = { path = "target/vf-scenario-out/entities.png", width = 640, height = 400 }
+expect = { bytes_min = 40000 }
+
+[[step]]
+cmd = "profiler.frame_stats"
+args = {}
+expect = { world = { pending = 0, entity_parts_min = 800, entity_draws_min = 20, entity_draws_max = 80 } }
+
+# The world moves on: those that are part of it sleep, the hero and the slime stay.
+
+[[step]]
+cmd = "world.interest.set"
+args = { name = "hero", pos = [2000, 40, 0], radius = 1, height = 1 }
+
+[[step]]
+run_until = { query = "entity.stats", expect = { entities = 2, asleep = 200, fell_asleep = 200, gone_with_chunk = 0 }, max_ticks = 2000, every = 5 }
+
+[[step]]
+cmd = "entity.find"
+args = { number = 7 }
+expect = { asleep = true }
+
+[[step]]
+cmd = "world.interest.set"
+args = { name = "hero", pos = [0, 40, 0], radius = 3, height = 2 }
+
+[[step]]
+run_until = { query = "entity.stats", expect = { entities = 202, asleep = 0, woke = 200 }, max_ticks = 4000, every = 5 }
+
+[[step]]
+cmd = "entity.find"
+args = { number = 7 }
+expect = { asleep = false }
+
+[[step]]
+cmd = "entity.find"
+args = { number = 9999 }
+expect_error = "no entity"

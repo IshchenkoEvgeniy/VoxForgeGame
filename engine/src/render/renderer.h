@@ -6,6 +6,7 @@
 #include "model/rig.h"
 #include "render/buffer.h"
 #include "render/camera.h"
+#include "render/entity_meshes.h"
 #include "render/gpu.h"
 #include "render/lighting.h"
 #include "render/model_meshes.h"
@@ -22,7 +23,8 @@ class Pool;
 }
 namespace vf::model {
 struct Model;
-}
+struct PaletteEntry;
+} // namespace vf::model
 
 // The renderer of the editor viewport (phase 3, E1; docs/architecture/05-rendering.md,
 // 11-voxel-editor.md). In E1 it records and submits on the main thread (ADR-033); the render
@@ -31,6 +33,9 @@ struct Model;
 namespace vf::render {
 
 constexpr u32 kFramesInFlight = 2;
+
+// material:8 | roughness:8 | emission * 256:16, as the shaders read it.
+u32 pack_material(const model::PaletteEntry& e);
 
 // A part drawn once: where its pose puts it (Scene::instances).
 struct PartInstance {
@@ -73,6 +78,7 @@ struct Scene {
     std::vector<PartInstance> instances; // the parts to draw; ghosts after the others
     std::vector<Picture> pictures;
     Lighting light;
+    EntityScene entities;     // of the world
     WorldScene world;         // shown when `world.world` is set, together with `instances`
     bool sky = true;          // behind a model in Shading::Game
     bool transparent = false; // offscreen: no background, the picture keeps alpha
@@ -93,6 +99,7 @@ struct FrameStats {
     u64 quads_drawn = 0; // last frame: quads in those draws (after face-group culling)
     MeshStats mesh;      // the model's meshes
     WorldStats world;
+    EntityStats entities;
 };
 
 class Renderer {
@@ -232,6 +239,8 @@ class Renderer {
 
     VkPipeline m_world_pipeline = VK_NULL_HANDLE;
     VkPipeline m_sky_pipeline = VK_NULL_HANDLE;
+    EntityMeshes::Pipelines m_entity_pipelines;
+    EntityMeshes m_entities;
     WorldMeshes m_world;
     ModelMeshes m_meshes;
     ModelMeshes m_selection_meshes; // the selection mask (Scene::selection)

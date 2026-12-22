@@ -12,6 +12,7 @@
 #include "app/engine.h"
 #include "command/commands.h"
 #include "core/json.h"
+#include "core/strings.h"
 #include "mesh/mesher.h"
 #include "model/evaluate.h"
 #include "model/file.h"
@@ -21,6 +22,7 @@
 #include "model/tri_mesh.h"
 #include "model/voxelize.h"
 #include "platform/platform.h"
+#include "render/renderer.h"
 #include "world/light.h"
 
 #include <algorithm>
@@ -309,6 +311,62 @@ void run_modifier(Bench& b) { // forget the key: the whole stack is computed aga
     vf::model::Model& m = b.e.models.active()->model;
     m.parts[0].result.key = 0;
     vf::model::evaluate(m, &b.e.jobs);
+}
+
+// Figures of 13 parts on 12 bones in a square of 100 m, walking and playing a clip.
+void bench_entities(Bench& b, u32 n) {
+    vf::register_entity_types(b.e);
+    vf::model::Model m = vf::model::Model::make_default("figure");
+    vf::model::Clip clip;
+    clip.id = m.rig.next_clip_id++;
+    clip.name = "walk";
+    clip.length = 24;
+    clip.events = {{0, "step"}, {12, "step"}};
+    m.parts[0].volume.fill_box({{-2, 0, -2}, {1, 3, 1}}, 1);
+    for (u32 i = 0; i < 12; ++i) {
+        vf::model::Bone bone;
+        bone.id = m.rig.next_bone_id++;
+        bone.name = "b" + std::to_string(i);
+        bone.parent = i == 0 ? 0 : 1 + (i - 1) / 2;
+        bone.head = {0, static_cast<float>(i), 0};
+        bone.tail = {0, static_cast<float>(i + 1), 0};
+        m.rig.bones.push_back(bone);
+        for (int k = 0; k < 3; ++k) {
+            vf::model::Key key;
+            key.frame = k * 12;
+            key.value = {k == 1 ? 30.0f : -30.0f, 0, 5};
+            clip.set_key(bone.id, vf::model::Channel::Rotation, key);
+        }
+        vf::model::Part p = m.parts[0];
+        p.id = m.next_part_id++;
+        p.name = bone.name;
+        p.bone = bone.id;
+        m.parts.push_back(p);
+    }
+    m.rig.clips.push_back(clip);
+    std::string error;
+    if (!b.e.entities.models.add("b:figure", std::move(m), nullptr, &error)) {
+        std::fprintf(stderr, "vf_bench: %s\n", error.c_str());
+    }
+    const vf::EntityRuntime& r = b.e.entities;
+    const VfModelRef model{vf::strings::intern("b:figure")};
+    const VfAnim anim{vf::strings::intern("walk"), 1, 0.2f, 0, 0, 0, 0, 0, 1, 0};
+    for (u32 i = 0; i < n; ++i) {
+        VfEntity id = 0;
+        b.e.world.create(1, &id);
+        const VfTransform t{{static_cast<double>(i * 37 % 100), 1, static_cast<double>(i * 61 % 97)}, {}, 1};
+        const VfVelocity v{{i % 2 == 0 ? 0.1f : -0.1f, 0, 0}, 30};
+        b.e.world.set(id, *b.e.world.component(r.transform), &t);
+        b.e.world.set(id, *b.e.world.component(r.velocity), &v);
+        b.e.world.set(id, *b.e.world.component(r.model), &model);
+        b.e.world.set(id, *b.e.world.component(r.anim), &anim);
+        b.spawned.push_back(id);
+    }
+}
+
+bool bench_walked(Bench& b) {
+    const vf::EventChannel& c = *b.e.events.get(b.e.entities.clip_event);
+    return c.sent_total > 10000 && c.dropped_total == 0;
 }
 
 // The planks family (7 shapes, 239 states) on its stand.
@@ -928,6 +986,69 @@ std::vector<Case> cases() {
                  !vf::world::compute_light(around, b.roof.data(), b.traits, &b.light_scratch, b.light.data());
          },
          200, 10},
+        {"entities.tick_1k", "1000 entities walk and play clips: a whole tick with the search index", 1.0,
+         [](Bench& b) { bench_entities(b, 1000); }, [](Bench& b, u64) { return bench_walked(b); },
+         [](Bench& b) {
+             b.e.events.begin_tick(++b.e.tick);
+             vf::begin_entity_tick(b.e);
+             b.e.systems.run_phase(b.e, VF_PHASE_POST_TICK, b.e.tick, b.e.dt);
+         },
+         500, 50},
+        {"entities.near_300", "300 searches, 16 nearest within 16 m among 1000 entities", 1.5,
+         [](Bench& b) {
+             bench_entities(b, 1000);
+             vf::begin_entity_tick(b.e);
+         },
+         [](Bench& b, u64 runs) { return b.quads >= runs * 300; },
+         [](Bench& b) {
+             VfNearHit hits[16];
+             for (u32 i = 0; i < 300; ++i) {
+                 const VfNearQuery q{{static_cast<double>(i % 100), 1, static_cast<double>(i % 77)}, 16, 16};
+                 b.quads += b.e.entities.index.near(q, hits, [](VfEntity) { return true; });
+             }
+         },
+         500, 50},
+        {"entities.pose_300", "300 entities of 13 parts for the picture: between ticks, poses, shadows", 2.0,
+         [](Bench& b) {
+             bench_entities(b, 300);
+             vf::begin_entity_tick(b.e);
+             b.e.view.tick_part = 0.5f;
+         },
+         [](Bench& b, u64 runs) { return b.quads == runs * 300 * 13; },
+         [](Bench& b) {
+             vf::render::Scene s;
+             s.camera.target = {50, 0, 50};
+             s.camera.pitch = 1.5f;
+             vf::show_entities(b.e, &s);
+             b.quads += s.entities.parts.size();
+         },
+         500, 50},
+        {"entities.sleep_1k", "1000 entities fall asleep with their chunks and wake", 10.0,
+         [](Bench& b) {
+             bench_entities(b, 1000);
+             static const vf::worldgen::Terrain flat;
+             std::string error;
+             b.e.voxels.streamer.set_generator(&flat, 1, b.e.jobs);
+             (void)b.e.voxels.streamer.set_source({"far", {100000, 0, 0}, 0, 0}, &error);
+             const vf::ecs::ComponentEntry& number = *b.e.world.component(b.e.entities.persistent);
+             for (const VfEntity id : b.spawned) {
+                 const VfPersistent none{0};
+                 b.e.world.set(id, number, &none);
+             }
+         },
+         [](Bench& b, u64 runs) { return b.e.entities.woken_total == runs * 1000; },
+         [](Bench& b) {
+             vf::world::VoxelWorld& w = b.e.voxels.world;
+             vf::begin_entity_tick(b.e); // nothing is loaded: all sleep
+             for (int i = 0; i < 16; ++i) {
+                 (void)w.create_chunk({i % 4, 0, i / 4});
+             }
+             vf::begin_entity_tick(b.e);
+             for (int i = 0; i < 16; ++i) {
+                 w.remove_chunk(w.find_chunk({i % 4, 0, i / 4}));
+             }
+         },
+         50, 5},
         {"mesh.brick_glass_256", "the same with half of the colours see-through", 0.3,
          [](Bench& b) {
              voxel_volume_256(b.volume);

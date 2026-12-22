@@ -201,6 +201,11 @@ VfResult api_component_register(VfEngine* e, const VfTypeDesc* desc, VfComponent
         return fail(VF_ERR_WRONG_PHASE,
                     "component_register: components can only be registered inside VfGameApi::init");
     }
+    if (to_view(desc->name).starts_with("core:")) {
+        return fail(VF_ERR_INVALID_ARG, "component_register: '" + std::string(to_view(desc->name)) +
+                                            "': names of core: belong to the engine; its components "
+                                            "are there without registration");
+    }
     std::string error;
     const VfResult r = e->world.register_component(*desc, out_id, &error);
     return r == VF_OK ? VF_OK : fail(r, "component_register: " + error);
@@ -233,6 +238,10 @@ VfResult api_event_register(VfEngine* e, const VfTypeDesc* desc, uint32_t capaci
     if (!e->registration_open) {
         return fail(VF_ERR_WRONG_PHASE,
                     "event_register: events can only be registered inside VfGameApi::init");
+    }
+    if (to_view(desc->name).starts_with("core:")) {
+        return fail(VF_ERR_INVALID_ARG,
+                    "event_register: '" + std::string(to_view(desc->name)) + "' belongs to the engine");
     }
     std::string error;
     const VfResult r = e->events.add(*desc, capacity, out_id, &error);
@@ -384,6 +393,64 @@ VfResult api_entities_spawn(VfSystemCtx* ctx, const VfComponentId* comps, uint32
     }
     if (n > 0) {
         ctx->cmds->spawn(entries, comp_count, comp_data, n, out_entities);
+    }
+    return VF_OK;
+}
+
+VfResult api_entities_near(VfSystemCtx* ctx, const VfNearQuery* queries, uint32_t n,
+                           const VfComponentId* with, uint32_t with_count, VfNearHit* out_hits,
+                           uint32_t hit_capacity, uint32_t* out_counts) {
+    constexpr uint32_t kMaxWith = 8;
+    if (!ctx || !ctx->engine || (n > 0 && (!queries || !out_counts))) {
+        return fail(VF_ERR_INVALID_ARG, "entities_near: ctx, queries and out_counts must not be NULL");
+    }
+    if (with_count > kMaxWith || (with_count > 0 && !with)) {
+        return fail(VF_ERR_INVALID_ARG, "entities_near: with must hold 0..8 component ids");
+    }
+    const ecs::ComponentEntry* filter[kMaxWith];
+    for (uint32_t i = 0; i < with_count; ++i) {
+        filter[i] = find_comp("entities_near", ctx, with[i]);
+        if (!filter[i]) {
+            return VF_ERR_INVALID_HANDLE;
+        }
+    }
+    uint64_t room = 0;
+    for (uint32_t i = 0; i < n; ++i) {
+        if (!(queries[i].radius >= 0 && queries[i].radius <= VF_NEAR_MAX_RADIUS)) {
+            return fail(VF_ERR_INVALID_ARG,
+                        "entities_near: queries[" + std::to_string(i) + "].radius must be 0..256");
+        }
+        room += queries[i].max;
+    }
+    if (room > hit_capacity || (room > 0 && !out_hits)) {
+        return fail(VF_ERR_BUFFER_TOO_SMALL, "entities_near: the queries may give " + std::to_string(room) +
+                                                 " hits, there is room for " + std::to_string(hit_capacity));
+    }
+    VfEngine& e = *ctx->engine;
+    if (!ctx->system) { // a command: entities may have come or moved since the tick
+        index_entities(e);
+    }
+    const auto accept = [&](VfEntity id) {
+        return e.world.alive(id) &&
+               std::all_of(filter, filter + with_count, [&](const auto* c) { return e.world.has(id, *c); });
+    };
+    for (uint32_t i = 0; i < n; ++i) {
+        out_counts[i] = e.entities.index.near(queries[i], out_hits, accept);
+        out_hits += queries[i].max;
+    }
+    return VF_OK;
+}
+
+VfResult api_entities_by_number(VfSystemCtx* ctx, const uint64_t* numbers, uint32_t n,
+                                VfEntity* out_entities) {
+    if (!ctx || !ctx->engine || (n > 0 && (!numbers || !out_entities))) {
+        return fail(VF_ERR_INVALID_ARG, "entities_by_number: ctx, numbers and out must not be NULL");
+    }
+    if (!ctx->system) {
+        index_entities(*ctx->engine);
+    }
+    for (uint32_t i = 0; i < n; ++i) {
+        out_entities[i] = entity_by_number(*ctx->engine, numbers[i]);
     }
     return VF_OK;
 }
@@ -978,6 +1045,10 @@ VfEngineApi make_api() {
     a.event_find = api_event_find;
     a.events_send = api_events_send;
     a.events_read = api_events_read;
+
+    // v0.7
+    a.entities_near = api_entities_near;
+    a.entities_by_number = api_entities_by_number;
     return a;
 }
 
