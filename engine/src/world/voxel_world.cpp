@@ -134,27 +134,38 @@ bool VoxelWorld::in_world(IVec3 p) const {
     return voxel::in_range(p) && p.y >= m_height.min_y && p.y <= m_height.max_y;
 }
 
-ChunkHandle VoxelWorld::create_chunk(IVec3 c) {
+bool VoxelWorld::chunk_in_world(IVec3 c) const {
     // Compared in chunks: multiplying an arbitrary coordinate by 32 could overflow.
     constexpr i32 kLimit = voxel::kCoordLimit / kBrickSize;
-    if (c.x < -kLimit || c.x >= kLimit || c.z < -kLimit || c.z >= kLimit || c.y < -kLimit || c.y >= kLimit ||
-        c.y < (m_height.min_y >> voxel::kBrickShift) || c.y > (m_height.max_y >> voxel::kBrickShift)) {
+    return c.x >= -kLimit && c.x < kLimit && c.z >= -kLimit && c.z < kLimit && c.y >= -kLimit &&
+           c.y < kLimit && c.y >= (m_height.min_y >> voxel::kBrickShift) &&
+           c.y <= (m_height.max_y >> voxel::kBrickShift);
+}
+
+ChunkHandle VoxelWorld::create_chunk(IVec3 c) {
+    if (!chunk_in_world(c)) {
         return {};
     }
+    (void)unpark_chunk(c); // what was there comes back
     const auto [it, inserted] = m_by_key.try_emplace(voxel::brick_key(c), 0u);
     if (inserted) {
-        if (m_free.empty()) {
-            it->second = static_cast<u32>(m_slots.size());
-            m_slots.emplace_back();
-        } else {
-            it->second = m_free.back();
-            m_free.pop_back();
-        }
-        Slot& s = m_slots[it->second];
-        s.chunk = std::make_unique<Chunk>(c);
-        s.chunk->set_unsaved(true); // a save remembers which chunks exist
+        auto chunk = std::make_unique<Chunk>(c);
+        chunk->set_unsaved(true); // a save remembers which chunks exist
+        it->second = add_slot(std::move(chunk));
     }
     return {it->second, m_slots[it->second].generation};
+}
+
+u32 VoxelWorld::add_slot(std::unique_ptr<Chunk> chunk) {
+    u32 slot = static_cast<u32>(m_slots.size());
+    if (m_free.empty()) {
+        m_slots.emplace_back();
+    } else {
+        slot = m_free.back();
+        m_free.pop_back();
+    }
+    m_slots[slot].chunk = std::move(chunk);
+    return slot;
 }
 
 bool VoxelWorld::remove_chunk(ChunkHandle h) {
@@ -163,29 +174,83 @@ bool VoxelWorld::remove_chunk(ChunkHandle h) {
         return false;
     }
     m_by_key.erase(voxel::brick_key(c->coord()));
-    Slot& s = m_slots[h.slot];
-    s.chunk.reset();
-    if (++s.generation != 0) { // a slot whose generations ran out is retired
-        m_free.push_back(h.slot);
-    }
+    m_slots[h.slot].chunk.reset();
+    release_slot(h.slot);
     return true;
+}
+
+void VoxelWorld::release_slot(u32 slot) {
+    if (++m_slots[slot].generation != 0) { // a slot whose generations ran out is retired
+        m_free.push_back(slot);
+    }
 }
 
 void VoxelWorld::clear() {
     for (const ChunkHandle h : sorted_chunks()) {
         (void)remove_chunk(h);
     }
+    m_parked.clear();
+}
+
+void VoxelWorld::park_chunk(ChunkHandle h) {
+    if (!resolve(h)) {
+        return;
+    }
+    std::unique_ptr<Chunk> c = std::move(m_slots[h.slot].chunk);
+    const u64 key = voxel::brick_key(c->coord());
+    m_by_key.erase(key);
+    release_slot(h.slot);
+    m_parked[key] = std::move(c);
+}
+
+bool VoxelWorld::unpark_chunk(IVec3 c) {
+    if (m_parked.empty() || !chunk_in_world(c)) {
+        return false;
+    }
+    auto node = m_parked.extract(voxel::brick_key(c));
+    return !node.empty() && insert_chunk(std::move(node.mapped()));
+}
+
+usize VoxelWorld::parked_bytes() const {
+    usize n = 0;
+    for (const auto& [key, c] : m_parked) {
+        n += c->memory_bytes();
+    }
+    return n;
+}
+
+std::vector<const Chunk*> VoxelWorld::all_chunks() const {
+    std::vector<std::pair<u64, const Chunk*>> order;
+    order.reserve(m_by_key.size() + m_parked.size());
+    for (const auto& [key, slot] : m_by_key) {
+        order.emplace_back(key, m_slots[slot].chunk.get());
+    }
+    for (const auto& [key, c] : m_parked) {
+        order.emplace_back(key, c.get());
+    }
+    std::sort(order.begin(), order.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+    std::vector<const Chunk*> out;
+    out.reserve(order.size());
+    for (const auto& [key, c] : order) {
+        out.push_back(c);
+    }
+    return out;
+}
+
+Chunk* VoxelWorld::find_any(IVec3 c) {
+    if (Chunk* loaded = chunk_at(c)) {
+        return loaded;
+    }
+    const auto it = chunk_in_world(c) ? m_parked.find(voxel::brick_key(c)) : m_parked.end();
+    return it == m_parked.end() ? nullptr : it->second.get();
 }
 
 bool VoxelWorld::insert_chunk(std::unique_ptr<Chunk> chunk) {
-    if (find_chunk(chunk->coord()).valid()) {
+    const IVec3 c = chunk->coord();
+    if (!chunk_in_world(c) || find_chunk(c).valid() || m_parked.contains(voxel::brick_key(c))) {
         return false;
     }
-    const ChunkHandle h = create_chunk(chunk->coord());
-    if (!h.valid()) {
-        return false;
-    }
-    m_slots[h.slot].chunk = std::move(chunk);
+    m_by_key.emplace(voxel::brick_key(c), add_slot(std::move(chunk)));
     return true;
 }
 
@@ -371,8 +436,7 @@ u64 VoxelWorld::hash(u64 seed) const {
     std::sort(order.begin(), order.end());
     std::vector<u16> scratch(voxel::kBrickVolume);
     u64 h = seed ^ 0x6A09E667F3BCC908ull;
-    for (const ChunkHandle handle : sorted_chunks()) {
-        const Chunk* c = resolve(handle);
+    for (const Chunk* c : all_chunks()) {
         for (const auto& [name, ch] : order) {
             const ChannelData* d = c->channel(ch);
             if (!d || d->is_default()) {

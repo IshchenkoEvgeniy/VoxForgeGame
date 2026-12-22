@@ -462,6 +462,15 @@ std::vector<Case> cases() {
          [](Bench& b) { bench_big_world(b); },
          [](Bench& b, u64) { return b.changes == 2048 && b.e.voxels.world.chunk_count() == 2048; },
          [](Bench& b) { b.changes = vf::world::take_snapshot(b.e.voxels.world, true).chunks.size(); }},
+        {"world.snapshot_64k", "snapshot of a world with 65536 loaded chunks, nothing changed", 1.0,
+         [](Bench& b) {
+             for (int i = 0; i < 65536; ++i) {
+                 (void)b.e.voxels.world.create_chunk({i % 64, i / 4096, i / 64 % 64});
+             }
+             (void)vf::world::take_snapshot(b.e.voxels.world, true);
+         },
+         [](Bench& b, u64) { return b.changes == 0; },
+         [](Bench& b) { b.changes = vf::world::take_snapshot(b.e.voxels.world, false).chunks.size(); }},
         {"world.encode_region", "one region file of 512 chunks (background thread): palettes, zstd level 3",
          0,
          [](Bench& b) {
@@ -483,6 +492,50 @@ std::vector<Case> cases() {
              b.changes = total;
          },
          20, 2},
+        {"world.generate_chunk", "one chunk with surface, veins, caves and fluid; one thread", 2.0,
+         [](Bench& b) { bench_world(b); }, [](Bench& b, u64) { return b.changes > 0; },
+         [](Bench& b) {
+             // Chunks around the surface of core:hills: none of them is trivially air.
+             const int i = static_cast<int>(b.iteration % 256);
+             const vf::worldgen::Terrain* t = b.e.voxels.find_terrain("core:hills");
+             const auto c =
+                 vf::worldgen::generate_chunk(*t, 1, b.e.voxels.channels, {i % 16, i / 128, i / 16 % 8});
+             b.changes += c->channel(vf::world::kBlocks) != nullptr;
+         }},
+        {"world.stream_move",
+         "streaming at full speed: ticks without a pause wait for the chunk jobs (radius 12, height 3, "
+         "8 voxels per tick)",
+         0,
+         [](Bench& b) {
+             bench_world(b);
+             vf::create_world(b.e, b.e.voxels.find_terrain("core:hills"), 1);
+             std::string error;
+             (void)b.e.voxels.streamer.set_source({"cam", {0, 40, 0}, 12, 3}, &error);
+             while (!b.e.voxels.streamer.idle()) {
+                 b.e.voxels.streamer.tick(b.e.voxels.world, b.e.jobs);
+             }
+         },
+         [](Bench& b, u64) {
+             return b.e.voxels.streamer.stats().unloaded > 0 && b.e.voxels.world.chunk_count() < 6000;
+         },
+         [](Bench& b) {
+             std::string error;
+             (void)b.e.voxels.streamer.set_source({"cam", {static_cast<int>(b.iteration) * 8, 40, 0}, 12, 3},
+                                                  &error);
+             b.e.voxels.streamer.tick(b.e.voxels.world, b.e.jobs);
+         }},
+        {"world.stream_idle", "tick of streaming when all 3087 wanted chunks are loaded", 0.2,
+         [](Bench& b) {
+             bench_world(b);
+             vf::create_world(b.e, b.e.voxels.find_terrain("core:hills"), 1);
+             std::string error;
+             (void)b.e.voxels.streamer.set_source({"cam", {0, 40, 0}, 12, 3}, &error);
+             while (!b.e.voxels.streamer.idle()) {
+                 b.e.voxels.streamer.tick(b.e.voxels.world, b.e.jobs);
+             }
+         },
+         [](Bench& b, u64) { return b.e.voxels.world.chunk_count() == 3087; },
+         [](Bench& b) { b.e.voxels.streamer.tick(b.e.voxels.world, b.e.jobs); }},
         {"model.brush_r8_256",
          "model.brush, sphere radius 8, one stamp on the surface of a 256^3 model through the "
          "command (params, undo step with zstd delta)",

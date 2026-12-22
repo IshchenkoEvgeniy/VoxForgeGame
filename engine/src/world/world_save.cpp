@@ -101,7 +101,13 @@ std::string manifest_to_toml(const SaveManifest& m) {
         out +=
             std::format("  [{}, {}, {}, {}, {}],\n", r.coord.x, r.coord.y, r.coord.z, r.generation, r.chunks);
     }
-    return out + "]\n";
+    out += "]\n";
+    if (!m.generator.terrain.empty()) {
+        out += std::format("\n# Chunks that are not in the regions are generated again from this.\n"
+                           "[generator]\nterrain = {}\nseed = \"{}\"\nfingerprint = \"{}\"\n",
+                           quote(m.generator.terrain), m.generator.seed, m.generator.fingerprint);
+    }
+    return out;
 }
 
 bool manifest_from_toml(std::string_view text, std::string_view path, SaveManifest* out, std::string* error) {
@@ -121,18 +127,34 @@ bool manifest_from_toml(std::string_view text, std::string_view path, SaveManife
         return false;
     }
     const auto name = t["name"].value<std::string>();
-    const auto seed = t["seed"].value<std::string>();
+    const auto number = [](const std::optional<std::string>& s, u64* v) {
+        if (!s) {
+            return false;
+        }
+        const auto [end, ec] = std::from_chars(s->data(), s->data() + s->size(), *v);
+        return ec == std::errc{} && end == s->data() + s->size();
+    };
     const i64 tick = t["tick"].value_or(i64{-1}), generation = t["generation"].value_or(i64{0});
     const toml::array* regions = t["regions"].as_array();
     u64 seed_value = 0;
-    const bool seed_ok = seed && std::from_chars(seed->data(), seed->data() + seed->size(), seed_value).ptr ==
-                                     seed->data() + seed->size();
-    if (!name || !seed_ok || tick < 0 || generation < 1 || generation > INT32_MAX || !regions) {
+    if (!name || !number(t["seed"].value<std::string>(), &seed_value) || tick < 0 || generation < 1 ||
+        generation > INT32_MAX || !regions) {
         *error =
             std::format("{}: 'name', 'seed', 'tick', 'generation' or 'regions' is missing or wrong", path);
         return false;
     }
-    SaveManifest m{*name, seed_value, static_cast<u64>(tick), static_cast<u32>(generation), {}};
+    SaveManifest m{*name, seed_value, static_cast<u64>(tick), static_cast<u32>(generation), {}, {}};
+    if (const toml::node* g = t.get("generator")) {
+        const toml::table* gt = g->as_table();
+        const auto terrain = gt ? (*gt)["terrain"].value<std::string>() : std::nullopt;
+        if (!terrain || terrain->empty() || !number((*gt)["seed"].value<std::string>(), &m.generator.seed) ||
+            !number((*gt)["fingerprint"].value<std::string>(), &m.generator.fingerprint)) {
+            *error = std::format("{}:{}: 'generator' needs terrain, seed and fingerprint", path,
+                                 g->source().begin.line);
+            return false;
+        }
+        m.generator.terrain = *terrain;
+    }
     std::set<u64> seen;
     for (const toml::node& n : *regions) {
         const toml::array* a = n.as_array();
@@ -173,12 +195,16 @@ WorldSnapshot take_snapshot(VoxelWorld& world, bool all) {
     for (ChannelId ch = 0; ch < channels.count(); ++ch) {
         s.channels.push_back(channels[ch]);
     }
-    for (const ChunkHandle h : world.sorted_chunks()) {
-        Chunk* c = world.resolve(h);
-        if (!all && !c->unsaved()) {
-            continue;
+    // Only what goes into the save is sorted: a big world has few changed chunks.
+    std::vector<std::pair<u64, Chunk*>> order;
+    world.for_all([&](Chunk& c) {
+        if (all ? c.modified() : c.unsaved()) {
+            order.emplace_back(voxel::brick_key(c.coord()), &c);
         }
-        ChunkSnapshot cs{c->coord(), h, {}};
+    });
+    std::sort(order.begin(), order.end());
+    for (const auto& [key, c] : order) {
+        ChunkSnapshot cs{c->coord(), {}};
         for (ChannelId ch = 0; ch < channels.count(); ++ch) {
             if (auto data = channels[ch].derived ? nullptr : c->share(ch)) {
                 cs.channels.emplace_back(ch, std::move(data));
@@ -192,7 +218,7 @@ WorldSnapshot take_snapshot(VoxelWorld& world, bool all) {
 
 void mark_unsaved(VoxelWorld& world, const WorldSnapshot& snapshot) {
     for (const ChunkSnapshot& c : snapshot.chunks) {
-        if (Chunk* chunk = world.resolve(c.handle)) {
+        if (Chunk* chunk = world.find_any(c.coord)) {
             chunk->set_unsaved(true);
         }
     }
@@ -289,7 +315,7 @@ bool write_save(const SaveRequest& req, const WorldSnapshot& snapshot, jobs::Poo
         *error = "stopped before the commit";
         return false;
     }
-    result.manifest = {req.meta.name, req.meta.seed, req.meta.tick, generation, {}};
+    result.manifest = {req.meta.name, req.meta.seed, req.meta.tick, generation, {}, req.meta.generator};
     std::set<std::string> live;
     for (const auto& [key, r] : regions) {
         result.manifest.regions.push_back(r);

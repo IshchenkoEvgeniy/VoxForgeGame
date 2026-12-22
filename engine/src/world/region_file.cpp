@@ -360,6 +360,7 @@ bool decode_region(const DecodeContext& ctx, IVec3 region, std::string_view data
                           region.y * kRegionSize + static_cast<i32>(i >> (2 * kRegionShift)),
                           region.z * kRegionSize + static_cast<i32>(i >> kRegionShift & kMask)};
         auto chunk = std::make_unique<Chunk>(coord);
+        chunk->set_modified(); // saves hold only modified chunks
         const auto damaged = [&](std::string_view what) {
             *error = std::format("chunk ({}, {}, {}): {}", coord.x, coord.y, coord.z, what);
             return false;

@@ -36,7 +36,6 @@ constexpr IVec3 region_of(IVec3 chunk) {
 // copies a channel before it writes to it (copy on write).
 struct ChunkSnapshot {
     IVec3 coord;
-    ChunkHandle handle;
     std::vector<std::pair<ChannelId, std::shared_ptr<const ChannelData>>> channels; // saved ones only
 };
 

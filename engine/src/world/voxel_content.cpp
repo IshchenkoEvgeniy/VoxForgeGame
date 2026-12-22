@@ -405,19 +405,23 @@ bool read_content_pack(std::string_view dir, ContentPack* out, std::string* erro
         *error = std::format("{}: {}", pack.manifest.path, *error);
         return false;
     }
-    std::vector<std::string> names = platform::dir_list(base + "/voxels");
-    std::sort(names.begin(), names.end());
-    for (const std::string& name : names) {
-        if (!name.ends_with(".toml")) {
-            continue;
+    const std::pair<const char*, std::vector<ContentFile>*> folders[] = {{"/voxels/", &pack.voxels},
+                                                                         {"/worldgen/", &pack.worldgen}};
+    for (const auto& [folder, files] : folders) {
+        std::vector<std::string> names = platform::dir_list(base + folder);
+        std::sort(names.begin(), names.end());
+        for (const std::string& name : names) {
+            if (!name.ends_with(".toml")) {
+                continue;
+            }
+            ContentFile f;
+            f.path = base + folder + name;
+            if (!platform::file_read_all(f.path, &f.text, kMaxContentFile, error)) {
+                *error = std::format("{}: {}", f.path, *error);
+                return false;
+            }
+            files->push_back(std::move(f));
         }
-        ContentFile f;
-        f.path = base + "/voxels/" + name;
-        if (!platform::file_read_all(f.path, &f.text, kMaxContentFile, error)) {
-            *error = std::format("{}: {}", f.path, *error);
-            return false;
-        }
-        pack.voxels.push_back(std::move(f));
     }
     *out = std::move(pack);
     return true;

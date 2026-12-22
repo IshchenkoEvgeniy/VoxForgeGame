@@ -7,6 +7,7 @@
 #include "world/voxel_content.h"
 #include "world/voxel_world.h"
 #include "world/world_save.h"
+#include "worldgen/streamer.h"
 
 #include <span>
 #include <string>
@@ -58,6 +59,9 @@ struct VoxelRuntime {
     u64 not_loaded_total = 0;
     u64 next_warning_tick = 0;
     WorldSaveState save;
+    std::vector<worldgen::Terrain> terrains; // by name; fixed after the content is loaded
+    worldgen::Streamer streamer;
+    const worldgen::Terrain* find_terrain(std::string_view name) const;
 };
 
 // Largest box of one read (values) and of one fill (voxels).
@@ -76,6 +80,8 @@ bool voxel_box(const VfIBox& in, i64 max_volume, IBox* out, std::string* error);
 // A value that the channel can hold (for core:blocks: a known state).
 bool check_voxel_value(const VoxelRuntime& v, world::ChannelId channel, u32 value, std::string* error);
 
+// Replaces the voxel world by an empty one that `terrain` (nullptr: nothing) fills on demand.
+void create_world(VfEngine& e, const worldgen::Terrain* terrain, u64 seed);
 // Starts a save into `dir` (empty: where the world was saved or loaded last). Main thread, between
 // ticks. In the background only the snapshot happens now; poll_world_save picks up the result.
 // Otherwise returns when the save is complete.

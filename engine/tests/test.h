@@ -32,3 +32,4 @@ void run_ui_tests(vf::test::Runner& t);
 void run_world_tests(vf::test::Runner& t);
 void run_world_edit_tests(vf::test::Runner& t);
 void run_world_save_tests(vf::test::Runner& t);
+void run_worldgen_tests(vf::test::Runner& t);

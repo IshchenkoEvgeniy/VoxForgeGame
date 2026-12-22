@@ -26,12 +26,20 @@ struct SavedRegion {
     u32 chunks = 0;
 };
 
+// Where the chunks that are not in the save come from. Empty terrain: from nowhere.
+struct SavedGenerator {
+    std::string terrain; // "core:hills"
+    u64 seed = 0;
+    u64 fingerprint = 0; // of the recipe: another one would not fit to the saved chunks
+};
+
 struct SaveManifest {
     std::string name;
     u64 seed = 0;
     u64 tick = 0;
     u32 generation = 0;               // number of this save, grows by one or more
     std::vector<SavedRegion> regions; // by Y, Z, X
+    SavedGenerator generator;
 };
 
 std::string manifest_to_toml(const SaveManifest& m);
@@ -44,10 +52,11 @@ struct WorldSnapshot {
     std::vector<ChannelDesc> channels;
 };
 
-// The unsaved chunks (or all) as they are now, and marks them as saved. The cost is a pointer per
+// The unsaved chunks (or all modified ones; generated chunks are made again from the seed), loaded
+// and parked, as they are now, and marks them as saved. The cost is a pointer per
 // channel: the data itself is copied only when a chunk is edited while the save runs.
 WorldSnapshot take_snapshot(VoxelWorld& world, bool all);
-// After a failed save: these chunks still need saving (unloaded ones are skipped).
+// After a failed save: these chunks still need saving.
 void mark_unsaved(VoxelWorld& world, const WorldSnapshot& snapshot);
 
 struct SaveResult {
@@ -59,7 +68,7 @@ struct SaveResult {
 
 struct SaveRequest {
     std::string dir;
-    SaveManifest meta;       // name, seed, tick
+    SaveManifest meta;       // name, seed, tick, generator
     u32 base_generation = 0; // > 0: add to this save; 0: the snapshot is the whole world
     bool overwrite = false;  // base 0: may replace another save in `dir`
     const VoxelRegistry* registry = nullptr;

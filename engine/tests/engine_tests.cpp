@@ -43,6 +43,7 @@ int main() {
     run_world_tests(t);
     run_world_edit_tests(t);
     run_world_save_tests(t);
+    run_worldgen_tests(t);
 
     vf::log::shutdown();
     std::printf("%d checks, %d failures\n", t.checks, t.failures);

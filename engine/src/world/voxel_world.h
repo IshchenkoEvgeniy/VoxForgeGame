@@ -8,6 +8,7 @@
 #include "world/voxel_registry.h"
 
 #include <atomic>
+#include <map>
 #include <memory>
 #include <string>
 #include <unordered_map>
@@ -66,7 +67,16 @@ class Chunk {
 
     // Saved channels changed since the last save.
     bool unsaved() const { return m_unsaved.load(std::memory_order_relaxed); }
-    void set_unsaved(bool v) { m_unsaved.store(v, std::memory_order_relaxed); }
+    void set_unsaved(bool v) {
+        m_unsaved.store(v, std::memory_order_relaxed);
+        if (v) {
+            set_modified();
+        }
+    }
+    // Differs (or may differ) from what the generator makes: belongs into a save and must not be
+    // thrown away. Unsaved chunks are always modified.
+    bool modified() const { return m_modified.load(std::memory_order_relaxed); }
+    void set_modified() { m_modified.store(true, std::memory_order_relaxed); }
 
   private:
     ChannelData& for_write(const ChannelRegistry& channels, ChannelId ch);
@@ -79,6 +89,7 @@ class Chunk {
 
     IVec3 m_coord;
     std::vector<std::shared_ptr<ChannelData>> m_channels;
+    std::atomic<bool> m_modified{false};
     std::atomic<bool> m_unsaved{false}; // atomic: channels of one chunk are edited in parallel
 };
 
@@ -101,9 +112,35 @@ class VoxelWorld {
     ChunkHandle create_chunk(IVec3 chunk);
     bool remove_chunk(ChunkHandle h);
     void clear(); // unloads everything, old handles stop resolving
-    // Adds a loaded chunk; its place must be free and inside the world.
+    // Adds a loaded chunk; its place must be free (nothing loaded or parked) and inside the world.
     [[nodiscard]] bool insert_chunk(std::unique_ptr<Chunk> chunk);
     ChunkHandle find_chunk(IVec3 chunk) const; // invalid if not loaded
+    bool chunk_in_world(IVec3 chunk) const;    // the chunk may be loaded
+    // Parked chunks are not loaded (reads and edits do not see them) but keep their contents, which
+    // still belong to saves and to the hash. For modified chunks that nobody needs right now.
+    void park_chunk(ChunkHandle h);
+    bool unpark_chunk(IVec3 chunk); // false if it is not parked
+    u32 parked_count() const { return static_cast<u32>(m_parked.size()); }
+    usize parked_bytes() const;
+    // Loaded and parked, by Y, Z, X.
+    // Calls fn(Chunk&) for loaded and parked chunks in no useful order.
+    template <class F> void for_all(F&& fn) {
+        for (Slot& s : m_slots) {
+            if (s.chunk) {
+                fn(*s.chunk);
+            }
+        }
+        for (auto& [key, c] : m_parked) {
+            fn(*c);
+        }
+    }
+    std::vector<const Chunk*> all_chunks() const;
+    Chunk* find_any(IVec3 chunk); // loaded or parked
+    // All loaded chunks lie in slots [0, slot_count()); the handle of a free slot does not resolve.
+    u32 slot_count() const { return static_cast<u32>(m_slots.size()); }
+    ChunkHandle handle_at(u32 slot) const {
+        return slot < m_slots.size() ? ChunkHandle{slot, m_slots[slot].generation} : ChunkHandle{};
+    }
     // The pointer is valid until the chunk is removed: do not keep it, keep the handle.
     Chunk* resolve(ChunkHandle h);
     const Chunk* resolve(ChunkHandle h) const;
@@ -125,8 +162,8 @@ class VoxelWorld {
     bool fill_box(const IBox& box, ChannelId ch, u32 value);
 
     usize memory_bytes() const;
-    // Contents of the saved (not derived) channels. Independent of storage and edit history; chunks
-    // that hold only defaults do not count.
+    // Contents of the saved (not derived) channels, loaded and parked. Independent of storage and edit
+    // history; chunks that hold only defaults do not count.
     u64 hash(u64 seed = 0) const;
 
   private:
@@ -134,6 +171,8 @@ class VoxelWorld {
         u32 generation = 1;
         std::unique_ptr<Chunk> chunk;
     };
+    u32 add_slot(std::unique_ptr<Chunk> chunk);
+    void release_slot(u32 slot);
     const Chunk* chunk_at(IVec3 chunk) const;
     Chunk* chunk_at(IVec3 chunk);
 
@@ -141,6 +180,7 @@ class VoxelWorld {
     WorldHeight m_height;
     std::vector<Slot> m_slots;
     std::vector<u32> m_free;
+    std::map<u64, std::unique_ptr<Chunk>> m_parked;
     std::unordered_map<u64, u32> m_by_key; // never iterated for results: see sorted_chunks
 };
 

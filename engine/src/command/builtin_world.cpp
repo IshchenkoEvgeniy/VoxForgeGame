@@ -182,22 +182,32 @@ IBox loaded_bounds(const world::VoxelWorld& w) {
 
 // ---- commands ----
 
-VfResult world_create_chunks(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* error) {
+// {"box"} -> the chunks it touches.
+bool get_chunks(const VfEngine& e, yyjson_val* p, IBox* out, std::string* error) {
     IBox box;
     if (!check_keys(p, {"box"}, error) || !get_box(p, INT64_MAX, &box, error)) {
+        return false;
+    }
+    const world::VoxelWorld& w = e.voxels.world;
+    if (!w.in_world(box.min) || !w.in_world(box.max)) {
+        *error = std::format("the world spans y {}..{}", w.height().min_y, w.height().max_y + 1);
+        return false;
+    }
+    *out = {w.chunk_of(box.min), w.chunk_of(box.max)};
+    const IVec3 s = out->size();
+    if (static_cast<f64>(s.x) * s.y * s.z > kMaxNewChunks) {
+        *error = std::format("the box covers more than {} chunks: split it", kMaxNewChunks);
+        return false;
+    }
+    return true;
+}
+
+VfResult world_create_chunks(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* error) {
+    IBox chunks;
+    if (!get_chunks(e, p, &chunks, error)) {
         return VF_ERR_INVALID_ARG;
     }
     world::VoxelWorld& w = e.voxels.world;
-    if (!w.in_world(box.min) || !w.in_world(box.max)) {
-        *error = std::format("the world spans y {}..{}", w.height().min_y, w.height().max_y + 1);
-        return VF_ERR_INVALID_ARG;
-    }
-    const IBox chunks{w.chunk_of(box.min), w.chunk_of(box.max)};
-    const IVec3 s = chunks.size();
-    if (static_cast<f64>(s.x) * s.y * s.z > kMaxNewChunks) {
-        *error = std::format("the box covers more than {} chunks: split it", kMaxNewChunks);
-        return VF_ERR_INVALID_ARG;
-    }
     const u32 before = w.chunk_count();
     for (i32 y = chunks.min.y; y <= chunks.max.y; ++y) {
         for (i32 z = chunks.min.z; z <= chunks.max.z; ++z) {
@@ -211,6 +221,93 @@ VfResult world_create_chunks(VfEngine& e, yyjson_val* p, JsonWriter& out, std::s
     out.u64(w.chunk_count() - before);
     out.key("chunks");
     out.u64(w.chunk_count());
+    out.end_object();
+    return VF_OK;
+}
+
+VfResult world_create(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* error) {
+    std::string_view name;
+    u64 seed = 0;
+    if (!check_keys(p, {"terrain", "seed"}, error) || !params::get_str(p, "terrain", &name, error, false) ||
+        !params::get_u64(p, "seed", e.world_seed, 0, UINT64_MAX, &seed, error)) {
+        return VF_ERR_INVALID_ARG;
+    }
+    const worldgen::Terrain* terrain = e.voxels.find_terrain(name);
+    if (!name.empty() && !terrain) {
+        *error = std::format("unknown terrain '{}' (world.terrains lists them)", name);
+        return VF_ERR_NOT_FOUND;
+    }
+    create_world(e, terrain, seed);
+    out.begin_object();
+    out.key("terrain");
+    terrain ? out.string(terrain->name) : out.null();
+    out.key("seed");
+    out.string(std::to_string(seed)); // may not fit into a JSON number of the client
+    out.end_object();
+    return VF_OK;
+}
+
+VfResult world_generate(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* error) {
+    IBox chunks;
+    if (!get_chunks(e, p, &chunks, error)) {
+        return VF_ERR_INVALID_ARG;
+    }
+    if (!e.voxels.streamer.terrain()) {
+        *error =
+            "the world has no terrain: world.create {\"terrain\": ...} first (world.terrains lists them), "
+            "or load empty chunks with world.create_chunks";
+        return VF_ERR_NOT_FOUND;
+    }
+    const u32 created = e.voxels.streamer.load_box(e.voxels.world, e.jobs, chunks);
+    out.begin_object();
+    out.key("created");
+    out.u64(created);
+    out.key("chunks");
+    out.u64(e.voxels.world.chunk_count());
+    out.end_object();
+    return VF_OK;
+}
+
+VfResult world_interest_set(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* error) {
+    std::string_view name;
+    u64 radius = 0, height = 0;
+    worldgen::Interest s;
+    if (!check_keys(p, {"name", "pos", "radius", "height"}, error) ||
+        !params::get_str(p, "name", &name, error, true) ||
+        !get_position(params::get(p, "pos"), "'pos'", &s.pos, error) ||
+        !params::get_u64(p, "radius", 8, 0, worldgen::kMaxRadius, &radius, error) ||
+        !params::get_u64(p, "height", 4, 0, worldgen::kMaxRadius, &height, error)) {
+        return VF_ERR_INVALID_ARG;
+    }
+    if (name.empty() || name.size() > 64) {
+        *error = "'name' must have 1..64 characters";
+        return VF_ERR_INVALID_ARG;
+    }
+    s.name = name;
+    s.radius = static_cast<i32>(radius);
+    s.height = static_cast<i32>(height);
+    if (!e.voxels.streamer.set_source(s, error)) {
+        return VF_ERR_INVALID_ARG;
+    }
+    out.begin_object();
+    out.key("sources");
+    out.u64(e.voxels.streamer.sources().size());
+    out.end_object();
+    return VF_OK;
+}
+
+VfResult world_interest_remove(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* error) {
+    std::string_view name;
+    if (!check_keys(p, {"name"}, error) || !params::get_str(p, "name", &name, error, true)) {
+        return VF_ERR_INVALID_ARG;
+    }
+    if (!e.voxels.streamer.remove_source(name)) {
+        *error = std::format("no source of interest '{}' (world.stream_status lists them)", name);
+        return VF_ERR_NOT_FOUND;
+    }
+    out.begin_object();
+    out.key("sources");
+    out.u64(e.voxels.streamer.sources().size());
     out.end_object();
     return VF_OK;
 }
@@ -350,8 +447,8 @@ VfResult world_save_status(VfEngine& e, yyjson_val* p, JsonWriter& out, std::str
     poll_world_save(e, false);
     const WorldSaveState& s = e.voxels.save;
     u64 unsaved = 0;
-    for (const world::ChunkHandle h : e.voxels.world.sorted_chunks()) {
-        unsaved += e.voxels.world.resolve(h)->unsaved();
+    for (const world::Chunk* c : e.voxels.world.all_chunks()) {
+        unsaved += c->unsaved();
     }
     out.begin_object();
     out.key("path");
@@ -382,6 +479,93 @@ VfResult world_save_status(VfEngine& e, yyjson_val* p, JsonWriter& out, std::str
         out.f64(s.last_ms);
         out.end_object();
     }
+    out.end_object();
+    return VF_OK;
+}
+
+VfResult world_terrains(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* error) {
+    if (!check_keys(p, {}, error)) {
+        return VF_ERR_INVALID_ARG;
+    }
+    const auto state = [&](world::VoxelState s) { out.string(e.voxels.registry.state_name(s)); };
+    out.begin_array();
+    for (const worldgen::Terrain& t : e.voxels.terrains) {
+        out.begin_object();
+        out.key("name");
+        out.string(t.name);
+        out.key("rock");
+        state(t.rock);
+        out.key("height_range"); // of the ground
+        out.begin_array();
+        out.i64(t.base - t.amplitude);
+        out.i64(t.base + t.amplitude);
+        out.end_array();
+        out.key("fluid");
+        state(t.fluid);
+        out.key("fluid_level");
+        out.i64(t.fluid_level);
+        out.key("caves");
+        out.boolean(t.cave_scale > 0);
+        out.key("veins");
+        out.begin_array();
+        for (const worldgen::Terrain::Vein& v : t.veins) {
+            state(v.state);
+        }
+        out.end_array();
+        out.end_object();
+    }
+    out.end_array();
+    return VF_OK;
+}
+
+VfResult world_stream_status(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* error) {
+    if (!check_keys(p, {}, error)) {
+        return VF_ERR_INVALID_ARG;
+    }
+    const worldgen::Streamer& s = e.voxels.streamer;
+    const world::VoxelWorld& w = e.voxels.world;
+    out.begin_object();
+    out.key("terrain");
+    s.terrain() ? out.string(s.terrain()->name) : out.null();
+    out.key("seed");
+    out.string(std::to_string(s.seed()));
+    out.key("sources");
+    out.begin_array();
+    for (const worldgen::Interest& i : s.sources()) {
+        out.begin_object();
+        out.key("name");
+        out.string(i.name);
+        out.key("pos");
+        write_vec3(out, i.pos);
+        out.key("radius");
+        out.i64(i.radius);
+        out.key("height");
+        out.i64(i.height);
+        out.end_object();
+    }
+    out.end_array();
+    out.key("idle"); // every wanted chunk is loaded
+    out.boolean(s.idle());
+    out.key("in_flight");
+    out.u64(s.in_flight());
+    out.key("chunks");
+    out.u64(w.chunk_count());
+    out.key("parked_chunks");
+    out.u64(w.parked_count());
+    out.key("parked_bytes");
+    out.u64(w.parked_bytes());
+    out.key("total");
+    out.begin_object();
+    const std::pair<const char*, u64> totals[] = {{"generated", s.stats().generated},
+                                                  {"unloaded", s.stats().unloaded},
+                                                  {"parked", s.stats().parked},
+                                                  {"restored", s.stats().restored},
+                                                  {"cancelled", s.stats().cancelled}};
+    for (const auto& [key, value] : totals) {
+        out.key(key);
+        out.u64(value);
+    }
+    out.end_object();
     out.end_object();
     return VF_OK;
 }
@@ -866,6 +1050,34 @@ constexpr u32 kEdit = VF_CMD_FLAG_AI_EXPOSED | VF_CMD_FLAG_DEV_ONLY | VF_CMD_FLA
 
 void register_world_commands(VfEngine& e) {
     const NativeCommandDesc list[] = {
+        {"world.create", CmdKind::Command, kEdit,
+         "Replaces the voxel world by a new one: empty, filled on demand by a terrain (world.generate, "
+         "world.interest.set). Without 'terrain' nothing is generated. Unsaved voxels are lost.",
+         R"({"type":"object","properties":{"terrain":{"type":"string","description":"terrain of a content pack, e.g. \"core:hills\", see world.terrains"},"seed":{"type":"integer","minimum":0,"description":"default: the seed of the engine"}},"additionalProperties":false})",
+         world_create},
+        {"world.generate", CmdKind::Command, kEdit,
+         "Loads the chunks (32^3) that a box touches now, from the terrain of the world; loaded chunks stay "
+         "as "
+         "they are. At most 131072 chunks per call.",
+         R"({"type":"object","properties":{)" VF_BOX_SCHEMA
+         R"(},"required":["box"],"additionalProperties":false})",
+         world_generate},
+        {"world.interest.set", CmdKind::Command, kEdit,
+         "Adds or moves a source of interest: chunks around it are loaded while the simulation ticks, "
+         "nearest "
+         "first, and chunks that no source wants are unloaded (edited ones are kept aside with their "
+         "contents). Without sources nothing is loaded or unloaded by itself.",
+         R"({"type":"object","properties":{"name":{"type":"string","minLength":1,"maxLength":64},"pos":{"type":"array","items":{"type":"integer"},"minItems":3,"maxItems":3,"description":"voxel"},"radius":{"type":"integer","minimum":0,"maximum":64,"default":8,"description":"horizontal, in chunks"},"height":{"type":"integer","minimum":0,"maximum":64,"default":4,"description":"up and down, in chunks"}},"required":["name","pos"],"additionalProperties":false})",
+         world_interest_set},
+        {"world.interest.remove", CmdKind::Command, kEdit, "Removes a source of interest.",
+         R"({"type":"object","properties":{"name":{"type":"string"}},"required":["name"],"additionalProperties":false})",
+         world_interest_remove},
+        {"world.stream_status", CmdKind::Query, VF_CMD_FLAG_AI_EXPOSED,
+         "Terrain and seed of the world, sources of interest, loaded, parked (edited, out of interest) and "
+         "requested chunks. idle: every wanted chunk is loaded.",
+         kNoParams, world_stream_status},
+        {"world.terrains", CmdKind::Query, VF_CMD_FLAG_AI_EXPOSED,
+         "Terrains of the loaded content packs (<pack>/worldgen/*.toml).", kNoParams, world_terrains},
         {"world.create_chunks", CmdKind::Command, kEdit,
          "Loads the chunks (32^3) that a box touches, filled with air; loaded chunks stay as they are. "
          "Voxels can be edited only in loaded chunks. At most 131072 chunks per call.",

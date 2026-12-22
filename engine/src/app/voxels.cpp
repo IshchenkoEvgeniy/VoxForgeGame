@@ -6,6 +6,7 @@
 #include "platform/platform.h"
 #include "voxel/volume.h"
 
+#include <algorithm>
 #include <format>
 
 namespace vf {
@@ -19,10 +20,12 @@ bool load_voxel_content(VfEngine& e, std::span<const std::string> packs) {
             errors.push_back(error);
         }
     }
-    if (errors.empty() && world::load_voxel_types(loaded, &e.voxels.registry, &errors)) {
+    if (errors.empty() && world::load_voxel_types(loaded, &e.voxels.registry, &errors) &&
+        worldgen::load_terrains(loaded, e.voxels.registry, &e.voxels.terrains, &errors)) {
         if (!packs.empty()) {
-            VF_INFO("content", "{} content pack(s): {} voxel types, {} states", packs.size(),
-                    e.voxels.registry.types().size(), e.voxels.registry.state_count());
+            VF_INFO("content", "{} content pack(s): {} voxel types, {} states, {} terrains", packs.size(),
+                    e.voxels.registry.types().size(), e.voxels.registry.state_count(),
+                    e.voxels.terrains.size());
         }
         return true;
     }
@@ -30,6 +33,25 @@ bool load_voxel_content(VfEngine& e, std::span<const std::string> packs) {
         VF_ERROR("content", "{}", error);
     }
     return false;
+}
+
+const worldgen::Terrain* VoxelRuntime::find_terrain(std::string_view name) const {
+    const auto it = std::find_if(terrains.begin(), terrains.end(),
+                                 [&](const worldgen::Terrain& t) { return t.name == name; });
+    return it == terrains.end() ? nullptr : &*it;
+}
+
+void create_world(VfEngine& e, const worldgen::Terrain* terrain, u64 seed) {
+    poll_world_save(e, true);
+    VoxelRuntime& v = e.voxels;
+    v.streamer.set_generator(terrain, seed, e.jobs);
+    v.world.clear();
+    for (world::ChangeLog& log : v.logs) {
+        log.clear();
+    }
+    v.save.dir.clear(); // a new world must not continue the save of the old one
+    v.save.name.clear();
+    v.save.generation = 0;
 }
 
 world::EditStats apply_voxel_edits(VfEngine& e, std::span<const world::EditBuffer* const> buffers) {
@@ -116,6 +138,9 @@ VfResult start_world_save(VfEngine& e, std::string_view dir, bool overwrite, boo
     job->request.meta.name = path.substr(path.find_last_of("/\\") + 1);
     job->request.meta.seed = e.world_seed;
     job->request.meta.tick = e.tick;
+    if (const worldgen::Terrain* t = e.voxels.streamer.terrain()) {
+        job->request.meta.generator = {t->name, e.voxels.streamer.seed(), t->fingerprint};
+    }
     job->request.base_generation = same ? s.generation : 0;
     job->request.overwrite = overwrite;
     job->request.registry = &e.voxels.registry;
@@ -158,6 +183,21 @@ VfResult load_world(VfEngine& e, std::string_view dir, bool allow_missing, std::
     if (!world::read_save(path, ctx, v.world.height(), &e.jobs, &loaded, error)) {
         return VF_ERR_UNKNOWN;
     }
+    const world::SavedGenerator& g = loaded.manifest.generator;
+    const worldgen::Terrain* terrain = v.find_terrain(g.terrain);
+    if (!g.terrain.empty() && (!terrain || terrain->fingerprint != g.fingerprint)) {
+        const char* why = terrain ? "has changed since the save" : "is not loaded";
+        if (!allow_missing) {
+            *error =
+                std::format("the terrain '{}' of the save {}: new chunks would not fit to the saved ones. "
+                            "Start the engine with the content pack of the save, or use allow_missing: "
+                            "true to go on with {}",
+                            g.terrain, why, terrain ? "the changed terrain" : "no terrain");
+            return VF_ERR_NOT_FOUND;
+        }
+        loaded.missing.push_back(std::format("terrain {} ({})", g.terrain, why));
+    }
+    v.streamer.set_generator(terrain, g.seed, e.jobs);
     v.world.clear();
     for (world::ChangeLog& log : v.logs) {
         log.clear(); // changes of the old world
@@ -170,7 +210,7 @@ VfResult load_world(VfEngine& e, std::string_view dir, bool allow_missing, std::
     v.save.generation = loaded.manifest.generation;
     VF_INFO("world", "loaded {} chunks from {}", v.world.chunk_count(), path);
     for (const std::string& name : loaded.missing) {
-        VF_WARN("world", "{} is not known: read as air or dropped", name);
+        VF_WARN("world", "{} is missing or different", name);
     }
     *missing = std::move(loaded.missing);
     *manifest = std::move(loaded.manifest);

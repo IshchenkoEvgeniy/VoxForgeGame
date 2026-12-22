@@ -382,6 +382,7 @@ void run_tick(VfEngine& e) {
     update_time_resource(e);
     e.events.begin_tick(e.tick); // events live two ticks
     apply_pending_commands(e);
+    e.voxels.streamer.tick(e.voxels.world, e.jobs); // chunks come and go only here
     for (VfPhaseId phase : kPhases) {
         // Includes the sync point: structural changes of the phase become visible to the next one.
         e.systems.run_phase(e, phase, e.tick, e.dt);
@@ -498,7 +499,8 @@ int engine_run() {
     }
 
     stop_rpc(e);
-    poll_world_save(e, true); // a background save is finished, never cut off
+    e.voxels.streamer.restart(e.jobs); // no chunk job outlives the engine
+    poll_world_save(e, true);          // a background save is finished, never cut off
     e.game.unload(e);
     e.journal.close();
     if (e.editor) {
