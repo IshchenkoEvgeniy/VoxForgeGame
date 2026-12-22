@@ -2,6 +2,7 @@
 
 #include "vf/vf_api.h"
 
+#include "blocks/world_blocks.h"
 #include "core/types.h"
 #include "world/edits.h"
 #include "world/voxel_content.h"
@@ -55,6 +56,9 @@ struct VoxelRuntime {
     // its phase has run, so it covers one tick (or one pause: it is bounded by the touched chunks).
     world::ChangeLog logs[VF_PHASE_END_TICK + 1];
     world::EditApplier applier;
+    blocks::WorldBlocks blocks; // models and neighbour rules of the types
+    world::ChangeLog rule_log;  // what the rules have not looked at yet; empty between calls
+    world::EditBuffer rule_edits;
     u64 changed_total = 0;
     u64 not_loaded_total = 0;
     u64 next_warning_tick = 0;
@@ -71,7 +75,9 @@ constexpr i64 kMaxVoxelFill = i64{1} << 33;
 // Loads voxel types from pack folders (--content). Before the game: its init looks states up.
 bool load_voxel_content(VfEngine& e, std::span<const std::string> packs);
 
-// Applies edit buffers in order. Only at sync points and in commands (main thread).
+// Applies edit buffers in order, then the neighbour rules around what changed (fences connect, half a
+// door goes with the other); subscribers see both as one change. Only at sync points and in commands (main
+// thread).
 world::EditStats apply_voxel_edits(VfEngine& e, std::span<const world::EditBuffer* const> buffers);
 
 // [min, max) to an inclusive box; an error for coordinates out of range and too large boxes. An

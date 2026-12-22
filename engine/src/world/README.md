@@ -15,7 +15,9 @@ L2. Зависит от `core/`, `platform/` (чтение паков), `jobs/` 
 - `voxel_content.h`: `read_content_pack` (папка), `load_voxel_types` (разбор и проверка паков).
 - `channel.h`: `ChannelRegistry`, `ChannelData` — значения одного канала в одном чанке.
 - `voxel_world.h`: `VoxelWorld` — создание и удаление чанков, `ChunkHandle`, `get`, `set`,
-  `read_box`, `fill_box`, `for_loaded`, `hash`, `park_chunk` (отложить изменённый чанк); `raycast` — DDA через чанки.
+  `read_box`, `fill_box`, `for_loaded`, `hash`, `park_chunk` (отложить изменённый чанк); `raycast` — DDA через чанки;
+  `take_changes` — изменённые чанки и соседи, до которых дотягиваются сетка и свет (для рендера, список ограничен).
+- `light.h`: `compute_light` — свет чанка (небо и RGB) заливкой по 27 чанкам вокруг, чистая функция.
 - `edits.h`: `EditBuffer`, `EditApplier` — правки по чанкам параллельно; `ChangeLog` — что изменилось
   с прошлой доставки.
 - `region_file.h`: `encode_region`, `decode_region` — формат регион-файла в памяти.

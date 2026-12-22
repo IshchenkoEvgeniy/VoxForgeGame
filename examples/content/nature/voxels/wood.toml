@@ -1,0 +1,26 @@
+[log]
+hardness = 2.0
+ascii = "O"
+color = "#70543a"
+textures = { side = "log_side", up = "log_top", down = "log_top" }
+texture_axis = "axis"
+properties = { axis = ["x", "y", "z"] }
+default = { axis = "y" }
+
+[planks]
+hardness = 1.5
+ascii = "="
+textures = "planks"
+
+[leaves]
+hardness = 0.2
+ascii = "*"
+opaque = false
+light_filter = 1
+textures = "leaves"
+
+[lamp]
+hardness = 0.5
+ascii = "o"
+light = [15, 12, 7]
+textures = "lamp"

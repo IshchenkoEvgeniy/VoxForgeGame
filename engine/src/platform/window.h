@@ -133,6 +133,7 @@ struct WindowEvents {
     bool left_released = false;                       // went up during this poll
     f32 pressure = 1.0f;                              // of the pen that draws (0..1); 1 for a mouse
     bool shift = false, ctrl = false, alt = false;    // modifiers held
+    i8 move_x = 0, move_y = 0, move_z = 0;            // held D-A, E-Q, S-W: flying
     static constexpr u32 kMaxKeys = 16;
     u32 key_count = 0;
     KeyPress keys[kMaxKeys];

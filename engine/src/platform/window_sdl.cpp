@@ -272,6 +272,13 @@ void window_poll(Window* w, WindowEvents* out) {
     out->shift = (mod & SDL_KMOD_SHIFT) != 0;
     out->ctrl = (mod & SDL_KMOD_CTRL) != 0;
     out->alt = (mod & SDL_KMOD_ALT) != 0;
+    const bool* held = SDL_GetKeyboardState(nullptr);
+    const auto pair = [held](SDL_Scancode plus, SDL_Scancode minus) {
+        return static_cast<i8>(static_cast<int>(held[plus]) - static_cast<int>(held[minus]));
+    };
+    out->move_x = pair(SDL_SCANCODE_D, SDL_SCANCODE_A);
+    out->move_y = pair(SDL_SCANCODE_E, SDL_SCANCODE_Q);
+    out->move_z = pair(SDL_SCANCODE_S, SDL_SCANCODE_W);
 }
 
 namespace {

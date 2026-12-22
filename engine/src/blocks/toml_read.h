@@ -122,6 +122,9 @@ class TomlReader {
 };
 
 struct Rule;
+struct Shape;
+// Names in `when`, rules and orientation refer to properties that exist and fit.
+bool check_shape(TomlReader& r, const toml::table& root, const Shape& s);
 // [[rule]] tables, the same in templates and families.
 bool read_rules(TomlReader& r, const toml::node& node, std::vector<Rule>* out);
 

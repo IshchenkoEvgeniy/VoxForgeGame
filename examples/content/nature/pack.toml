@@ -1,0 +1,4 @@
+# Example pack: a green valley with textures. Run it:
+#   vfhost --content examples/content/nature
+name = "nature"
+version = "0.1.0"

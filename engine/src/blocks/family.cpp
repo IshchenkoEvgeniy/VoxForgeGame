@@ -2,6 +2,7 @@
 
 #include "blocks/toml_read.h"
 #include "model/file.h"
+#include "model/image.h"
 #include "model/ops.h"
 #include "platform/platform.h"
 #include "world/voxel_registry.h"
@@ -205,36 +206,6 @@ void measure(StateGeometry* g) {
     }
 }
 
-void bind_rules(BlockType* t) {
-    const auto prop = [&](std::string_view name) {
-        return name.empty() ? -1 : find_property(t->shape.properties, name);
-    };
-    t->facing = prop("facing");
-    t->half = prop("half");
-    t->corner = prop("shape");
-    t->axis = prop("axis");
-    t->interact = prop(t->shape.interact);
-    t->tall = prop(t->shape.tall);
-    for (const std::string& tag : t->shape.tags) {
-        t->tags.push_back(tag_hash(tag));
-    }
-    for (const Rule& r : t->shape.rules) {
-        BlockType::BoundRule b{};
-        b.kind = r.kind;
-        b.full_face = r.full_face;
-        b.property = prop(r.property);
-        b.up = prop("up");
-        b.rule = &r;
-        for (u32 d = 0; d < 4; ++d) {
-            b.sides[d] = prop(kDirName[d]);
-        }
-        for (const std::string& tag : r.tags) {
-            b.tags.push_back(tag_hash(tag));
-        }
-        t->rules.push_back(std::move(b));
-    }
-}
-
 bool read_params(TomlReader& r, const toml::table& t, std::vector<Param>* out) {
     const toml::node* n = t.get("params");
     if (!n) {
@@ -297,6 +268,36 @@ std::string params_toml(const std::vector<Param>& params) {
 }
 
 } // namespace
+
+void bind_rules(BlockType* t) {
+    const auto prop = [&](std::string_view name) {
+        return name.empty() ? -1 : find_property(t->shape.properties, name);
+    };
+    t->facing = prop("facing");
+    t->half = prop("half");
+    t->corner = prop("shape");
+    t->axis = prop("axis");
+    t->interact = prop(t->shape.interact);
+    t->tall = prop(t->shape.tall);
+    for (const std::string& tag : t->shape.tags) {
+        t->tags.push_back(tag_hash(tag));
+    }
+    for (const Rule& r : t->shape.rules) {
+        BlockType::BoundRule b{};
+        b.kind = r.kind;
+        b.full_face = r.full_face;
+        b.property = prop(r.property);
+        b.up = prop("up");
+        b.rule = &r;
+        for (u32 d = 0; d < 4; ++d) {
+            b.sides[d] = prop(kDirName[d]);
+        }
+        for (const std::string& tag : r.tags) {
+            b.tags.push_back(tag_hash(tag));
+        }
+        t->rules.push_back(std::move(b));
+    }
+}
 
 u64 tag_hash(std::string_view s) {
     u64 h = 0xcbf29ce484222325ull;
@@ -751,6 +752,50 @@ std::vector<BakedFile> bake_family(const Family& f, const BlockSet& set) {
     const std::string header =
         std::format("{} from the block family '{}': do not edit\n", kBakedHeader, f.name);
     BakedFile types{"voxels/" + f.name + ".toml", header};
+    // Pictures of the materials: a side of the cube the shapes are cut from, and its top if it differs.
+    struct SlotPictures {
+        std::string side, end;
+    };
+    std::map<std::string, std::string> pictures; // name -> PNG
+    std::map<std::string, SlotPictures> by_slot;
+    const auto picture = [&](const std::string& wanted) -> const SlotPictures& {
+        const bool own = std::any_of(f.material.begin(), f.material.end(),
+                                     [&](const SlotMaterial& m) { return m.slot == wanted; });
+        const std::string slot = own ? wanted : "main";
+        const auto [it, inserted] = by_slot.try_emplace(slot);
+        if (inserted) {
+            std::vector<u16> cube;
+            std::vector<model::PaletteEntry> colors;
+            PaletteBuilder builder(&colors);
+            std::string error;
+            const auto m = std::find_if(f.material.begin(), f.material.end(),
+                                        [&](const SlotMaterial& x) { return x.slot == slot; });
+            if (m == f.material.end() || !build_cube(f, *m, builder, &cube, &error)) {
+                cube.assign(kCellVoxels, 0); // build_family has already refused such a family
+            }
+            const auto draw = [&](bool top) {
+                model::Image img;
+                img.width = img.height = kCell;
+                for (i32 y = 0; y < kCell; ++y) {
+                    for (i32 x = 0; x < kCell; ++x) {
+                        const u16 v = cube[cell_index(top ? IVec3{x, 15, y} : IVec3{x, 15 - y, 15})];
+                        const model::PaletteEntry c = v == 0 ? model::PaletteEntry{} : colors[v];
+                        img.pixels.push_back(
+                            v == 0 ? 0u : u32{c.r} | u32{c.g} << 8 | u32{c.b} << 16 | u32{c.a} << 24);
+                    }
+                }
+                return model::encode_png(img);
+            };
+            const std::string side = draw(false), end = draw(true);
+            it->second.side = it->second.end = f.name + "_" + slot;
+            pictures[it->second.side] = side;
+            if (end != side) {
+                it->second.end += "_end";
+                pictures[it->second.end] = end;
+            }
+        }
+        return it->second;
+    };
     for (const auto& t : set.types) {
         bool cube = true, opaque = true;
         for (const StateGeometry& g : t->states) {
@@ -760,6 +805,52 @@ std::vector<BakedFile> bake_family(const Family& f, const BlockSet& set) {
             }
         }
         types.text += std::format("\n[{}]\nopaque = {}\nfull_cube = {}\n", t->name, cube && opaque, cube);
+        const Shape& sh = t->shape;
+        const std::string cube_slot = sh.elements.empty() ? "main" : sh.elements[0].slot;
+        if (cube) { // a plain cube: its pictures belong to the type, it needs no model
+            const SlotPictures& p = picture(cube_slot);
+            types.text += p.end == p.side ? std::format("textures = {}\n", quoted(p.side))
+                                          : std::format("textures = {{ side = {}, up = {}, down = {} }}\n",
+                                                        quoted(p.side), quoted(p.end), quoted(p.end));
+            if (!sh.axis.empty() && sh.material_rotates) {
+                types.text += std::format("texture_axis = {}\n", quoted(sh.axis));
+            }
+        }
+        if (!sh.tags.empty()) {
+            types.text += std::format("tags = {}\n", strings_toml(sh.tags));
+            std::vector<std::string> sides;
+            for (u32 d = 0; d < 4; ++d) {
+                if ((sh.tag_sides >> d & 1) != 0) {
+                    sides.emplace_back(kDirName[d]);
+                }
+            }
+            if (sides.size() != 4) {
+                types.text += std::format("tag_sides = {}\n", strings_toml(sides));
+            }
+        }
+        if (!sh.tall.empty()) {
+            types.text += std::format("tall = {}\n", quoted(sh.tall));
+        }
+        if (!sh.rules.empty()) {
+            types.text += std::format(
+                "rules = {}\n", list_toml(sh.rules, [](const Rule& r) {
+                    std::string s = std::format("{{ type = {}", quoted(rule_name(r.kind)));
+                    if (!r.tags.empty()) {
+                        s += std::format(", tags = {}", strings_toml(r.tags));
+                    }
+                    s += r.full_face ? ", full_face = true" : "";
+                    const std::pair<const char*, const std::string*> texts[] = {{"property", &r.property},
+                                                                                {"facing", &r.facing},
+                                                                                {"half", &r.half},
+                                                                                {"axis", &r.axis}};
+                    for (const auto& [key, text] : texts) {
+                        if (!text->empty()) {
+                            s += std::format(", {} = {}", key, quoted(*text));
+                        }
+                    }
+                    return s + " }";
+                }));
+        }
         if (!t->props().empty()) {
             std::string props, defaults;
             for (const Property& p : t->props()) {
@@ -769,6 +860,9 @@ std::vector<BakedFile> bake_family(const Family& f, const BlockSet& set) {
             }
             types.text += std::format("properties = {{ {} }}\ndefault = {{ {} }}\n", props, defaults);
         }
+        if (cube) {
+            continue;
+        }
         BakedFile m{"models/" + t->name + ".toml", header};
         m.text += "texture_size = [16, 16]\n";
         if (t->shape.material_rotates) {
@@ -777,11 +871,28 @@ std::vector<BakedFile> bake_family(const Family& f, const BlockSet& set) {
         if (t->shape.collision_height > 0) {
             m.text += std::format("collision_height = {}\n", t->shape.collision_height);
         }
-        for (const BakedElement& e : bake_elements(*t)) {
-            m.text += std::format("\n[[element]]\nname = {}\nfrom = [{}, {}, {}]\nto = [{}, {}, {}]\n"
-                                  "faces = {{ all = {{ texture = {} }} }}\n",
-                                  quoted(e.name), e.from.x, e.from.y, e.from.z, e.to.x, e.to.y, e.to.z,
-                                  quoted("#" + e.slot));
+        const std::vector<BakedElement> elements = bake_elements(*t);
+        std::map<std::string, SlotPictures> used;
+        for (const BakedElement& e : elements) {
+            used.emplace(e.slot, picture(e.slot));
+        }
+        m.text += "\n[textures]\n";
+        for (const auto& [slot, p] : used) {
+            m.text += std::format("{} = {}\n", slot, quoted("../textures/" + p.side + ".png"));
+            if (p.end != p.side) {
+                m.text += std::format("{}_end = {}\n", slot, quoted("../textures/" + p.end + ".png"));
+            }
+        }
+        for (const BakedElement& e : elements) {
+            const SlotPictures& p = used.at(e.slot);
+            const std::string end = quoted("#" + e.slot + "_end");
+            m.text += std::format(
+                "\n[[element]]\nname = {}\nfrom = [{}, {}, {}]\nto = [{}, {}, {}]\n"
+                "faces = {{ all = {{ texture = {} }}{} }}\n",
+                quoted(e.name), e.from.x, e.from.y, e.from.z, e.to.x, e.to.y, e.to.z, quoted("#" + e.slot),
+                p.end == p.side
+                    ? ""
+                    : std::format(", up = {{ texture = {} }}, down = {{ texture = {} }}", end, end));
             const i32 lo[3] = {e.from.x, e.from.y, e.from.z}, hi[3] = {e.to.x, e.to.y, e.to.z};
             constexpr Dir kFaces[3][2] = {{West, East}, {Down, Up}, {North, South}};
             std::string cull;
@@ -809,6 +920,9 @@ std::vector<BakedFile> bake_family(const Family& f, const BlockSet& set) {
         files.push_back(std::move(m));
     }
     files.insert(files.begin(), std::move(types));
+    for (auto& [name, png] : pictures) {
+        files.push_back({"textures/" + name + ".png", std::move(png)});
+    }
     return files;
 }
 

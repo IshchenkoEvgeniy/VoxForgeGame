@@ -161,6 +161,23 @@ class VoxelWorld {
     // Fills the loaded part of `box`. Returns true if the whole box is loaded.
     bool fill_box(const IBox& box, ChannelId ch, u32 value);
 
+    // For whoever draws the world: chunks whose blocks changed or that came or went since the last
+    // call, by key, each once. The first call, and one after far too many changes, returns true:
+    // look at everything again. Nothing is remembered before the first call. Main thread.
+    struct ChunkChange {
+        u64 key;
+        u32 near; // bit (dy + 1) * 9 + (dz + 1) * 3 + dx + 1: a change touches this neighbour
+        u32 lit;  // the same for neighbours that light from the change can reach (15 voxels)
+    };
+    static constexpr u32 kAllNear = (1u << 27) - 1;
+    bool take_changes(std::vector<ChunkChange>* out);
+    // `box`: what changed inside the chunk.
+    void mark_changed(IVec3 chunk, const voxel::LocalBox& box = {0, 0, 0, 31, 31, 31}) {
+        if (m_tracking) {
+            mark(chunk, box);
+        }
+    }
+
     usize memory_bytes() const;
     // Contents of the saved (not derived) channels, loaded and parked. Independent of storage and edit
     // history; chunks that hold only defaults do not count.
@@ -172,6 +189,7 @@ class VoxelWorld {
         std::unique_ptr<Chunk> chunk;
     };
     u32 add_slot(std::unique_ptr<Chunk> chunk);
+    void mark(IVec3 chunk, const voxel::LocalBox& box);
     void release_slot(u32 slot);
     const Chunk* chunk_at(IVec3 chunk) const;
     Chunk* chunk_at(IVec3 chunk);
@@ -181,7 +199,9 @@ class VoxelWorld {
     std::vector<Slot> m_slots;
     std::vector<u32> m_free;
     std::map<u64, std::unique_ptr<Chunk>> m_parked;
-    std::unordered_map<u64, u32> m_by_key; // never iterated for results: see sorted_chunks
+    bool m_tracking = false, m_all_changed = false;
+    std::unordered_map<u64, ChunkChange> m_changed; // bounded by kMaxTracked
+    std::unordered_map<u64, u32> m_by_key;          // never iterated for results: see sorted_chunks
 };
 
 template <class F> void VoxelWorld::for_loaded(const IBox& box, F&& fn) const {

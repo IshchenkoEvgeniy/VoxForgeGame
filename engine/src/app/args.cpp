@@ -17,6 +17,7 @@ const char* usage() {
     return "usage: vfhost [options]\n"
            "  --game <path>             game module (game_*.dll)\n"
            "  --content <dir>           content pack folder with pack.toml (repeatable)\n"
+           "  --world <terrain>         start in a new world of this terrain; it grows around the camera\n"
            "  --headless                run without a window\n"
            "  --editor [file]           model editor: opens a model, .vox, stand, block model or .bbmodel\n"
            "  --fast                    tick as fast as possible (headless)\n"
@@ -71,6 +72,12 @@ bool parse_args(const std::vector<std::string>& argv, LaunchArgs* out, std::stri
                 return false;
             }
             out->content.push_back(*v);
+        } else if (a == "--world") {
+            const std::string* v = value("--world");
+            if (!v) {
+                return false;
+            }
+            out->world = *v;
         } else if (a == "--editor") {
             out->editor = true;
             if (i + 1 < argv.size() && argv[i + 1].rfind("--", 0) != 0) {

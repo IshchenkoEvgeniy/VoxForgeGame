@@ -21,7 +21,11 @@ bool load_voxel_content(VfEngine& e, std::span<const std::string> packs) {
         }
     }
     if (errors.empty() && world::load_voxel_types(loaded, &e.voxels.registry, &errors) &&
-        worldgen::load_terrains(loaded, e.voxels.registry, &e.voxels.terrains, &errors)) {
+        worldgen::load_terrains(loaded, e.voxels.registry, &e.voxels.terrains, &errors) &&
+        e.voxels.blocks.load(loaded, e.voxels.registry, &errors)) {
+        for (const std::string& w : e.voxels.blocks.warnings()) {
+            VF_WARN("content", "{}", w);
+        }
         if (!packs.empty()) {
             VF_INFO("content", "{} content pack(s): {} voxel types, {} states, {} terrains", packs.size(),
                     e.voxels.registry.types().size(), e.voxels.registry.state_count(),
@@ -66,7 +70,23 @@ world::EditStats apply_voxel_edits(VfEngine& e, std::span<const world::EditBuffe
             v.logs[phase].clear(); // the subscribers are gone (hot reload)
         }
     }
-    const world::EditStats stats = v.applier.apply(v.world, buffers, {targets, count}, &e.jobs);
+    const bool rules = v.blocks.has_rules();
+    if (rules) {
+        static_assert(VF_PHASE_END_TICK + 1 <= world::EditApplier::kMaxLogs);
+        targets[count++] = {&v.rule_log, u64{1} << world::kBlocks};
+    }
+    world::EditStats stats = v.applier.apply(v.world, buffers, {targets, count}, &e.jobs);
+    for (u32 round = 0; rules && round < blocks::kMaxRuleRounds; ++round) {
+        v.rule_edits.clear();
+        v.blocks.settle(v.world, v.rule_log, &v.rule_edits);
+        v.rule_log.clear();
+        if (v.rule_edits.empty()) {
+            break;
+        }
+        const world::EditBuffer* list[] = {&v.rule_edits};
+        stats.settled += v.applier.apply(v.world, list, {targets, count}, &e.jobs).changed;
+    }
+    v.rule_log.clear();
     v.changed_total += stats.changed;
     v.not_loaded_total += stats.not_loaded;
     return stats;
