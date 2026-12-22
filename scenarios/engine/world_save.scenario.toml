@@ -1,0 +1,80 @@
+description = "World saves: edit, save, spoil, load; incremental and background saves; errors keep the world"
+
+[setup]
+game = "none"
+args = ["--content", "engine/tests/content/core"]
+commands = [
+    { cmd = "world.create_chunks", args = { box = [[-32, 0, -32], [32, 32, 32]] } },
+    { cmd = "world.fill_box", args = { box = [[-32, 0, -32], [32, 2, 32]], state = "core:granite" } },
+    { cmd = "world.set_voxels", args = { voxels = [{ pos = [-5, 9, 7], state = "core:log[axis=x]" }] } },
+]
+
+[[step]]
+cmd = "world.save"
+expect_error = "give 'path'"
+
+[[step]]
+cmd = "world.save"
+args = { path = "target/scenario-files/world_save", overwrite = true }
+expect = { chunks = 4, regions = 4, running = false }
+
+[[step]]
+cmd = "world.save_status"
+expect = { running = false, unsaved_chunks = 0, last = { ok = true, chunks = 4 } }
+
+# Only the changed chunk is written.
+[[step]]
+cmd = "world.fill_box"
+args = { box = [[0, 0, 0], [4, 4, 4]], state = "core:basalt" }
+expect = { changed = 64 }
+
+[[step]]
+cmd = "world.save"
+expect = { chunks = 1, regions = 1 }
+
+# Spoil the world, then go back.
+[[step]]
+cmd = "world.fill_box"
+args = { box = [[-32, 0, -32], [32, 32, 32]], state = "core:air" }
+
+[[step]]
+cmd = "world.create_chunks"
+args = { box = [[100, 0, 0], [101, 1, 1]] }
+
+[[step]]
+cmd = "world.load"
+args = { path = "target/scenario-files/nothing_here" }
+expect_error = "no save in"
+
+[[step]]
+cmd = "world.load"
+args = { path = "target/scenario-files/world_save" }
+expect = { name = "world_save", chunks = 4, missing = { count = 0 } }
+
+[[step]]
+cmd = "world.find_voxels"
+args = { type = "core:granite", limit = 0 }
+expect = { count = 8160 }
+
+[[step]]
+cmd = "world.get_voxels"
+args = { box = [[-6, 8, 6], [-4, 10, 8]] }
+expect = { total = 1, voxels = [{ pos = [-5, 9, 7], state = "core:log[axis=x]" }] }
+
+# In the background while the simulation runs.
+[[step]]
+cmd = "world.set_voxels"
+args = { voxels = [{ pos = [1, 20, 1], state = "core:basalt" }] }
+
+[[step]]
+cmd = "world.save"
+args = { background = true }
+expect = { running = true, chunks = 1 }
+
+[[step]]
+run_until = { query = "world.save_status", expect = { running = false, unsaved_chunks = 0, last = { ok = true, chunks = 1 } }, max_ticks = 5000, every = 10 }
+
+[[assert]]
+query = "world.find_voxels"
+args = { type = "core:basalt", limit = 0 }
+expect = { count = 65 }

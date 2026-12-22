@@ -55,7 +55,11 @@ ChannelData& Chunk::for_write(const ChannelRegistry& channels, ChannelId ch) {
         m_channels.resize(ch + 1);
     }
     if (!m_channels[ch]) {
-        m_channels[ch] = std::make_unique<ChannelData>(channels[ch]);
+        m_channels[ch] = std::make_shared<ChannelData>(channels[ch]);
+    } else if (m_channels[ch].use_count() > 1) {
+        m_channels[ch] = std::make_shared<ChannelData>(*m_channels[ch]); // a save still reads the old one
+    } else {
+        std::atomic_thread_fence(std::memory_order_acquire); // pairs with the release by the save
     }
     return *m_channels[ch];
 }
@@ -72,8 +76,11 @@ u32 Chunk::exchange(const ChannelRegistry& channels, ChannelId ch, u32 idx, u32 
         return value;
     }
     const u32 old = for_write(channels, ch).exchange(idx, value);
-    if (old != value && value == channels[ch].default_value) {
-        drop_if_default(ch);
+    if (old != value) {
+        touched(channels, ch);
+        if (value == channels[ch].default_value) {
+            drop_if_default(ch);
+        }
     }
     return old;
 }
@@ -84,6 +91,9 @@ u32 Chunk::fill(const ChannelRegistry& channels, ChannelId ch, const voxel::Loca
         return 0;
     }
     const u32 changed = for_write(channels, ch).fill(box, value);
+    if (changed > 0) {
+        touched(channels, ch);
+    }
     if (value == channels[ch].default_value) {
         drop_if_default(ch);
     }
@@ -98,6 +108,11 @@ u32 Chunk::count_equal(const ChannelRegistry& channels, ChannelId ch, const voxe
     return value == channels[ch].default_value
                ? (box.x1 - box.x0 + 1u) * (box.y1 - box.y0 + 1u) * (box.z1 - box.z0 + 1u)
                : 0;
+}
+
+void Chunk::assign(const ChannelRegistry& channels, ChannelId ch, const u32* values) {
+    for_write(channels, ch).assign(values);
+    drop_if_default(ch);
 }
 
 usize Chunk::memory_bytes() const {
@@ -136,8 +151,8 @@ ChunkHandle VoxelWorld::create_chunk(IVec3 c) {
             m_free.pop_back();
         }
         Slot& s = m_slots[it->second];
-        s.chunk = std::make_unique<Chunk>();
-        s.chunk->m_coord = c;
+        s.chunk = std::make_unique<Chunk>(c);
+        s.chunk->set_unsaved(true); // a save remembers which chunks exist
     }
     return {it->second, m_slots[it->second].generation};
 }
@@ -153,6 +168,24 @@ bool VoxelWorld::remove_chunk(ChunkHandle h) {
     if (++s.generation != 0) { // a slot whose generations ran out is retired
         m_free.push_back(h.slot);
     }
+    return true;
+}
+
+void VoxelWorld::clear() {
+    for (const ChunkHandle h : sorted_chunks()) {
+        (void)remove_chunk(h);
+    }
+}
+
+bool VoxelWorld::insert_chunk(std::unique_ptr<Chunk> chunk) {
+    if (find_chunk(chunk->coord()).valid()) {
+        return false;
+    }
+    const ChunkHandle h = create_chunk(chunk->coord());
+    if (!h.valid()) {
+        return false;
+    }
+    m_slots[h.slot].chunk = std::move(chunk);
     return true;
 }
 

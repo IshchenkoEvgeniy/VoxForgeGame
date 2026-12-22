@@ -295,6 +295,7 @@ int run_loop(VfEngine& e) {
                 }
             }
         }
+        poll_world_save(e, false);
         if (rpc_on) {
             rpc::process_requests(e, e.rpc, kMaxRpcRequestsPerFrame); // between ticks
             update_time_resource(e);
@@ -497,6 +498,7 @@ int engine_run() {
     }
 
     stop_rpc(e);
+    poll_world_save(e, true); // a background save is finished, never cut off
     e.game.unload(e);
     e.journal.close();
     if (e.editor) {

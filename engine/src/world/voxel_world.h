@@ -7,6 +7,7 @@
 #include "world/channel.h"
 #include "world/voxel_registry.h"
 
+#include <atomic>
 #include <memory>
 #include <string>
 #include <unordered_map>
@@ -34,6 +35,8 @@ struct ChunkHandle {
 // chunks may be written from different threads; one chunk has one writer at a time.
 class Chunk {
   public:
+    explicit Chunk(IVec3 coord) : m_coord(coord) {}
+
     IVec3 coord() const { return m_coord; } // in chunks, not voxels
 
     u32 get(const ChannelRegistry& channels, ChannelId ch, u32 idx) const;
@@ -53,15 +56,30 @@ class Chunk {
     const ChannelData* channel(ChannelId ch) const {
         return ch < m_channels.size() ? m_channels[ch].get() : nullptr;
     }
+    // Shares the channel with a background save: the chunk copies it before the next write.
+    std::shared_ptr<const ChannelData> share(ChannelId ch) const {
+        return ch < m_channels.size() ? m_channels[ch] : nullptr;
+    }
+    // Replaces a channel by kBrickVolume values (loading). Does not make the chunk unsaved.
+    void assign(const ChannelRegistry& channels, ChannelId ch, const u32* values);
     usize memory_bytes() const;
 
+    // Saved channels changed since the last save.
+    bool unsaved() const { return m_unsaved.load(std::memory_order_relaxed); }
+    void set_unsaved(bool v) { m_unsaved.store(v, std::memory_order_relaxed); }
+
   private:
-    friend class VoxelWorld;
     ChannelData& for_write(const ChannelRegistry& channels, ChannelId ch);
     void drop_if_default(ChannelId ch);
+    void touched(const ChannelRegistry& channels, ChannelId ch) {
+        if (!unsaved() && !channels[ch].derived) {
+            set_unsaved(true);
+        }
+    }
 
     IVec3 m_coord;
-    std::vector<std::unique_ptr<ChannelData>> m_channels;
+    std::vector<std::shared_ptr<ChannelData>> m_channels;
+    std::atomic<bool> m_unsaved{false}; // atomic: channels of one chunk are edited in parallel
 };
 
 class VoxelWorld {
@@ -82,6 +100,9 @@ class VoxelWorld {
     // handle outside of the world.
     ChunkHandle create_chunk(IVec3 chunk);
     bool remove_chunk(ChunkHandle h);
+    void clear(); // unloads everything, old handles stop resolving
+    // Adds a loaded chunk; its place must be free and inside the world.
+    [[nodiscard]] bool insert_chunk(std::unique_ptr<Chunk> chunk);
     ChunkHandle find_chunk(IVec3 chunk) const; // invalid if not loaded
     // The pointer is valid until the chunk is removed: do not keep it, keep the handle.
     Chunk* resolve(ChunkHandle h);

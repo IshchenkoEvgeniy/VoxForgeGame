@@ -65,7 +65,7 @@ ECS (фаза 2): `ecs.components`, `ecs.query`, `entity.inspect/spawn/set/remov
 `systems.list`, события `events.list/read/send`.
 Воксельный мир (фаза 4, W2–W3): паки типов — `vfhost --content <папка>` (можно несколько раз); `world.create_chunks` (без
 загруженных чанков правки невозможны), `world.fill_box/set_voxels`, `world.get_voxels/find_voxels/raycast/stats/voxel_types`,
-`view.ascii_slice`; область — `box: [[min],[max]]`, max не включается. Из Rust: `ctx.voxels()`, `ctx.voxels_mut()`,
+`view.ascii_slice`; сохранения вокселей (без сущностей и ресурсов) — `world.save/load/save_status`; область — `box: [[min],[max]]`, max не включается. Из Rust: `ctx.voxels()`, `ctx.voxels_mut()`,
 `app.channel`, `app.on_voxel_change`.
 Модели (фаза 3, E0): `model.new/list/close`, `model.palette.*`, `model.part.*`, правка
 `model.set_voxels/fill_box/primitive/line/flood_fill/paint`, зрение текстом
@@ -86,7 +86,7 @@ ECS (фаза 2): `ecs.components`, `ecs.query`, `entity.inspect/spawn/set/remov
 `%APPDATA%/VoxForge/keymap.toml`; F3 в окне запускает любую команду из `cmd.list` с формой из её схемы. Автосейв редактора —
 `%APPDATA%/VoxForge/autosave/`, после падения окно предлагает восстановить модели.
 Профилирование: `profiler.tick_stats` (время тика), `profiler.frame_stats` (кадры вьюпорта).
-Появятся позже (см. `docs/roadmap.md`): генерация и сохранение мира, реплеи.
+Появятся позже (см. `docs/roadmap.md`): генерация мира, сохранение сущностей и ресурсов, реплеи.
 Если команды ещё нет, так и скажите: полный список существующих — `cmd.list`.
 
 ## Как проверять свою работу в движке

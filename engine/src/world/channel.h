@@ -59,6 +59,8 @@ class ChannelData {
     // Values of `count` voxels from `idx` on, inside one row along X.
     void read_row(u32 idx, u32 count, u32* out) const;
     u32 count_equal(const voxel::LocalBox& box, u32 value) const;
+    // Replaces all values (voxel::local_index order) with the most compact storage.
+    void assign(const u32* values);
     // The palette storage, or nullptr for dense and sparse channels.
     const voxel::Brick* brick() const {
         return m_storage == ChannelStorage::Paletted || m_storage == ChannelStorage::Bitset ? &m_brick

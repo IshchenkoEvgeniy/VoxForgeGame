@@ -280,7 +280,111 @@ VfResult world_set_voxels(VfEngine& e, yyjson_val* p, JsonWriter& out, std::stri
     return apply_command_edits(e, buffer, out);
 }
 
+VfResult world_save(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* error) {
+    std::string_view path;
+    bool overwrite = false, background = false;
+    if (!check_keys(p, {"path", "overwrite", "background"}, error) ||
+        !params::get_str(p, "path", &path, error, false) ||
+        !params::get_bool(p, "overwrite", false, &overwrite, error) ||
+        !params::get_bool(p, "background", false, &background, error)) {
+        return VF_ERR_INVALID_ARG;
+    }
+    if (const VfResult r = start_world_save(e, path, overwrite, background, error); r != VF_OK) {
+        return r;
+    }
+    const WorldSaveState& s = e.voxels.save;
+    out.begin_object();
+    out.key("path");
+    out.string(background ? s.job->request.dir : s.dir);
+    out.key("running");
+    out.boolean(background);
+    out.key("chunks"); // written: only those that changed since the last save
+    out.u64(background ? s.job->snapshot.chunks.size() : s.last.chunks);
+    if (!background) {
+        out.key("regions");
+        out.u64(s.last.regions);
+        out.key("bytes");
+        out.u64(s.last.bytes);
+    }
+    out.end_object();
+    return VF_OK;
+}
+
+VfResult world_load(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* error) {
+    std::string_view path;
+    bool allow_missing = false;
+    if (!check_keys(p, {"path", "allow_missing"}, error) || !params::get_str(p, "path", &path, error, true) ||
+        !params::get_bool(p, "allow_missing", false, &allow_missing, error)) {
+        return VF_ERR_INVALID_ARG;
+    }
+    std::vector<std::string> missing;
+    world::SaveManifest m;
+    if (const VfResult r = load_world(e, path, allow_missing, &missing, &m, error); r != VF_OK) {
+        return r;
+    }
+    out.begin_object();
+    out.key("name");
+    out.string(m.name);
+    out.key("chunks");
+    out.u64(e.voxels.world.chunk_count());
+    out.key("saved_tick");
+    out.u64(m.tick);
+    out.key("saved_seed");
+    out.string(std::to_string(m.seed));
+    out.key("missing");
+    out.begin_array();
+    for (const std::string& name : missing) {
+        out.string(name);
+    }
+    out.end_array();
+    out.end_object();
+    return VF_OK;
+}
+
 // ---- queries ----
+
+VfResult world_save_status(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* error) {
+    if (!check_keys(p, {}, error)) {
+        return VF_ERR_INVALID_ARG;
+    }
+    poll_world_save(e, false);
+    const WorldSaveState& s = e.voxels.save;
+    u64 unsaved = 0;
+    for (const world::ChunkHandle h : e.voxels.world.sorted_chunks()) {
+        unsaved += e.voxels.world.resolve(h)->unsaved();
+    }
+    out.begin_object();
+    out.key("path");
+    s.dir.empty() ? out.null() : out.string(s.dir);
+    out.key("running");
+    out.boolean(s.job != nullptr);
+    out.key("unsaved_chunks");
+    out.u64(unsaved);
+    out.key("last");
+    if (!s.has_last) {
+        out.null();
+    } else {
+        out.begin_object();
+        out.key("ok");
+        out.boolean(s.last_error.empty());
+        if (!s.last_error.empty()) {
+            out.key("error");
+            out.string(s.last_error);
+        } else {
+            out.key("chunks");
+            out.u64(s.last.chunks);
+            out.key("regions");
+            out.u64(s.last.regions);
+            out.key("bytes");
+            out.u64(s.last.bytes);
+        }
+        out.key("ms");
+        out.f64(s.last_ms);
+        out.end_object();
+    }
+    out.end_object();
+    return VF_OK;
+}
 
 VfResult world_get_voxels(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* error) {
     IBox box;
@@ -781,6 +885,22 @@ void register_world_commands(VfEngine& e) {
          R"(},"required":["pos"],"additionalProperties":false}},)" VF_CHANNEL_SCHEMA
          R"(},"required":["voxels"],"additionalProperties":false})",
          world_set_voxels},
+        {"world.save", CmdKind::Command, kEdit,
+         "Saves the voxels of the world into a folder; after the first time only changed chunks are written. "
+         "Without 'path' saves where the world was saved or loaded last. An interrupted save leaves the "
+         "previous one intact. background: true returns at once, see world.save_status. Entities and game "
+         "resources are not saved yet.",
+         R"({"type":"object","properties":{"path":{"type":"string","description":"folder of the save, e.g. \"saves/my_world\""},"overwrite":{"type":"boolean","default":false,"description":"replace another save in this folder"},"background":{"type":"boolean","default":false}},"additionalProperties":false})",
+         world_save},
+        {"world.load", CmdKind::Command, kEdit,
+         "Replaces the voxels of the world by a save; on any error the running world stays. Entities, "
+         "resources, tick and seed of the engine do not change. Voxel subscribers get no changes for it.",
+         R"({"type":"object","properties":{"path":{"type":"string","description":"folder of the save"},"allow_missing":{"type":"boolean","default":false,"description":"read voxel states that are not in the loaded content as air and drop unknown channels instead of failing"}},"required":["path"],"additionalProperties":false})",
+         world_load},
+        {"world.save_status", CmdKind::Query, VF_CMD_FLAG_AI_EXPOSED,
+         "The folder of the world, the number of unsaved chunks, whether a background save runs and how "
+         "the last save ended.",
+         kNoParams, world_save_status},
         {"world.get_voxels", CmdKind::Query, VF_CMD_FLAG_AI_EXPOSED,
          "Voxels of a box (up to 2^18) that differ from the channel default (air), ordered by y, z, x. "
          "`loaded` is false if a part of the box is not loaded.",

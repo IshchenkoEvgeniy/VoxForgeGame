@@ -90,7 +90,10 @@
 | [`world.find_voxels`](#worldfind_voxels) | query | engine | Counts voxels of a type (any state) or of one exact state in a box or in the whole loaded world. Returns `count`, their `bounds` and the first `limit` positions. |
 | [`world.get_voxels`](#worldget_voxels) | query | engine | Voxels of a box (up to 2^18) that differ from the channel default (air), ordered by y, z, x. `loaded` is false if a part of the box is not loaded. |
 | [`world.hash`](#worldhash) | query | engine | Deterministic hash of the world state (saved components of all entities, game resources and saved voxel channels). Equal seeds and command journals must give equal hashes. |
+| [`world.load`](#worldload) | command | engine | Replaces the voxels of the world by a save; on any error the running world stays. Entities, resources, tick and seed of the engine do not change. Voxel subscribers get no changes for it. |
 | [`world.raycast`](#worldraycast) | query | engine | First voxel on a ray that is neither air nor fluid, with the face the ray enters. Chunks that are not loaded count as air. |
+| [`world.save`](#worldsave) | command | engine | Saves the voxels of the world into a folder; after the first time only changed chunks are written. Without 'path' saves where the world was saved or loaded last. An interrupted save leaves the previous one intact. background: true returns at once, see world.save_status. Entities and game resources are not saved yet. |
+| [`world.save_status`](#worldsave_status) | query | engine | The folder of the world, the number of unsaved chunks, whether a background save runs and how the last save ended. |
 | [`world.set_voxels`](#worldset_voxels) | command | engine | Writes single voxels, up to 65536 per call; the last write of a voxel wins. Returns how many writes changed a voxel. Fails without changes if a voxel is not loaded. |
 | [`world.stats`](#worldstats) | query | engine | Loaded chunks and their bounds, memory, non-air voxels, edit counters and the voxel channels. |
 | [`world.voxel_types`](#worldvoxel_types) | query | engine | Voxel types of the loaded content packs with their properties, flags and slice symbols. |
@@ -1085,6 +1088,17 @@ Deterministic hash of the world state (saved components of all entities, game re
 
 Без параметров.
 
+## `world.load`
+
+Replaces the voxels of the world by a save; on any error the running world stays. Entities, resources, tick and seed of the engine do not change. Voxel subscribers get no changes for it.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed, dev_only, cheat
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `allow_missing` | boolean | `false` | read voxel states that are not in the loaded content as air and drop unknown channels instead of failing |
+| `path` | string | **обязателен** | folder of the save |
+
 ## `world.raycast`
 
 First voxel on a ray that is neither air nor fluid, with the face the ray enters. Chunks that are not loaded count as air.
@@ -1096,6 +1110,26 @@ First voxel on a ray that is neither air nor fluid, with the face the ray enters
 | `dir` | array of number | **обязателен** | direction, any length |
 | `max_distance` | number | `256` |  |
 | `origin` | array of number | **обязателен** |  |
+
+## `world.save`
+
+Saves the voxels of the world into a folder; after the first time only changed chunks are written. Without 'path' saves where the world was saved or loaded last. An interrupted save leaves the previous one intact. background: true returns at once, see world.save_status. Entities and game resources are not saved yet.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed, dev_only, cheat
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `background` | boolean | `false` |  |
+| `overwrite` | boolean | `false` | replace another save in this folder |
+| `path` | string | — | folder of the save, e.g. "saves/my_world" |
+
+## `world.save_status`
+
+The folder of the world, the number of unsaved chunks, whether a background save runs and how the last save ended.
+
+Вид: query · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+Без параметров.
 
 ## `world.set_voxels`
 

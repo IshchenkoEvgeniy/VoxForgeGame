@@ -3010,6 +3010,36 @@
     },
     {
       "cost": "cheap",
+      "doc": "Replaces the voxels of the world by a save; on any error the running world stays. Entities, resources, tick and seed of the engine do not change. Voxel subscribers get no changes for it.",
+      "flags": [
+        "ai_exposed",
+        "dev_only",
+        "cheat"
+      ],
+      "kind": "command",
+      "name": "world.load",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "allow_missing": {
+            "default": false,
+            "description": "read voxel states that are not in the loaded content as air and drop unknown channels instead of failing",
+            "type": "boolean"
+          },
+          "path": {
+            "description": "folder of the save",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
       "doc": "First voxel on a ray that is neither air nor fluid, with the face the ray enters. Chunks that are not loaded count as air.",
       "flags": [
         "ai_exposed"
@@ -3048,6 +3078,52 @@
           "origin",
           "dir"
         ],
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Saves the voxels of the world into a folder; after the first time only changed chunks are written. Without 'path' saves where the world was saved or loaded last. An interrupted save leaves the previous one intact. background: true returns at once, see world.save_status. Entities and game resources are not saved yet.",
+      "flags": [
+        "ai_exposed",
+        "dev_only",
+        "cheat"
+      ],
+      "kind": "command",
+      "name": "world.save",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "background": {
+            "default": false,
+            "type": "boolean"
+          },
+          "overwrite": {
+            "default": false,
+            "description": "replace another save in this folder",
+            "type": "boolean"
+          },
+          "path": {
+            "description": "folder of the save, e.g. \"saves/my_world\"",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "The folder of the world, the number of unsaved chunks, whether a background save runs and how the last save ended.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "query",
+      "name": "world.save_status",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {},
         "type": "object"
       }
     },

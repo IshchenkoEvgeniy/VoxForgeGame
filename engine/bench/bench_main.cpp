@@ -99,6 +99,7 @@ struct Bench {
     std::vector<VfVoxelEdit> edits;
     std::vector<u32> values;
     u64 changes = 0;
+    vf::world::WorldSnapshot snapshot;
 
     explicit Bench(u32 threads) {
         e.jobs.start(threads);
@@ -316,6 +317,24 @@ void bench_world(Bench& b) {
     (void)vf::apply_voxel_edits(b.e, list);
 }
 
+// 16 x 8 x 16 chunks, all of them with several states.
+void bench_big_world(Bench& b) {
+    bench_world(b);
+    vf::world::VoxelWorld& w = b.e.voxels.world;
+    for (int i = 0; i < 2048; ++i) {
+        (void)w.create_chunk({i % 16, i / 256, i / 16 % 16});
+    }
+    vf::world::EditBuffer edits;
+    for (int i = 0; i < 2048 * 16; ++i) {
+        const u32 at = (static_cast<u32>(i) * 2654435761u) >> 6; // 26 bits: 512 x 256 x 512 voxels
+        const vf::IVec3 p{static_cast<int>(at & 511), static_cast<int>(at >> 18),
+                          static_cast<int>(at >> 9 & 511)};
+        edits.fill({{p, p + vf::IVec3{5, 5, 5}}, vf::world::kBlocks, 1 + static_cast<u32>(i % 9)});
+    }
+    const vf::world::EditBuffer* list[] = {&edits};
+    (void)vf::apply_voxel_edits(b.e, list);
+}
+
 // 10k scattered edits per tick: every edit changes its voxel (the value depends on the tick).
 VfResult sys_edit_voxels(VfSystemCtx* ctx, const VfIter* it, void* user) {
     Bench& b = bench(user);
@@ -439,6 +458,31 @@ std::vector<Case> cases() {
              (void)api().voxels_read_box(&ctx, {{10, 10, 10}, {74, 74, 74}}, VF_CHANNEL_BLOCKS,
                                          b.values.data(), b.values.size());
          }},
+        {"world.snapshot_2k", "main-thread part of a save: snapshot of 2048 changed chunks", 1.0,
+         [](Bench& b) { bench_big_world(b); },
+         [](Bench& b, u64) { return b.changes == 2048 && b.e.voxels.world.chunk_count() == 2048; },
+         [](Bench& b) { b.changes = vf::world::take_snapshot(b.e.voxels.world, true).chunks.size(); }},
+        {"world.encode_region", "one region file of 512 chunks (background thread): palettes, zstd level 3",
+         0,
+         [](Bench& b) {
+             bench_big_world(b);
+             b.snapshot = vf::world::take_snapshot(b.e.voxels.world, true);
+         },
+         [](Bench& b, u64) { return b.text.size() > 100000 && b.changes == 512; },
+         [](Bench& b) {
+             std::vector<const vf::world::ChunkSnapshot*> chunks;
+             for (const vf::world::ChunkSnapshot& c : b.snapshot.chunks) {
+                 if (vf::world::region_of(c.coord) == vf::IVec3{0, 0, 0}) {
+                     chunks.push_back(&c);
+                 }
+             }
+             u32 total = 0;
+             std::string error;
+             (void)vf::world::encode_region({&b.e.voxels.registry, b.snapshot.channels}, {0, 0, 0}, chunks,
+                                            "", &b.text, &total, &error);
+             b.changes = total;
+         },
+         20, 2},
         {"model.brush_r8_256",
          "model.brush, sphere radius 8, one stamp on the surface of a 256^3 model through the "
          "command (params, undo step with zstd delta)",

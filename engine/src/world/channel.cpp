@@ -241,6 +241,29 @@ u32 ChannelData::count_equal(const voxel::LocalBox& box, u32 value) const {
     return n;
 }
 
+void ChannelData::assign(const u32* values) {
+    if (brick()) {
+        std::vector<u16> narrow(voxel::kBrickVolume);
+        for (u32 i = 0; i < voxel::kBrickVolume; ++i) {
+            narrow[i] = static_cast<u16>(values[i]);
+        }
+        m_brick.assign(narrow.data());
+        return;
+    }
+    m_dense.clear();
+    m_sparse.clear();
+    m_differs = 0;
+    for (u32 i = 0; i < voxel::kBrickVolume; ++i) {
+        if (values[i] != m_default) {
+            if (m_storage == ChannelStorage::Sparse) {
+                m_sparse.push_back({static_cast<u16>(i), values[i]});
+            } else {
+                (void)exchange(i, values[i]);
+            }
+        }
+    }
+}
+
 bool ChannelData::is_default() const {
     switch (m_storage) {
     case ChannelStorage::Dense:

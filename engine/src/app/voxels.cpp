@@ -1,7 +1,9 @@
 #include "app/voxels.h"
 
 #include "app/engine.h"
+#include "core/assert.h"
 #include "core/log.h"
+#include "platform/platform.h"
 #include "voxel/volume.h"
 
 #include <format>
@@ -46,6 +48,133 @@ world::EditStats apply_voxel_edits(VfEngine& e, std::span<const world::EditBuffe
     v.changed_total += stats.changed;
     v.not_loaded_total += stats.not_loaded;
     return stats;
+}
+
+namespace {
+
+void finish_save(VfEngine& e, SaveJob& job) {
+    WorldSaveState& s = e.voxels.save;
+    s.has_last = true;
+    s.last_ms = static_cast<f64>(job.finished_ns - job.started_ns) / 1e6;
+    s.last_error = job.ok ? std::string() : job.error;
+    if (!job.ok) {
+        world::mark_unsaved(e.voxels.world, job.snapshot);
+        return;
+    }
+    s.dir = job.request.dir;
+    s.name = job.request.meta.name;
+    s.generation = job.result.manifest.generation;
+    s.last = std::move(job.result);
+    VF_INFO("world", "saved {} chunks in {} regions to {} ({} bytes, {:.0f} ms)", s.last.chunks,
+            s.last.regions, s.dir, s.last.bytes, s.last_ms);
+}
+
+void run_save(SaveJob& job, jobs::Pool* pool) {
+    job.ok = world::write_save(job.request, job.snapshot, pool, &job.result, &job.error);
+    job.finished_ns = platform::now_ns();
+}
+
+} // namespace
+
+void poll_world_save(VfEngine& e, bool wait) {
+    WorldSaveState& s = e.voxels.save;
+    if (!s.job) {
+        return;
+    }
+    if (wait) {
+        e.jobs.wait(s.job->handle);
+    } else if (!e.jobs.done(s.job->handle)) {
+        return;
+    }
+    const std::unique_ptr<SaveJob> job = std::move(s.job);
+    finish_save(e, *job);
+    if (!job->ok) {
+        VF_ERROR("world", "saving to {} failed: {}", job->request.dir, job->error);
+    }
+}
+
+VfResult start_world_save(VfEngine& e, std::string_view dir, bool overwrite, bool background,
+                          std::string* error) {
+    WorldSaveState& s = e.voxels.save;
+    poll_world_save(e, !background);
+    if (s.job) {
+        *error = "a save is already running (world.save_status)";
+        return VF_ERR_WRONG_PHASE;
+    }
+    if (dir.empty() && s.dir.empty()) {
+        *error = "the world has no save yet: give 'path', a folder like \"saves/my_world\"";
+        return VF_ERR_INVALID_ARG;
+    }
+    auto job = std::make_unique<SaveJob>();
+    job->request.dir = dir.empty() ? s.dir : platform::path_absolute(dir);
+    while (job->request.dir.size() > 3 &&
+           (job->request.dir.back() == '\\' || job->request.dir.back() == '/')) {
+        job->request.dir.pop_back();
+    }
+    const bool same = job->request.dir == s.dir && !overwrite;
+    const std::string& path = job->request.dir;
+    job->request.meta.name = path.substr(path.find_last_of("/\\") + 1);
+    job->request.meta.seed = e.world_seed;
+    job->request.meta.tick = e.tick;
+    job->request.base_generation = same ? s.generation : 0;
+    job->request.overwrite = overwrite;
+    job->request.registry = &e.voxels.registry;
+    if (!same && !overwrite && platform::file_exists(path + "/" + std::string(world::kSaveManifest))) {
+        *error = path + " already holds a save: choose another path or use overwrite: true";
+        return VF_ERR_ALREADY_EXISTS;
+    }
+    job->started_ns = platform::now_ns();
+    job->snapshot = world::take_snapshot(e.voxels.world, !same);
+    if (background) {
+        s.job = std::move(job);
+        s.job->handle = e.jobs.spawn(
+            VF_PRIORITY_LOW, [](void* user) { run_save(*static_cast<SaveJob*>(user), nullptr); },
+            s.job.get());
+        return VF_OK;
+    }
+    run_save(*job, &e.jobs);
+    finish_save(e, *job);
+    if (!job->ok) {
+        *error = job->error;
+        return VF_ERR_UNKNOWN;
+    }
+    return VF_OK;
+}
+
+VfResult load_world(VfEngine& e, std::string_view dir, bool allow_missing, std::vector<std::string>* missing,
+                    world::SaveManifest* manifest, std::string* error) {
+    poll_world_save(e, true);
+    VoxelRuntime& v = e.voxels;
+    std::string path = platform::path_absolute(dir);
+    while (path.size() > 3 && (path.back() == '\\' || path.back() == '/')) {
+        path.pop_back();
+    }
+    if (!platform::file_exists(path + "/" + std::string(world::kSaveManifest))) {
+        *error = std::format("no save in {} ({} not found)", path, world::kSaveManifest);
+        return VF_ERR_NOT_FOUND;
+    }
+    world::LoadedWorld loaded;
+    const world::DecodeContext ctx{&v.registry, &v.channels, allow_missing};
+    if (!world::read_save(path, ctx, v.world.height(), &e.jobs, &loaded, error)) {
+        return VF_ERR_UNKNOWN;
+    }
+    v.world.clear();
+    for (world::ChangeLog& log : v.logs) {
+        log.clear(); // changes of the old world
+    }
+    for (std::unique_ptr<world::Chunk>& c : loaded.chunks) {
+        VF_VERIFY(v.world.insert_chunk(std::move(c)), "read_save checked the chunk coordinates");
+    }
+    v.save.dir = path;
+    v.save.name = loaded.manifest.name;
+    v.save.generation = loaded.manifest.generation;
+    VF_INFO("world", "loaded {} chunks from {}", v.world.chunk_count(), path);
+    for (const std::string& name : loaded.missing) {
+        VF_WARN("world", "{} is not known: read as air or dropped", name);
+    }
+    *missing = std::move(loaded.missing);
+    *manifest = std::move(loaded.manifest);
+    return VF_OK;
 }
 
 bool voxel_box(const VfIBox& in, i64 max_volume, IBox* out, std::string* error) {
