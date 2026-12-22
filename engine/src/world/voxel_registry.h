@@ -30,6 +30,33 @@ struct VoxelProperty {
     u32 default_index = 0;
 };
 
+// How a type is drawn (docs/architecture/05-rendering.md). Pictures are files of the content packs;
+// the simulation never reads any of this.
+struct VoxelLook {
+    // By face: +X -X +Y -Y +Z -Z (mesh::Face). Several pictures are variants, one is chosen per voxel.
+    // Empty: the flat colour.
+    std::vector<std::string> textures[6];
+    bool rotates = false; // the picture may be turned by quarters, chosen per voxel
+    std::string axis;     // property x|y|z that lays the block down: a log along its axis
+    bool has_color = false;
+    u8 color[3] = {0, 0, 0}; // sRGB; without one it comes from the name
+};
+
+// How a type behaves next to others: neighbour rules as written in the pack. blocks/world_blocks.h
+// checks and runs them (the closed set of blocks/rules.h).
+struct VoxelRule {
+    std::string type; // connect_sides, stair_corner, in_line, pair, orient
+    std::vector<std::string> tags;
+    bool full_face = false;
+    std::string property, facing, half, axis;
+};
+struct VoxelBehavior {
+    std::vector<std::string> tags;
+    u8 tag_sides = 0x0F; // north, east, south, west
+    std::string tall;    // property of the two halves of a pair
+    std::vector<VoxelRule> rules;
+};
+
 struct VoxelType {
     std::string name;                      // "core:granite"
     std::vector<VoxelProperty> properties; // sorted by name (build does it)
@@ -38,6 +65,8 @@ struct VoxelType {
     u8 light[3] = {0, 0, 0}; // emission, 0..15 per channel
     u8 light_filter = 15;    // light lost when passing through, 0..15
     char ascii = '#';        // symbol of view.ascii_slice
+    VoxelLook look;
+    VoxelBehavior behavior;
     // Assigned by VoxelRegistry::build.
     VoxelState first_state = 0;
     u32 state_count = 1;

@@ -80,6 +80,10 @@ void gather(const voxel::Volume& volume, IVec3 brick, Scratch* s) {
             }
         }
     }
+    gather(around, s);
+}
+
+void gather(const voxel::Brick* const (&around)[27], Scratch* s) {
     u16* vox = s->voxels;
     // Interior: one bulk decode, copied row by row (both layouts are X, then Z, then Y).
     if (const voxel::Brick* center = around[13]) {

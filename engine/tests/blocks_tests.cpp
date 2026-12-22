@@ -327,8 +327,24 @@ void family_tests(vf::test::Runner& t) {
     }
     VF_CHECK(t, bake_elements(*set.find("oak_fence")).size() == 9); // post and two rails to four sides
     const std::vector<BakedFile> files = bake_family(f, set);
-    VF_CHECK(t, files.size() == 18 && files[0].path == "voxels/oak.toml");
+    // The types, a model for every type that is no plain cube, a picture or two of every material.
+    const auto count = [&](std::string_view dir) {
+        return std::count_if(files.begin(), files.end(),
+                             [&](const BakedFile& b) { return b.path.starts_with(dir); });
+    };
+    const auto cubes = std::count_if(set.types.begin(), set.types.end(), [](const auto& type) {
+        return std::all_of(type->states.begin(), type->states.end(), [](const StateGeometry& g) {
+            return g.full_faces == 0x3F && g.boxes.size() == 1;
+        });
+    });
+    VF_CHECK(t, files[0].path == "voxels/oak.toml" && count("voxels/") == 1 && cubes >= 1);
+    VF_CHECK(t, count("models/") == static_cast<i64>(set.types.size()) - cubes && count("textures/") >= 1);
     world::ContentPack pack;
+    for (const BakedFile& b : files) {
+        if (b.path.starts_with("textures/")) {
+            pack.textures.push_back(b.path.substr(9, b.path.size() - 13));
+        }
+    }
     pack.manifest = {"pack.toml", "name = \"base\"\n"};
     pack.voxels.push_back({files[0].path, files[0].text});
     world::VoxelRegistry registry;

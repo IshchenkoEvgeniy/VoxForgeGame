@@ -21,6 +21,7 @@
 #include "model/tri_mesh.h"
 #include "model/voxelize.h"
 #include "platform/platform.h"
+#include "world/light.h"
 
 #include <algorithm>
 #include <cmath>
@@ -101,6 +102,10 @@ struct Bench {
     std::unique_ptr<vf::mesh::Scratch> scratch;
     std::unique_ptr<vf::mesh::BrickMesh> mesh;
     std::vector<u64> glass;
+    std::vector<vf::world::LightTraits> traits;
+    vf::world::LightScratch light_scratch;
+    std::vector<vf::u16> light;
+    std::vector<vf::i32> roof;
     u64 quads = 0;
     // world cases
     std::vector<VfVoxelEdit> edits;
@@ -547,6 +552,27 @@ std::vector<Case> cases() {
              const vf::world::EditBuffer* list[] = {&edits};
              (void)vf::apply_voxel_edits(b.e, list);
          }},
+        {"world.settle_1k", "1024 fences placed or removed in one batch, their neighbour rules included", 5.0,
+         [](Bench& b) {
+             const std::string packs[] = {"examples/content/nature"};
+             std::string error;
+             vf::world::VoxelState fence = 0;
+             if (vf::load_voxel_content(b.e, packs) &&
+                 b.e.voxels.registry.find_state("nature:oak_fence", &fence, &error)) {
+                 b.values.assign(1, fence);
+             }
+             for (int i = 0; i < 9; ++i) {
+                 (void)b.e.voxels.world.create_chunk({i % 3, 0, i / 3});
+             }
+         },
+         [](Bench& b, u64 runs) { return !b.values.empty() && b.changes >= runs * 1024; },
+         [](Bench& b) {
+             vf::world::EditBuffer edits;
+             const u32 state = b.iteration % 2 == 0 ? b.values.front() : 0;
+             edits.fill({{{20, 5, 20}, {51, 5, 51}}, vf::world::kBlocks, state});
+             const vf::world::EditBuffer* list[] = {&edits};
+             b.changes += vf::apply_voxel_edits(b.e, list).changed;
+         }},
         {"world.read_box_64", "voxels_read_box of 64^3 across 27 chunks", 1.0,
          [](Bench& b) {
              bench_world(b);
@@ -866,6 +892,29 @@ std::vector<Case> cases() {
              b.quads += b.mesh->quads.size();
          },
          2000, 50},
+        {"light.chunk", "light of one 32^3 chunk with caves, a surface and lamps around it", 3.0,
+         [](Bench& b) {
+             bench_world(b);
+             b.traits = vf::world::light_traits(b.e.voxels.registry);
+             b.light.resize(size_t{36} * 36 * 36);
+             b.roof.assign(4096, 64);
+         },
+         [](Bench& b, u64 runs) { return b.quads >= runs; },
+         [](Bench& b) {
+             const vf::world::VoxelWorld& w = b.e.voxels.world;
+             const vf::IVec3 c{1 + static_cast<int>(b.iteration % 6), 1,
+                               1 + static_cast<int>(b.iteration / 6 % 6)};
+             const vf::voxel::Brick* around[27];
+             for (int i = 0; i < 27; ++i) {
+                 const vf::world::Chunk* chunk =
+                     w.resolve(w.find_chunk(c + vf::IVec3{i % 3 - 1, i / 9 - 1, i / 3 % 3 - 1}));
+                 const vf::world::ChannelData* d = chunk ? chunk->channel(vf::world::kBlocks) : nullptr;
+                 around[i] = d ? d->brick() : nullptr;
+             }
+             b.quads +=
+                 !vf::world::compute_light(around, b.roof.data(), b.traits, &b.light_scratch, b.light.data());
+         },
+         200, 10},
         {"mesh.brick_glass_256", "the same with half of the colours see-through", 0.3,
          [](Bench& b) {
              voxel_volume_256(b.volume);

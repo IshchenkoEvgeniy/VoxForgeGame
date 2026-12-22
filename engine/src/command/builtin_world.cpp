@@ -318,6 +318,10 @@ VfResult apply_command_edits(VfEngine& e, const world::EditBuffer& edits, JsonWr
     out.begin_object();
     out.key("changed");
     out.u64(stats.changed);
+    if (e.voxels.blocks.has_rules()) {
+        out.key("settled"); // by the neighbour rules
+        out.u64(stats.settled);
+    }
     out.end_object();
     return VF_OK;
 }
@@ -375,6 +379,91 @@ VfResult world_set_voxels(VfEngine& e, yyjson_val* p, JsonWriter& out, std::stri
     world::EditBuffer buffer;
     buffer.add(edits.data(), static_cast<u32>(edits.size()));
     return apply_command_edits(e, buffer, out);
+}
+
+// Places one block the way a person would: turned by its `orient` rules, both halves of a door.
+VfResult world_place(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* error) {
+    IVec3 pos;
+    u32 state = 0;
+    std::string_view name, look = "north", face = "up";
+    if (!check_keys(p, {"pos", "state", "look", "face", "hit_y"}, error) ||
+        !get_position(params::get(p, "pos"), "'pos'", &pos, error) ||
+        !get_value(e, p, kBlocks, &state, error) || !params::get_str(p, "state", &name, error, true) ||
+        !params::get_str(p, "look", &look, error, false) ||
+        !params::get_str(p, "face", &face, error, false)) {
+        return VF_ERR_INVALID_ARG;
+    }
+    blocks::Placement how;
+    const auto dir = [&](std::string_view text, u8 count, u8* d) {
+        for (u8 i = 0; i < count; ++i) {
+            if (text == blocks::kDirName[i]) {
+                *d = i;
+                return true;
+            }
+        }
+        return false;
+    };
+    if (!dir(look, 4, &how.look) || !dir(face, 6, &how.face)) {
+        *error = "'look' must be north, east, south or west; 'face' also up or down";
+        return VF_ERR_INVALID_ARG;
+    }
+    if (yyjson_val* v = params::get(p, "hit_y")) {
+        if (!yyjson_is_num(v) || !(yyjson_get_num(v) >= 0 && yyjson_get_num(v) <= 1)) {
+            *error = "'hit_y' must be 0..1, the height of the click in the block";
+            return VF_ERR_INVALID_ARG;
+        }
+        how.hit_y = static_cast<f32>(yyjson_get_num(v));
+    }
+    std::vector<world::VoxelEdit> edits;
+    const blocks::Cell cell = e.voxels.blocks.cell(state);
+    if (!cell.type) {
+        edits.push_back({pos, kBlocks, state}); // air
+    } else {
+        std::vector<std::string> fixed; // properties written in `state`
+        const usize open = name.find('[');
+        for (const blocks::Property& prop : cell.type->props()) {
+            for (usize at = open; at != std::string_view::npos; at = name.find(',', at + 1)) {
+                usize from = name.find_first_not_of(" ", at + 1);
+                if (from != std::string_view::npos && name.substr(from).starts_with(prop.name) &&
+                    name.find_first_of(" =", from) == from + prop.name.size()) {
+                    fixed.push_back(prop.name);
+                }
+            }
+        }
+        const u32 first = state - cell.state;
+        u32 local = cell.state;
+        blocks::orient(*cell.type, how, fixed, &local);
+        const i32 tall = cell.type->tall;
+        if (tall >= 0) { // the lower half here, the upper one above
+            local = blocks::with_value(cell.type->props(), local, static_cast<u32>(tall), 0);
+            edits.push_back(
+                {pos + IVec3{0, 1, 0}, kBlocks,
+                 first + blocks::with_value(cell.type->props(), local, static_cast<u32>(tall), 1)});
+        }
+        edits.push_back({pos, kBlocks, first + local});
+    }
+    for (const world::VoxelEdit& x : edits) {
+        if (!voxel::in_range(x.pos) ||
+            !e.voxels.world.find_chunk(world::VoxelWorld::chunk_of(x.pos)).valid()) {
+            *error = kNotLoaded;
+            return VF_ERR_NOT_LOADED;
+        }
+    }
+    world::EditBuffer buffer;
+    buffer.add(edits.data(), static_cast<u32>(edits.size()));
+    const world::EditBuffer* list[] = {&buffer};
+    const world::EditStats stats = apply_voxel_edits(e, list);
+    u32 now = 0;
+    (void)e.voxels.world.get(pos, kBlocks, &now);
+    out.begin_object();
+    out.key("state");
+    out.string(e.voxels.registry.state_name(now));
+    out.key("changed");
+    out.u64(stats.changed);
+    out.key("settled");
+    out.u64(stats.settled);
+    out.end_object();
+    return VF_OK;
 }
 
 VfResult world_save(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* error) {
@@ -1097,6 +1186,15 @@ void register_world_commands(VfEngine& e) {
          R"(},"required":["pos"],"additionalProperties":false}},)" VF_CHANNEL_SCHEMA
          R"(},"required":["voxels"],"additionalProperties":false})",
          world_set_voxels},
+        {"world.place", CmdKind::Command, kEdit,
+         "Places one block the way a person would: turned by the `orient` rules of its type (properties "
+         "written in 'state' stay), doors with both halves, then the neighbours connect. look: the "
+         "horizontal "
+         "direction the person looks in; face: the side of the block that was clicked; hit_y: how high on "
+         "it. "
+         "Returns the state the block got, 'changed' and 'settled' (voxels the neighbour rules changed).",
+         R"({"type":"object","properties":{"pos":{"type":"array","items":{"type":"integer"},"minItems":3,"maxItems":3},"state":{"type":"string","description":"e.g. \"core:oak_door\""},"look":{"type":"string","enum":["north","east","south","west"],"default":"north"},"face":{"type":"string","enum":["north","east","south","west","up","down"],"default":"up"},"hit_y":{"type":"number","minimum":0,"maximum":1,"default":0}},"required":["pos","state"],"additionalProperties":false})",
+         world_place},
         {"world.save", CmdKind::Command, kEdit,
          "Saves the voxels of the world into a folder; after the first time only changed chunks are written. "
          "Without 'path' saves where the world was saved or loaded last. An interrupted save leaves the "

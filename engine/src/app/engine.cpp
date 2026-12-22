@@ -268,6 +268,45 @@ void stop_rpc(VfEngine& e) {
 
 // ---- main loop ----
 
+// --world: the terrain grows around the camera. Through commands, so the journal has it all.
+bool open_world(VfEngine& e, std::string* error) {
+    const std::string params = std::format(R"({{"terrain":"{}"}})", e.args.world); // the seed is --seed
+    yyjson_doc* doc = yyjson_read(params.data(), params.size(), 0);
+    JsonWriter out;
+    const VfResult r =
+        execute_command(e, "user", "world.create", doc ? yyjson_doc_get_root(doc) : nullptr, out, error);
+    yyjson_doc_free(doc);
+    return r == VF_OK;
+}
+
+void follow_camera(VfEngine& e) {
+    constexpr const char* kName = "camera";
+    constexpr i32 kRadius = 12, kHeight = 4;
+    const bool started = e.view.world_framed;
+    const render::Vec3 at = !started     ? render::Vec3{0, 48, 0}
+                            : e.view.fly ? e.view.camera.eye()
+                                         : e.view.camera.target;
+    const auto chunk = [](f32 v) { return static_cast<i32>(std::floor(std::clamp(v, -1e6f, 1e6f) / 32.0f)); };
+    const IVec3 c{chunk(at.x), chunk(at.y), chunk(at.z)};
+    for (const worldgen::Interest& s : e.voxels.streamer.sources()) {
+        if (s.name == kName && world::VoxelWorld::chunk_of(s.pos) == c) {
+            return;
+        }
+    }
+    const std::string params =
+        std::format(R"({{"name":"{}","pos":[{},{},{}],"radius":{},"height":{}}})", kName, c.x * 32 + 16,
+                    c.y * 32 + 16, c.z * 32 + 16, kRadius, kHeight);
+    yyjson_doc* doc = yyjson_read(params.data(), params.size(), 0);
+    JsonWriter out;
+    std::string error;
+    if (execute_command(e, "user", "world.interest.set", doc ? yyjson_doc_get_root(doc) : nullptr, out,
+                        &error) != VF_OK) {
+        VF_WARN("engine", "--world: {}", error);
+        e.args.world.clear(); // once
+    }
+    yyjson_doc_free(doc);
+}
+
 int run_loop(VfEngine& e) {
     const bool rpc_on = e.args.rpc != LaunchArgs::RpcMode::Off;
     const u64 start = platform::now_ns();
@@ -351,6 +390,9 @@ int run_loop(VfEngine& e) {
             }
             model::Document* shown = e.models.active();
             e.modifiers.update(shown ? &shown->model : nullptr, shown ? shown->id : 0, e.jobs);
+            if (!e.args.world.empty() && e.view.world) {
+                follow_camera(e);
+            }
             render::Scene scene = viewport_scene(e, false);
             if (!e.renderer->frame(scene, e.editor ? &overlay : nullptr)) {
                 platform::sleep_ns(kRpcPollNs); // minimised: nothing to draw, don't spin
@@ -508,6 +550,14 @@ int engine_run() {
     }
     if (exit_code == 0 && e.args.editor && !start_editor(e, &error)) {
         VF_ERROR("editor", "{}", error);
+        exit_code = 2;
+    }
+    // Without the editor the window shows the game: its world.
+    if (e.window && !e.args.editor) {
+        viewport_show_world(e, true);
+    }
+    if (exit_code == 0 && !args.world.empty() && !open_world(e, &error)) {
+        VF_ERROR("engine", "--world: {}", error);
         exit_code = 2;
     }
     if (exit_code == 0) {

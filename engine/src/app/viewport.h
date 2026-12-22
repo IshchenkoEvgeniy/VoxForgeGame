@@ -14,6 +14,9 @@ struct VfEngine;
 namespace vf::platform {
 struct WindowEvents;
 }
+namespace vf::world {
+struct VoxelRayHit;
+}
 namespace vf::model {
 struct Model;
 struct Part;
@@ -54,6 +57,15 @@ struct ViewState {
     std::vector<PictureFile> pictures;
     u32 next_picture_key = 1;
     u32 framed_doc = 0; // the document the camera was last fitted to (fitted once, on first sight)
+    // The voxel world instead of the active model (view.world). It has a camera of its own.
+    bool world = false;
+    bool world_framed = false;         // its camera was fitted once
+    render::OrbitCamera hidden_camera; // of what is not shown now: the model or the world
+    bool cut = false;                  // only voxels below cut_y
+    i32 cut_y = 0;
+    bool fly = false;      // the camera turns around itself and moves with WASD, Q, E
+    f32 fly_speed = 24.0f; // voxels per second
+    u64 input_ns = 0;      // of the last viewport_input
     // The 3D view inside the window (pixels): the whole window, or the central area of the editor
     // panels (set every frame by the editor). w = 0: not known yet (headless: kHeadless* size).
     i32 rect_x = 0, rect_y = 0;
@@ -66,7 +78,9 @@ bool viewport_shows(const VfEngine& e, u32 part); // not hidden by Local view
 
 // Mouse and keys of the window -> camera (Blender: MMB orbit, Shift+MMB pan, Ctrl+MMB or wheel
 // zoom, Alt+LMB as MMB; numpad 1/3/7 views, Ctrl for the opposite side, 5 perspective/ortho,
-// Home and numpad . fit the model).
+// Home and numpad . fit the model). Showing the world also: Tab free flight (right button held
+// looks around, WASD, Q, E move, the wheel changes the speed), PageUp and PageDown move the height
+// cut (Shift: by 8), End turns it off.
 void viewport_input(VfEngine& e, const platform::WindowEvents& ev, f32 viewport_height);
 // The scene for the renderer: the active model with the view state. Fits the camera to a model
 // seen for the first time.
@@ -75,6 +89,14 @@ void viewport_input(VfEngine& e, const platform::WindowEvents& ev, f32 viewport_
 render::Scene viewport_scene(VfEngine& e, bool evaluate = true);
 // Fits the camera to the active model's visible voxels (or the origin if it is empty).
 void viewport_frame_model(VfEngine& e);
+
+// Shows the world or the active model; each keeps its camera.
+void viewport_show_world(VfEngine& e, bool world);
+// Free flight on or off; the picture does not jump.
+void viewport_set_fly(VfEngine& e, bool fly);
+// The first voxel of the world on a ray that the height cut leaves.
+bool viewport_pick_world(const VfEngine& e, render::Vec3 origin, render::Vec3 direction,
+                         world::VoxelRayHit* hit);
 
 // The nearest visible voxel on a ray (model coordinates), honouring hidden parts and the clip box.
 struct ViewportHit {

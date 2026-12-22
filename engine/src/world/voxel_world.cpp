@@ -156,7 +156,48 @@ ChunkHandle VoxelWorld::create_chunk(IVec3 c) {
     return {it->second, m_slots[it->second].generation};
 }
 
+void VoxelWorld::mark(IVec3 c, const voxel::LocalBox& b) {
+    constexpr usize kMaxTracked = 1u << 16; // nobody has looked for a long time (minimised window)
+    if (m_all_changed) {
+        return;
+    }
+    ChunkChange& change =
+        m_changed.try_emplace(voxel::brick_key(c), voxel::brick_key(c), 0u, 0u).first->second;
+    const auto reached = [&](i32 margin) { // neighbours within `margin` voxels of the box
+        const auto axis = [margin](u32 side, i32 lo, i32 hi) {
+            return side == 1 || (side == 0 ? lo < margin : hi > kBrickMask - margin);
+        };
+        u32 mask = 0;
+        for (u32 i = 0; i < 27; ++i) {
+            mask |= u32{axis(i % 3, b.x0, b.x1) && axis(i / 9, b.y0, b.y1) && axis(i / 3 % 3, b.z0, b.z1)}
+                    << i;
+        }
+        return mask;
+    };
+    change.near |= reached(1);
+    change.lit |= reached(16); // the renderer also reads the light of two voxels around a chunk
+    if (m_changed.size() > kMaxTracked) {
+        m_changed.clear();
+        m_all_changed = true;
+    }
+}
+
+bool VoxelWorld::take_changes(std::vector<ChunkChange>* out) {
+    out->clear();
+    for (const auto& [key, change] : m_changed) {
+        out->push_back(change);
+    }
+    std::sort(out->begin(), out->end(),
+              [](const ChunkChange& a, const ChunkChange& b) { return a.key < b.key; });
+    m_changed.clear();
+    const bool all = !m_tracking || m_all_changed;
+    m_tracking = true;
+    m_all_changed = false;
+    return all;
+}
+
 u32 VoxelWorld::add_slot(std::unique_ptr<Chunk> chunk) {
+    mark_changed(chunk->coord());
     u32 slot = static_cast<u32>(m_slots.size());
     if (m_free.empty()) {
         m_slots.emplace_back();
@@ -173,6 +214,7 @@ bool VoxelWorld::remove_chunk(ChunkHandle h) {
     if (!c) {
         return false;
     }
+    mark_changed(c->coord());
     m_by_key.erase(voxel::brick_key(c->coord()));
     m_slots[h.slot].chunk.reset();
     release_slot(h.slot);
@@ -198,6 +240,7 @@ void VoxelWorld::park_chunk(ChunkHandle h) {
     }
     std::unique_ptr<Chunk> c = std::move(m_slots[h.slot].chunk);
     const u64 key = voxel::brick_key(c->coord());
+    mark_changed(c->coord());
     m_by_key.erase(key);
     release_slot(h.slot);
     m_parked[key] = std::move(c);
@@ -322,6 +365,11 @@ bool VoxelWorld::set(IVec3 p, ChannelId ch, u32 value, u32* old) {
     if (old) {
         *old = previous;
     }
+    if (ch == kBlocks && previous != value) {
+        const u8 x = static_cast<u8>(p.x & kBrickMask), y = static_cast<u8>(p.y & kBrickMask),
+                 z = static_cast<u8>(p.z & kBrickMask);
+        mark_changed(c->coord(), {x, y, z, x, y, z});
+    }
     return true;
 }
 
@@ -366,6 +414,9 @@ bool VoxelWorld::fill_box(const IBox& box, ChannelId ch, u32 value) {
             return;
         }
         const auto local = [](i32 v) { return static_cast<u8>(v & kBrickMask); };
+        if (ch == kBlocks) {
+            mark_changed(cc);
+        }
         (void)c->fill(m_registry, ch,
                       {local(part.min.x), local(part.min.y), local(part.min.z), local(part.max.x),
                        local(part.max.y), local(part.max.z)},

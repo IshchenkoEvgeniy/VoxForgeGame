@@ -1,0 +1,31 @@
+[grass]
+hardness = 0.8
+ascii = '"'
+color = "#62983c"
+textures = { all = "dirt_1", side = "grass_side", up = ["grass_top_1", "grass_top_2", "grass_top_3"] }
+
+[dirt]
+hardness = 0.7
+ascii = ":"
+color = "#7c5b3e"
+textures = ["dirt_1", "dirt_2", "dirt_3"]
+texture_rotates = true
+
+[sand]
+hardness = 0.6
+ascii = "."
+color = "#d6c594"
+textures = ["sand_1", "sand_2", "sand_3"]
+texture_rotates = true
+
+[stone]
+hardness = 4.0
+color = "#747679"
+textures = ["stone_1", "stone_2", "stone_3"]
+texture_rotates = true
+
+[iron_ore]
+inherits = "nature:stone"
+hardness = 6.0
+ascii = "%"
+textures = "iron_ore"

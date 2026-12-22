@@ -116,7 +116,12 @@ bool Gpu::create_device(VkSurfaceKHR surface, std::string* error) {
     f12.scalarBlockLayout = VK_TRUE;
 
     vkb::PhysicalDeviceSelector selector(m_vkb_instance);
+    VkPhysicalDeviceFeatures f10{};
+    f10.multiDrawIndirect = VK_TRUE;         // the whole world in one call
+    f10.drawIndirectFirstInstance = VK_TRUE; // which chunk a draw belongs to
+    f10.shaderInt64 = VK_FALSE;
     selector.set_minimum_version(1, 3)
+        .set_required_features(f10)
         .set_required_features_13(f13)
         .set_required_features_12(f12)
         .prefer_gpu_device_type(vkb::PreferredDeviceType::discrete)

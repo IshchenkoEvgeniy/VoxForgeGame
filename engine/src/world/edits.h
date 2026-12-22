@@ -68,9 +68,14 @@ class ChangeLog {
     // Calls fn(const VoxelChange*, u32 n) -> bool (false stops) for the channels of the bit mask,
     // ordered by chunk (Y, Z, X), channel and voxel. Chunks unloaded in the meantime are skipped.
     template <class F> void deliver(const VoxelWorld& world, u64 channels, F&& fn) const {
+        deliver_where(world, channels, [](u64) { return true; }, fn);
+    }
+    // Only of the chunks (by key) that want(key) picks: the others are not even unpacked.
+    template <class W, class F>
+    void deliver_where(const VoxelWorld& world, u64 channels, W&& want, F&& fn) const {
         std::vector<VoxelChange> batch;
         for (const Entry* e : sorted()) {
-            if (!(channels >> e->channel & 1)) {
+            if (!(channels >> e->channel & 1) || !want(e->chunk_key)) {
                 continue;
             }
             batch.clear();
@@ -107,6 +112,7 @@ class ChangeLog {
 struct EditStats {
     u64 changed = 0;    // voxel writes that changed a value
     u64 not_loaded = 0; // voxels of edits outside the loaded chunks: dropped
+    u64 settled = 0;    // voxels that neighbour rules changed afterwards (app/voxels.h)
 };
 
 class EditApplier {

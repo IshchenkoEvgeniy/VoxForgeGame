@@ -193,7 +193,9 @@ VfResult view_camera(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* e
     if (frame) {
         viewport_frame_model(e);
     }
-    if (const model::Document* d = e.models.active()) {
+    if (e.view.world) {
+        e.view.world_framed = true;
+    } else if (const model::Document* d = e.models.active()) {
         e.view.framed_doc = d->id; // an explicit camera is not overridden by the first-sight fit
     }
     write_camera(out, e.view.camera);
@@ -464,7 +466,7 @@ VfResult view_pick(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* err
     if (!params::check_keys(p, {"x", "y", "width", "height", "origin", "direction"}, error))
         return VF_ERR_INVALID_ARG;
     model::Document* d = e.models.active();
-    if (!d) {
+    if (!d && !e.view.world) {
         *error = "no open model: call model.new (or model.open) first";
         return VF_ERR_NOT_FOUND;
     }
@@ -497,6 +499,28 @@ VfResult view_pick(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* err
         (void)viewport_scene(e); // the camera the next frame would show (fits a new model)
         viewport_ray(e, static_cast<f32>(px), static_cast<f32>(py), static_cast<u32>(vw),
                      static_cast<u32>(vh), &origin, &dir);
+    }
+    if (e.view.world) {
+        world::VoxelRayHit hit;
+        const bool found = viewport_pick_world(e, origin, dir, &hit);
+        out.begin_object();
+        out.key("hit");
+        out.boolean(found);
+        if (found) {
+            constexpr IVec3 kNormals[7] = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0},
+                                           {0, 0, 1}, {0, 0, -1}, {0, 0, 0}};
+            write_ivec3(out, "voxel", hit.voxel);
+            write_ivec3(out, "normal", kNormals[hit.face]);
+            write_ivec3(out, "place", hit.voxel + kNormals[hit.face]);
+            out.key("state");
+            out.string(e.voxels.registry.state_name(hit.state));
+            out.key("distance");
+            out.f64(hit.distance);
+        }
+        write_vec3(out, "origin", origin);
+        write_vec3(out, "direction", render::normalize(dir));
+        out.end_object();
+        return VF_OK;
     }
     const ViewportHit best = viewport_pick(e, origin, dir);
     const bool found = best.hit;
@@ -611,6 +635,9 @@ VfResult view_screenshot(VfEngine& e, yyjson_val* p, JsonWriter& out, std::strin
     // four views (front, right, back, left at 30° from above) tiled 2x2.
     std::vector<render::OrbitCamera> cams;
     const render::OrbitCamera current = e.view.camera;
+    if (scene.world.world) {
+        scene.grid = false;
+    }
     if (view == "current") {
         cams.push_back(current);
     } else if (view == "turntable4") {
@@ -675,6 +702,57 @@ VfResult view_screenshot(VfEngine& e, yyjson_val* p, JsonWriter& out, std::strin
     return VF_OK;
 }
 
+// ---- view.world ----
+
+VfResult view_world(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* error) {
+    if (!params::check_keys(p, {"show", "cut", "fly"}, error))
+        return VF_ERR_INVALID_ARG;
+    bool show = e.view.world, fly = e.view.fly, cut = e.view.cut;
+    i32 cut_y = e.view.cut_y;
+    if (!params::get_bool(p, "show", show, &show, error) || !params::get_bool(p, "fly", fly, &fly, error))
+        return VF_ERR_INVALID_ARG;
+    if (yyjson_val* v = params::get(p, "cut")) {
+        constexpr i64 kLimit = voxel::kCoordLimit;
+        if (yyjson_is_false(v)) {
+            cut = false;
+        } else if (yyjson_is_int(v) && yyjson_get_sint(v) >= -kLimit && yyjson_get_sint(v) <= kLimit) {
+            cut = true;
+            cut_y = static_cast<i32>(yyjson_get_sint(v));
+        } else {
+            *error = "'cut' must be a height (voxels at it and above are hidden) or false";
+            return VF_ERR_INVALID_ARG;
+        }
+    }
+    if (show && e.editor) {
+        *error = "the editor window shows models: start the engine without --editor to see the world";
+        return VF_ERR_NOT_IMPLEMENTED;
+    }
+    if (fly && !show) {
+        *error = "'fly' needs the world to be shown";
+        return VF_ERR_INVALID_ARG;
+    }
+    if (!show) {
+        viewport_set_fly(e, false);
+    }
+    viewport_show_world(e, show);
+    viewport_set_fly(e, fly);
+    e.view.cut = cut;
+    e.view.cut_y = cut_y;
+    out.begin_object();
+    out.key("show");
+    out.boolean(show);
+    out.key("fly");
+    out.boolean(fly);
+    out.key("cut");
+    if (cut) {
+        out.i64(cut_y);
+    } else {
+        out.boolean(false);
+    }
+    out.end_object();
+    return VF_OK;
+}
+
 // ---- profiler.frame_stats ----
 
 VfResult profiler_frame_stats(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* error) {
@@ -729,6 +807,33 @@ VfResult profiler_frame_stats(VfEngine& e, yyjson_val* p, JsonWriter& out, std::
     out.f64(static_cast<f64>(s.mesh.arena_bytes) / (1024.0 * 1024.0));
     out.key("arena_used_mb");
     out.f64(static_cast<f64>(s.mesh.arena_used_bytes) / (1024.0 * 1024.0));
+    out.end_object();
+    out.key("world");
+    out.begin_object();
+    out.key("chunks");
+    out.u64(s.world.chunks);
+    out.key("visible");
+    out.u64(s.world.visible);
+    out.key("quads");
+    out.u64(s.world.quads);
+    out.key("quads_drawn");
+    out.u64(s.world.quads_drawn);
+    out.key("meshed_last_frame");
+    out.u64(s.world.meshed);
+    out.key("pending");
+    out.u64(s.world.pending);
+    out.key("model_quads");
+    out.u64(s.world.models);
+    out.key("lit_last_frame");
+    out.u64(s.world.lit);
+    out.key("dark");
+    out.u64(s.world.dark);
+    out.key("mesh_ms");
+    out.f64(s.world.mesh_ms);
+    out.key("memory_mb");
+    out.f64(static_cast<f64>(s.world.memory_bytes) / (1024.0 * 1024.0));
+    out.key("memory_used_mb");
+    out.f64(static_cast<f64>(s.world.memory_used_bytes) / (1024.0 * 1024.0));
     out.end_object();
     out.end_object();
     return VF_OK;
@@ -845,15 +950,27 @@ void register_view_commands(VfEngine& e) {
          "everything. Only the view changes, never the model. Without params returns the current clip.",
          R"({"type":"object","properties":{"min":{"type":"array","items":{"type":"integer"},"minItems":3,"maxItems":3},"max":{"type":"array","items":{"type":"integer"},"minItems":3,"maxItems":3},"axis":{"type":"string","enum":["x","y","z"]},"layer":{"type":"integer"},"off":{"type":"boolean"}},"additionalProperties":false})",
          view_clip},
+        {"view.world", CmdKind::Control, VF_CMD_FLAG_AI_EXPOSED,
+         "Shows the voxel world in the viewport instead of the active model (the window without --editor "
+         "starts so). show; cut: a height, voxels at it and above are hidden and the cut stone gets a dark "
+         "lid (false: off); fly: free flight (Tab in the window: WASD, Q, E, right button to look). The "
+         "world "
+         "has a camera of its own: view.camera moves the one that is shown, frame=true fits it to the first "
+         "source of interest or to the loaded chunks. view.screenshot and view.pick follow. Only the view "
+         "changes. Without params returns the current state.",
+         R"({"type":"object","properties":{"show":{"type":"boolean"},"cut":{"type":["integer","boolean"]},"fly":{"type":"boolean"}},"additionalProperties":false})",
+         view_world},
         {"view.pick", CmdKind::Query, VF_CMD_FLAG_AI_EXPOSED,
          "The voxel under a pixel of the viewport (x, y from the top-left; the viewport is the window, or "
          "1280x720 headless, or width x height) or along a ray (origin, direction in model voxels): voxel, "
          "the face normal it was hit through, place (the empty cell in front of that face, where a new voxel "
-         "would go), part and colour. Hidden parts and voxels outside view.clip are skipped.",
+         "would go), part and colour (of the world after view.world show: its state). Hidden parts and "
+         "voxels outside view.clip are skipped.",
          R"({"type":"object","properties":{"x":{"type":"number"},"y":{"type":"number"},"width":{"type":"integer","minimum":1},"height":{"type":"integer","minimum":1},"origin":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3},"direction":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3}},"additionalProperties":false})",
          view_pick},
         {"view.screenshot", CmdKind::Query, VF_CMD_FLAG_AI_EXPOSED,
-         "Renders the active model offscreen (works headless) to a PNG file: view=current (the viewport "
+         "Renders the active model (or the world after view.world show) offscreen (works headless) to a PNG "
+         "file: view=current (the viewport "
          "camera; "
          "default), a named view fitted to the model (front, back, right, left, top, bottom, three_quarter, "
          "three_quarter_back) or turntable4 (front, right, back, left from 30 degrees above, tiled 2x2). "
@@ -867,7 +984,8 @@ void register_view_commands(VfEngine& e) {
          "Rendering statistics: frames drawn, frame interval (mean, p99, fps; window only), CPU time to "
          "update "
          "meshes and record the last frame, its GPU time, draw calls and quads drawn, and the model's meshes "
-         "(bricks, quads, bricks meshed last frame, pending, mesh time, GPU arena use).",
+         "(bricks, quads, bricks meshed last frame, pending, mesh time, GPU arena use); world: the same for "
+         "the chunks of the voxel world.",
          kNoParams, profiler_frame_stats},
     };
     for (const NativeCommandDesc& d : list) {

@@ -3,6 +3,8 @@
 #include "platform/platform.h"
 
 #include <algorithm>
+#include <array>
+#include <charconv>
 #include <cmath>
 #include <format>
 #include <map>
@@ -42,6 +44,14 @@ struct RawType {
     std::optional<u32> light; // r | g << 8 | b << 16
     std::optional<u8> light_filter;
     std::optional<char> ascii;
+    std::optional<std::array<std::vector<std::string>, 6>> textures; // "pack:name"
+    std::optional<bool> texture_rotates;
+    std::optional<std::string> texture_axis;
+    std::optional<u32> color;
+    std::optional<std::vector<std::string>> tags;
+    std::optional<u8> tag_sides;
+    std::optional<std::string> tall;
+    std::optional<std::vector<VoxelRule>> rules;
     std::optional<std::vector<VoxelProperty>> properties;
     std::map<std::string, std::string, std::less<>> defaults;
     enum class Mark : u8 { New, Active, Done } mark = Mark::New;
@@ -52,7 +62,8 @@ class Loader {
     explicit Loader(std::vector<std::string>* errors) : m_errors(errors) {}
 
     std::vector<Pack> packs;
-    std::map<std::string, RawType, std::less<>> types; // ordered: errors come in a stable order
+    std::map<std::string, std::string, std::less<>> textures; // "pack:name" -> file
+    std::map<std::string, RawType, std::less<>> types;        // ordered: errors come in a stable order
 
     void parse_manifest(const ContentFile& f) {
         Pack pack;
@@ -107,6 +118,7 @@ class Loader {
 
     void parse_voxels(const ContentFile& f, usize pack) {
         m_path = f.path;
+        m_pack = pack;
         const toml::parse_result parsed = toml::parse(f.text, f.path);
         if (!parsed) {
             syntax_error(parsed.error());
@@ -179,6 +191,24 @@ class Loader {
         t.ascii = raw.ascii.value_or(t.ascii);
         if (raw.properties) {
             t.properties = *raw.properties;
+        }
+        if (raw.textures) {
+            std::copy(raw.textures->begin(), raw.textures->end(), t.look.textures);
+        }
+        t.behavior.tags = raw.tags.value_or(std::vector<std::string>{});
+        t.behavior.tag_sides = raw.tag_sides.value_or(t.behavior.tag_sides);
+        t.behavior.tall = raw.tall.value_or("");
+        t.behavior.rules = raw.rules.value_or(std::vector<VoxelRule>{});
+        t.look.rotates = raw.texture_rotates.value_or(false);
+        t.look.axis = raw.texture_axis.value_or("");
+        t.look.has_color = raw.color.has_value();
+        for (u32 c = 0; c < 3; ++c) {
+            t.look.color[c] = static_cast<u8>(raw.color.value_or(0) >> (16 - 8 * c));
+        }
+        if (!t.look.axis.empty() &&
+            std::none_of(t.properties.begin(), t.properties.end(),
+                         [&](const VoxelProperty& q) { return q.name == t.look.axis; })) {
+            type_error(raw, std::format("'texture_axis' names an unknown property '{}'", t.look.axis));
         }
         for (const auto& [key, value] : raw.defaults) {
             const auto p = std::find_if(t.properties.begin(), t.properties.end(),
@@ -294,6 +324,45 @@ class Loader {
                     continue;
                 }
                 t.ascii = (*v)[0];
+            } else if (key == "color") {
+                const auto v = node.value_exact<std::string>();
+                u32 rgb = 0;
+                const bool ok = v && v->size() == 7 && (*v)[0] == '#' &&
+                                std::from_chars(v->data() + 1, v->data() + 7, rgb, 16).ptr == v->data() + 7;
+                if (!ok) {
+                    fail(node, "'color' expects \"#rrggbb\"");
+                    continue;
+                }
+                t.color = rgb;
+            } else if (key == "textures") {
+                parse_textures(node, &t);
+            } else if (key == "texture_rotates") {
+                t.texture_rotates = node.value_exact<bool>();
+                if (!t.texture_rotates) {
+                    fail(node, "'texture_rotates' must be true or false");
+                }
+            } else if (key == "texture_axis") {
+                t.texture_axis = identifier(node, key);
+            } else if (key == "tags") {
+                t.tags.emplace();
+                strings(node, key, &*t.tags);
+            } else if (key == "tag_sides") {
+                std::vector<std::string> sides;
+                strings(node, key, &sides);
+                constexpr std::string_view kSides[] = {"north", "east", "south", "west"};
+                t.tag_sides = u8{0};
+                for (const std::string& s : sides) {
+                    const auto it = std::find(std::begin(kSides), std::end(kSides), s);
+                    if (it == std::end(kSides)) {
+                        fail(node, "'tag_sides' lists north, east, south, west");
+                        break;
+                    }
+                    *t.tag_sides |= static_cast<u8>(1u << (it - std::begin(kSides)));
+                }
+            } else if (key == "tall") {
+                t.tall = identifier(node, key);
+            } else if (key == "rules") {
+                parse_rules(node, &t);
             } else if (key == "properties") {
                 parse_properties(node, &t);
             } else if (key == "default") {
@@ -313,11 +382,138 @@ class Loader {
             } else {
                 fail(node, std::format("unknown key '{}' (allowed: inherits, abstract, solid, opaque, "
                                        "full_cube, fluid, climbable, hardness, light, light_filter, ascii, "
-                                       "properties, default)",
+                                       "properties, default, color, textures, texture_rotates, texture_axis, "
+                                       "tags, tag_sides, tall, rules)",
                                        key));
             }
         }
         return t;
+    }
+
+    void strings(const toml::node& node, std::string_view key, std::vector<std::string>* out) {
+        const toml::array* a = node.as_array();
+        for (usize i = 0; a && i < a->size(); ++i) {
+            if (const auto s = a->get(i)->value_exact<std::string>()) {
+                out->push_back(*s);
+            } else {
+                a = nullptr;
+            }
+        }
+        if (!a) {
+            fail(node, std::format("'{}' expects a list of strings", key));
+        }
+    }
+
+    // rules = [{ type = "connect_sides", tags = ["fence"], full_face = true }]
+    void parse_rules(const toml::node& node, RawType* t) {
+        const toml::array* a = node.as_array();
+        if (!a) {
+            fail(node, "'rules' expects a list of tables: [{ type = \"pair\", property = \"half\" }]");
+            return;
+        }
+        t->rules.emplace();
+        for (const toml::node& n : *a) {
+            const toml::table* table = n.as_table();
+            if (!table) {
+                fail(n, "a rule must be a table");
+                continue;
+            }
+            VoxelRule r;
+            for (const auto& [k, v] : *table) {
+                std::string* text = k == "type"       ? &r.type
+                                    : k == "property" ? &r.property
+                                    : k == "facing"   ? &r.facing
+                                    : k == "half"     ? &r.half
+                                    : k == "axis"     ? &r.axis
+                                                      : nullptr;
+                if (text) {
+                    *text = identifier(v, k.str());
+                } else if (k == "tags") {
+                    strings(v, "tags", &r.tags);
+                } else if (k == "full_face" && v.is_boolean()) {
+                    r.full_face = v.value_or(false);
+                } else {
+                    fail(v,
+                         std::format(
+                             "bad key '{}' of a rule (type, tags, full_face, property, facing, half, axis)",
+                             k.str()));
+                }
+            }
+            t->rules->push_back(std::move(r));
+        }
+    }
+
+    // One picture or a list of variants.
+    bool pictures(const toml::node& node, std::vector<std::string>* out) {
+        out->clear();
+        const auto add = [&](const toml::node& n) {
+            const auto s = n.value_exact<std::string>();
+            const usize colon = s ? s->find(':') : std::string::npos;
+            const std::string ns = colon == std::string::npos ? packs[m_pack].name : s->substr(0, colon);
+            const std::string name = !s ? "" : colon == std::string::npos ? *s : s->substr(colon + 1);
+            const std::vector<std::string>& depends = packs[m_pack].depends;
+            if (!is_voxel_identifier(name) || !is_voxel_identifier(ns)) {
+                fail(n,
+                     "a texture is the name of a PNG in textures/ without its extension, or \"pack:name\"");
+            } else if (ns != packs[m_pack].name &&
+                       std::find(depends.begin(), depends.end(), ns) == depends.end()) {
+                fail(n, std::format("texture '{}': pack '{}' does not list '{}' in 'depends'", *s,
+                                    packs[m_pack].name, ns));
+            } else if (const auto it = textures.find(ns + ":" + name); it == textures.end()) {
+                fail(n, std::format("texture '{}': no file textures/{}.png in pack '{}'", *s, name, ns));
+            } else {
+                out->push_back(it->second);
+            }
+        };
+        if (const toml::array* a = node.as_array()) {
+            if (a->empty() || a->size() > 16) {
+                fail(node, "a list of texture variants has 1..16 names");
+            }
+            for (const toml::node& n : *a) {
+                add(n);
+            }
+        } else {
+            add(node);
+        }
+        return !out->empty();
+    }
+
+    void parse_textures(const toml::node& node, RawType* t) {
+        std::array<std::vector<std::string>, 6> faces;
+        std::vector<std::string> list;
+        const toml::table* table = node.as_table();
+        if (!table) {
+            if (pictures(node, &list)) {
+                faces.fill(list);
+                t->textures = std::move(faces);
+            }
+            return;
+        }
+        struct Key {
+            std::string_view name;
+            u8 faces; // bits by mesh::Face
+        };
+        constexpr Key kKeys[] = {{"all", 63}, {"side", 0b110011}, {"east", 1},   {"west", 2},
+                                 {"up", 4},   {"down", 8},        {"south", 16}, {"north", 32}};
+        for (const auto& [k, n] : *table) {
+            if (std::none_of(std::begin(kKeys), std::end(kKeys),
+                             [&](const Key& x) { return x.name == k.str(); })) {
+                fail(n, std::format(
+                            "'textures': unknown side '{}' (all, side, up, down, north, east, south, west)",
+                            k.str()));
+            }
+        }
+        for (const Key& x : kKeys) { // from the general to the particular
+            const toml::node* n = table->get(x.name);
+            if (n && pictures(*n, &list)) {
+                for (u32 f = 0; f < 6; ++f) {
+                    if ((x.faces >> f & 1) != 0) {
+                        faces[f] = list;
+                    }
+                }
+            }
+        }
+        t->textures = std::move(faces);
     }
 
     void parse_properties(const toml::node& node, RawType* t) {
@@ -385,6 +581,14 @@ class Loader {
         inherit(child.light, parent.light);
         inherit(child.light_filter, parent.light_filter);
         inherit(child.ascii, parent.ascii);
+        inherit(child.textures, parent.textures);
+        inherit(child.texture_rotates, parent.texture_rotates);
+        inherit(child.texture_axis, parent.texture_axis);
+        inherit(child.color, parent.color);
+        inherit(child.tags, parent.tags);
+        inherit(child.tag_sides, parent.tag_sides);
+        inherit(child.tall, parent.tall);
+        inherit(child.rules, parent.rules);
         if (!child.properties) { // own properties replace the parent's together with its defaults
             child.properties = parent.properties;
             child.defaults.insert(parent.defaults.begin(), parent.defaults.end());
@@ -393,6 +597,7 @@ class Loader {
 
     std::vector<std::string>* m_errors;
     std::string_view m_path;
+    usize m_pack = 0; // of the file being read
 };
 
 } // namespace
@@ -400,13 +605,14 @@ class Loader {
 bool read_content_pack(std::string_view dir, ContentPack* out, std::string* error) {
     const std::string base(dir);
     ContentPack pack;
+    pack.dir = base;
     pack.manifest.path = base + "/pack.toml";
     if (!platform::file_read_all(pack.manifest.path, &pack.manifest.text, kMaxContentFile, error)) {
         *error = std::format("{}: {}", pack.manifest.path, *error);
         return false;
     }
-    const std::pair<const char*, std::vector<ContentFile>*> folders[] = {{"/voxels/", &pack.voxels},
-                                                                         {"/worldgen/", &pack.worldgen}};
+    const std::pair<const char*, std::vector<ContentFile>*> folders[] = {
+        {"/voxels/", &pack.voxels}, {"/models/", &pack.models}, {"/worldgen/", &pack.worldgen}};
     for (const auto& [folder, files] : folders) {
         std::vector<std::string> names = platform::dir_list(base + folder);
         std::sort(names.begin(), names.end());
@@ -423,6 +629,12 @@ bool read_content_pack(std::string_view dir, ContentPack* out, std::string* erro
             files->push_back(std::move(f));
         }
     }
+    for (const std::string& name : platform::dir_list(base + "/textures")) {
+        if (name.ends_with(".png")) {
+            pack.textures.push_back(name.substr(0, name.size() - 4));
+        }
+    }
+    std::sort(pack.textures.begin(), pack.textures.end());
     *out = std::move(pack);
     return true;
 }
@@ -435,6 +647,12 @@ bool load_voxel_types(std::span<const ContentPack> packs, VoxelRegistry* out,
         loader.parse_manifest(p.manifest);
     }
     loader.check_depends(packs);
+    for (usize i = 0; i < packs.size(); ++i) {
+        for (const std::string& name : packs[i].textures) {
+            loader.textures.emplace(loader.packs[i].name + ":" + name,
+                                    packs[i].dir + "/textures/" + name + ".png");
+        }
+    }
     for (usize i = 0; i < packs.size(); ++i) {
         for (const ContentFile& f : packs[i].voxels) {
             loader.parse_voxels(f, i);

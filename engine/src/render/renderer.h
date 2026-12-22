@@ -9,6 +9,7 @@
 #include "render/gpu.h"
 #include "render/lighting.h"
 #include "render/model_meshes.h"
+#include "render/world_meshes.h"
 
 #include <string>
 #include <vector>
@@ -72,6 +73,7 @@ struct Scene {
     std::vector<PartInstance> instances; // the parts to draw; ghosts after the others
     std::vector<Picture> pictures;
     Lighting light;
+    WorldScene world;         // shown instead of a model when `world.world` is set
     bool transparent = false; // offscreen: no background, the picture keeps alpha
 };
 
@@ -89,6 +91,7 @@ struct FrameStats {
     u32 draws = 0;       // last frame: draw calls of the model
     u64 quads_drawn = 0; // last frame: quads in those draws (after face-group culling)
     MeshStats mesh;      // the model's meshes
+    WorldStats world;
 };
 
 class Renderer {
@@ -141,6 +144,7 @@ class Renderer {
         VkFence done = VK_NULL_HANDLE;
         VkSemaphore acquired = VK_NULL_HANDLE;
         HostBuffer frame_data; // FrameData of this slot
+        HostBuffer world_data; // WorldFrame of this slot
         HostBuffer palette;    // RGBA8 per palette index, then the materials
         HostBuffer instances;  // InstanceData per instance (0: at rest), then PictureData
         u64 palette_hash = 0;
@@ -171,7 +175,7 @@ class Renderer {
     void record_shadow(VkCommandBuffer cmd, const ModelPass& pass, const Scene& scene);
     void record_glow(VkCommandBuffer cmd, const ModelPass& pass, const Scene& scene, VkExtent2D size);
     void record_scene(Frame& f, Scene& scene, VkImage color, VkImageView color_view, const Image& depth,
-                      VkExtent2D extent);
+                      VkExtent2D extent, bool offscreen);
 
     platform::Window* m_window = nullptr;
     jobs::Pool* m_pool = nullptr;
@@ -194,6 +198,7 @@ class Renderer {
     Frame m_frames[kFramesInFlight];
     u64 m_frame_count = 0; // frames recorded
     VkQueryPool m_timestamps = VK_NULL_HANDLE;
+    VkPhysicalDeviceLimits m_limits{};
     f32 m_timestamp_period = 0; // ns per tick; 0 = no timestamps
 
     VkPipelineLayout m_layout = VK_NULL_HANDLE;
@@ -224,6 +229,9 @@ class Renderer {
     };
     std::vector<Pixels> m_pixels;
 
+    VkPipeline m_world_pipeline = VK_NULL_HANDLE;
+    VkPipeline m_sky_pipeline = VK_NULL_HANDLE;
+    WorldMeshes m_world;
     ModelMeshes m_meshes;
     ModelMeshes m_selection_meshes; // the selection mask (Scene::selection)
     FrameStats m_stats;

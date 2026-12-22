@@ -4,12 +4,14 @@
 #include "model/model.h"
 #include "platform/platform.h"
 #include "platform/window.h"
+#include "render/world_textures.h"
 #include "shaders/background.spv.h"
 #include "shaders/blur.spv.h"
 #include "shaders/glow.spv.h"
 #include "shaders/grid.spv.h"
 #include "shaders/model.spv.h"
 #include "shaders/reference.spv.h"
+#include "shaders/world.spv.h"
 
 #include <VkBootstrap.h>
 #include <cmath>
@@ -67,6 +69,14 @@ struct BlurPush { // blur.slang
     i32 axis[2];
     f32 sigma;
 };
+struct WorldFrame { // world.slang
+    f32 view_proj[16];
+    f32 inv_view_proj[16];
+    f32 eye[4], forward[4], sun[4];
+    i32 anchor[4];
+    u32 options[4];
+    u64 items, states, texels, quads;
+};
 struct GlowPush { // glow.slang
     u64 source;
     u32 size[2];
@@ -123,6 +133,7 @@ struct PipelineDesc {
     VkFormat color = VK_FORMAT_UNDEFINED; // undefined: the target's format
     bool no_color = false;                // depth only
     bool add = false;                     // with blend: added, not mixed
+    const char* vertex = "vs_main";
 };
 
 // model.slang, surface().
@@ -175,6 +186,7 @@ bool Renderer::init_offscreen(jobs::Pool* pool, bool validation, std::string* er
 bool Renderer::init_common(std::string* error) {
     VkPhysicalDeviceProperties props{};
     vkGetPhysicalDeviceProperties(m_gpu.physical(), &props);
+    m_limits = props.limits;
     if (props.limits.timestampComputeAndGraphics && props.limits.timestampPeriod > 0) {
         m_timestamp_period = props.limits.timestampPeriod;
         VkQueryPoolCreateInfo qi{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
@@ -313,6 +325,7 @@ bool Renderer::create_frames(std::string* error) {
         }
         if (!f.frame_data.create(m_gpu, kLightFrame + sizeof(FrameData), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
                                  error) ||
+            !f.world_data.create(m_gpu, sizeof(WorldFrame), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, error) ||
             !f.palette.create(m_gpu, kPaletteEntries * 8, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, error)) {
             return false;
         }
@@ -339,7 +352,7 @@ bool Renderer::create_pipelines(std::string* error) {
                      0,
                      VK_SHADER_STAGE_VERTEX_BIT,
                      d.module,
-                     "vs_main",
+                     d.vertex,
                      nullptr};
         stages[1] = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
                      nullptr,
@@ -498,6 +511,16 @@ bool Renderer::create_pipelines(std::string* error) {
          {.module = VK_NULL_HANDLE, .blend = true, .add = true},
          &m_glow_add_pipeline,
          "glow overlay"},
+        {shaders::k_world,
+         shaders::k_world_size,
+         {.module = VK_NULL_HANDLE, .depth_test = true, .depth_write = true, .cull = true},
+         &m_world_pipeline,
+         "world"},
+        {shaders::k_world,
+         shaders::k_world_size,
+         {.module = VK_NULL_HANDLE, .fragment = "fs_sky", .vertex = "vs_sky"},
+         &m_sky_pipeline,
+         "sky"},
     };
     for (const Item& it : items) {
         PipelineDesc d = it.desc;
@@ -529,10 +552,10 @@ bool Renderer::create_pipelines(std::string* error) {
 }
 
 void Renderer::destroy_pipelines() {
-    for (VkPipeline* p :
-         {&m_bg_pipeline, &m_model_pipeline, &m_grid_pipeline, &m_select_pipeline, &m_xray_pipeline,
-          &m_ghost_pipeline, &m_reference_pipeline, &m_studio_pipeline, &m_glass_pipeline, &m_floor_pipeline,
-          &m_shadow_pipeline, &m_glow_pipeline, &m_glow_add_pipeline, &m_blur_pipeline}) {
+    for (VkPipeline* p : {&m_bg_pipeline, &m_model_pipeline, &m_grid_pipeline, &m_select_pipeline,
+                          &m_xray_pipeline, &m_ghost_pipeline, &m_reference_pipeline, &m_studio_pipeline,
+                          &m_glass_pipeline, &m_floor_pipeline, &m_shadow_pipeline, &m_glow_pipeline,
+                          &m_glow_add_pipeline, &m_blur_pipeline, &m_world_pipeline, &m_sky_pipeline}) {
         if (*p != VK_NULL_HANDLE) {
             vkDestroyPipeline(m_gpu.device(), *p, nullptr);
             *p = VK_NULL_HANDLE;
@@ -801,7 +824,7 @@ void Renderer::record_glow(VkCommandBuffer cmd, const ModelPass& pass, const Sce
 }
 
 void Renderer::record_scene(Frame& f, Scene& scene, VkImage color, VkImageView color_view, const Image& depth,
-                            VkExtent2D extent) {
+                            VkExtent2D extent, bool offscreen) {
     const u64 t0 = platform::now_ns();
     const VkDevice dev = m_gpu.device();
     const u64 frame = ++m_frame_count;
@@ -961,6 +984,44 @@ void Renderer::record_scene(Frame& f, Scene& scene, VkImage color, VkImageView c
         }
     }
 
+    u32 world_draws = 0;
+    if (scene.world.world) {
+        // Everything relative to a chunk corner near the eye: floats stay exact far from the origin.
+        const auto chunk = [](f32 v) { return static_cast<i32>(std::floor(v / 32.0f)); };
+        const IVec3 eye_chunk{chunk(eye.x), chunk(eye.y), chunk(eye.z)};
+        const IVec3 anchor{eye_chunk.x * 32, eye_chunk.y * 32, eye_chunk.z * 32};
+        const Vec3 base{static_cast<f32>(anchor.x), static_cast<f32>(anchor.y), static_cast<f32>(anchor.z)};
+        OrbitCamera cam = scene.camera;
+        cam.target = cam.target - base;
+        const Mat4 wvp = cam.view_projection(aspect), winv = inverse(wvp);
+        const Vec3 weye = cam.eye();
+        m_world.update(m_gpu, scene.world, eye_chunk, offscreen, *m_pool, frame - 1, completed);
+        world_draws = m_world.cull(m_gpu, static_cast<u32>(frame % kFramesInFlight), scene.world, wvp, weye,
+                                   scene.camera.ortho, f_dir, anchor);
+        WorldFrame wf{};
+        std::memcpy(wf.view_proj, wvp.m, sizeof(wf.view_proj));
+        std::memcpy(wf.inv_view_proj, winv.m, sizeof(wf.inv_view_proj));
+        wf.eye[0] = weye.x, wf.eye[1] = weye.y, wf.eye[2] = weye.z,
+        wf.eye[3] = scene.camera.ortho ? 1.0f : 0.0f;
+        wf.forward[0] = f_dir.x, wf.forward[1] = f_dir.y, wf.forward[2] = f_dir.z;
+        wf.forward[3] = 900.0f + scene.camera.distance * 2.0f; // what the camera looks at stays clear
+        const f32 sc = std::cos(scene.light.sun_pitch);
+        wf.sun[0] = std::sin(scene.light.sun_yaw) * sc, wf.sun[1] = std::sin(scene.light.sun_pitch);
+        wf.sun[2] = std::cos(scene.light.sun_yaw) * sc;
+        wf.anchor[0] = anchor.x, wf.anchor[1] = anchor.y, wf.anchor[2] = anchor.z;
+        wf.anchor[3] = scene.world.cut ? scene.world.cut_y - anchor.y : 1 << 30;
+        wf.options[0] = scene.ao ? 1u : 0u;
+        wf.options[1] = m_world.texture_size();
+        wf.options[2] = WorldLooks::layer_texels(m_world.texture_size());
+        wf.items = m_world.items(static_cast<u32>(frame % kFramesInFlight));
+        wf.states = m_world.states();
+        wf.texels = m_world.texels();
+        wf.quads = m_world.quads();
+        wf.options[3] = scene.world.cut ? 1u : 0u;
+        std::memcpy(f.world_data.mapped, &wf, sizeof(wf));
+        f.world_data.flush(m_gpu, 0, sizeof(wf));
+    }
+
     vkResetFences(dev, 1, &f.done);
     vkResetCommandPool(dev, f.pool, 0);
     VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
@@ -1043,6 +1104,25 @@ void Renderer::record_scene(Frame& f, Scene& scene, VkImage color, VkImageView c
     vkCmdSetViewport(cmd, 0, 1, &view_vp);
     vkCmdSetScissor(cmd, 0, 1, &view_rect);
 
+    if (scene.world.world) {
+        const u64 address = f.world_data.address;
+        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_sky_pipeline);
+        vkCmdPushConstants(cmd, m_layout, kStages, 0, sizeof(address), &address);
+        vkCmdDraw(cmd, 3, 1, 0, 0);
+        m_stats.draws = 1;
+        if (world_draws != 0) {
+            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_world_pipeline);
+            const VkPhysicalDeviceLimits& limits = m_limits;
+            const VkBuffer buffer = m_world.commands(slot);
+            for (u32 first = 0; first < world_draws; first += limits.maxDrawIndirectCount) {
+                vkCmdDrawIndirect(cmd, buffer, u64{first} * sizeof(VkDrawIndirectCommand),
+                                  std::min(world_draws - first, limits.maxDrawIndirectCount),
+                                  sizeof(VkDrawIndirectCommand));
+                ++m_stats.draws;
+            }
+        }
+        m_stats.quads_drawn = m_world.stats().quads_drawn;
+    }
     auto draw_grid = [&] {
         if (!scene.grid) {
             return;
@@ -1108,6 +1188,7 @@ void Renderer::record_scene(Frame& f, Scene& scene, VkImage color, VkImageView c
     }
     m_stats.frames = m_frame_count;
     m_stats.mesh = m_meshes.stats();
+    m_stats.world = scene.world.world ? m_world.stats() : WorldStats{};
     m_stats.cpu_ms = static_cast<f64>(platform::now_ns() - t0) / 1e6;
 }
 
@@ -1147,7 +1228,7 @@ bool Renderer::frame(Scene& scene, const Overlay* overlay, std::vector<u8>* capt
         VF_ERROR("render", "vkAcquireNextImageKHR: {}", vk_result_name(r));
         return false;
     }
-    record_scene(f, scene, m_images[image], m_views[image], m_depth, m_extent);
+    record_scene(f, scene, m_images[image], m_views[image], m_depth, m_extent, false);
     if (overlay && overlay->record) {
         VkRenderingAttachmentInfo ca{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
         ca.imageView = m_views[image];
@@ -1295,7 +1376,7 @@ bool Renderer::render_offscreen(Scene& scene, u32 width, u32 height, std::vector
         return false;
     }
     Frame& f = begin_slot();
-    record_scene(f, scene, m_off_color.image, m_off_color.view, m_off_depth, extent);
+    record_scene(f, scene, m_off_color.image, m_off_color.view, m_off_depth, extent, true);
     image_barrier(f.cmd, m_off_color.image, VK_IMAGE_ASPECT_COLOR_BIT,
                   VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
                   VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
@@ -1336,6 +1417,7 @@ void Renderer::shutdown() {
     vkDeviceWaitIdle(dev);
     m_meshes.shutdown(m_gpu);
     m_selection_meshes.shutdown(m_gpu);
+    m_world.shutdown(m_gpu);
     for (Pixels& x : m_pixels) {
         x.buffer.destroy(m_gpu);
     }
@@ -1361,6 +1443,7 @@ void Renderer::shutdown() {
         }
         f.frame_data.destroy(m_gpu);
         f.palette.destroy(m_gpu);
+        f.world_data.destroy(m_gpu);
         f.instances.destroy(m_gpu);
         f = Frame{};
     }

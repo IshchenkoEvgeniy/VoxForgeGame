@@ -94,6 +94,9 @@ boolean, hollow, thicken, smooth, noise, twist, bend, taper, recolor: правк
 таблица действий `engine/src/editor/keymap.h` (новое действие добавляется туда), раскладка человека —
 `%APPDATA%/VoxForge/keymap.toml`; F3 в окне запускает любую команду из `cmd.list` с формой из её схемы. Автосейв редактора —
 `%APPDATA%/VoxForge/autosave/`, после падения окно предлагает восстановить модели.
+Мир в окне (5a, ADR-053): `vfhost --content examples/content/nature --world nature:valley` (`--world` — новый мир, растёт вокруг камеры);
+`view.world {show, cut, fly}` (мир во вьюпорте, срез по высоте, полёт), `world.place` (блок как ставит человек: поворот, обе половины двери),
+правила соседей срабатывают после правок сами (`settled` в ответе). Клавиши: Tab — полёт, PageUp/PageDown — срез, End — без среза.
 Профилирование: `profiler.tick_stats` (время тика), `profiler.frame_stats` (кадры вьюпорта).
 Появятся позже (см. `docs/roadmap.md`): сохранение сущностей и ресурсов, реплеи.
 Если команды ещё нет, так и скажите: полный список существующих — `cmd.list`.

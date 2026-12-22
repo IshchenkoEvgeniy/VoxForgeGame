@@ -223,6 +223,8 @@ bool has_value(const Property& p, std::string_view v) {
     return std::find(p.values.begin(), p.values.end(), v) != p.values.end();
 }
 
+} // namespace
+
 bool check_shape(TomlReader& r, const toml::table& root, const Shape& s) {
     const auto subset = [](const Property& p, std::initializer_list<std::string_view> allowed) {
         return std::all_of(p.values.begin(), p.values.end(), [&](const std::string& v) {
@@ -299,7 +301,7 @@ bool check_shape(TomlReader& r, const toml::table& root, const Shape& s) {
     return true;
 }
 
-} // namespace
+namespace {} // namespace
 
 const char* rule_name(Rule::Kind k) {
     constexpr const char* kNames[] = {"connect_sides", "stair_corner", "in_line", "pair", "orient"};

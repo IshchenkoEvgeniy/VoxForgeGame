@@ -269,6 +269,15 @@ EditStats EditApplier::apply(VoxelWorld& world, std::span<const EditBuffer* cons
     }
     for (const Unit& u : m_units) {
         stats.changed += u.changed;
+        if (u.changed != 0 && u.channel == kBlocks) {
+            voxel::LocalBox b{31, 31, 31, 0, 0, 0}; // around all edits, also those that changed nothing
+            for (u32 i = u.first; i < u.first + u.count; ++i) {
+                const voxel::LocalBox& x = m_sorted[i].box;
+                b = {std::min(b.x0, x.x0), std::min(b.y0, x.y0), std::min(b.z0, x.z0),
+                     std::max(b.x1, x.x1), std::max(b.y1, x.y1), std::max(b.z1, x.z1)};
+            }
+            world.mark_changed(u.chunk->coord(), b);
+        }
     }
     return stats;
 }

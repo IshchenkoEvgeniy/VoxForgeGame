@@ -13,7 +13,111 @@ namespace {
 constexpr u32 kHeadlessWidth = 1280, kHeadlessHeight = 720; // view size without a window
 }
 
+namespace {
+
+// The world: what the first source of interest looks at, or all loaded chunks.
+void frame_world(VfEngine& e) {
+    render::OrbitCamera& cam = e.view.camera;
+    const std::vector<worldgen::Interest> sources = e.voxels.streamer.sources();
+    if (!sources.empty()) {
+        const IVec3 p = sources[0].pos;
+        cam.target = {static_cast<f32>(p.x), static_cast<f32>(p.y), static_cast<f32>(p.z)};
+        cam.distance = std::clamp(static_cast<f32>(sources[0].radius) * 32.0f, 48.0f, 160.0f);
+        return;
+    }
+    IBox b = IBox::none();
+    for (const world::ChunkHandle h : e.voxels.world.sorted_chunks()) {
+        const IVec3 c = e.voxels.world.resolve(h)->coord();
+        b.min = min3(b.min, c);
+        b.max = max3(b.max, c);
+    }
+    if (b.empty()) {
+        cam.frame({-32, 0, -32}, {32, 32, 32});
+        return;
+    }
+    cam.frame(
+        {static_cast<f32>(b.min.x) * 32, static_cast<f32>(b.min.y) * 32, static_cast<f32>(b.min.z) * 32},
+        {static_cast<f32>(b.max.x + 1) * 32, static_cast<f32>(b.max.y + 1) * 32,
+         static_cast<f32>(b.max.z + 1) * 32});
+}
+
+void fly(VfEngine& e, const platform::WindowEvents& ev, f32 dt) {
+    render::OrbitCamera& cam = e.view.camera;
+    const render::Vec3 eye = cam.eye();
+    if (ev.right || ev.middle) {
+        cam.orbit(ev.mouse_dx * 0.5f, ev.mouse_dy * 0.5f);
+    }
+    if (ev.wheel != 0) {
+        e.view.fly_speed = std::clamp(e.view.fly_speed * std::pow(1.2f, ev.wheel), 1.0f, 1000.0f);
+    }
+    const render::Vec3 f = cam.forward();
+    const render::Vec3 right{std::cos(cam.yaw), 0, -std::sin(cam.yaw)};
+    const f32 step = e.view.fly_speed * dt * (ev.shift ? 4.0f : 1.0f);
+    const render::Vec3 to = eye + right * (static_cast<f32>(ev.move_x) * step) +
+                            render::Vec3{0, static_cast<f32>(ev.move_y) * step, 0} -
+                            f * (static_cast<f32>(ev.move_z) * step);
+    cam.target = to + f * cam.distance;
+}
+
+} // namespace
+
+void viewport_show_world(VfEngine& e, bool world) {
+    if (e.view.world != world) {
+        std::swap(e.view.camera, e.view.hidden_camera);
+        e.view.world = world;
+    }
+}
+
+void viewport_set_fly(VfEngine& e, bool on) {
+    if (e.view.fly == on) {
+        return;
+    }
+    render::OrbitCamera& cam = e.view.camera;
+    const render::Vec3 eye = cam.eye();
+    cam.distance = on ? 2.0f : 48.0f; // orbiting goes on around a point ahead
+    cam.target = eye + cam.forward() * cam.distance;
+    cam.ortho = cam.ortho && !on;
+    e.view.fly = on;
+}
+
+bool viewport_pick_world(const VfEngine& e, render::Vec3 origin, render::Vec3 dir, world::VoxelRayHit* hit) {
+    f64 o[3] = {static_cast<f64>(origin.x), static_cast<f64>(origin.y), static_cast<f64>(origin.z)};
+    const render::Vec3 n = render::normalize(dir);
+    const f64 d[3] = {static_cast<f64>(n.x), static_cast<f64>(n.y), static_cast<f64>(n.z)};
+    f64 skipped = 0, reach = 4096;
+    bool lid = false;
+    if (e.view.cut) {
+        const f64 top = static_cast<f64>(e.view.cut_y);
+        if (o[1] >= top) {
+            if (d[1] >= 0) {
+                return false;
+            }
+            skipped = (top - o[1]) / d[1] + 1e-4; // start just below the cut
+            for (usize i = 0; i < 3; ++i) {
+                o[i] += d[i] * skipped;
+            }
+            lid = true;
+        } else if (d[1] > 0) {
+            reach = std::min(reach, (top - o[1]) / d[1] - 1e-4);
+        }
+    }
+    constexpr f64 kLimit = static_cast<f64>(voxel::kCoordLimit - 1);
+    if (std::any_of(o, o + 3, [](f64 v) { return !(std::abs(v) < kLimit); }) ||
+        !world::raycast(e.voxels.world, e.voxels.registry, o, d, reach, hit)) {
+        return false;
+    }
+    hit->distance += skipped;
+    if (lid && hit->face == 6) {
+        hit->face = 2; // through the lid: from above
+    }
+    return true;
+}
+
 void viewport_frame_model(VfEngine& e) {
+    if (e.view.world) {
+        frame_world(e);
+        return;
+    }
     render::OrbitCamera& cam = e.view.camera;
     const model::Document* d = e.models.active();
     const IBox b = d ? d->model.bounds() : IBox::none();
@@ -27,6 +131,31 @@ void viewport_frame_model(VfEngine& e) {
 
 void viewport_input(VfEngine& e, const platform::WindowEvents& ev, f32 viewport_height) {
     render::OrbitCamera& cam = e.view.camera;
+    const u64 now = platform::now_ns();
+    const f32 dt = std::min(0.1f, static_cast<f32>(static_cast<f64>(now - e.view.input_ns) / 1e9));
+    e.view.input_ns = now;
+    if (e.view.world) {
+        for (u32 i = 0; i < ev.key_count; ++i) {
+            const platform::KeyPress k = ev.keys[i];
+            const i32 step = (k.mods & platform::kModShift) != 0 ? 8 : 1;
+            if (k.key == platform::Key::Tab) {
+                viewport_set_fly(e, !e.view.fly);
+            } else if (k.key == platform::Key::PageUp || k.key == platform::Key::PageDown) {
+                if (!e.view.cut) { // starts where the camera looks
+                    e.view.cut = true;
+                    e.view.cut_y = static_cast<i32>(std::floor(e.view.fly ? cam.eye().y : cam.target.y)) + 1;
+                } else {
+                    e.view.cut_y += k.key == platform::Key::PageUp ? step : -step;
+                }
+            } else if (k.key == platform::Key::End) {
+                e.view.cut = false;
+            }
+        }
+        if (e.view.fly) {
+            fly(e, ev, dt);
+            return;
+        }
+    }
     const bool drag = ev.middle || (ev.alt && ev.left); // Alt+LMB emulates the middle button
     if (drag && (ev.mouse_dx != 0 || ev.mouse_dy != 0)) {
         if (ev.shift) {
@@ -306,6 +435,28 @@ ViewportHit viewport_pick(const VfEngine& e, render::Vec3 origin, render::Vec3 d
 
 render::Scene viewport_scene(VfEngine& e, bool evaluate) {
     render::Scene s;
+    if (e.view.world) {
+        if (!e.view.world_framed && e.voxels.world.chunk_count() != 0) {
+            e.view.world_framed = true;
+            e.view.camera.set_view(render::OrbitCamera::View::ThreeQuarter, false);
+            frame_world(e);
+        }
+        s.camera = e.view.camera;
+        s.world.world = &e.voxels.world;
+        s.world.registry = &e.voxels.registry;
+        s.world.blocks = &e.voxels.blocks;
+        s.world.cut = e.view.cut;
+        s.world.cut_y = e.view.cut_y;
+        s.grid = false;
+        s.ao = e.view.ao;
+        s.light = e.view.light;
+        s.light.shading = render::Shading::Solid; // the world has its own light
+        s.rect_x = e.view.rect_x;
+        s.rect_y = e.view.rect_y;
+        s.rect_w = e.view.rect_w;
+        s.rect_h = e.view.rect_h;
+        return s;
+    }
     model::Document* d = e.models.active();
     if (d && evaluate) {
         model::evaluate(d->model, &e.jobs);

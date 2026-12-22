@@ -783,6 +783,11 @@ VfResult family_bake(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* e
     world::ContentPack probe;
     probe.manifest = {"pack.toml", "name = \"probe\"\n"};
     probe.voxels.push_back({files[0].path, files[0].text});
+    for (const BakedFile& b : files) {
+        if (b.path.starts_with("textures/")) {
+            probe.textures.push_back(b.path.substr(9, b.path.size() - 13));
+        }
+    }
     world::VoxelRegistry registry;
     std::vector<std::string> errors;
     if (!world::load_voxel_types(std::span(&probe, 1), &registry, &errors)) {
@@ -792,6 +797,13 @@ VfResult family_bake(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* e
     for (const BakedFile& b : files) { // never over someone's own file
         std::string old, ignored;
         const std::string path = pack + "/" + b.path;
+        if (b.path.ends_with(".png")) { // its types come first: if they are ours, so are their pictures
+            if (platform::file_exists(path) && !platform::file_exists(pack + "/" + files[0].path)) {
+                *error = std::format("{} was not made by family.bake: move it or rename the family", path);
+                return VF_ERR_ALREADY_EXISTS;
+            }
+            continue;
+        }
         if (platform::file_exists(path) &&
             (!platform::file_read_all(path, &old, kMaxFile, &ignored) || !old.starts_with(kBakedHeader))) {
             *error = std::format("{} was not made by family.bake: move it or rename the block", path);

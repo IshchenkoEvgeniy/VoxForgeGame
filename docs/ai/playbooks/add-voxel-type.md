@@ -4,7 +4,7 @@
 
 > Сейчас (фаза 4, W3) работают ключи `inherits`, `abstract`, `solid`, `opaque`, `full_cube`,
 > `fluid`, `climbable`, `hardness`, `light`, `light_filter`, `ascii`, `properties`, `default`.
-> Неизвестный ключ — ошибка с файлом и строкой. `textures` появится с рендером мира (фаза 5),
+> Неизвестный ключ — ошибка с файлом и строкой. `textures` и `color` описаны в главе 08,
 > игровые данные вроде `drops` — со схемами контента игры. Команд `content.*` ещё нет: паки задаются
 > при запуске, `--content <папка пака>`, список типов даёт `world.voxel_types`. Примеры:
 > `engine/tests/content/`.

@@ -5456,7 +5456,7 @@
     },
     {
       "cost": "cheap",
-      "doc": "Rendering statistics: frames drawn, frame interval (mean, p99, fps; window only), CPU time to update meshes and record the last frame, its GPU time, draw calls and quads drawn, and the model's meshes (bricks, quads, bricks meshed last frame, pending, mesh time, GPU arena use).",
+      "doc": "Rendering statistics: frames drawn, frame interval (mean, p99, fps; window only), CPU time to update meshes and record the last frame, its GPU time, draw calls and quads drawn, and the model's meshes (bricks, quads, bricks meshed last frame, pending, mesh time, GPU arena use); world: the same for the chunks of the voxel world.",
       "flags": [
         "ai_exposed"
       ],
@@ -5989,7 +5989,7 @@
     },
     {
       "cost": "cheap",
-      "doc": "The voxel under a pixel of the viewport (x, y from the top-left; the viewport is the window, or 1280x720 headless, or width x height) or along a ray (origin, direction in model voxels): voxel, the face normal it was hit through, place (the empty cell in front of that face, where a new voxel would go), part and colour. Hidden parts and voxels outside view.clip are skipped.",
+      "doc": "The voxel under a pixel of the viewport (x, y from the top-left; the viewport is the window, or 1280x720 headless, or width x height) or along a ray (origin, direction in model voxels): voxel, the face normal it was hit through, place (the empty cell in front of that face, where a new voxel would go), part and colour (of the world after view.world show: its state). Hidden parts and voxels outside view.clip are skipped.",
       "flags": [
         "ai_exposed"
       ],
@@ -6167,7 +6167,7 @@
     },
     {
       "cost": "cheap",
-      "doc": "Renders the active model offscreen (works headless) to a PNG file: view=current (the viewport camera; default), a named view fitted to the model (front, back, right, left, top, bottom, three_quarter, three_quarter_back) or turntable4 (front, right, back, left from 30 degrees above, tiled 2x2). width/height per view (default 512); grid overrides the overlay. The viewport camera is not moved. window=true instead captures the editor window as it looks (viewport and interface panels; windowed engine only).",
+      "doc": "Renders the active model (or the world after view.world show) offscreen (works headless) to a PNG file: view=current (the viewport camera; default), a named view fitted to the model (front, back, right, left, top, bottom, three_quarter, three_quarter_back) or turntable4 (front, right, back, left from 30 degrees above, tiled 2x2). width/height per view (default 512); grid overrides the overlay. The viewport camera is not moved. window=true instead captures the editor window as it looks (viewport and interface panels; windowed engine only).",
       "flags": [
         "ai_exposed"
       ],
@@ -6255,6 +6255,34 @@
             "type": "boolean"
           },
           "pose": {
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Shows the voxel world in the viewport instead of the active model (the window without --editor starts so). show; cut: a height, voxels at it and above are hidden and the cut stone gets a dark lid (false: off); fly: free flight (Tab in the window: WASD, Q, E, right button to look). The world has a camera of its own: view.camera moves the one that is shown, frame=true fits it to the first source of interest or to the loaded chunks. view.screenshot and view.pick follow. Only the view changes. Without params returns the current state.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "control",
+      "name": "view.world",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "cut": {
+            "type": [
+              "integer",
+              "boolean"
+            ]
+          },
+          "fly": {
+            "type": "boolean"
+          },
+          "show": {
             "type": "boolean"
           }
         },
@@ -6610,6 +6638,68 @@
         },
         "required": [
           "path"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Places one block the way a person would: turned by the `orient` rules of its type (properties written in 'state' stay), doors with both halves, then the neighbours connect. look: the horizontal direction the person looks in; face: the side of the block that was clicked; hit_y: how high on it. Returns the state the block got, 'changed' and 'settled' (voxels the neighbour rules changed).",
+      "flags": [
+        "ai_exposed",
+        "dev_only",
+        "cheat"
+      ],
+      "kind": "command",
+      "name": "world.place",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "face": {
+            "default": "up",
+            "enum": [
+              "north",
+              "east",
+              "south",
+              "west",
+              "up",
+              "down"
+            ],
+            "type": "string"
+          },
+          "hit_y": {
+            "default": 0,
+            "maximum": 1,
+            "minimum": 0,
+            "type": "number"
+          },
+          "look": {
+            "default": "north",
+            "enum": [
+              "north",
+              "east",
+              "south",
+              "west"
+            ],
+            "type": "string"
+          },
+          "pos": {
+            "items": {
+              "type": "integer"
+            },
+            "maxItems": 3,
+            "minItems": 3,
+            "type": "array"
+          },
+          "state": {
+            "description": "e.g. \"core:oak_door\"",
+            "type": "string"
+          }
+        },
+        "required": [
+          "pos",
+          "state"
         ],
         "type": "object"
       }

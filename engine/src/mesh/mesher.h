@@ -6,8 +6,9 @@
 #include <vector>
 
 namespace vf::voxel {
+class Brick;
 class Volume;
-}
+} // namespace vf::voxel
 
 // Binary greedy mesher of one 32³ brick (docs/architecture/05-rendering.md, "Мешинг чанков").
 // Shared by the model editor viewport (phase 3, E1) and world chunks (phase 4).
@@ -59,6 +60,9 @@ struct Scratch {
 
 // Copies the brick at brick coordinates `brick` and its 1-voxel border into scratch.voxels.
 void gather(const voxel::Volume& volume, IVec3 brick, Scratch* scratch);
+// The same from the brick and its neighbours: around[(dy + 1) * 9 + (dz + 1) * 3 + dx + 1], nullptr =
+// empty.
+void gather(const voxel::Brick* const (&around)[27], Scratch* scratch);
 // Meshes scratch.voxels into `out` (quads cleared first). `glass`: bit per voxel value (65536 bits),
 // set = see-through: what stands behind glass keeps its faces, glass has none towards any voxel,
 // and it casts no AO. nullptr: everything is opaque.

@@ -42,6 +42,7 @@ int main() {
     run_raycast_tests(t);
     run_world_tests(t);
     run_world_edit_tests(t);
+    run_world_view_tests(t);
     run_world_save_tests(t);
     run_worldgen_tests(t);
     run_modifier_tests(t);
