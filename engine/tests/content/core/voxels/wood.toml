@@ -1,0 +1,10 @@
+[log]
+hardness = 2.0
+ascii = "O"
+properties = { axis = ["x", "y", "z"] }
+default = { axis = "y" }
+
+[lamp]
+opaque = false
+light = [15, 12, 6]
+properties = { lit = [false, true], level = [0, 1, 2, 3] }

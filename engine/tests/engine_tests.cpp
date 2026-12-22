@@ -40,6 +40,7 @@ int main() {
     run_mesh_tests(t);
     run_ui_tests(t);
     run_raycast_tests(t);
+    run_world_tests(t);
 
     vf::log::shutdown();
     std::printf("%d checks, %d failures\n", t.checks, t.failures);

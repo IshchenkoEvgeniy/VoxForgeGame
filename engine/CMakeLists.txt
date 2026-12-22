@@ -18,6 +18,10 @@ add_library(vfengine_lib STATIC
     src/voxel/volume.cpp
     src/voxel/brick_io.cpp
     src/voxel/raycast.cpp
+    src/world/voxel_registry.cpp
+    src/world/voxel_content.cpp
+    src/world/channel.cpp
+    src/world/voxel_world.cpp
     src/mesh/mesher.cpp
     src/model/model.cpp
     src/model/ops.cpp
@@ -76,7 +80,7 @@ vf_set_compile_options(vfengine)
 # Native unit tests of engine modules (`cargo xtask test` runs them).
 add_executable(vf_engine_tests tests/engine_tests.cpp tests/ecs_tests.cpp tests/systems_tests.cpp tests/jobs_tests.cpp
     tests/events_tests.cpp tests/voxel_tests.cpp tests/model_tests.cpp tests/file_tests.cpp tests/mesh_tests.cpp
-    tests/ui_tests.cpp)
+    tests/ui_tests.cpp tests/world_tests.cpp)
 target_link_libraries(vf_engine_tests PRIVATE vfengine_lib)
 vf_set_compile_options(vf_engine_tests)
 

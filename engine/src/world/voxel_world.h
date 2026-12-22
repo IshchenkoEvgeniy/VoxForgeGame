@@ -1,0 +1,107 @@
+#pragma once
+
+#include "core/math.h"
+#include "core/types.h"
+#include "voxel/brick.h"
+#include "world/channel.h"
+
+#include <memory>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+// Loaded chunks of one world (docs/architecture/04-voxel-world.md). Holds data only: edits come
+// through edit buffers at sync points, streaming decides what is loaded.
+namespace vf::world {
+
+// Voxel height limits, inclusive; aligned to whole chunks.
+struct WorldHeight {
+    i32 min_y = -1024;
+    i32 max_y = 1023;
+};
+
+// Stays safe after the chunk is unloaded: resolve() then returns nullptr.
+struct ChunkHandle {
+    u32 slot = 0;
+    u32 generation = 0; // 0: never valid
+    bool valid() const { return generation != 0; }
+    friend bool operator==(ChunkHandle, ChunkHandle) = default;
+};
+
+// 32³ voxels in all channels. A channel that is default everywhere takes no storage. Different
+// chunks may be written from different threads; one chunk has one writer at a time.
+class Chunk {
+  public:
+    IVec3 coord() const { return m_coord; } // in chunks, not voxels
+
+    u32 get(const ChannelRegistry& channels, ChannelId ch, u32 idx) const;
+    // Writes one voxel, returns the previous value. `value` must fit into the channel.
+    u32 exchange(const ChannelRegistry& channels, ChannelId ch, u32 idx, u32 value);
+    void fill(const ChannelRegistry& channels, ChannelId ch, const voxel::LocalBox& box, u32 value);
+    // nullptr: the channel is default everywhere.
+    const ChannelData* channel(ChannelId ch) const {
+        return ch < m_channels.size() ? m_channels[ch].get() : nullptr;
+    }
+    usize memory_bytes() const;
+
+  private:
+    friend class VoxelWorld;
+    ChannelData& for_write(const ChannelRegistry& channels, ChannelId ch);
+    void drop_if_default(ChannelId ch);
+
+    IVec3 m_coord;
+    std::vector<std::unique_ptr<ChannelData>> m_channels;
+};
+
+class VoxelWorld {
+  public:
+    // `channels` must outlive the world; channels may be added later.
+    explicit VoxelWorld(const ChannelRegistry& channels, WorldHeight height = {});
+
+    static constexpr IVec3 chunk_of(IVec3 p) {
+        return {p.x >> voxel::kBrickShift, p.y >> voxel::kBrickShift, p.z >> voxel::kBrickShift};
+    }
+    // The position is addressable: inside the height limits and the chunk key range.
+    bool in_world(IVec3 p) const;
+
+    // Loads a chunk with default contents; an already loaded chunk is returned as it is. Invalid
+    // handle outside of the world.
+    ChunkHandle create_chunk(IVec3 chunk);
+    bool remove_chunk(ChunkHandle h);
+    ChunkHandle find_chunk(IVec3 chunk) const; // invalid if not loaded
+    // The pointer is valid until the chunk is removed: do not keep it, keep the handle.
+    Chunk* resolve(ChunkHandle h);
+    const Chunk* resolve(ChunkHandle h) const;
+    u32 chunk_count() const { return static_cast<u32>(m_by_key.size()); }
+    std::vector<ChunkHandle> sorted_chunks() const; // by Y, Z, X: deterministic order
+
+    // False if the voxel is not loaded (`out` is untouched).
+    bool get(IVec3 p, ChannelId ch, u32* out) const;
+    bool set(IVec3 p, ChannelId ch, u32 value, u32* old = nullptr);
+    // Copies `box` to `out` (box.volume() values): X fastest, then Z, then Y. Voxels that are not
+    // loaded read as the channel default. Returns true if the whole box is loaded.
+    bool read_box(const IBox& box, ChannelId ch, u32* out) const;
+    // Fills the loaded part of `box`. Returns true if the whole box is loaded.
+    bool fill_box(const IBox& box, ChannelId ch, u32 value);
+
+    usize memory_bytes() const;
+    // Contents of the saved (not derived) channels. Independent of storage and edit history; chunks
+    // that hold only defaults do not count.
+    u64 hash(u64 seed = 0) const;
+
+  private:
+    struct Slot {
+        u32 generation = 1;
+        std::unique_ptr<Chunk> chunk;
+    };
+    const Chunk* chunk_at(IVec3 chunk) const;
+    Chunk* chunk_at(IVec3 chunk);
+
+    const ChannelRegistry& m_registry;
+    WorldHeight m_height;
+    std::vector<Slot> m_slots;
+    std::vector<u32> m_free;
+    std::unordered_map<u64, u32> m_by_key; // never iterated for results: see sorted_chunks
+};
+
+} // namespace vf::world

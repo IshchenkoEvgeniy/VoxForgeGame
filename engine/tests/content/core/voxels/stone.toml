@@ -1,0 +1,11 @@
+[stone_base]
+abstract = true
+hardness = 4.0
+
+[granite]
+inherits = "core:stone_base"
+
+[basalt]
+inherits = "core:stone_base"
+hardness = 6
+ascii = "%"

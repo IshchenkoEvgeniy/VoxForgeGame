@@ -1,0 +1,79 @@
+#pragma once
+
+#include "core/types.h"
+
+#include <string>
+#include <string_view>
+#include <vector>
+
+// Voxel types and states (docs/architecture/04-voxel-world.md, "Состояния вокселей и реестр").
+// A state is a type plus property values, "core:log[axis=y]". Every combination has a numeric id
+// (u16, ADR-040); ids depend only on the set of types, never on load order, and are never saved:
+// files store state names.
+namespace vf::world {
+
+using VoxelState = u16;
+constexpr VoxelState kAir = 0; // "core:air", always present
+constexpr u32 kMaxVoxelStates = 1u << 16;
+
+// Per-state flags (flat table, one lookup in hot loops).
+constexpr u8 kVoxelSolid = 1u << 0;    // collides, can be stood on
+constexpr u8 kVoxelOpaque = 1u << 1;   // blocks light and sight
+constexpr u8 kVoxelFullCube = 1u << 2; // fills the whole cell
+constexpr u8 kVoxelFluid = 1u << 3;
+constexpr u8 kVoxelClimbable = 1u << 4;
+constexpr u8 kVoxelOccludes = 1u << 5; // derived: opaque full cube, hides neighbour faces
+
+struct VoxelProperty {
+    std::string name;
+    std::vector<std::string> values;
+    u32 default_index = 0;
+};
+
+struct VoxelType {
+    std::string name;                      // "core:granite"
+    std::vector<VoxelProperty> properties; // sorted by name (build does it)
+    u8 flags = kVoxelSolid | kVoxelOpaque | kVoxelFullCube;
+    f32 hardness = 1.0f;
+    u8 light[3] = {0, 0, 0}; // emission, 0..15 per channel
+    u8 light_filter = 15;    // light lost when passing through, 0..15
+    char ascii = '#';        // symbol of view.ascii_slice
+    // Assigned by VoxelRegistry::build.
+    VoxelState first_state = 0;
+    u32 state_count = 1;
+    VoxelState default_state = 0;
+};
+
+// Lowercase identifier of packs, types, properties and values: [a-z0-9_]+.
+bool is_voxel_identifier(std::string_view s);
+
+class VoxelRegistry {
+  public:
+    VoxelRegistry(); // only core:air
+
+    // Replaces the content. Types are sorted by name, so equal sets give equal ids. core:air is
+    // added by the registry and must not be in `types`. On error the registry is unchanged.
+    [[nodiscard]] bool build(std::vector<VoxelType> types, std::string* error);
+
+    // "core:log[axis=y]"; omitted properties take their defaults, "core:log" is the default state.
+    [[nodiscard]] bool find_state(std::string_view name, VoxelState* out, std::string* error) const;
+    // Canonical full name with every property; empty for an unknown id.
+    std::string state_name(u32 state) const;
+    const VoxelType* find_type(std::string_view name) const;
+
+    const std::vector<VoxelType>& types() const { return m_types; } // air first, then by name
+    u32 state_count() const { return static_cast<u32>(m_flags.size()); }
+
+    // Hot path: `state` must be a valid id.
+    u8 flags(VoxelState state) const { return m_flags[state]; }
+    u8 light_filter(VoxelState state) const { return m_light_filter[state]; }
+    const VoxelType& type_of(VoxelState state) const { return m_types[m_type_of[state]]; }
+
+  private:
+    std::vector<VoxelType> m_types;
+    std::vector<u16> m_type_of; // state -> index in m_types
+    std::vector<u8> m_flags;
+    std::vector<u8> m_light_filter;
+};
+
+} // namespace vf::world

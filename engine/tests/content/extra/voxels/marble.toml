@@ -1,0 +1,6 @@
+[marble]
+inherits = "core:basalt"
+solid = false
+
+[birch_log]
+inherits = "core:log"
