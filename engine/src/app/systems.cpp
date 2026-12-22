@@ -110,10 +110,6 @@ VfResult SystemRegistry::add(const VfSystemDesc& desc, u32 owner, ecs::World& wo
         *error = prefix + "unknown flags " + std::to_string(desc.flags & ~kKnownFlags);
         return VF_ERR_INVALID_ARG;
     }
-    if (desc.mode.len != 0) {
-        *error = prefix + "per-mode systems are not implemented yet (roadmap phase 7)";
-        return VF_ERR_NOT_IMPLEMENTED;
-    }
     if ((desc.term_count > 0 && !desc.terms) || (desc.resource_count > 0 && !desc.resources)) {
         *error = prefix + "terms/resources pointer is NULL";
         return VF_ERR_INVALID_ARG;
@@ -129,6 +125,7 @@ VfResult SystemRegistry::add(const VfSystemDesc& desc, u32 owner, ecs::World& wo
     e.name = std::string(name);
     e.name_hash = fnv1a(name);
     e.phase = desc.phase;
+    e.mode = std::string(to_view(desc.mode));
     e.every_n_ticks = desc.every_n_ticks == 0 ? 1 : desc.every_n_ticks;
     e.flags = desc.flags;
     e.grain = desc.grain;
@@ -569,7 +566,7 @@ void SystemRegistry::run_phase(VfEngine& engine, VfPhaseId phase, u64 tick, floa
             ZoneScopedN("gather");
             for (; k < order.size() && m_systems[order[k]].wave == wave; ++k) {
                 SystemEntry& s = m_systems[order[k]];
-                if (!s.enabled) {
+                if (!s.enabled || (!s.mode.empty() && !engine.input.in_stack(s.mode))) {
                     continue;
                 }
                 if (s.query != 0 || tick % s.every_n_ticks == 0) {

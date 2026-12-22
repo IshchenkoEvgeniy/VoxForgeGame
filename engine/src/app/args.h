@@ -11,6 +11,7 @@ struct LaunchArgs {
     std::string game_path;            // --game <path to game_*.dll>
     std::vector<std::string> content; // --content <pack folder>, repeatable: voxel types
     std::string world;        // --world: a terrain of the packs, generated around the camera of the window
+    std::string start;        // --start "<command> [json]": run once the world is there
     bool headless = false;    // --headless: no window, no GPU
     bool editor = false;      // --editor [file]: model editor mode (chapter 11)
     std::string editor_file;  // the model to open (.vfmodel.toml or .vox); empty = a new model

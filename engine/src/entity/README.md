@@ -1,7 +1,7 @@
 # entity/ — сущности в мире: поиск, модели с клипами, сон (L3)
 
 Механизмы без главного цикла (глава 03 «Сущности в мире», ADR-056). Компоненты `core:*`, начало тика и системы
-`core:move`, `core:animate` — `app/entities.{h,cpp}`; картинка — `app/entity_view.cpp` и `render/entity_meshes.h`;
+`core:move`, `core:animate` — `app/entities.{h,cpp}`; тела `core:body` — `physics/`; картинка — `app/entity_view.cpp` и `render/entity_meshes.h`;
 команды `entity.near/find/models/stats` — `command/builtin_entity.cpp`; Rust — `rust/vf/src/entity.rs`.
 
 ## API

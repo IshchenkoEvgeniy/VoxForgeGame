@@ -397,9 +397,26 @@ bool parse_shape(std::string_view text, std::string_view path, Shape* out, std::
     }
     const toml::table& t = parsed.table();
     TomlReader r(path, error);
-    r.keys(t, {"format", "name", "description", "params", "properties", "default", "rotate", "axis", "flip",
-               "tall", "interact", "material_rotates", "collision_height", "tags", "tag_sides", "rule",
-               "element", "model", "part"});
+    r.keys(t, {"format",
+               "name",
+               "description",
+               "params",
+               "properties",
+               "default",
+               "rotate",
+               "axis",
+               "flip",
+               "tall",
+               "interact",
+               "material_rotates",
+               "collision_height",
+               "climbable",
+               "tags",
+               "tag_sides",
+               "rule",
+               "element",
+               "model",
+               "part"});
     Shape s;
     i32 format = 0;
     r.integer(t, "format", 1, static_cast<i32>(kShapeFormatVersion), &format);
@@ -414,6 +431,7 @@ bool parse_shape(std::string_view text, std::string_view path, Shape* out, std::
     r.str(t, "interact", &s.interact);
     r.boolean(t, "material_rotates", &s.material_rotates);
     r.integer(t, "collision_height", 0, kTall, &s.collision_height);
+    r.boolean(t, "climbable", &s.climbable);
     r.strings(t, "tags", &s.tags);
     if (r.ok() && !world::is_voxel_identifier(s.name)) {
         return r.fail(t, "'name' must be written with a-z, 0-9 and _");

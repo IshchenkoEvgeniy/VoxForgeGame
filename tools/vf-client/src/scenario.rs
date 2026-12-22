@@ -38,7 +38,8 @@
 //!
 //! `expect` is a subset match: objects need only the listed keys, arrays need each listed element
 //! to match some element. Key suffixes `_min` / `_max` compare numbers; `count`, `count_min`,
-//! `count_max` against an array compare its length.
+//! `count_max` against an array compare its length, index keys look at one element:
+//! `pos = { 1_min = 3.9, 1_max = 4.1 }`.
 
 use crate::{Client, LaunchOptions, RpcError};
 use serde_json::{Map, Value, json};
@@ -372,6 +373,13 @@ pub fn matches(expected: &Value, actual: &Value, path: &str) -> Result<(), Strin
 fn match_object(exp: &Map<String, Value>, actual: &Value, path: &str) -> Result<(), String> {
     for (k, v) in exp {
         let sub = if path.is_empty() { k.clone() } else { format!("{path}.{k}") };
+        let index = k.trim_end_matches("_min").trim_end_matches("_max").parse::<usize>();
+        if let (Some(arr), Ok(i)) = (actual.as_array(), index) {
+            let item = arr.get(i).ok_or(format!("{sub}: array has {} elements", arr.len()))?;
+            let one = Map::from_iter([(k.clone(), v.clone())]);
+            match_object(&one, &json!({ i.to_string(): item }), path)?;
+            continue;
+        }
         if let Some(arr) = actual.as_array() {
             let len = arr.len() as f64;
             let n = v.as_f64().ok_or(format!("{sub}: expected a number"))?;
@@ -380,7 +388,10 @@ fn match_object(exp: &Map<String, Value>, actual: &Value, path: &str) -> Result<
                 "count_min" => len >= n,
                 "count_max" => len <= n,
                 _ => {
-                    return Err(format!("{}: is an array; only count/count_min/count_max apply", show(path)));
+                    return Err(format!(
+                        "{}: is an array; only count, count_min, count_max and an index (0, 0_min) apply",
+                        show(path)
+                    ));
                 }
             };
             if !ok {
@@ -457,6 +468,10 @@ mod tests {
         assert!(matches(&json!({ "records": [{ "msg": "b" }] }), &actual, "").is_ok());
         assert!(matches(&json!({ "records": { "count": 2 } }), &actual, "").is_ok());
         assert!(matches(&json!({ "records": { "count_min": 3 } }), &actual, "").is_err());
+        let pos = json!({ "pos": [1.0, 3.99, 0.0] });
+        assert!(matches(&json!({ "pos": { "1_min": 3.9, "1_max": 4.1, "0": 1.0 } }), &pos, "").is_ok());
+        assert!(matches(&json!({ "pos": { "1_min": 4.0 } }), &pos, "").is_err());
+        assert!(matches(&json!({ "pos": { "3": 0 } }), &pos, "").is_err());
         assert!(matches(&json!({ "missing": 1 }), &actual, "").is_err());
         assert!(matches(&json!({ "tick": 60.0 }), &actual, "").is_ok());
     }

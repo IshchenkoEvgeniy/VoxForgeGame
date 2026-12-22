@@ -55,6 +55,7 @@ default = { facing = "north", half = "bottom", open = false }
 [oak_ladder]
 opaque = false
 full_cube = false
+climbable = true
 rules = [{ type = "orient", facing = "face" }]
 properties = { facing = ["north", "east", "south", "west"] }
 default = { facing = "north" }

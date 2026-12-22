@@ -611,8 +611,10 @@ bool read_content_pack(std::string_view dir, ContentPack* out, std::string* erro
         *error = std::format("{}: {}", pack.manifest.path, *error);
         return false;
     }
-    const std::pair<const char*, std::vector<ContentFile>*> folders[] = {
-        {"/voxels/", &pack.voxels}, {"/models/", &pack.models}, {"/worldgen/", &pack.worldgen}};
+    const std::pair<const char*, std::vector<ContentFile>*> folders[] = {{"/voxels/", &pack.voxels},
+                                                                         {"/models/", &pack.models},
+                                                                         {"/worldgen/", &pack.worldgen},
+                                                                         {"/resources/", &pack.resources}};
     for (const auto& [folder, files] : folders) {
         std::vector<std::string> names = platform::dir_list(base + folder);
         std::sort(names.begin(), names.end());

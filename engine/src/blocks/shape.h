@@ -92,6 +92,7 @@ struct Shape {
     std::string interact;             // boolean property that a use toggles (open, powered)
     bool material_rotates = false;    // the pattern turns with the drawing (logs), or stays in place
     i32 collision_height = 0;         // 0: like the geometry
+    bool climbable = false;           // bodies climb it: ladders, vines
     std::vector<std::string> tags;    // what neighbours connect to
     u8 tag_sides = 0x0F;              // drawn sides (bit per Dir) that offer the tags
     std::vector<Rule> rules;

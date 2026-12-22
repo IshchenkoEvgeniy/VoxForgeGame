@@ -300,11 +300,23 @@ fn build(o: &Opts) -> R {
 }
 
 /// vfhost with the attached game (if any), running in the game's directory.
+/// Content packs of the game: content/<pack>/pack.toml, by name.
+fn content_packs(game: &Path) -> Vec<PathBuf> {
+    let Ok(dirs) = fs::read_dir(game.join("content")) else { return Vec::new() };
+    let mut packs: Vec<PathBuf> =
+        dirs.flatten().map(|d| d.path()).filter(|p| p.join("pack.toml").is_file()).collect();
+    packs.sort();
+    packs
+}
+
 fn host_command(o: &Opts) -> Result<Command, String> {
     let mut cmd = Command::new(host_exe(o.config));
     match &o.game_dir {
         Some(g) => {
             cmd.current_dir(g).arg("--game").arg(game_dll(o.config, g)?);
+            for pack in content_packs(g) {
+                cmd.arg("--content").arg(pack);
+            }
         }
         None => {
             cmd.current_dir(root());

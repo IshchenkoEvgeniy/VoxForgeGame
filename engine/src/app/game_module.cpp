@@ -108,8 +108,10 @@ bool GameModule::call_init(VfEngine& engine, Loaded& module, bool is_reload, std
     VF_PROFILE_SCOPE("game init");
     api::set_last_error("");
     engine.registration_open = true;
+    engine.input.begin_registration();
     const VfResult r = module.api->init(&engine, api::engine_api(), is_reload);
     engine.registration_open = false;
+    engine.input.end_registration();
     if (r != VF_OK) {
         engine.systems.remove_owner(kOwnerGame, engine.world);
         engine.commands.remove_owner(kOwnerGame);

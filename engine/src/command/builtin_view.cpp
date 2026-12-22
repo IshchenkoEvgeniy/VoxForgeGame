@@ -705,7 +705,7 @@ VfResult view_screenshot(VfEngine& e, yyjson_val* p, JsonWriter& out, std::strin
 // ---- view.world ----
 
 VfResult view_world(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* error) {
-    if (!params::check_keys(p, {"show", "cut", "fly"}, error))
+    if (!params::check_keys(p, {"show", "cut", "fly", "follow", "distance"}, error))
         return VF_ERR_INVALID_ARG;
     bool show = e.view.world, fly = e.view.fly, cut = e.view.cut;
     i32 cut_y = e.view.cut_y;
@@ -727,6 +727,28 @@ VfResult view_world(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* er
         *error = "the editor window shows models: start the engine without --editor to see the world";
         return VF_ERR_NOT_IMPLEMENTED;
     }
+    VfEntity follow = e.view.follow;
+    f32 distance = e.view.follow_distance;
+    if (yyjson_val* v = params::get(p, "follow")) {
+        follow = yyjson_is_uint(v) ? yyjson_get_uint(v) : 0;
+        const auto has = [&](VfComponentId c) { return e.world.has(follow, *e.world.component(c)); };
+        if (!yyjson_is_false(v) &&
+            (follow == 0 || !e.world.alive(follow) || !has(e.entities.transform) || !has(e.entities.look))) {
+            *error = "'follow' must be an entity with core:transform and core:look, or false";
+            return VF_ERR_NOT_FOUND;
+        }
+    }
+    if (yyjson_val* v = params::get(p, "distance")) {
+        distance = yyjson_is_num(v) ? static_cast<f32>(yyjson_get_num(v)) : -1.0f;
+        if (!(distance >= 0 && distance <= 64)) {
+            *error = "'distance' must be 0..64 metres";
+            return VF_ERR_INVALID_ARG;
+        }
+    }
+    if (follow != 0 && fly) {
+        *error = "the camera cannot fly and follow at the same time";
+        return VF_ERR_INVALID_ARG;
+    }
     if (fly && !show) {
         *error = "'fly' needs the world to be shown";
         return VF_ERR_INVALID_ARG;
@@ -738,7 +760,22 @@ VfResult view_world(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* er
     viewport_set_fly(e, fly);
     e.view.cut = cut;
     e.view.cut_y = cut_y;
+    if (follow != e.view.follow && follow != 0) {
+        e.view.follow_before =
+            *static_cast<const VfLook*>(e.world.get(follow, *e.world.component(e.entities.look)));
+        e.view.world_framed = true; // no fitting to the world
+    }
+    e.view.follow = follow;
+    e.view.follow_distance = distance;
     out.begin_object();
+    out.key("follow");
+    if (follow != 0) {
+        out.u64(follow);
+    } else {
+        out.boolean(false);
+    }
+    out.key("distance");
+    out.f64(static_cast<f64>(distance));
     out.key("show");
     out.boolean(show);
     out.key("fly");
@@ -970,8 +1007,9 @@ void register_view_commands(VfEngine& e) {
          "world "
          "has a camera of its own: view.camera moves the one that is shown, frame=true fits it to the first "
          "source of interest or to the loaded chunks. view.screenshot and view.pick follow. Only the view "
-         "changes. Without params returns the current state.",
-         R"({"type":"object","properties":{"show":{"type":"boolean"},"cut":{"type":["integer","boolean"]},"fly":{"type":"boolean"}},"additionalProperties":false})",
+         "changes. follow: the camera hangs behind the eye of an entity with core:look, distance metres away "
+         "or nearer if a block is in the way. Without params returns the current state.",
+         R"({"type":"object","properties":{"show":{"type":"boolean"},"cut":{"type":["integer","boolean"]},"fly":{"type":"boolean"},"follow":{"type":["integer","boolean"],"description":"entity, or false"},"distance":{"type":"number","minimum":0,"maximum":64,"default":4}},"additionalProperties":false})",
          view_world},
         {"view.pick", CmdKind::Query, VF_CMD_FLAG_AI_EXPOSED,
          "The voxel under a pixel of the viewport (x, y from the top-left; the viewport is the window, or "

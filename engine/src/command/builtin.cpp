@@ -431,6 +431,10 @@ VfResult systems_list(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* 
             out.string(s.owner == kOwnerEngine ? "engine" : "game");
             out.key("enabled");
             out.boolean(s.enabled);
+            if (!s.mode.empty()) {
+                out.key("mode");
+                out.string(s.mode);
+            }
             out.key("exclusive");
             out.boolean((s.flags & VF_SYSTEM_FLAG_EXCLUSIVE) != 0);
             out.key("voxels");
@@ -635,6 +639,8 @@ void register_builtin_commands(VfEngine& e) {
     }
     register_ecs_commands(e);
     register_entity_commands(e);
+    register_physics_commands(e);
+    register_input_commands(e);
     register_model_commands(e);
     register_modifier_commands(e);
     register_generate_commands(e);

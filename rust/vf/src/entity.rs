@@ -48,7 +48,8 @@ impl Default for Transform {
     }
 }
 
-/// Moves the transform every tick after the systems of `Phase::Tick`. No collisions yet.
+/// Moves the transform every tick after the systems of `Phase::Tick`: through everything, or along what
+/// it meets with a [`Body`].
 #[derive(Clone, Copy, Debug, Default, vf::Schema)]
 #[repr(C)]
 #[vf(name = "core:velocity")]
@@ -157,6 +158,101 @@ impl Component for Awake {
     const NAME: &'static str = sys::VF_COMPONENT_AWAKE;
 }
 
+/// An upright box that collides with voxels: gravity, sliding along walls, steps, ladders. Moves the
+/// [`Transform`] by the [`Velocity`] and stops the velocity at what it hits.
+#[derive(Clone, Copy, Debug, vf::Schema)]
+#[repr(C)]
+#[vf(name = "core:body")]
+pub struct Body {
+    pub width: f32,
+    pub height: f32,
+    /// Height it walks up without a jump.
+    pub step: f32,
+    /// Metres per second squared.
+    pub gravity: f32,
+    /// Fastest way down at a ladder, m/s; 0: does not climb.
+    pub climb: f32,
+    /// Kept by the engine, see [`on_ground`](Self::on_ground) and the others.
+    pub flags: u32,
+    /// Speed it hit the ground with in this tick, 0 otherwise. Kept by the engine.
+    pub landed: f32,
+}
+engine_component!(Body, VfBody, VF_COMPONENT_BODY);
+
+impl Default for Body {
+    fn default() -> Self {
+        Self { width: 0.6, height: 1.8, step: 0.6, gravity: 24.0, climb: 3.0, flags: 0, landed: 0.0 }
+    }
+}
+
+impl Body {
+    pub fn on_ground(&self) -> bool {
+        self.flags & sys::VF_BODY_GROUND != 0
+    }
+    /// Something stopped it sideways in the last tick.
+    pub fn at_wall(&self) -> bool {
+        self.flags & sys::VF_BODY_WALL != 0
+    }
+    pub fn at_ladder(&self) -> bool {
+        self.flags & sys::VF_BODY_CLIMB != 0
+    }
+    pub fn in_fluid(&self) -> bool {
+        self.flags & sys::VF_BODY_FLUID != 0
+    }
+    /// Its chunk is not loaded: it does not move.
+    pub fn waiting(&self) -> bool {
+        self.flags & sys::VF_BODY_WAITING != 0
+    }
+}
+
+/// Where somebody looks: for the camera (`view.world {follow}`) and rays. The game turns it.
+#[derive(Clone, Copy, Debug, vf::Schema)]
+#[repr(C)]
+#[vf(name = "core:look")]
+pub struct Look {
+    /// Degrees; 0 looks to +Z, 90 to +X.
+    pub yaw: f32,
+    /// Degrees, up is positive.
+    pub pitch: f32,
+    /// Metres above the feet.
+    pub eye: f32,
+}
+engine_component!(Look, VfLook, VF_COMPONENT_LOOK);
+
+impl Default for Look {
+    fn default() -> Self {
+        Self { yaw: 0.0, pitch: 0.0, eye: 1.6 }
+    }
+}
+
+impl Look {
+    /// The ray from the eye of somebody who stands at `at`.
+    pub fn ray(&self, who: Entity, at: &Transform, max: f32) -> RayQuery {
+        let (y, p) = (self.yaw.to_radians(), self.pitch.to_radians());
+        let mut origin = at.pos;
+        origin.y += f64::from(self.eye);
+        RayQuery {
+            origin,
+            dir: Vec3 { x: y.sin() * p.cos(), y: p.sin(), z: y.cos() * p.cos() },
+            max,
+            ignore: who.0,
+            flags: sys::VF_RAY_BLOCKS | sys::VF_RAY_ENTITIES,
+            pad: 0,
+        }
+    }
+}
+
+/// A ray of [`SysCtx::rays`]; `max` up to 256 m.
+pub type RayQuery = sys::VfRayQuery;
+
+/// What a ray met first. The face is +X -X +Y -Y +Z -Z, 6: the ray starts inside.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum RayHit {
+    None,
+    Block { voxel: vf::IVec3, state: u32, face: u32, distance: f32 },
+    Entity { entity: Entity, face: u32, distance: f32 },
+}
+
 /// An animation reached an event of its clip ("step", "hit").
 #[derive(Clone, Copy, Debug, Default, vf::Schema)]
 #[repr(C)]
@@ -241,6 +337,28 @@ impl SysCtx<'_> {
             r.1 = n as usize;
         }
         Ok(Near { hits, ranges })
+    }
+
+    /// The first thing along each ray (one boundary call): blocks by their real shape, entities by
+    /// their [`Body`], as they stood at the start of the tick. The system must declare `.voxels()`.
+    pub fn rays(&self, queries: &[RayQuery]) -> Result<Vec<RayHit>> {
+        let api = crate::engine::api().ok_or_else(|| Error::not_implemented("engine connection"))?;
+        let cast = api.rays_cast.ok_or_else(|| Error::not_implemented("rays_cast"))?;
+        let mut hits = vec![sys::VfRayHit::default(); queries.len()];
+        // SAFETY: `raw` is the live context; both slices are equally long and valid for the call.
+        Error::check(unsafe { cast(self.raw(), queries.as_ptr(), queries.len() as u32, hits.as_mut_ptr()) })?;
+        Ok(hits
+            .iter()
+            .map(|h| match h.kind {
+                sys::VF_RAY_HIT_BLOCK => {
+                    RayHit::Block { voxel: h.voxel, state: h.state, face: h.face, distance: h.distance }
+                }
+                sys::VF_RAY_HIT_ENTITY => {
+                    RayHit::Entity { entity: Entity(h.entity), face: h.face, distance: h.distance }
+                }
+                _ => RayHit::None,
+            })
+            .collect())
     }
 
     /// Live entities with these numbers ([`Persistent`]); NULL: unknown or asleep.

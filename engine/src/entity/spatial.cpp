@@ -23,7 +23,12 @@ u32 hash_chunk(IVec3 c) {
 
 } // namespace
 
+i32 SpatialIndex::chunk_of(f64 v) {
+    return chunk_at(std::clamp(v, -kLimit, kLimit));
+}
+
 void SpatialIndex::clear() {
+    m_largest = 0;
     m_added.clear();
     m_items.clear();
     m_cell_of.clear();
@@ -52,7 +57,7 @@ const SpatialIndex::Cell* SpatialIndex::find(IVec3 c) const {
     return at != 0 ? &m_cells[at - 1] : nullptr;
 }
 
-void SpatialIndex::add(VfEntity e, const VfDVec3& p) {
+void SpatialIndex::add(VfEntity e, const VfDVec3& p, f32 width, f32 height) {
     if (!(std::abs(p.x) < kLimit && std::abs(p.y) < kLimit && std::abs(p.z) < kLimit)) {
         return;
     }
@@ -73,7 +78,8 @@ void SpatialIndex::add(VfEntity e, const VfDVec3& p) {
     }
     ++m_cells[cell].count;
     m_cell_of.push_back(cell);
-    m_added.push_back({p, e});
+    m_largest = std::max({m_largest, width, height});
+    m_added.push_back({p, e, width, height});
 }
 
 void SpatialIndex::build() {

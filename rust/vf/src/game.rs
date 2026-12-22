@@ -57,6 +57,7 @@ impl App {
             resources: Vec::new(),
             after: Vec::new(),
             before: Vec::new(),
+            mode: String::new(),
             _query: core::marker::PhantomData,
         }
     }
@@ -312,6 +313,7 @@ pub struct SystemBuilder<'a, Q: Query> {
     resources: Vec<(IdFn, u32)>,
     after: Vec<String>,
     before: Vec<String>,
+    mode: String,
     _query: core::marker::PhantomData<Q>,
 }
 
@@ -378,6 +380,12 @@ impl<Q: Query> SystemBuilder<'_, Q> {
         self
     }
 
+    /// Runs only while this mode is somewhere in the stack ([`App::mode`]).
+    pub fn mode(mut self, name: &str) -> Self {
+        self.mode = name.to_owned();
+        self
+    }
+
     /// Runs alone, with access to every resource (rare: world-wide or structural work).
     pub fn exclusive(mut self) -> Self {
         self.flags |= sys::VF_SYSTEM_FLAG_EXCLUSIVE;
@@ -433,7 +441,7 @@ impl<Q: Query> SystemBuilder<'_, Q> {
             run_after_count: after.len() as u32,
             run_before: before.as_ptr(),
             run_before_count: before.len() as u32,
-            mode: sys::VfStr::EMPTY,
+            mode: sys::VfStr::from_str(&self.mode),
             grain: self.grain,
             r#fn: Some(system_trampoline::<Q>),
             user: f as *mut c_void,

@@ -18,6 +18,7 @@ const char* usage() {
            "  --game <path>             game module (game_*.dll)\n"
            "  --content <dir>           content pack folder with pack.toml (repeatable)\n"
            "  --world <terrain>         start in a new world of this terrain; it grows around the camera\n"
+           "  --start <command>         run a command at the start: --start \"mygame.start {}\"\n"
            "  --headless                run without a window\n"
            "  --editor [file]           model editor: opens a model, .vox, stand, block model or .bbmodel\n"
            "  --fast                    tick as fast as possible (headless)\n"
@@ -78,6 +79,12 @@ bool parse_args(const std::vector<std::string>& argv, LaunchArgs* out, std::stri
                 return false;
             }
             out->world = *v;
+        } else if (a == "--start") {
+            const std::string* v = value("--start");
+            if (!v) {
+                return false;
+            }
+            out->start = *v;
         } else if (a == "--editor") {
             out->editor = true;
             if (i + 1 < argv.size() && argv[i + 1].rfind("--", 0) != 0) {

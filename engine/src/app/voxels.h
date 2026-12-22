@@ -74,6 +74,9 @@ constexpr i64 kMaxVoxelFill = i64{1} << 33;
 
 // Loads voxel types from pack folders (--content). Before the game: its init looks states up.
 bool load_voxel_content(VfEngine& e, std::span<const std::string> packs);
+// resources/*.toml of the packs into the resources of the loaded game; all or nothing.
+[[nodiscard]] bool load_content_resources(VfEngine& e, std::string* error,
+                                          std::vector<std::string>* names = nullptr);
 
 // Applies edit buffers in order, then the neighbour rules around what changed (fences connect, half a
 // door goes with the other); subscribers see both as one change. Only at sync points and in commands (main
