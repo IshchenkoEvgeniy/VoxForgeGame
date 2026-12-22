@@ -1,0 +1,45 @@
+description = "The project plan (ADR-055): cards, arrows, tasks, what is next, undo, a file that reads back the same"
+
+[setup]
+client = "planner"
+
+[[step]]
+cmd = "plan.info"
+expect_error = "no plan is open"
+
+[[step]]
+cmd = "plan.open"
+args = { path = "examples/plans/house.vfplan.toml" }
+expect = { count = 4, done = 1, tasks_total = 4 }
+
+[[step]]
+cmd = "plan.next"
+expect = { cards = [{ id = "walls", tasks = [{ text = "Brick", done = true }, { text = "Window", done = false }] }] }
+
+# One wrong card: nothing changes.
+[[step]]
+cmd = "plan.set"
+args = { cards = [{ id = "walls", status = "done" }, { id = "base", after = ["roof"] }] }
+expect_error = "circle"
+
+[[step]]
+cmd = "plan.get"
+args = { cards = ["roof"] }
+expect = { cards = [{ status = "planned", waits_for = ["walls"], opens = ["party"] }] }
+
+[[step]]
+cmd = "plan.set"
+args = { cards = [{ id = "nope", status = "done" }] }
+expect_error = "needs a title"
+
+[[step]]
+cmd = "plan.layout"
+
+[[step]]
+cmd = "plan.undo"
+expect = { count = 4, done = 1 }
+
+[[step]]
+cmd = "plan.show"
+args = { card = "walls" }
+expect = { shown = true }

@@ -4,6 +4,7 @@
 #include "app/boxes.h"
 #include "app/events.h"
 #include "app/game_module.h"
+#include "app/plan_doc.h"
 #include "app/resources.h"
 #include "app/stand.h"
 #include "app/systems.h"
@@ -60,6 +61,7 @@ struct VfEngine {
     vf::model::Session models; // open voxel model documents (editor core, docs/architecture/11)
     vf::model::BackgroundEvaluator modifiers; // modifier results of the model in the window
     vf::BlocksRuntime blocks;
+    vf::PlanRuntime plan; // the open project plan (plan.* commands, the Plan page)
     vf::BoxRuntime boxes; // the box model being edited (box.* commands)                 // block families and
                           // the test stand (chapter 11)
     std::string command_source; // source and name of the executing native command (model history)

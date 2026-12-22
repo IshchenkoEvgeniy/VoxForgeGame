@@ -1,0 +1,48 @@
+# Project plan: open with `vfhost --editor <this file>` or plan.open
+format = 1
+title = "A house"
+
+[[group]]
+id = "work"
+title = "Building"
+
+[[card]]
+id = "base"
+title = "Foundation"
+status = "done"
+foundation = true
+group = "work"
+pos = [0, 0]
+tasks = [
+    "[x] Dig",
+]
+
+[[card]]
+id = "walls"
+title = "Walls"
+status = "doing"
+group = "work"
+pos = [0, -110]
+after = ["base"]
+tasks = [
+    "[x] Brick",
+    "[ ] Window",
+]
+
+[[card]]
+id = "roof"
+title = "Roof"
+status = "planned"
+group = "work"
+pos = [0, -220]
+after = ["walls"]
+tasks = [
+    "[ ] Tiles",
+]
+
+[[card]]
+id = "party"
+title = "Housewarming"
+status = "idea"
+pos = [0, -390]
+after = ["roof"]

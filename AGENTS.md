@@ -84,6 +84,10 @@ boolean, hollow, thicken, smooth, noise, twist, bend, taper, recolor: правк
 модели среди блоков `bench.model.add/remove`, `bench.layout` (сам расставляет всё для проверки) и `bench.check` (ошибки форм, соединений, состояний).
 Модели из боксов с текстурами (E6b, ADR-052): `box.new/open/save/info/show` (`open` читает и `.bbmodel`, Java JSON),
 боксы `box.add/set/remove`, картинки `box.texture.add/remove/paint/pixels`, `box.undo/redo`.
+План проекта (ADR-055): `plan.open/new`, `plan.info` (кратко), `plan.get` (карточки целиком), `plan.next` (что делать сейчас),
+`plan.set` (карточки, задачи, стрелки, группы), `plan.remove/layout/undo/redo`, `plan.show` (страница «План» в окне, Ctrl+P). Файл `*.vfplan.toml`
+лежит в репозитории проекта, правка сразу пишется в него. План игры — `../VoxColony/docs/plan.vfplan.toml`: начиная карточку, поставьте `doing`,
+сделанную задачу отметьте через `done`. `plan.layout` сдвигает расставленное человеком, без просьбы не вызывайте.
 Источник правок: клиент RPC называет себя `rpc.auth {client}` → его команды идут как `ai:<имя>` в журнале и истории
 (`vf-mcp` — по имени MCP-клиента, `vfctl --client <имя>` или `VF_CLIENT`, сценарий — `[setup] client`).
 Вьюпорт и редактор (фаза 3, E1–E2): `vfhost --editor [file]` — окно редактора с панелями (ImGui) и моделью; `view.camera`,

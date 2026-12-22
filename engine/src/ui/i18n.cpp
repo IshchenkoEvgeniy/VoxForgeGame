@@ -10,6 +10,50 @@ struct Entry {
 
 // English source text -> Russian. Keep sorted by area; a missing entry shows the English text.
 constexpr Entry kRussian[] = {
+    // The project plan
+    {"Project Plan", "План проекта"},
+    {"What to make and in which order: cards, tasks, arrows",
+     "Что делать и в каком порядке: карточки, задачи, стрелки"},
+    {"LMB: choose, move  Dot above a card: arrow  Double click: new card  RMB, MMB: pan  Wheel: zoom",
+     "ЛКМ: выбрать, двигать  Точка над карточкой: стрелка  Двойной клик: новая карточка  ПКМ, СКМ: сдвиг  "
+     "Колесо: масштаб"},
+    {"Idea", "Идея"},
+    {"Planned", "В планах"},
+    {"Ready to Start", "Готово к работе"},
+    {"In Progress", "В процессе"},
+    {"Done", "Сделано"},
+    {"New Plan...", "Новый план..."},
+    {"Add Card", "Добавить карточку"},
+    {"Delete Card", "Удалить карточку"},
+    {"New card", "Новая карточка"},
+    {"Or double click an empty place", "Или двойной клик по пустому месту"},
+    {"Double click to add the first card", "Двойной клик добавит первую карточку"},
+    {"Arrange", "Разложить"},
+    {"Places all cards anew: what comes first is lower. Ctrl+Z takes it back",
+     "Расставляет все карточки заново: что раньше, то ниже. Ctrl+Z вернёт как было"},
+    {"Show All", "Показать всё"},
+    {"Back to the Editor", "Вернуться в редактор"},
+    {"A plan is a map of what to make: cards with a status and tasks, and arrows from what comes first to "
+     "what it "
+     "opens. Open or start one.",
+     "План — карта того, что нужно сделать: карточки со статусом и задачами и стрелки от того, что делают "
+     "сначала, к "
+     "тому, что это открывает. Откройте план или начните новый."},
+    {"The file has a mistake, the last good plan is shown", "В файле ошибка, показан последний верный план"},
+    {"Drag to what this opens: another card or an empty place",
+     "Потяните к тому, что это открывает: к другой карточке или на пустое место"},
+    {"Not done before it", "Перед этим не сделано"},
+    {"Tasks", "Задачи"},
+    {"New task, Enter adds it", "Новая задача, Enter — добавить"},
+    {"Notes", "Заметки"},
+    {"Links", "Связи"},
+    {"After", "После"},
+    {"Opens", "Открывает"},
+    {"Comes after...", "Идёт после..."},
+    {"Group", "Группа"},
+    {"New group", "Новая группа"},
+    {"Foundation: much stands on it", "Основа: на ней стоит многое"},
+    {"With its arrows. Ctrl+Z brings it back", "Вместе со стрелками. Ctrl+Z вернёт"},
     // Blocks and the stand
     {"Models", "Модели"},
     {"Put a Model...", "Поставить модель..."},
