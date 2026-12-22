@@ -260,7 +260,7 @@ void Editor::do_action(VfEngine& e, Action a, const platform::WindowEvents& ev) 
         run(e, "view.options", std::format("{{\"xray\":{}}}", e.view.xray ? "false" : "true"));
         break;
     case Action::CycleShading: {
-        constexpr const char* kNext[3] = {"studio", "sun", "solid"};
+        constexpr const char* kNext[4] = {"studio", "sun", "game", "solid"};
         run(e, "view.options",
             std::format("{{\"shading\":\"{}\"}}", kNext[static_cast<usize>(e.view.light.shading)]));
         break;

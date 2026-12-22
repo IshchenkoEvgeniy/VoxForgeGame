@@ -83,7 +83,7 @@ bool write_png(std::string_view path, const std::vector<u8>& rgba, u32 w, u32 h,
 
 struct Look { // parameters shared by view.render and model.icons
     render::Lighting light{render::Shading::Studio};
-    bool ao = true, transparent = false;
+    bool ao = true, transparent = false, sky = true;
     u32 width = 512, height = 512, samples = 2;
     OrbitCamera camera;
     f32 background[2][3] = {{0.27f, 0.29f, 0.33f}, {0.16f, 0.17f, 0.19f}}; // top, bottom (sRGB)
@@ -116,6 +116,7 @@ bool get_look(yyjson_val* p, Look* l, std::string* error) {
     if (params::get(p, "pitch"))
         l->camera.pitch = pitch * kDeg;
     if (!background.empty()) {
+        l->sky = false;
         u8 r, g, b, a;
         if (!model::parse_hex_color(background, &r, &g, &b, &a)) {
             *error = "'background' must be \"#rrggbb\"";
@@ -215,6 +216,7 @@ render::Scene scene_of(Model& m, u32 doc, const Look& l) {
     s.ao = l.ao;
     s.light = l.light;
     s.transparent = l.transparent;
+    s.sky = l.sky;
     std::memcpy(s.background_top, l.background[0], sizeof(l.background[0]));
     std::memcpy(s.background_bottom, l.background[1], sizeof(l.background[1]));
     return s;
@@ -389,6 +391,7 @@ VfResult view_render(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* e
         scene.camera = cams[i];
         scene.camera.distance = distance;
         scene.instances = moments[i].instances;
+        apply_game_look(e, &scene);
         if (!draw(*r, scene, look, &tile, error))
             return VF_ERR_UNKNOWN;
         if (gif) {

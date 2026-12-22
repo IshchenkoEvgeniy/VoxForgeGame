@@ -433,9 +433,9 @@ struct EditorTestAccess {
         VF_CHECK(t, near(c.find_track(2, Channel::Rotation)->keys[0].value, {10, -20, -30}));
         VF_CHECK(t, d.history.position() == before_mirror + 1);
         ed.m_auto_key = false;
-        // Shading goes round: solid, studio, sun.
+        // Shading goes round: solid, studio, sun, as in the game.
         for (const render::Shading want :
-             {render::Shading::Studio, render::Shading::Sun, render::Shading::Solid}) {
+             {render::Shading::Studio, render::Shading::Sun, render::Shading::Game, render::Shading::Solid}) {
             ed.do_action(e, Action::CycleShading, events(0, 0));
             VF_CHECK(t, e.view.light.shading == want);
         }

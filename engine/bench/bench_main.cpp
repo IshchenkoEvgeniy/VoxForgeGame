@@ -760,6 +760,19 @@ std::vector<Case> cases() {
              vf::sync_stand(b.e, true);
          },
          20, 2},
+        {"blocks.stand_game",
+         "a changed family as in the game: baked in memory, loaded, the stand in a world", 60.0,
+         [](Bench& b) {
+             bench_family(b);
+             bench_layout(b);
+         },
+         [](Bench& b, u64) { return b.changes > 0; },
+         [](Bench& b) {
+             std::string error;
+             (void)b.e.blocks.library.put_family(b.e.blocks.library.families()[0]->source, true, &error);
+             b.changes = vf::sync_stand_game(b.e) != nullptr;
+         },
+         20, 2},
         {"boxes.paint", "one pixel of a 32 px texture on a model of 64 boxes, shown again", 5.0,
          [](Bench& b) {
              if (!b.e.commands.find("box.new")) {

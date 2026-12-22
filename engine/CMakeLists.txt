@@ -73,6 +73,7 @@ add_library(vfengine_lib STATIC
     src/app/viewport.cpp
     src/app/voxels.cpp
     src/app/stand.cpp
+    src/app/stand_game.cpp
     src/app/boxes.cpp
     src/editor/editor.cpp
     src/editor/panels.cpp

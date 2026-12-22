@@ -22,4 +22,4 @@ const char* shading_name(render::Shading s);
 } // namespace vf::viewcmd
 
 #define VF_V_LIGHTING                                                                                        \
-    R"j("shading":{"type":"string","enum":["solid","studio","sun"]},"sun":{"type":"array","items":{"type":"number"},"minItems":2,"maxItems":2,"description":"[yaw, pitch] in degrees: where the sun stands (yaw 0: in front of the model); turns shading to sun"},"shadows":{"type":"boolean"},"glow":{"type":"boolean"})j"
+    R"j("shading":{"type":"string","enum":["solid","studio","sun","game"]},"sun":{"type":"array","items":{"type":"number"},"minItems":2,"maxItems":2,"description":"[yaw, pitch] in degrees: where the sun stands (yaw 0: in front of the model); turns shading to sun, unless it is game"},"shadows":{"type":"boolean"},"glow":{"type":"boolean"})j"

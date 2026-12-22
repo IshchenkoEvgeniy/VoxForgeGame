@@ -4,6 +4,7 @@
 #include "blocks/bench.h"
 
 #include <deque>
+#include <memory>
 #include <optional>
 
 struct VfEngine;
@@ -11,6 +12,8 @@ struct VfEngine;
 // Block families and the test stand inside the engine (chapter 11, "Стенд", ADR-051). The stand is
 // shown as a locked voxel model, so the viewport, screenshots and renders work on it as they are.
 namespace vf {
+
+struct StandGame; // the stand as a voxel world with baked textures (app/stand_game.cpp)
 
 struct BlocksRuntime {
     blocks::Library library;
@@ -31,6 +34,7 @@ struct BlocksRuntime {
     bool shown_mannequin = false;
     std::vector<u16> shown; // block ids by cell
     std::vector<blocks::StandModel> shown_models;
+    std::shared_ptr<StandGame> game; // made when it is first shown
 };
 
 // A model as it stands: posed, turned, all parts in one volume. False: the file, the clip or the size is
@@ -51,6 +55,11 @@ bool undo_block_edit(BlocksRuntime& b, bool forward, std::string* error); // fal
 
 // Brings the model of the stand up to date with its blocks: only changed cells are written.
 void sync_stand(VfEngine& e, bool activate);
+// The blocks as the game would load and draw them; only changed cells are written. nullptr: a family does
+// not load (said once in the log).
+StandGame* sync_stand_game(VfEngine& e);
+// Shading::Game of a scene that shows the stand: its blocks come from that world, not from voxels.
+void apply_game_look(VfEngine& e, render::Scene* s);
 bool stand_active(const VfEngine& e); // the viewport shows the stand
 
 // The block under a ray, or the floor of the stand (hit.block is then the empty cell above it).

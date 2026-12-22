@@ -81,13 +81,13 @@ boolean, hollow, thicken, smooth, noise, twist, bend, taper, recolor: правк
 зеркало `model.pose.mirror`, `model.clip.mirror`, проверка `model.check` (мерцающие перекрытия частей), картинки-образцы `model.reference.*`, показ кадра `view.timeline`, 3D-курсор `view.cursor`; генераторы `model.lathe/tube/image/gradient/color_noise`, рецепты `model.recipe.run/record`.
 Блоки (E6a, ADR-051): формы `shape.list/load/preview`; семейства из одного материала `family.new/list/info/open/save/close/set/put/remove`,
 `family.bake {pack}` (типы и модели в контент-пак); стенд `bench.new/open/save/info/show/place/fill/clear/interact/inspect/ascii_slice/undo/redo`,
-модели среди блоков `bench.model.add/remove`, `bench.layout` (сам расставляет всё для проверки) и `bench.check` (ошибки форм, соединений, состояний). Мир правила соседей пока не вызывает.
+модели среди блоков `bench.model.add/remove`, `bench.layout` (сам расставляет всё для проверки) и `bench.check` (ошибки форм, соединений, состояний).
 Модели из боксов с текстурами (E6b, ADR-052): `box.new/open/save/info/show` (`open` читает и `.bbmodel`, Java JSON),
 боксы `box.add/set/remove`, картинки `box.texture.add/remove/paint/pixels`, `box.undo/redo`.
 Источник правок: клиент RPC называет себя `rpc.auth {client}` → его команды идут как `ai:<имя>` в журнале и истории
 (`vf-mcp` — по имени MCP-клиента, `vfctl --client <имя>` или `VF_CLIENT`, сценарий — `[setup] client`).
 Вьюпорт и редактор (фаза 3, E1–E2): `vfhost --editor [file]` — окно редактора с панелями (ImGui) и моделью; `view.camera`,
-`view.options` (сетка, AO, X-Ray, `shading`: solid, studio, sun — материалы, тени, свечение), `view.render` (PNG, спрайт-лист, GIF клипа или облёта), `model.icons` (иконки папки моделей), `view.clip` (секущий бокс, срез по слою), `view.pick` (воксель под пикселем),
+`view.options` (сетка, AO, X-Ray, `shading`: solid, studio, sun — материалы, тени, свечение; game — как в игре, стенд с текстурами), `view.render` (PNG, спрайт-лист, GIF клипа или облёта), `model.icons` (иконки папки моделей), `view.clip` (секущий бокс, срез по слою), `view.pick` (воксель под пикселем),
 `view.screenshot` (PNG, в том числе headless и `turntable4` — 4 ракурса; `window: true` — окно редактора
 вместе с интерфейсом, как его видит человек), `gpu.info`. Интерфейс редактора меняет модели только командами
 (источник `user`), поэтому всё, что сделал человек, видно в журнале и истории. Горячие клавиши редактора —

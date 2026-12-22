@@ -182,6 +182,13 @@ float3 lit(VsOut i, FrameData f, Surface s, out float fresnel) {
     if (f.options.x != 0) {
         ao = 0.35 + 0.65 * ambient_occlusion(i.local, i.face);
     }
+    if (f.lighting.x > 2.5) { // as world.slang lights a block under the open sky
+        fresnel = 0.0;
+        const float open = f.options.x != 0 ? 0.45 + 0.55 * ambient_occlusion(i.local, i.face) : 1.0;
+        const float3 ambient = lerp(float3(0.30, 0.28, 0.26), float3(0.46, 0.53, 0.64), n.y * 0.5 + 0.5);
+        const float3 c = s.albedo * (ambient + float3(1.0, 0.93, 0.8) * 0.85 * nl) * open;
+        return s.material == kEmissive ? max(c, s.albedo * min(s.emission, 1.0) * 1.2) : c;
+    }
     const float3 key = (sun ? float3(1.0, 0.94, 0.82) * 0.95 : float3(1.0, 0.98, 0.95) * 0.78) * shadow;
 
     const bool metal = s.material == kMetal;

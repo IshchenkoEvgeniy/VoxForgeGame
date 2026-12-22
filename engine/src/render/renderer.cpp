@@ -877,14 +877,15 @@ void Renderer::record_scene(Frame& f, Scene& scene, VkImage color, VkImageView c
     std::string lit_error;
     const VkExtent2D glow_size{(view_rect.extent.width + kGlowScale - 1) / kGlowScale,
                                (view_rect.extent.height + kGlowScale - 1) / kGlowScale};
-    const bool glow = lit && scene.light.glow && scene.model &&
+    const bool game = lit && scene.light.shading == Shading::Game;
+    const bool glow = lit && !game && scene.light.glow && scene.model &&
                       std::any_of(scene.model->palette.begin(), scene.model->palette.end(),
                                   [](const model::PaletteEntry& e) {
                                       return e.material == model::Material::Emissive && e.emission > 0;
                                   }) &&
                       ensure_glow(glow_size, &lit_error);
-    bool shadows =
-        lit && scene.light.shadows && light.y > 0.05f && lit_error.empty() && ensure_shadow(&lit_error);
+    bool shadows = lit && !game && scene.light.shadows && light.y > 0.05f && lit_error.empty() &&
+                   ensure_shadow(&lit_error);
     if (!lit_error.empty()) {
         VF_WARN("render", "shadows and glow: {}", lit_error);
     }
@@ -985,26 +986,40 @@ void Renderer::record_scene(Frame& f, Scene& scene, VkImage color, VkImageView c
     }
 
     u32 world_draws = 0;
-    if (scene.world.world) {
+    const bool sky = (scene.world.world || (game && scene.sky)) && !scene.transparent;
+    if (scene.world.world || sky) {
         // Everything relative to a chunk corner near the eye: floats stay exact far from the origin.
         const auto chunk = [](f32 v) { return static_cast<i32>(std::floor(v / 32.0f)); };
-        const IVec3 eye_chunk{chunk(eye.x), chunk(eye.y), chunk(eye.z)};
+        const f32 scale = scene.world.scale;
+        const Vec3 at = (eye - scene.world.origin) * (1.0f / scale);
+        const IVec3 eye_chunk{chunk(at.x), chunk(at.y), chunk(at.z)};
         const IVec3 anchor{eye_chunk.x * 32, eye_chunk.y * 32, eye_chunk.z * 32};
         const Vec3 base{static_cast<f32>(anchor.x), static_cast<f32>(anchor.y), static_cast<f32>(anchor.z)};
         OrbitCamera cam = scene.camera;
         cam.target = cam.target - base;
-        const Mat4 wvp = cam.view_projection(aspect), winv = inverse(wvp);
-        const Vec3 weye = cam.eye();
-        m_world.update(m_gpu, scene.world, eye_chunk, offscreen, *m_pool, frame - 1, completed);
-        world_draws = m_world.cull(m_gpu, static_cast<u32>(frame % kFramesInFlight), scene.world, wvp, weye,
-                                   scene.camera.ortho, f_dir, anchor);
+        Mat4 wvp = cam.view_projection(aspect);
+        Vec3 weye = cam.eye();
+        if (scale != 1.0f) { // the camera of the models as it is, so that depths agree
+            Mat4 place;
+            place.at(0, 0) = place.at(1, 1) = place.at(2, 2) = scale;
+            const Vec3 corner = base * scale + scene.world.origin;
+            place.at(0, 3) = corner.x, place.at(1, 3) = corner.y, place.at(2, 3) = corner.z;
+            wvp = vp * place;
+            weye = at - base;
+        }
+        const Mat4 winv = inverse(wvp);
+        if (scene.world.world) {
+            m_world.update(m_gpu, scene.world, eye_chunk, offscreen, *m_pool, frame - 1, completed);
+            world_draws = m_world.cull(m_gpu, static_cast<u32>(frame % kFramesInFlight), scene.world, wvp,
+                                       weye, scene.camera.ortho, f_dir, anchor);
+        }
         WorldFrame wf{};
         std::memcpy(wf.view_proj, wvp.m, sizeof(wf.view_proj));
         std::memcpy(wf.inv_view_proj, winv.m, sizeof(wf.inv_view_proj));
         wf.eye[0] = weye.x, wf.eye[1] = weye.y, wf.eye[2] = weye.z,
         wf.eye[3] = scene.camera.ortho ? 1.0f : 0.0f;
         wf.forward[0] = f_dir.x, wf.forward[1] = f_dir.y, wf.forward[2] = f_dir.z;
-        wf.forward[3] = 900.0f + scene.camera.distance * 2.0f; // what the camera looks at stays clear
+        wf.forward[3] = 900.0f + scene.camera.distance * 2.0f / scale; // what the camera looks at stays clear
         const f32 sc = std::cos(scene.light.sun_pitch);
         wf.sun[0] = std::sin(scene.light.sun_yaw) * sc, wf.sun[1] = std::sin(scene.light.sun_pitch);
         wf.sun[2] = std::cos(scene.light.sun_yaw) * sc;
@@ -1104,12 +1119,14 @@ void Renderer::record_scene(Frame& f, Scene& scene, VkImage color, VkImageView c
     vkCmdSetViewport(cmd, 0, 1, &view_vp);
     vkCmdSetScissor(cmd, 0, 1, &view_rect);
 
-    if (scene.world.world) {
+    if (scene.world.world || sky) {
         const u64 address = f.world_data.address;
-        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_sky_pipeline);
         vkCmdPushConstants(cmd, m_layout, kStages, 0, sizeof(address), &address);
-        vkCmdDraw(cmd, 3, 1, 0, 0);
-        m_stats.draws = 1;
+        if (sky) {
+            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_sky_pipeline);
+            vkCmdDraw(cmd, 3, 1, 0, 0);
+            m_stats.draws = 1;
+        }
         if (world_draws != 0) {
             vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_world_pipeline);
             const VkPhysicalDeviceLimits& limits = m_limits;
@@ -1121,7 +1138,7 @@ void Renderer::record_scene(Frame& f, Scene& scene, VkImage color, VkImageView c
                 ++m_stats.draws;
             }
         }
-        m_stats.quads_drawn = m_world.stats().quads_drawn;
+        m_stats.quads_drawn = scene.world.world ? m_world.stats().quads_drawn : 0;
     }
     auto draw_grid = [&] {
         if (!scene.grid) {

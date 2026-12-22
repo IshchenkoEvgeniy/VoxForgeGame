@@ -2,6 +2,8 @@
 
 #include "core/types.h"
 
+#include <map>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -22,6 +24,8 @@ struct Image {
         return pixels[static_cast<usize>(y) * static_cast<usize>(width) + static_cast<usize>(x)];
     }
 };
+// Pictures that are not files, by file name: whoever would read one of them looks here first.
+using ImageFiles = std::map<std::string, std::shared_ptr<const Image>, std::less<>>;
 constexpr u32 pack_rgba(u32 r, u32 g, u32 b, u32 a) {
     return r | g << 8 | b << 16 | a << 24;
 }

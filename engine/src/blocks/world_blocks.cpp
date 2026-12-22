@@ -77,7 +77,7 @@ bool convert_rule(const world::VoxelRule& in, Rule* out, std::string* error) {
 } // namespace
 
 bool WorldBlocks::load(std::span<const world::ContentPack> packs, const world::VoxelRegistry& registry,
-                       std::vector<std::string>* errors) {
+                       std::vector<std::string>* errors, const model::ImageFiles* images) {
     const usize errors_before = errors->size();
     *this = WorldBlocks();
     std::map<std::string, BoxModel> models; // by full type name
@@ -89,7 +89,7 @@ bool WorldBlocks::load(std::span<const world::ContentPack> packs, const world::V
         for (const world::ContentFile& f : p.models) {
             std::string error;
             BoxModel model;
-            if (!parse_box_model(f.text, f.path, &model, &m_warnings, &error)) {
+            if (!parse_box_model(f.text, f.path, &model, &m_warnings, &error, images)) {
                 errors->push_back(error);
                 continue;
             }

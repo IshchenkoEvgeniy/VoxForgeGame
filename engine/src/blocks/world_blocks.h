@@ -28,9 +28,9 @@ struct WorldQuad {
 
 class WorldBlocks {
   public:
-    // Reads the models of the packs' types and checks their rules.
+    // Reads the models of the packs' types and checks their rules. `images`: pictures not on disk.
     [[nodiscard]] bool load(std::span<const world::ContentPack> packs, const world::VoxelRegistry& registry,
-                            std::vector<std::string>* errors);
+                            std::vector<std::string>* errors, const model::ImageFiles* images = nullptr);
     const std::vector<std::string>& warnings() const { return m_warnings; }
 
     bool has_models() const { return !m_quads.empty(); }

@@ -1,6 +1,7 @@
 // Native tests of what the world's picture is made of (phase 5a): light, changed chunks, lids of the
 // height cut, textures and models of voxel types, neighbour rules in the world.
 #include "app/engine.h"
+#include "app/stand_game.h"
 #include "blocks/world_blocks.h"
 #include "render/world_meshes.h"
 #include "render/world_textures.h"
@@ -401,6 +402,87 @@ void rules_in_world(test::Runner& t) {
     VF_CHECK(t, hashes[0] == hashes[1]);
 }
 
+// Every state of every shape must be the same block in the world of the stand, with its pictures.
+void stand_in_game(test::Runner& t) {
+    t.begin("stand: as in the game every state is the same block with pictures");
+    auto e = std::make_unique<VfEngine>();
+    e->jobs.start(2);
+    BlocksRuntime& b = e->blocks;
+    std::string error;
+    VF_CHECK(t, b.library.init(&error));
+    for (const char* name : {"oak", "pine"}) { // the same types in two families
+        blocks::Family f;
+        f.name = name;
+        f.material.push_back({"main", "planks", name[0] == 'o' ? "#b08650" : "#604020", "", ""});
+        for (const char* shape : {"block", "slab", "stairs", "fence", "gate", "wall", "door", "column"}) {
+            f.members.emplace_back();
+            f.members.back().shape = shape;
+        }
+        VF_CHECK(t, b.library.put_family(std::move(f), false, &error));
+    }
+    b.open = true;
+    b.bench.reset({48, 16, 48});
+    std::vector<std::pair<IVec3, std::string>> placed;
+    b.bench.begin();
+    i32 n = 0;
+    for (const auto& f : b.library.families()) {
+        for (const auto& type : f->blocks.types) {
+            for (u32 s = 0; s < type->states.size(); ++s, ++n) {
+                const IVec3 p{n % 48, n / 48 % 8 * 2, n / 384};
+                VF_CHECK(t, p.z < 48 && b.bench.place(p, *f, {type.get(), s}, &error));
+            }
+        }
+    }
+    (void)b.bench.commit(true);
+    StandGame* g = sync_stand_game(*e);
+    VF_CHECK(t, g != nullptr && g->blocks.warnings().empty());
+    if (!g) {
+        return;
+    }
+    std::vector<std::string> warnings;
+    const render::WorldLooks looks = render::build_looks(g->registry, g->blocks, &warnings, &g->images);
+    VF_CHECK(t, warnings.empty() && looks.layers >= 2);
+    const auto compare = [&] {
+        u32 wrong = 0, seen = 0;
+        for (usize i = 0; i < b.bench.cells().size(); ++i) {
+            const u16 id = b.bench.cells()[i];
+            u32 state = 0;
+            (void)g->world.get(b.bench.pos(i), kBlocks, &state);
+            if (id == 0) {
+                wrong += state != 0;
+                continue;
+            }
+            ++seen;
+            const std::string want = b.bench.name(id), have = g->registry.state_name(state);
+            const bool oak = want.starts_with("oak:");
+            wrong += have != (oak ? "f0:" : "f1:") + want.substr(want.find(':') + 1);
+            const bool cube = b.bench.cell(id).type->states[b.bench.cell(id).state].full_faces == 0x3F;
+            wrong += !cube && !g->blocks.has_model(state); // a full state may belong to a type with a model
+        }
+        VF_CHECK(t, wrong == 0);
+        return seen;
+    };
+    const u32 before = compare();
+    VF_CHECK(t, before > 400);
+    // An edit reaches the same world; a changed family makes a new one.
+    b.bench.begin();
+    b.bench.erase({0, 0, 0});
+    VF_CHECK(t, b.bench.commit(true) > 0 && sync_stand_game(*e) == g && compare() < before);
+    const u32 epoch = g->epoch;
+    VF_CHECK(t, b.library.put_family(b.library.families()[0]->source, true, &error));
+    g = sync_stand_game(*e);
+    VF_CHECK(t, g && g->epoch == epoch + 1);
+    VF_CHECK(t, b.library.remove_family("pine"));
+    g = sync_stand_game(*e);
+    u32 lost = 0;
+    for (usize i = 0; g && i < b.bench.cells().size(); ++i) {
+        u32 state = 0;
+        (void)g->world.get(b.bench.pos(i), kBlocks, &state);
+        lost += state == g->missing;
+    }
+    VF_CHECK(t, lost > 200); // shown, in magenta
+}
+
 } // namespace
 
 void run_world_view_tests(test::Runner& t) {
@@ -409,4 +491,5 @@ void run_world_view_tests(test::Runner& t) {
     lids(t);
     textures(t);
     rules_in_world(t);
+    stand_in_game(t);
 }

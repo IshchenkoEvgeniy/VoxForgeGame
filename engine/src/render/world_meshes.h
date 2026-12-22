@@ -3,6 +3,7 @@
 #include "core/math.h"
 #include "core/types.h"
 #include "mesh/mesher.h"
+#include "model/image.h"
 #include "render/buffer.h"
 #include "render/camera.h"
 #include "world/light.h"
@@ -34,7 +35,11 @@ struct WorldScene {
     world::VoxelWorld* world = nullptr; // its list of changed chunks is consumed
     const world::VoxelRegistry* registry = nullptr;
     const blocks::WorldBlocks* blocks = nullptr;
+    const model::ImageFiles* images = nullptr; // pictures that are not files
     u32 epoch = 0;
+    // A world among models: a voxel is `scale` units of the camera wide, its corner 0, 0, 0 at `origin`.
+    f32 scale = 1;
+    Vec3 origin{};
     bool cut = false; // only voxels below cut_y; cut ones get a lid
     i32 cut_y = 0;
 };

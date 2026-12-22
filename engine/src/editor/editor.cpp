@@ -534,18 +534,20 @@ void Editor::main_menu(VfEngine& e) {
         }
         ImGui::Separator();
         if (ImGui::BeginMenu(tr("Shading"))) {
-            constexpr const char* kNames[3] = {"Solid", "Studio", "Sun"};
-            constexpr const char* kIds[3] = {"solid", "studio", "sun"};
-            for (usize i = 0; i < 3; ++i) {
+            constexpr const char* kNames[4] = {"Solid", "Studio", "Sun", "As in Game"};
+            constexpr const char* kIds[4] = {"solid", "studio", "sun", "game"};
+            for (usize i = 0; i < 4; ++i) {
                 if (ImGui::MenuItem(tr(kNames[i]), nullptr, static_cast<usize>(e.view.light.shading) == i)) {
                     run(e, "view.options", std::format("{{\"shading\":\"{}\"}}", kIds[i]));
                 }
             }
             ImGui::Separator();
-            const bool lit = e.view.light.shading != render::Shading::Solid;
+            const bool lit = e.view.light.shading == render::Shading::Studio ||
+                             e.view.light.shading == render::Shading::Sun;
             ImGui::MenuItem(tr("Shadows"), nullptr, &e.view.light.shadows, lit);
             ImGui::MenuItem(tr("Glow"), nullptr, &e.view.light.glow, lit);
-            if (e.view.light.shading == render::Shading::Sun) {
+            if (e.view.light.shading == render::Shading::Sun ||
+                e.view.light.shading == render::Shading::Game) {
                 ImGui::SetNextItemWidth(ImGui::GetFontSize() * 9);
                 ImGui::SliderAngle(tr("Sun Direction"), &e.view.light.sun_yaw, -180, 180);
                 ImGui::SetNextItemWidth(ImGui::GetFontSize() * 9);

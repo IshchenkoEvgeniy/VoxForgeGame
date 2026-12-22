@@ -70,7 +70,7 @@ u32 WorldLooks::layer_texels(u32 size) {
 }
 
 WorldLooks build_looks(const world::VoxelRegistry& registry, const blocks::WorldBlocks& blocks,
-                       std::vector<std::string>* warnings) {
+                       std::vector<std::string>* warnings, const model::ImageFiles* images) {
     WorldLooks out;
     std::map<std::string, model::Image> files;
     for (const world::VoxelType& t : registry.types()) {
@@ -81,7 +81,12 @@ WorldLooks build_looks(const world::VoxelRegistry& registry, const blocks::World
                     continue;
                 }
                 std::string error;
-                if (!model::load_image(path, &it->second, &error)) {
+                const auto known =
+                    images ? images->find(std::string_view(path).substr(path.find_last_of('/') + 1))
+                           : model::ImageFiles::const_iterator{};
+                if (images && known != images->end()) {
+                    it->second = *known->second;
+                } else if (!model::load_image(path, &it->second, &error)) {
                     warnings->push_back(std::format("{}: {}", path, error));
                     it->second = model::Image{};
                     continue;

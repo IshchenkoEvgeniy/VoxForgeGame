@@ -1,0 +1,68 @@
+description = "The stand as in the game (B3): blocks with baked textures in a world of their own, models among them, edits in the next picture"
+
+[setup]
+commands = [
+    { cmd = "family.new", args = { name = "oak", pattern = "planks", color = "#b08650" } },
+]
+
+[options]
+requires = ["gpu"] # skipped on machines without a Vulkan 1.3 GPU
+
+[[step]]
+cmd = "bench.layout"
+
+[[step]]
+cmd = "view.options"
+args = { shading = "neon" }
+expect_error = "\"game\""
+
+[[step]]
+cmd = "view.options"
+args = { shading = "game", sun = [30, 60] }
+expect = { shading = "game" }
+
+[[step]]
+cmd = "view.screenshot"
+args = { path = "target/vf-scenario-out/stand_game.png", width = 640, height = 400 }
+expect = { bytes_min = 20000 }
+
+[[step]]
+cmd = "profiler.frame_stats"
+expect = { world = { chunks_min = 1, model_quads_min = 500, pending = 0, dark = 0 } }
+
+# Clearing the stand is an edit of the same world.
+[[step]]
+cmd = "bench.clear"
+
+[[step]]
+cmd = "bench.place"
+args = { cells = [{ pos = [4, 0, 4], block = "oak_block" }] }
+
+[[step]]
+cmd = "view.screenshot"
+args = { path = "target/vf-scenario-out/stand_game.png", width = 640, height = 400 }
+
+[[step]]
+cmd = "profiler.frame_stats"
+expect = { world = { chunks = 1, model_quads = 0, quads = 6 } }
+
+# A render to a file has the same look; any other model gets the light of the game, no world.
+[[step]]
+cmd = "view.render"
+args = { path = "target/vf-scenario-out/stand_game_render.png", width = 128, shading = "game", transparent = true }
+
+[[step]]
+cmd = "model.new"
+args = { name = "cube" }
+
+[[step]]
+cmd = "model.fill_box"
+args = { min = [0, 0, 0], max = [7, 7, 7], color = 1 }
+
+[[step]]
+cmd = "view.screenshot"
+args = { path = "target/vf-scenario-out/model_game.png", width = 320, height = 200 }
+
+[[step]]
+cmd = "profiler.frame_stats"
+expect = { world = { quads = 0 } }

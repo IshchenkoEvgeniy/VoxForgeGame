@@ -301,7 +301,8 @@ bool validate(const BoxModel& m, std::string* error) {
 }
 
 bool parse_box_model(std::string_view text, std::string_view path, BoxModel* out,
-                     std::vector<std::string>* warnings, std::string* error) {
+                     std::vector<std::string>* warnings, std::string* error,
+                     const model::ImageFiles* images) {
     const toml::parse_result parsed = toml::parse(text, path);
     if (!parsed) {
         *error = std::format("{}:{}: TOML syntax error: {}", path, parsed.error().source().begin.line,
@@ -337,6 +338,15 @@ bool parse_box_model(std::string_view text, std::string_view path, BoxModel* out
             r.str(*textures, key.str(), &file);
             if (!r.ok() || file.empty()) {
                 return r.ok() ? r.fail(node, "expected the path of a PNG file") : false;
+            }
+            if (images) {
+                if (const auto it = images->find(file.substr(file.find_last_of('/') + 1));
+                    it != images->end()) {
+                    x.path = file;
+                    x.image = it->second;
+                    m.textures.push_back(std::move(x));
+                    continue;
+                }
             }
             x.path = platform::path_absolute(dir + file);
             if (!platform::file_exists(x.path)) {

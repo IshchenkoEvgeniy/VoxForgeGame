@@ -162,7 +162,7 @@
 | [`view.camera`](#viewcamera) | control | engine | Reads or moves the viewport camera (orbit camera, Blender-style; units are model voxels, Y up, the model faces +Z). view: front\|back\|right\|left\|top\|bottom\|three_quarter\|three_quarter_back sets the direction; frame=true fits the active model; target, yaw and pitch (degrees; yaw 0 looks at the front, pitch > 0 from above), distance and ortho set the rest. Returns the camera. The viewport fits each model once when it is first shown. |
 | [`view.clip`](#viewclip) | control | engine | Section view: shows only voxels inside a box (min, max: model voxels, inclusive) or one layer (axis x\|y\|z, default y, and layer), so the inside of a model can be seen and picked; off=true shows everything. Only the view changes, never the model. Without params returns the current clip. |
 | [`view.cursor`](#viewcursor) | control | engine | Reads or moves the 3D cursor: where new bones appear, a centre for model.part.transform. position (model voxels) or to: origin, part (centre of the active part), selection. |
-| [`view.options`](#viewoptions) | control | engine | Shading and overlays of the viewport. shading: solid (flat palette colours, for editing), studio (materials under a soft key light that follows the camera) or sun (materials under a sun fixed at sun [yaw, pitch]); shadows and glow of emissive voxels belong to the last two. Overlays: grid (floor grid and axes, X red, Z blue), ao (voxel ambient occlusion), xray (the model see-through, selections visible behind it), selection (tint the selected voxels) and local (Local view: show only these parts; [] shows all; the model itself does not change). Without params returns the current values. |
+| [`view.options`](#viewoptions) | control | engine | Shading and overlays of the viewport. shading: solid (flat palette colours, for editing), studio (materials under a soft key light that follows the camera) or sun (materials under a sun fixed at sun [yaw, pitch]); shadows and glow of emissive voxels belong to these two; game: the sky, sun and colours of the voxel world, and the stand shows its blocks with the textures family.bake would write. Overlays: grid (floor grid and axes, X red, Z blue), ao (voxel ambient occlusion), xray (the model see-through, selections visible behind it), selection (tint the selected voxels) and local (Local view: show only these parts; [] shows all; the model itself does not change). Without params returns the current values. |
 | [`view.pick`](#viewpick) | query | engine | The voxel under a pixel of the viewport (x, y from the top-left; the viewport is the window, or 1280x720 headless, or width x height) or along a ray (origin, direction in model voxels): voxel, the face normal it was hit through, place (the empty cell in front of that face, where a new voxel would go), part and colour (of the world after view.world show: its state). Hidden parts and voxels outside view.clip are skipped. |
 | [`view.render`](#viewrender) | query | engine | Renders a model to a file with materials and light (shading default studio), fitted to the picture. .png: one picture; `views` directions around the model and `frames` moments of `clip` make a sprite sheet (a row per direction, a column per frame, one scale). .gif: plays `clip` (at its speed, or `frames` in total) and/or turns the model (turntable; the default without a clip). `yaw` and `pitch` (degrees) replace those of `view`. The viewport does not change; view.screenshot shows the viewport itself. |
 | [`view.screenshot`](#viewscreenshot) | query | engine | Renders the active model (or the world after view.world show) offscreen (works headless) to a PNG file: view=current (the viewport camera; default), a named view fitted to the model (front, back, right, left, top, bottom, three_quarter, three_quarter_back) or turntable4 (front, right, back, left from 30 degrees above, tiled 2x2). width/height per view (default 512); grid overrides the overlay. The viewport camera is not moved. window=true instead captures the editor window as it looks (viewport and interface panels; windowed engine only). |
@@ -1167,10 +1167,10 @@ Icons of every model file (.vfmodel.toml) of a folder, <out>/<name>.png (out def
 | `out` | string | — |  |
 | `pitch` | number | — |  |
 | `samples` | integer 1..4 | — | smooth edges: samples per pixel side |
-| `shading` | "solid" / "studio" / "sun" | — |  |
+| `shading` | "solid" / "studio" / "sun" / "game" | — |  |
 | `shadows` | boolean | — |  |
 | `size` | integer 16..1024 | `128` |  |
-| `sun` | array of number | — | [yaw, pitch] in degrees: where the sun stands (yaw 0: in front of the model); turns shading to sun |
+| `sun` | array of number | — | [yaw, pitch] in degrees: where the sun stands (yaw 0: in front of the model); turns shading to sun, unless it is game |
 | `transparent` | boolean | — |  |
 | `view` | "front" / "back" / "right" / "left" / "top" / "bottom" / "three_quarter" / "three_quarter_back" | `"three_quarter"` |  |
 | `yaw` | number | — |  |
@@ -2064,7 +2064,7 @@ Reads or moves the 3D cursor: where new bones appear, a centre for model.part.tr
 
 ## `view.options`
 
-Shading and overlays of the viewport. shading: solid (flat palette colours, for editing), studio (materials under a soft key light that follows the camera) or sun (materials under a sun fixed at sun [yaw, pitch]); shadows and glow of emissive voxels belong to the last two. Overlays: grid (floor grid and axes, X red, Z blue), ao (voxel ambient occlusion), xray (the model see-through, selections visible behind it), selection (tint the selected voxels) and local (Local view: show only these parts; [] shows all; the model itself does not change). Without params returns the current values.
+Shading and overlays of the viewport. shading: solid (flat palette colours, for editing), studio (materials under a soft key light that follows the camera) or sun (materials under a sun fixed at sun [yaw, pitch]); shadows and glow of emissive voxels belong to these two; game: the sky, sun and colours of the voxel world, and the stand shows its blocks with the textures family.bake would write. Overlays: grid (floor grid and axes, X red, Z blue), ao (voxel ambient occlusion), xray (the model see-through, selections visible behind it), selection (tint the selected voxels) and local (Local view: show only these parts; [] shows all; the model itself does not change). Without params returns the current values.
 
 Вид: control · владелец: engine · стоимость: cheap · флаги: ai_exposed
 
@@ -2075,9 +2075,9 @@ Shading and overlays of the viewport. shading: solid (flat palette colours, for 
 | `grid` | boolean | — |  |
 | `local` | array of any | — |  |
 | `selection` | boolean | — |  |
-| `shading` | "solid" / "studio" / "sun" | — |  |
+| `shading` | "solid" / "studio" / "sun" / "game" | — |  |
 | `shadows` | boolean | — |  |
-| `sun` | array of number | — | [yaw, pitch] in degrees: where the sun stands (yaw 0: in front of the model); turns shading to sun |
+| `sun` | array of number | — | [yaw, pitch] in degrees: where the sun stands (yaw 0: in front of the model); turns shading to sun, unless it is game |
 | `xray` | boolean | — |  |
 
 ## `view.pick`
@@ -2116,9 +2116,9 @@ Renders a model to a file with materials and light (shading default studio), fit
 | `path` | string | **обязателен** |  |
 | `pitch` | number | — |  |
 | `samples` | integer 1..4 | — | smooth edges: samples per pixel side |
-| `shading` | "solid" / "studio" / "sun" | — |  |
+| `shading` | "solid" / "studio" / "sun" / "game" | — |  |
 | `shadows` | boolean | — |  |
-| `sun` | array of number | — | [yaw, pitch] in degrees: where the sun stands (yaw 0: in front of the model); turns shading to sun |
+| `sun` | array of number | — | [yaw, pitch] in degrees: where the sun stands (yaw 0: in front of the model); turns shading to sun, unless it is game |
 | `transparent` | boolean | — |  |
 | `turntable` | boolean | — |  |
 | `view` | "front" / "back" / "right" / "left" / "top" / "bottom" / "three_quarter" / "three_quarter_back" | `"three_quarter"` |  |
