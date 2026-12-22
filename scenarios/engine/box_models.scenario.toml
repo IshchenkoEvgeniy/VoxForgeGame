@@ -1,0 +1,91 @@
+description = "Phase 3 E6b: a block model of boxes with a painted texture, block states, files, a Blockbench import"
+
+[setup]
+commands = [
+    { cmd = "box.new", args = { name = "lamp", texture_size = [16, 16] } },
+    { cmd = "box.texture.add", args = { slot = "iron", color = "#50555e" } },
+    { cmd = "box.texture.add", args = { slot = "glow", size = [32, 32], color = "#ffd070" } },
+]
+
+[[step]]
+cmd = "box.add"
+args = { elements = [{ name = "rod", from = [7, 0, 7], to = [9, 10, 9] }, { name = "light", from = [5, 10, 5], to = [11, 16, 11], faces = { all = { texture = "glow" } }, when = { lit = true } }, { name = "leaf", from = [2, 0, 8], to = [14, 8, 8], angles = [0, 45, 0], faces = { up = "none" } }] }
+expect_error = "faces.up"
+
+[[step]]
+cmd = "box.add"
+args = { elements = [{ name = "rod", from = [7, 0, 7], to = [9, 10, 9] }, { name = "light", from = [5, 10, 5], to = [11, 16, 11], faces = { all = { texture = "glow" } }, when = { lit = true } }] }
+expect = { elements = [{ name = "rod" }, { name = "light", when = { lit = ["true"] } }] }
+
+# Pixels: a stroke in two calls is one undo step.
+[[step]]
+cmd = "box.texture.paint"
+args = { slot = "iron", tool = "line", points = [[0, 0], [3, 0]], color = "#ff0000" }
+expect = { changed = 4, undo = 4 }
+
+[[step]]
+cmd = "box.texture.paint"
+args = { slot = "iron", points = [[4, 0]], color = "#ff0000", continue = true }
+expect = { changed = 1, undo = 4 }
+
+[[step]]
+cmd = "box.undo"
+
+[[step]]
+cmd = "box.texture.pixels"
+args = { slot = "iron" }
+expect = { legend = { A = "#50555eff" } }
+
+[[step]]
+cmd = "box.redo"
+
+[[step]]
+cmd = "box.texture.paint"
+args = { slot = "stone", points = [[0, 0]], color = "#ff0000" }
+expect_error = "no texture 'stone' (there are: iron, glow)"
+
+# Only what the block state shows.
+[[step]]
+cmd = "box.show"
+args = { state = { lit = false } }
+expect = { faces = 6 }
+
+[[step]]
+cmd = "box.show"
+args = { state = {} }
+expect = { faces = 12 }
+
+[[step]]
+cmd = "box.set"
+args = { elements = [{ index = 0, angles = [0, 45, 0] }] }
+
+[[step]]
+cmd = "box.remove"
+args = { indices = [7] }
+expect_error = "indices[0]"
+
+[[step]]
+cmd = "box.save"
+args = { path = "target/vf-scenario-out/lamp.vfmodel.toml" }
+expect_error = "<name>.toml"
+
+# The examples and a Blockbench project.
+[[step]]
+cmd = "box.open"
+args = { path = "examples/blocks/models/oak_door.toml" }
+expect_error = "unsaved changes"
+
+[[step]]
+cmd = "box.open"
+args = { path = "examples/blocks/models/oak_door.toml", discard = true }
+expect = { name = "oak_door", warnings = [] }
+
+[[step]]
+cmd = "box.open"
+args = { path = "examples/blocks/models/oak_fence.toml" }
+expect = { name = "oak_fence", warnings = [] }
+
+[[step]]
+cmd = "box.open"
+args = { path = "engine/tests/content/import/lantern.bbmodel" }
+expect = { name = "lantern", unsaved_changes = true, warnings = [], elements = [{ name = "body" }, { name = "handle" }] }

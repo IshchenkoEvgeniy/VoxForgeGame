@@ -18,7 +18,7 @@ const char* usage() {
            "  --game <path>             game module (game_*.dll)\n"
            "  --content <dir>           content pack folder with pack.toml (repeatable)\n"
            "  --headless                run without a window\n"
-           "  --editor [file]           model editor: opens a .vfmodel.toml or .vox (or a new model)\n"
+           "  --editor [file]           model editor: opens a model, .vox, stand, block model or .bbmodel\n"
            "  --fast                    tick as fast as possible (headless)\n"
            "  --max-ticks <n>           exit after n simulation ticks\n"
            "  --max-seconds <s>         exit after s seconds of wall-clock time\n"

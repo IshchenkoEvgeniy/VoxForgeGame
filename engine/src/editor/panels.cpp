@@ -105,6 +105,11 @@ void Editor::outliner(VfEngine& e) {
         ImGui::End();
         return;
     }
+    if (boxes_active(e)) { // its parts are the sides of the boxes
+        box_list(e);
+        ImGui::End();
+        return;
+    }
     const ImGuiTableFlags tf =
         ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_ScrollY;
     const f32 footer = ImGui::GetFrameHeightWithSpacing();
@@ -237,6 +242,11 @@ void Editor::properties(VfEngine& e) {
     }
     if (stand_active(e)) {
         stand_properties(e);
+        ImGui::End();
+        return;
+    }
+    if (boxes_active(e)) {
+        box_properties(e);
         ImGui::End();
         return;
     }
@@ -404,6 +414,11 @@ void Editor::references_panel(VfEngine& e) {
 void Editor::palette(VfEngine& e) {
     if (!begin_panel(m_title_palette, &m_show_palette) ||
         stand_active(e)) { // its colours come from the families
+        ImGui::End();
+        return;
+    }
+    if (boxes_active(e)) { // the pictures of the box model
+        box_textures(e);
         ImGui::End();
         return;
     }

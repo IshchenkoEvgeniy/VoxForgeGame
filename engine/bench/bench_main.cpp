@@ -734,6 +734,31 @@ std::vector<Case> cases() {
              vf::sync_stand(b.e, true);
          },
          20, 2},
+        {"boxes.paint", "one pixel of a 32 px texture on a model of 64 boxes, shown again", 5.0,
+         [](Bench& b) {
+             if (!b.e.commands.find("box.new")) {
+                 vf::register_box_commands(b.e);
+             }
+             std::string list;
+             for (int k = 0; k < 64; ++k) {
+                 list += (k ? "," : "") +
+                         ("{\"from\":[" + std::to_string(k % 8 * 2) + ",0," + std::to_string(k / 8 * 2) +
+                          "],\"to\":[" + std::to_string(k % 8 * 2 + 1) + ",16," +
+                          std::to_string(k / 8 * 2 + 1) + "]}");
+             }
+             run_model_command(b, "box.new", "{\"discard\":true}");
+             run_model_command(b, "box.texture.add",
+                               "{\"slot\":\"main\",\"size\":[32,32],\"color\":\"#806040\"}");
+             run_model_command(b, "box.add", "{\"elements\":[" + list + "]}");
+         },
+         [](Bench& b, u64) { return b.e.boxes.plates.size() == 384 && b.e.boxes.undo.size() > 2; },
+         [](Bench& b) {
+             run_model_command(b, "box.texture.paint",
+                               b.iteration & 1
+                                   ? "{\"slot\":\"main\",\"points\":[[9,9]],\"color\":\"#ff0000\"}"
+                                   : "{\"slot\":\"main\",\"points\":[[9,9]],\"color\":\"#00ff00\"}");
+         },
+         200, 5},
         {"blocks.place", "one block placed and removed on the planks stand: rules, voxels", 1.0,
          [](Bench& b) {
              bench_family(b);

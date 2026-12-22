@@ -21,6 +21,8 @@ namespace vf::editor {
 namespace {
 
 constexpr platform::FileFilter kModelFilters[] = {{"VoxForge model (*.vfmodel.toml)", "toml"}};
+constexpr platform::FileFilter kOpenFilters[] = {
+    {"VoxForge, Blockbench, MagicaVoxel", "toml;bbmodel;json;vox"}};
 constexpr platform::FileFilter kImportFilters[] = {{"3D (*.vox, *.glb, *.gltf, *.obj)", "vox;glb;gltf;obj"}};
 constexpr platform::FileFilter kExportFilters[] = {{"glTF 2.0 (*.glb)", "glb"},
                                                    {"glTF 2.0 + JSON (*.gltf)", "gltf"},
@@ -86,6 +88,10 @@ struct SettingsAccess {
             ed->m_theme_setting = text;
         } else if (std::sscanf(line, "command_tooltips=%d", &i) == 1) {
             ed->m_cmd_tooltips = i != 0;
+        } else if (std::strncmp(line, "library=", 8) == 0) {
+            ed->m_library.folder = line + 8;
+        } else if (std::sscanf(line, "show_library=%d", &i) == 1) {
+            ed->m_show_library = i != 0;
         } else if (std::sscanf(line, "autosave_minutes=%d", &i) == 1) {
             ed->m_autosave_min = std::clamp(i, 0, 60);
         }
@@ -111,6 +117,8 @@ struct SettingsAccess {
         buf->appendf("timeline=%d\ncurves=%d\nauto_key=%d\n", ed->m_show_timeline ? 1 : 0,
                      ed->m_tl_curves ? 1 : 0, ed->m_auto_key ? 1 : 0);
         buf->appendf("tools=%d\n", ed->m_show_tools ? 1 : 0);
+        buf->appendf("library=%s\nshow_library=%d\n", ed->m_library.folder.c_str(),
+                     ed->m_show_library ? 1 : 0);
         buf->appendf("outliner=%d\nproperties=%d\npalette=%d\nhistory=%d\n\n", ed->m_show_outliner ? 1 : 0,
                      ed->m_show_properties ? 1 : 0, ed->m_show_palette ? 1 : 0, ed->m_show_history ? 1 : 0);
     }
@@ -216,7 +224,8 @@ void Editor::frame(VfEngine& e, const platform::WindowEvents& ev) {
         set_pose_mode(e, e.view.pose); // an agent showed a clip, or put the parts at rest
     }
 
-    if (stand_active(e) && (m_object_mode || m_pose_mode)) { // blocks have neither parts nor bones
+    if ((stand_active(e) || boxes_active(e)) &&
+        (m_object_mode || m_pose_mode)) { // blocks have neither parts nor bones
         set_pose_mode(e, false);
         set_mode(e, false);
     }
@@ -238,6 +247,9 @@ void Editor::frame(VfEngine& e, const platform::WindowEvents& ev) {
     }
     if (m_show_history) {
         history(e);
+    }
+    if (m_show_library) {
+        library(e);
     }
     if (m_show_timeline && m_pose_mode) {
         timeline(e);
@@ -323,6 +335,9 @@ void Editor::frame(VfEngine& e, const platform::WindowEvents& ev) {
     if (stand_active(e) && !m_stroke && m_modal == kModalNone) {
         stand_input(e, tool_ev, over_view);
         stand_overlay(e);
+    } else if (boxes_active(e) && !m_stroke && m_modal == kModalNone) {
+        box_input(e, tool_ev, over_view);
+        box_overlay(e);
     } else {
         if (!object_input(e, tool_ev, over_view)) {
             tool_input(e, tool_ev, over_view);
@@ -457,9 +472,12 @@ void Editor::main_menu(VfEngine& e) {
     }
     if (ImGui::BeginMenu(tr("Edit"))) {
         const bool stand = stand_active(e);
-        const bool can_undo = stand ? !e.blocks.undo.empty() : d && d->history.position() > 0;
-        const bool can_redo =
-            stand ? !e.blocks.redo.empty() : d && d->history.position() < d->history.steps().size();
+        const bool can_undo = stand             ? !e.blocks.undo.empty()
+                              : boxes_active(e) ? !e.boxes.undo.empty()
+                                                : d && d->history.position() > 0;
+        const bool can_redo = stand             ? !e.blocks.redo.empty()
+                              : boxes_active(e) ? !e.boxes.redo.empty()
+                                                : d && d->history.position() < d->history.steps().size();
         if (ImGui::MenuItem(tr("Undo"), key_hint(Action::Undo), false, can_undo)) {
             undo(e, false);
         }
@@ -561,6 +579,7 @@ void Editor::main_menu(VfEngine& e) {
         ImGui::MenuItem(tr("Properties"), nullptr, &m_show_properties);
         ImGui::MenuItem(tr("Palette"), nullptr, &m_show_palette);
         ImGui::MenuItem(tr("History"), nullptr, &m_show_history);
+        ImGui::MenuItem(tr("Library"), nullptr, &m_show_library);
         ImGui::MenuItem(tr("Timeline (Pose Mode)"), nullptr, &m_show_timeline);
         if (ImGui::MenuItem(tr("Reset Layout"))) {
             m_reset_layout = true;
@@ -613,7 +632,7 @@ void Editor::status_bar(VfEngine& e) {
     }
     if (ImGui::BeginMenuBar()) {
         const model::Document* d = e.models.active();
-        if (m_hover.hit && d) {
+        if (m_hover.hit && d && !boxes_active(e)) {
             ImGui::Text("%d, %d, %d", m_hover.voxel.x, m_hover.voxel.y, m_hover.voxel.z);
             if (m_hover.value < d->model.palette.size()) {
                 const model::PaletteEntry& c = d->model.palette[m_hover.value];
@@ -635,8 +654,11 @@ void Editor::status_bar(VfEngine& e) {
         ImGui::TextDisabled("%s  |  %s", tool_hint(e).c_str(),
                             tr("MMB: orbit  Shift+MMB: pan  Wheel: zoom  Numpad 1/3/7: views"));
         if (d) {
-            const std::string right = std::format("{}: {}  {}: {}", tr("Voxels"), d->model.voxel_count(),
-                                                  tr("Parts"), d->model.parts.size());
+            const std::string right =
+                boxes_active(e) ? std::format("{}: {}  {}: {}", tr("Boxes"), e.boxes.model.elements.size(),
+                                              tr("Textures"), e.boxes.model.textures.size())
+                                : std::format("{}: {}  {}: {}", tr("Voxels"), d->model.voxel_count(),
+                                              tr("Parts"), d->model.parts.size());
             ImGui::SameLine(ImGui::GetWindowWidth() - ImGui::CalcTextSize(right.c_str()).x - 16);
             ImGui::TextUnformatted(right.c_str());
         }
@@ -655,7 +677,7 @@ void Editor::open_dialog(bool import_vox) {
     if (import_vox) {
         platform::window_file_dialog(m_window, kDialogImport, false, kImportFilters, 1, nullptr);
     } else {
-        platform::window_file_dialog(m_window, kDialogOpen, false, kModelFilters, 1, nullptr);
+        platform::window_file_dialog(m_window, kDialogOpen, false, kOpenFilters, 1, nullptr);
     }
 }
 
@@ -706,7 +728,10 @@ void Editor::dialog_results(VfEngine& e) {
             ends_with(path, blocks::kFamilyExt)  ? "family.open"
             : ends_with(path, blocks::kBenchExt) ? "bench.open"
             : ends_with(path, ".vox")            ? "model.import"
-                                                 : "model.open",
+            : ends_with(path, ".vfmodel.toml")   ? "model.open"
+            : ends_with(path, ".toml") || ends_with(path, ".bbmodel") || ends_with(path, ".json")
+                ? "box.open"
+                : "model.open",
             std::format("{{\"path\":{}}}", jstr(path)));
         break;
     case kDialogSaveFamily:
@@ -724,6 +749,20 @@ void Editor::dialog_results(VfEngine& e) {
         }
         break;
     }
+    case kDialogSaveBox:
+        if (!ends_with(path, ".toml")) {
+            path += ".toml";
+        }
+        if (run(e, "box.save", std::format("{{\"path\":{}}}", jstr(path)))) {
+            notify(std::format("{} {}", tr("Saved"), path), false);
+        }
+        break;
+    case kDialogLibrary:
+        std::replace(path.begin(), path.end(), '\\', '/');
+        m_library.folder = path.substr(0, path.find_last_of('/'));
+        m_library.scanned = false;
+        ImGui::MarkIniSettingsDirty();
+        break;
     case kDialogStandModel:
         m_stand_model = path;
         m_stand_tool = 0;
@@ -827,6 +866,12 @@ void Editor::undo(VfEngine& e, bool redo, u64 steps) {
     if (stand_active(e)) {
         if (!(redo ? e.blocks.redo : e.blocks.undo).empty()) {
             run(e, redo ? "bench.redo" : "bench.undo", "{}");
+        }
+        return;
+    }
+    if (boxes_active(e)) {
+        if (!(redo ? e.boxes.redo : e.boxes.undo).empty()) {
+            run(e, redo ? "box.redo" : "box.undo", "{}");
         }
         return;
     }

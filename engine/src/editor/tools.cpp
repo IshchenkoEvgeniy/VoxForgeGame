@@ -101,6 +101,9 @@ std::string Editor::tool_hint(const VfEngine& e) const {
     if (stand_active(e)) {
         return stand_hint(e);
     }
+    if (boxes_active(e)) {
+        return box_hint(e);
+    }
     if (m_modal != kModalNone) {
         return tr("X/Y/Z: axis  digits: value  Ctrl: fine steps  LMB/Enter: apply  RMB/Esc: cancel");
     }
@@ -279,6 +282,11 @@ void Editor::tools_panel(VfEngine& e) {
     const f32 w = ImGui::GetContentRegionAvail().x;
     if (stand_active(e)) {
         stand_tools(e, w);
+        ImGui::End();
+        return;
+    }
+    if (boxes_active(e)) {
+        box_tools(e);
         ImGui::End();
         return;
     }

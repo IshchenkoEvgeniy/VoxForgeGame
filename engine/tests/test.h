@@ -39,3 +39,4 @@ void run_mesh_file_tests(vf::test::Runner& t);
 void run_rig_tests(vf::test::Runner& t);
 void run_render_tests(vf::test::Runner& t);
 void run_blocks_tests(vf::test::Runner& t);
+void run_box_tests(vf::test::Runner& t);

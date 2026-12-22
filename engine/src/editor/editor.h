@@ -1,5 +1,6 @@
 #pragma once
 
+#include "app/boxes.h"
 #include "app/viewport.h"
 #include "core/types.h"
 #include "editor/autosave.h"
@@ -14,6 +15,7 @@
 #include <vector>
 
 struct VfEngine;
+struct ImTextureData;
 namespace vf::blocks {
 struct BlockType;
 struct LoadedFamily;
@@ -32,6 +34,39 @@ struct TimelineKey { // a key of a bone's channel, or of a part's visibility
     friend bool operator==(const TimelineKey&, const TimelineKey&) = default;
 };
 enum class TimelineDrag : u8 { None, Scrub, Keys, Event, Box, Value };
+
+// Box models: tool (edit, paint, fill, pick), what is chosen and the drag that goes on.
+struct BoxUi {
+    u8 tool = 0, face = 0;
+    i32 selected = 0; // -1: none
+    std::string slot;
+    f32 color[4] = {0.55f, 0.38f, 0.22f, 1};
+    bool erase = false;
+    BoxHit hit;            // under the mouse
+    bool dragging = false; // the next change of this drag joins its undo step
+    bool pull = false;     // a side is pulled in the viewport
+    model::Vec3 pull_at{}, pull_dir{}, pull_from{}, pull_to{};
+    bool stroke = false, painted = false; // painting in the viewport; the stroke has an undo step
+    i32 stroke_element = -1, last_x = 0, last_y = 0;
+    bool uv_drag = false, uv_resize = false;
+    f32 press_x = 0, press_y = 0, press_uv[4] = {};
+};
+
+struct LibraryUi {
+    struct Entry {
+        std::string path, name;
+        const char* kind;
+        std::string command; // that opens it
+        i32 icon;            // place in the atlas; -1: none
+    };
+    std::string folder, filter;
+    std::vector<Entry> entries;
+    bool scanned = false;
+    i32 icons = 0;
+    std::unique_ptr<ImTextureData> atlas;
+    LibraryUi();
+    ~LibraryUi();
+};
 
 class Editor {
   public:
@@ -60,6 +95,7 @@ class Editor {
   private:
     friend struct SettingsAccess;   // ImGui ini handler (editor.cpp)
     friend struct EditorTestAccess; // engine/tests/rig_tests.cpp
+    friend struct BoxTestAccess;    // engine/tests/box_tests.cpp
     friend struct StandTestAccess;  // engine/tests/blocks_tests.cpp
     // Pending action after the "unsaved changes" question.
     enum class Pending : u8 { None, Quit, Close };
@@ -72,7 +108,9 @@ class Editor {
         kDialogReference,
         kDialogSaveFamily,
         kDialogSaveStand,
-        kDialogStandModel
+        kDialogStandModel,
+        kDialogSaveBox,
+        kDialogLibrary
     };
 
     void dockspace(VfEngine& e);
@@ -190,6 +228,22 @@ class Editor {
     void blocks_menu(VfEngine& e);
     void save_family(VfEngine& e, const std::string& name);
     void save_stand(VfEngine& e, bool save_as);
+    // Box models with textures (boxes.cpp, E6b): used while one is the shown model.
+    blocks::BoxElement* box_selected(VfEngine& e);
+    void box_tools(VfEngine& e);
+    void box_list(VfEngine& e);
+    void box_properties(VfEngine& e);
+    void box_textures(VfEngine& e);
+    void box_input(VfEngine& e, const platform::WindowEvents& ev, bool over_view);
+    void box_overlay(VfEngine& e);
+    void box_action(VfEngine& e, Action a);
+    void box_set(VfEngine& e, const std::string& fields, bool more); // of the selected box
+    void box_paint(VfEngine& e, const std::string& slot, i32 x, i32 y, bool start, bool joined);
+    bool box_pick_color(VfEngine& e, const std::string& slot, i32 x, i32 y);
+    std::string box_hint(const VfEngine& e) const;
+    void save_box(VfEngine& e, bool save_as);
+    void library(VfEngine& e); // library.cpp
+    void library_scan(VfEngine& e, bool redraw);
     struct UnsavedBlocks {
         std::string name;
         bool has_path;
@@ -361,6 +415,10 @@ class Editor {
     f32 m_stand_rgb[3] = {};
     std::string m_dialog_family;
     std::string m_stand_model; // the model file that Place puts down instead of a block
+
+    BoxUi m_box;
+    LibraryUi m_library;
+    bool m_show_library = false;
 
     // Shift+A primitive and its "last operation" panel: changing a value redoes the primitive.
     struct LastPrimitive {

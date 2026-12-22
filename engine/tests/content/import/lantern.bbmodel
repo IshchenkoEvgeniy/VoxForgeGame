@@ -1,0 +1,193 @@
+{
+ "meta": {
+  "format_version": "4.10",
+  "model_format": "java_block",
+  "box_uv": false
+ },
+ "name": "lantern",
+ "resolution": {
+  "width": 16,
+  "height": 16
+ },
+ "elements": [
+  {
+   "name": "body",
+   "type": "cube",
+   "from": [
+    5,
+    0,
+    5
+   ],
+   "to": [
+    11,
+    8,
+    11
+   ],
+   "origin": [
+    8,
+    0,
+    8
+   ],
+   "faces": {
+    "north": {
+     "uv": [
+      0,
+      0,
+      8,
+      8
+     ],
+     "texture": 0
+    },
+    "east": {
+     "uv": [
+      0,
+      0,
+      8,
+      8
+     ],
+     "texture": 0
+    },
+    "south": {
+     "uv": [
+      0,
+      0,
+      8,
+      8
+     ],
+     "texture": 0
+    },
+    "west": {
+     "uv": [
+      0,
+      0,
+      8,
+      8
+     ],
+     "texture": 0
+    },
+    "up": {
+     "uv": [
+      0,
+      0,
+      8,
+      8
+     ],
+     "texture": 0
+    },
+    "down": {
+     "uv": [
+      0,
+      0,
+      8,
+      8
+     ],
+     "texture": 0
+    }
+   }
+  },
+  {
+   "name": "handle",
+   "type": "cube",
+   "from": [
+    6,
+    8,
+    7.75
+   ],
+   "to": [
+    10,
+    12,
+    8.25
+   ],
+   "rotation": [
+    0,
+    45,
+    0
+   ],
+   "origin": [
+    8,
+    8,
+    8
+   ],
+   "faces": {
+    "north": {
+     "uv": [
+      8,
+      8,
+      12,
+      12
+     ],
+     "texture": 0,
+     "rotation": 90
+    },
+    "east": {
+     "uv": [
+      8,
+      8,
+      12,
+      12
+     ],
+     "texture": 0,
+     "rotation": 90
+    },
+    "south": {
+     "uv": [
+      8,
+      8,
+      12,
+      12
+     ],
+     "texture": 0,
+     "rotation": 90
+    },
+    "west": {
+     "uv": [
+      8,
+      8,
+      12,
+      12
+     ],
+     "texture": 0,
+     "rotation": 90
+    },
+    "up": {
+     "uv": [
+      8,
+      8,
+      12,
+      12
+     ],
+     "texture": 0,
+     "rotation": 90
+    },
+    "down": {
+     "uv": [
+      8,
+      8,
+      12,
+      12
+     ],
+     "texture": 0,
+     "rotation": 90
+    }
+   }
+  }
+ ],
+ "outliner": [
+  {
+   "name": "lamp",
+   "origin": [
+    0,
+    0,
+    0
+   ],
+   "children": []
+  }
+ ],
+ "textures": [
+  {
+   "name": "lantern.png",
+   "id": "0",
+   "source": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAfUlEQVR4nK3SMQqAMABD0Z7OwdEz5LQiIuIkIiLeQ5FgppClDt8l8qC0pWm7u6byfu4etu+ntBMYYBMQdgIjbALCTmCCTUDYCcywCQg7gQU2AWEvv1xj/TtYYdMRwk5gg01A2AnssAkIO4EDNgFhJ3DCJiDsBC7YBIS9+hofpeSin7x7BAUAAAAASUVORK5CYII="
+  }
+ ]
+}

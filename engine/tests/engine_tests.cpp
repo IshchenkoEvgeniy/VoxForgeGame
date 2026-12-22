@@ -50,6 +50,7 @@ int main() {
     run_rig_tests(t);
     run_render_tests(t);
     run_blocks_tests(t);
+    run_box_tests(t);
 
     vf::log::shutdown();
     std::printf("%d checks, %d failures\n", t.checks, t.failures);

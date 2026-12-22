@@ -219,7 +219,10 @@ bool start_editor(VfEngine& e, std::string* error) {
                           : vox                                ? "model.import"
                           : name.ends_with(blocks::kBenchExt)  ? "bench.open"
                           : name.ends_with(blocks::kFamilyExt) ? "family.open"
-                                                               : "model.open";
+                          : name.ends_with(".vfmodel.toml")    ? "model.open"
+                          : name.ends_with(".toml") || name.ends_with(".bbmodel") || name.ends_with(".json")
+                              ? "box.open"
+                              : "model.open";
     JsonWriter params;
     params.begin_object();
     if (!file.empty()) {

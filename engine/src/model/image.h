@@ -27,6 +27,7 @@ constexpr u32 pack_rgba(u32 r, u32 g, u32 b, u32 a) {
 }
 
 bool decode_image(std::string_view data, Image* out, std::string* error);
+std::string encode_png(const Image& img); // empty: failed
 bool load_image(std::string_view path, Image* out, std::string* error);
 // Nearest-pixel resize (pixel art keeps its edges).
 Image resize_image(const Image& img, i32 width, i32 height);

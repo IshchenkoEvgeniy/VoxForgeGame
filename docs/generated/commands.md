@@ -22,6 +22,20 @@
 | [`bench.save`](#benchsave) | command | engine | Saves the stand as .vfbench.toml (default: its own file). |
 | [`bench.show`](#benchshow) | control | engine | Shows the stand in the viewport (its tab may have been closed); mannequin puts a 1.8 m figure next to it. |
 | [`bench.undo`](#benchundo) | command | engine | Undoes the last change of the stand or of a family. |
+| [`box.add`](#boxadd) | command | engine | Adds boxes, in 1/16 of a block; angles in degrees about X, Y, Z around origin. One undo step. |
+| [`box.info`](#boxinfo) | query | engine | The open box model: textures, elements with faces and UV. |
+| [`box.new`](#boxnew) | command | engine | Starts a block model of boxes with textures: for what does not fit the 16-voxel grid of families (plants, thin and turned parts). The block is 0..16 on each axis, north is -Z. texture_size: pixels of new textures. |
+| [`box.open`](#boxopen) | command | engine | Opens a block model (models/*.toml), a Blockbench project (*.bbmodel) or a Java block model (*.json). |
+| [`box.redo`](#boxredo) | command | engine | Repeats what box.undo took back. |
+| [`box.remove`](#boxremove) | command | engine | Removes boxes. |
+| [`box.save`](#boxsave) | command | engine | Saves the model and its changed textures (PNG, in the textures/ of a pack or next to the model). |
+| [`box.set`](#boxset) | command | engine | Changes the given fields of boxes. One undo step; continue = true joins the previous box.set. |
+| [`box.show`](#boxshow) | command | engine | Shows the model in the viewport, as in a block state: elements whose `when` differs are hidden. |
+| [`box.texture.add`](#boxtextureadd) | command | engine | Adds a texture: a file, or a new picture of one colour. |
+| [`box.texture.paint`](#boxtexturepaint) | command | engine | Paints pixels: pencil (points), line (through points), rect (two corners, filled), fill (area of one colour), replace (the colour everywhere). continue = true joins the last stroke in the history. |
+| [`box.texture.pixels`](#boxtexturepixels) | query | engine | A texture as text: a letter per colour, '.' is see-through. |
+| [`box.texture.remove`](#boxtextureremove) | command | engine | Removes a texture from the model; its file stays. |
+| [`box.undo`](#boxundo) | command | engine | Undoes the last change of the box model. |
 | [`cmd.describe`](#cmddescribe) | query | engine | Full description of one command: doc, flags, cost and the JSON Schema of its params. |
 | [`cmd.list`](#cmdlist) | query | engine | Lists all commands and queries (engine and game) with one-line docs, sorted by name. |
 | [`ecs.components`](#ecscomponents) | query | engine | Lists component types (engine and game) with size, tag flag and live entity count; with schema=true also their JSON Schema. |
@@ -341,6 +355,151 @@ Shows the stand in the viewport (its tab may have been closed); mannequin puts a
 ## `bench.undo`
 
 Undoes the last change of the stand or of a family.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+Без параметров.
+
+## `box.add`
+
+Adds boxes, in 1/16 of a block; angles in degrees about X, Y, Z around origin. One undo step.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `elements` | array of object | **обязателен** |  |
+
+## `box.info`
+
+The open box model: textures, elements with faces and UV.
+
+Вид: query · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+Без параметров.
+
+## `box.new`
+
+Starts a block model of boxes with textures: for what does not fit the 16-voxel grid of families (plants, thin and turned parts). The block is 0..16 on each axis, north is -Z. texture_size: pixels of new textures.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `discard` | boolean | `false` |  |
+| `name` | string | — |  |
+| `texture_size` | array of integer 1..256 | `[16,16]` |  |
+
+## `box.open`
+
+Opens a block model (models/*.toml), a Blockbench project (*.bbmodel) or a Java block model (*.json).
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `discard` | boolean | `false` |  |
+| `path` | string | **обязателен** |  |
+
+## `box.redo`
+
+Repeats what box.undo took back.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+Без параметров.
+
+## `box.remove`
+
+Removes boxes.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `indices` | array of integer ≥ 0 | **обязателен** |  |
+
+## `box.save`
+
+Saves the model and its changed textures (PNG, in the textures/ of a pack or next to the model).
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `path` | string | — | <name>.toml |
+
+## `box.set`
+
+Changes the given fields of boxes. One undo step; continue = true joins the previous box.set.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `continue` | boolean | `false` |  |
+| `elements` | array of object | **обязателен** |  |
+
+## `box.show`
+
+Shows the model in the viewport, as in a block state: elements whose `when` differs are hidden.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `state` | object | — | property: value; {} shows everything |
+
+## `box.texture.add`
+
+Adds a texture: a file, or a new picture of one colour.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `color` | string | — | #rrggbb, #rrggbbaa or none |
+| `path` | string | — |  |
+| `size` | array of integer 1..256 | — |  |
+| `slot` | string | **обязателен** |  |
+
+## `box.texture.paint`
+
+Paints pixels: pencil (points), line (through points), rect (two corners, filled), fill (area of one colour), replace (the colour everywhere). continue = true joins the last stroke in the history.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `color` | string | **обязателен** |  |
+| `continue` | boolean | `false` |  |
+| `points` | array of array of integer | **обязателен** |  |
+| `slot` | string | **обязателен** |  |
+| `tool` | "pencil" / "line" / "rect" / "fill" / "replace" | `"pencil"` |  |
+
+## `box.texture.pixels`
+
+A texture as text: a letter per colour, '.' is see-through.
+
+Вид: query · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `slot` | string | **обязателен** |  |
+
+## `box.texture.remove`
+
+Removes a texture from the model; its file stays.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `slot` | string | **обязателен** |  |
+
+## `box.undo`
+
+Undoes the last change of the box model.
 
 Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
 

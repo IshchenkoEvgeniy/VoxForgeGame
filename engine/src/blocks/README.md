@@ -17,8 +17,12 @@
 - `bench.h` — `Library` (открытые формы и семейства) и `Bench` (сетка блоков, правки шагами,
   раскладка, проверка, файл `*.vfbench.toml`). `StandModel` — модель среди блоков: здесь только путь и место,
   в воксели её переводит `app/stand.cpp`.
+- `box_model.h` — модель из боксов с текстурами (`models/*.toml`, глава 08, ADR-052): чтение, запись, UV,
+  сетка пикселей грани, рисование по картинке. `blockbench.cpp` — импорт `.bbmodel` и Java JSON.
+  Показ и историю держит `app/boxes.h`.
 
 ## Инварианты
+- UV и координаты боксов — в 1/16, независимо от размера картинки. Запись стабильна: ключи отсортированы.
 - Номера состояний те же, что у `world::VoxelRegistry`: последнее свойство меняется быстрее всех.
 - Геометрия рисуется для севера и нижней половины, остальное — точные повороты и отражения.
 - Воксель формы имеет цвет куба материала в той же точке. При `material_rotates` куб
@@ -32,7 +36,8 @@
 - Ошибка в файле или параметре ничего не меняет, а сообщение называет файл и строку.
 
 ## Горячие пути
-Нет, это инструмент редактора. Бюджеты — `blocks.*` в `docs/rules/performance.md`.
+Нет, это инструмент редактора. Бюджеты — `blocks.*` и `boxes.*` в `docs/rules/performance.md`.
 
 ## Тесты
-`engine/tests/blocks_tests.cpp`, `scenarios/engine/block_families.scenario.toml`.
+`engine/tests/blocks_tests.cpp`, `engine/tests/box_tests.cpp`, `scenarios/engine/block_families.scenario.toml`,
+`scenarios/engine/box_models.scenario.toml`.

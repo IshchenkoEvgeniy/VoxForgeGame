@@ -648,6 +648,14 @@ void Editor::blocks_menu(VfEngine& e) {
     }
     tip(tr("Block types and shapes the game loads"), Action::None, "family.bake");
     ImGui::Separator();
+    if (ImGui::MenuItem(tr("New Box Model..."))) {
+        open_command_form(e, "box.new", "name", "door");
+    }
+    tip(tr("Boxes with textures: doors, plants, thin and turned parts"), Action::None, "box.new");
+    if (e.boxes.open && ImGui::MenuItem(tr("Show the Box Model"), nullptr, boxes_active(e))) {
+        run(e, "box.show", "{}");
+    }
+    ImGui::Separator();
     if (ImGui::MenuItem(tr("Open Stand..."))) {
         platform::window_file_dialog(m_window, kDialogOpen, false, kStandFilter, 1, nullptr);
     }
@@ -693,6 +701,10 @@ std::vector<Editor::UnsavedBlocks> Editor::unsaved_blocks(const VfEngine& e) con
     }
     if (e.blocks.open && e.blocks.bench.dirty) {
         out.push_back({tr("the stand"), !e.blocks.bench.path.empty(), "bench.save", "{}"});
+    }
+    if (e.boxes.open && e.boxes.dirty) {
+        out.push_back({std::format("{} {}", tr("block model"), e.boxes.model.name), !e.boxes.path.empty(),
+                       "box.save", "{}"});
     }
     return out;
 }
