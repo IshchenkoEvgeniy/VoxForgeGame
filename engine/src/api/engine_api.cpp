@@ -7,8 +7,11 @@
 #include "core/log.h"
 #include "core/memory.h"
 #include "core/strings.h"
+#include "voxel/volume.h"
 
 #include <algorithm>
+#include <cmath>
+#include <cstddef>
 #include <cstring>
 #include <string>
 
@@ -489,6 +492,275 @@ VfResult api_json_component(VfJsonWriter* w, VfComponentId comp, const void* dat
     return VF_OK;
 }
 
+// ---- voxels (docs/architecture/04, ADR-041) ----
+
+constexpr float kMaxRayDistance = 4096.0f;
+constexpr usize kMaxTaskEdits = usize{1} << 24;
+
+world::ChannelStorage to_storage(uint32_t s) {
+    switch (s) {
+    case VF_CHANNEL_STORAGE_DENSE:
+        return world::ChannelStorage::Dense;
+    case VF_CHANNEL_STORAGE_SPARSE:
+        return world::ChannelStorage::Sparse;
+    case VF_CHANNEL_STORAGE_BITSET:
+        return world::ChannelStorage::Bitset;
+    default:
+        return world::ChannelStorage::Paletted;
+    }
+}
+
+VfResult api_channel_register(VfEngine* e, const VfChannelDesc* desc, VfChannelId* out_id) {
+    if (!e || !desc) {
+        return fail(VF_ERR_INVALID_ARG, "channel_register: engine and desc must not be NULL");
+    }
+    if (desc->struct_size < sizeof(VfChannelDesc)) {
+        return fail(VF_ERR_ABI_MISMATCH, "channel_register: VfChannelDesc.struct_size is too small");
+    }
+    if (!e->registration_open) {
+        return fail(VF_ERR_WRONG_PHASE,
+                    "channel_register: channels can only be registered inside VfGameApi::init");
+    }
+    world::ChannelDesc d;
+    d.name = std::string(to_view(desc->name));
+    d.bits = desc->element_bits;
+    d.storage = to_storage(desc->storage);
+    d.derived = desc->persistence == VF_CHANNEL_DERIVED;
+    d.default_value = desc->default_value;
+    d.doc = std::string(to_view(desc->doc));
+    if (d.name.starts_with("core:")) {
+        return fail(VF_ERR_INVALID_ARG, "channel_register: '" + d.name + "': core:* belongs to the engine");
+    }
+    if (desc->storage < VF_CHANNEL_STORAGE_PALETTED || desc->storage > VF_CHANNEL_STORAGE_BITSET ||
+        (desc->persistence != VF_CHANNEL_AUTHORITATIVE && desc->persistence != VF_CHANNEL_DERIVED)) {
+        return fail(VF_ERR_INVALID_ARG,
+                    "channel_register: '" + d.name + "': unknown storage or persistence value");
+    }
+    std::string error;
+    world::ChannelId id = 0;
+    if (!e->voxels.channels.add(d, &id, &error)) {
+        return fail(VF_ERR_INVALID_ARG, "channel_register: " + error);
+    }
+    if (out_id) {
+        *out_id = id;
+    }
+    return VF_OK;
+}
+
+VfResult api_voxel_subscribe(VfEngine* e, const VfVoxelSubscriptionDesc* desc) {
+    if (!e || !desc) {
+        return fail(VF_ERR_INVALID_ARG, "voxel_subscribe: engine and desc must not be NULL");
+    }
+    if (desc->struct_size < sizeof(VfVoxelSubscriptionDesc)) {
+        return fail(VF_ERR_ABI_MISMATCH, "voxel_subscribe: VfVoxelSubscriptionDesc.struct_size is too small");
+    }
+    if (!e->registration_open) {
+        return fail(VF_ERR_WRONG_PHASE, "voxel_subscribe: only inside VfGameApi::init");
+    }
+    std::string error;
+    const VfResult r = e->systems.add_voxel_subscription(*desc, kOwnerGame, e->voxels.channels, &error);
+    return r == VF_OK ? VF_OK : fail(r, "voxel_subscribe: " + error);
+}
+
+VfResult api_voxel_state_lookup(VfEngine* e, VfStr name, VfVoxelState* out) {
+    if (!e || !out) {
+        return fail(VF_ERR_INVALID_ARG, "voxel_state_lookup: engine and out must not be NULL");
+    }
+    world::VoxelState s = 0;
+    std::string error;
+    if (!e->voxels.registry.find_state(to_view(name), &s, &error)) {
+        return fail(VF_ERR_NOT_FOUND, "voxel_state_lookup: " + error);
+    }
+    *out = s;
+    return VF_OK;
+}
+
+VfResult api_registry_lookup(VfEngine* e, VfStr registry, VfStr name, uint32_t* out_id) {
+    if (!e || !out_id) {
+        return fail(VF_ERR_INVALID_ARG, "registry_lookup: engine and out_id must not be NULL");
+    }
+    const std::string_view reg = to_view(registry);
+    if (reg == "voxel_states") {
+        return api_voxel_state_lookup(e, name, out_id);
+    }
+    if (reg != "channels") {
+        return fail(VF_ERR_NOT_FOUND, "registry_lookup: unknown registry '" + std::string(reg) +
+                                          "' (known: channels, voxel_states)");
+    }
+    if (!e->voxels.channels.find(to_view(name), out_id)) {
+        return fail(VF_ERR_NOT_FOUND, "registry_lookup: no channel '" + std::string(to_view(name)) +
+                                          "' (register it in Game::init with app.channel)");
+    }
+    return VF_OK;
+}
+
+// Context, declared access and channel of a voxel call.
+VfResult check_voxels(const char* fn, VfSystemCtx* ctx, VfChannelId channel, bool edit) {
+    if (!ctx || !ctx->engine) {
+        return fail(VF_ERR_INVALID_ARG, std::string(fn) + ": ctx must be a live system or command context");
+    }
+    const uint32_t allowed =
+        edit ? VF_SYSTEM_FLAG_VOXEL_EDIT | VF_SYSTEM_FLAG_EXCLUSIVE
+             : VF_SYSTEM_FLAG_VOXEL_EDIT | VF_SYSTEM_FLAG_EXCLUSIVE | VF_SYSTEM_FLAG_VOXEL_READ;
+    if (const SystemEntry* s = ctx->system; s && !(s->flags & allowed)) {
+        return fail(VF_ERR_WRONG_PHASE, std::string(fn) + ": system '" + s->name +
+                                            "' did not declare voxel " +
+                                            (edit ? "edits (.voxels_mut())" : "access (.voxels())"));
+    }
+    if (channel >= ctx->engine->voxels.channels.count()) {
+        return fail(VF_ERR_INVALID_HANDLE,
+                    std::string(fn) + ": unknown channel id " + std::to_string(channel));
+    }
+    return VF_OK;
+}
+
+VfResult api_voxels_read_box(VfSystemCtx* ctx, VfIBox box, VfChannelId channel, uint32_t* out,
+                             size_t out_count) {
+    if (const VfResult r = check_voxels("voxels_read_box", ctx, channel, false); r != VF_OK) {
+        return r;
+    }
+    IBox b;
+    std::string error;
+    if (!voxel_box(box, kMaxVoxelRead, &b, &error)) {
+        return fail(VF_ERR_INVALID_ARG, "voxels_read_box: " + error);
+    }
+    if (b.empty()) {
+        return VF_OK;
+    }
+    if (!out || out_count < static_cast<usize>(b.volume())) {
+        return fail(VF_ERR_BUFFER_TOO_SMALL, "voxels_read_box: the box has " + std::to_string(b.volume()) +
+                                                 " voxels, the buffer holds " + std::to_string(out_count));
+    }
+    return ctx->engine->voxels.world.read_box(b, channel, out)
+               ? VF_OK
+               : fail(VF_ERR_NOT_LOADED,
+                      "voxels_read_box: a part of the box is not loaded (read as default)");
+}
+
+VfResult api_voxels_read_points(VfSystemCtx* ctx, VfChannelId channel, const VfIVec3* pos, uint32_t* out,
+                                uint32_t n) {
+    if (const VfResult r = check_voxels("voxels_read_points", ctx, channel, false); r != VF_OK) {
+        return r;
+    }
+    if (n > 0 && (!pos || !out)) {
+        return fail(VF_ERR_INVALID_ARG, "voxels_read_points: pos and out must not be NULL");
+    }
+    const VoxelRuntime& v = ctx->engine->voxels;
+    bool loaded = true;
+    for (uint32_t i = 0; i < n; ++i) {
+        out[i] = v.channels[channel].default_value;
+        loaded = v.world.get({pos[i].x, pos[i].y, pos[i].z}, channel, &out[i]) && loaded;
+    }
+    return loaded
+               ? VF_OK
+               : fail(VF_ERR_NOT_LOADED, "voxels_read_points: some points are not loaded (read as default)");
+}
+
+VfResult apply_now(const char* fn, VfSystemCtx* ctx, const world::EditBuffer& edits) {
+    const world::EditBuffer* list[] = {&edits};
+    const world::EditStats stats = apply_voxel_edits(*ctx->engine, list);
+    return stats.not_loaded == 0
+               ? VF_OK
+               : fail(VF_ERR_NOT_LOADED, std::string(fn) + ": " + std::to_string(stats.not_loaded) +
+                                             " voxels are not loaded and were skipped");
+}
+
+VfResult api_voxels_edit(VfSystemCtx* ctx, const VfVoxelEdit* edits, uint32_t n) {
+    static_assert(sizeof(world::VoxelEdit) == sizeof(VfVoxelEdit) &&
+                  offsetof(world::VoxelEdit, channel) == offsetof(VfVoxelEdit, channel) &&
+                  offsetof(world::VoxelEdit, value) == offsetof(VfVoxelEdit, value));
+    if (const VfResult r = check_voxels("voxels_edit", ctx, world::kBlocks, true); r != VF_OK) {
+        return r;
+    }
+    if (n == 0) {
+        return VF_OK;
+    }
+    if (!edits || n > kMaxBatch) {
+        return fail(VF_ERR_INVALID_ARG,
+                    "voxels_edit: edits must hold up to " + std::to_string(kMaxBatch) + " edits");
+    }
+    const VoxelRuntime& v = ctx->engine->voxels;
+    std::string error;
+    for (uint32_t i = 0; i < n; ++i) { // all or nothing: a bad edit is a bug of the caller
+        const VfVoxelEdit& ed = edits[i];
+        if (ed.channel >= v.channels.count()) {
+            error = "unknown channel id " + std::to_string(ed.channel);
+        } else if (!voxel::in_range({ed.pos.x, ed.pos.y, ed.pos.z})) {
+            error = "the position is out of range";
+        } else if (check_voxel_value(v, ed.channel, ed.value, &error)) {
+            continue;
+        }
+        return fail(VF_ERR_INVALID_ARG, "voxels_edit: edits[" + std::to_string(i) + "]: " + error);
+    }
+    const auto* list = reinterpret_cast<const world::VoxelEdit*>(edits);
+    if (!ctx->voxel_edits) {
+        world::EditBuffer now;
+        now.add(list, n);
+        return apply_now("voxels_edit", ctx, now);
+    }
+    if (ctx->voxel_edits->size() + n > kMaxTaskEdits) {
+        return fail(VF_ERR_OUT_OF_MEMORY, "voxels_edit: too many edits from one system call");
+    }
+    ctx->voxel_edits->add(list, n);
+    return VF_OK;
+}
+
+VfResult api_voxels_fill_box(VfSystemCtx* ctx, VfIBox box, VfChannelId channel, uint32_t value) {
+    if (const VfResult r = check_voxels("voxels_fill_box", ctx, channel, true); r != VF_OK) {
+        return r;
+    }
+    world::BoxEdit edit{{}, channel, value};
+    std::string error;
+    if (!voxel_box(box, kMaxVoxelFill, &edit.box, &error) ||
+        !check_voxel_value(ctx->engine->voxels, channel, value, &error)) {
+        return fail(VF_ERR_INVALID_ARG, "voxels_fill_box: " + error);
+    }
+    if (!ctx->voxel_edits) {
+        world::EditBuffer now;
+        now.fill(edit);
+        return apply_now("voxels_fill_box", ctx, now);
+    }
+    if (ctx->voxel_edits->size() >= kMaxTaskEdits) {
+        return fail(VF_ERR_OUT_OF_MEMORY, "voxels_fill_box: too many edits from one system call");
+    }
+    ctx->voxel_edits->fill(edit);
+    return VF_OK;
+}
+
+VfResult api_voxels_raycast(VfSystemCtx* ctx, const VfDVec3* origins, const VfVec3* dirs,
+                            const float* max_dist, uint32_t n, VfIVec3* out_pos, uint8_t* out_face,
+                            uint8_t* out_hit) {
+    if (const VfResult r = check_voxels("voxels_raycast", ctx, world::kBlocks, false); r != VF_OK) {
+        return r;
+    }
+    if (n > 0 && (!origins || !dirs || !max_dist || !out_pos || !out_face || !out_hit)) {
+        return fail(VF_ERR_INVALID_ARG, "voxels_raycast: arrays must not be NULL");
+    }
+    const VoxelRuntime& v = ctx->engine->voxels;
+    for (uint32_t i = 0; i < n; ++i) {
+        const double o[3] = {origins[i].x, origins[i].y, origins[i].z};
+        const double d[3] = {dirs[i].x, dirs[i].y, dirs[i].z};
+        bool ok = max_dist[i] >= 0 && max_dist[i] <= kMaxRayDistance;
+        for (int a = 0; a < 3; ++a) { // also false for NaN
+            ok = ok && std::fabs(o[a]) < voxel::kCoordLimit && std::isfinite(d[a]);
+        }
+        if (!ok) {
+            return fail(VF_ERR_INVALID_ARG,
+                        "voxels_raycast: ray " + std::to_string(i) +
+                            ": origin or direction out of range, or max_dist not in 0..4096");
+        }
+    }
+    for (uint32_t i = 0; i < n; ++i) {
+        const double o[3] = {origins[i].x, origins[i].y, origins[i].z};
+        const double d[3] = {dirs[i].x, dirs[i].y, dirs[i].z};
+        world::VoxelRayHit hit;
+        out_hit[i] = world::raycast(v.world, v.registry, o, d, max_dist[i], &hit) ? 1 : 0;
+        out_pos[i] = VfIVec3{hit.voxel.x, hit.voxel.y, hit.voxel.z};
+        out_face[i] = static_cast<uint8_t>(hit.face);
+    }
+    return VF_OK;
+}
+
 // ---- commands ----
 
 VfResult api_command_register(VfEngine* e, const VfCommandDesc* desc) {
@@ -667,6 +939,16 @@ VfEngineApi make_api() {
     a.components_set = api_components_set;
     a.components_remove = api_components_remove;
     a.components_get = api_components_get;
+
+    a.channel_register = api_channel_register;
+    a.voxel_subscribe = api_voxel_subscribe;
+    a.voxel_state_lookup = api_voxel_state_lookup;
+    a.registry_lookup = api_registry_lookup;
+    a.voxels_read_box = api_voxels_read_box;
+    a.voxels_read_points = api_voxels_read_points;
+    a.voxels_edit = api_voxels_edit;
+    a.voxels_fill_box = api_voxels_fill_box;
+    a.voxels_raycast = api_voxels_raycast;
 
     a.command_submit = api_command_submit;
     a.command_submit_json = api_command_submit_json;

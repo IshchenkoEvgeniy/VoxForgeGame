@@ -162,53 +162,116 @@ u16 Brick::exchange(u32 idx, u16 value) {
     return old;
 }
 
-void Brick::fill(const LocalBox& b, u16 value) {
+u32 Brick::fill(const LocalBox& b, u16 value) {
     VF_ASSERT(b.x1 < kBrickSize && b.y1 < kBrickSize && b.z1 < kBrickSize && b.x0 <= b.x1 && b.y0 <= b.y1 &&
                   b.z0 <= b.z1,
               "bad local box");
     if (b.full()) {
+        u32 same = 0;
+        if (m_mode == Mode::Uniform) {
+            same = m_value == value ? kBrickVolume : 0;
+        } else if (m_mode == Mode::Paletted) {
+            for (u32 i = 0; i < m_palette.size(); ++i) {
+                same += m_palette[i] == value ? m_counts[i] : 0u;
+            }
+        } else {
+            same = static_cast<u32>(std::count(m_raw.begin(), m_raw.end(), value));
+        }
         make_uniform(value);
-        return;
+        return kBrickVolume - same;
     }
     if (m_mode == Mode::Uniform) {
         if (value == m_value) {
-            return;
+            return 0;
         }
         uniform_to_paletted();
     }
+    u32 changed = 0;
     u32 pi = kRawSlot;
     if (m_mode == Mode::Paletted) {
         pi = slot_for(value);
     }
     if (m_mode == Mode::Paletted) {
-        const bool new_nonzero = value != 0;
+        // Whole index words at a time: rows are mostly runs of one value.
+        const u64 index_mask = (u64{1} << m_bits) - 1;
+        const u64 ones = ~u64{0} / index_mask; // an index times this repeats it over the word
+        const u64 pattern = pi * ones;
+        const auto replace = [&](u32 old, u32 n) {
+            m_counts[old] = static_cast<u16>(m_counts[old] - n);
+            m_counts[pi] = static_cast<u16>(m_counts[pi] + n);
+            m_nonzero = m_nonzero + (value != 0 ? n : 0) - (m_palette[old] != 0 ? n : 0);
+            changed += n;
+        };
         for (u32 y = b.y0; y <= b.y1; ++y) {
             for (u32 z = b.z0; z <= b.z1; ++z) {
-                for (u32 x = b.x0; x <= b.x1; ++x) {
-                    const u32 i = local_index(x, y, z);
-                    const u32 old = index_at(i);
-                    if (old != pi) {
-                        --m_counts[old];
-                        ++m_counts[pi];
-                        m_nonzero = m_nonzero + new_nonzero - (m_palette[old] != 0);
-                        set_index(i, pi);
+                u32 bit = local_index(b.x0, y, z) << m_shift;
+                const u32 end = (local_index(b.x1, y, z) + 1) << m_shift;
+                while (bit < end) {
+                    const u32 lo = bit & 63, n = std::min(64 - lo, end - bit);
+                    const u64 mask = (n == 64 ? ~u64{0} : (u64{1} << n) - 1) << lo;
+                    u64& w = m_words[bit >> 6];
+                    bit += n;
+                    if (((w ^ pattern) & mask) == 0) {
+                        continue;
                     }
+                    const u64 first = (w >> lo) & index_mask;
+                    if (((w ^ (first * ones)) & mask) == 0) {
+                        replace(static_cast<u32>(first), n >> m_shift);
+                    } else {
+                        for (u32 at = lo; at < lo + n; at += m_bits) {
+                            const u32 old = static_cast<u32>((w >> at) & index_mask);
+                            if (old != pi) {
+                                replace(old, 1);
+                            }
+                        }
+                    }
+                    w = (w & ~mask) | (pattern & mask);
                 }
             }
         }
         if (m_counts[pi] == kBrickVolume) {
             make_uniform(value);
         }
-        return;
+        return changed;
     }
     for (u32 y = b.y0; y <= b.y1; ++y) {
         for (u32 z = b.z0; z <= b.z1; ++z) {
             u16* row = m_raw.data() + local_index(0, y, z);
             for (u32 x = b.x0; x <= b.x1; ++x) {
                 m_nonzero = m_nonzero + (value != 0) - (row[x] != 0);
+                changed += row[x] != value;
                 row[x] = value;
             }
         }
+    }
+    return changed;
+}
+
+void Brick::read_row(u32 idx, u32 count, u32* out) const {
+    VF_ASSERT((idx & 31u) + count <= 32, "a row must not leave the brick");
+    switch (m_mode) {
+    case Mode::Uniform:
+        std::fill(out, out + count, u32{m_value});
+        return;
+    case Mode::Paletted: {
+        const u32 bits = m_bits, index_mask = (1u << bits) - 1;
+        const u16* palette = m_palette.data();
+        u32 bit = idx << m_shift;
+        const u64* w = m_words.data() + (bit >> 6);
+        for (u32 done = 0; done < count; ++w) {
+            u64 word = *w >> (bit & 63);
+            const u32 n = std::min((64 - (bit & 63)) >> m_shift, count - done);
+            bit = 0; // the following words are read from their start
+            for (u32 i = 0; i < n; ++i, word >>= bits) {
+                out[done + i] = palette[static_cast<u32>(word) & index_mask];
+            }
+            done += n;
+        }
+        return;
+    }
+    case Mode::Raw16:
+        std::copy_n(m_raw.data() + idx, count, out);
+        return;
     }
 }
 

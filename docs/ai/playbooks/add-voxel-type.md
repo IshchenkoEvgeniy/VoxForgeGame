@@ -2,11 +2,12 @@
 
 Код движка не меняется: это чистый контент.
 
-> Сейчас (фаза 4, W1) работают ключи `inherits`, `abstract`, `solid`, `opaque`, `full_cube`,
+> Сейчас (фаза 4, W3) работают ключи `inherits`, `abstract`, `solid`, `opaque`, `full_cube`,
 > `fluid`, `climbable`, `hardness`, `light`, `light_filter`, `ascii`, `properties`, `default`.
 > Неизвестный ключ — ошибка с файлом и строкой. `textures` появится с рендером мира (фаза 5),
-> игровые данные вроде `drops` — со схемами контента игры. Команд `content.*` и `world.*` ещё
-> нет, проверяйте по `cmd.list`. Примеры: `engine/tests/content/`.
+> игровые данные вроде `drops` — со схемами контента игры. Команд `content.*` ещё нет: паки задаются
+> при запуске, `--content <папка пака>`, список типов даёт `world.voxel_types`. Примеры:
+> `engine/tests/content/`.
 
 1. Создайте или дополните `content/<pack>/voxels/<group>.toml`:
    ```toml

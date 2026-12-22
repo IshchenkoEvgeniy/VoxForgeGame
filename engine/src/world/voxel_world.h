@@ -3,7 +3,9 @@
 #include "core/math.h"
 #include "core/types.h"
 #include "voxel/brick.h"
+#include "voxel/volume.h"
 #include "world/channel.h"
+#include "world/voxel_registry.h"
 
 #include <memory>
 #include <string>
@@ -37,7 +39,16 @@ class Chunk {
     u32 get(const ChannelRegistry& channels, ChannelId ch, u32 idx) const;
     // Writes one voxel, returns the previous value. `value` must fit into the channel.
     u32 exchange(const ChannelRegistry& channels, ChannelId ch, u32 idx, u32 value);
-    void fill(const ChannelRegistry& channels, ChannelId ch, const voxel::LocalBox& box, u32 value);
+    // Returns the number of changed voxels.
+    u32 fill(const ChannelRegistry& channels, ChannelId ch, const voxel::LocalBox& box, u32 value);
+    u32 count_equal(const ChannelRegistry& channels, ChannelId ch, const voxel::LocalBox& box,
+                    u32 value) const;
+    // After this different channels of the chunk may be written from different threads.
+    void reserve_channels(u32 count) {
+        if (m_channels.size() < count) {
+            m_channels.resize(count);
+        }
+    }
     // nullptr: the channel is default everywhere.
     const ChannelData* channel(ChannelId ch) const {
         return ch < m_channels.size() ? m_channels[ch].get() : nullptr;
@@ -58,6 +69,9 @@ class VoxelWorld {
     // `channels` must outlive the world; channels may be added later.
     explicit VoxelWorld(const ChannelRegistry& channels, WorldHeight height = {});
 
+    const ChannelRegistry& channels() const { return m_registry; }
+    WorldHeight height() const { return m_height; }
+
     static constexpr IVec3 chunk_of(IVec3 p) {
         return {p.x >> voxel::kBrickShift, p.y >> voxel::kBrickShift, p.z >> voxel::kBrickShift};
     }
@@ -74,6 +88,11 @@ class VoxelWorld {
     const Chunk* resolve(ChunkHandle h) const;
     u32 chunk_count() const { return static_cast<u32>(m_by_key.size()); }
     std::vector<ChunkHandle> sorted_chunks() const; // by Y, Z, X: deterministic order
+
+    // Calls fn(ChunkHandle, const Chunk&, const IBox& part) for every loaded chunk that `box` (in the
+    // coordinate range) touches, by Y, Z, X. The cost is bounded by the number of loaded chunks.
+    template <class F> void for_loaded(const IBox& box, F&& fn) const;
+    bool box_loaded(const IBox& box) const;
 
     // False if the voxel is not loaded (`out` is untouched).
     bool get(IVec3 p, ChannelId ch, u32* out) const;
@@ -103,5 +122,50 @@ class VoxelWorld {
     std::vector<u32> m_free;
     std::unordered_map<u64, u32> m_by_key; // never iterated for results: see sorted_chunks
 };
+
+template <class F> void VoxelWorld::for_loaded(const IBox& box, F&& fn) const {
+    if (box.empty()) {
+        return;
+    }
+    const auto visit = [&](ChunkHandle h) {
+        const Chunk& c = *resolve(h);
+        const IVec3 o{c.coord().x * voxel::kBrickSize, c.coord().y * voxel::kBrickSize,
+                      c.coord().z * voxel::kBrickSize};
+        const IBox part =
+            box.intersect({o, o + IVec3{voxel::kBrickMask, voxel::kBrickMask, voxel::kBrickMask}});
+        if (!part.empty()) {
+            fn(h, c, part);
+        }
+    };
+    const IBox chunks{chunk_of(box.min), chunk_of(box.max)};
+    const IVec3 s = chunks.size();
+    if (static_cast<f64>(s.x) * s.y * s.z > static_cast<f64>(chunk_count())) {
+        for (const ChunkHandle h : sorted_chunks()) {
+            visit(h);
+        }
+        return;
+    }
+    for (i32 y = chunks.min.y; y <= chunks.max.y; ++y) {
+        for (i32 z = chunks.min.z; z <= chunks.max.z; ++z) {
+            for (i32 x = chunks.min.x; x <= chunks.max.x; ++x) {
+                if (const ChunkHandle h = find_chunk({x, y, z}); h.valid()) {
+                    visit(h);
+                }
+            }
+        }
+    }
+}
+
+struct VoxelRayHit {
+    IVec3 voxel{};
+    u32 face = 6;     // entered through: 0..5 = +X -X +Y -Y +Z -Z; 6 = the ray starts inside
+    f64 distance = 0; // to the entry point
+    VoxelState state = kAir;
+};
+
+// First voxel on the ray that is neither air nor fluid (DDA). Chunks that are not loaded count as
+// air. `dir` need not be unit; the origin must be in the coordinate range.
+bool raycast(const VoxelWorld& world, const VoxelRegistry& registry, const f64 origin[3], const f64 dir[3],
+             f64 max_distance, VoxelRayHit* hit);
 
 } // namespace vf::world

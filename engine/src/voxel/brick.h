@@ -42,8 +42,11 @@ class Brick {
     // Writes one voxel, returns the previous value. May grow the index width (1→2→4→8→raw).
     u16 exchange(u32 idx, u16 value);
     void set(u32 idx, u16 value) { (void)exchange(idx, value); }
-    // Fills an inclusive local box. A full box makes the brick uniform without storage.
-    void fill(const LocalBox& box, u16 value);
+    // Fills an inclusive local box, returns the number of changed voxels. A full box makes the brick
+    // uniform without storage.
+    u32 fill(const LocalBox& box, u16 value);
+    // Values of `count` voxels from `idx` on, inside one row along X.
+    void read_row(u32 idx, u32 count, u32* out) const;
 
     // All 32768 values in local_index order.
     void decode(u16* out) const;

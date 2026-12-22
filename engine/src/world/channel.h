@@ -55,7 +55,15 @@ class ChannelData {
     u32 get(u32 idx) const;
     // Writes one voxel, returns the previous value.
     u32 exchange(u32 idx, u32 value);
-    void fill(const voxel::LocalBox& box, u32 value);
+    u32 fill(const voxel::LocalBox& box, u32 value); // returns the number of changed voxels
+    // Values of `count` voxels from `idx` on, inside one row along X.
+    void read_row(u32 idx, u32 count, u32* out) const;
+    u32 count_equal(const voxel::LocalBox& box, u32 value) const;
+    // The palette storage, or nullptr for dense and sparse channels.
+    const voxel::Brick* brick() const {
+        return m_storage == ChannelStorage::Paletted || m_storage == ChannelStorage::Bitset ? &m_brick
+                                                                                            : nullptr;
+    }
     // All voxels hold the default. Exact for every storage except a raw16 palette (see Brick).
     bool is_default() const;
     usize memory_bytes() const;

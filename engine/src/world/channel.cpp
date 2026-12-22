@@ -169,25 +169,49 @@ u32 ChannelData::exchange(u32 idx, u32 value) {
     return m_brick.exchange(idx, static_cast<u16>(value));
 }
 
-void ChannelData::fill(const voxel::LocalBox& box, u32 value) {
+void ChannelData::read_row(u32 idx, u32 count, u32* out) const {
+    if (brick()) {
+        m_brick.read_row(idx, count, out);
+        return;
+    }
+    if (m_storage == ChannelStorage::Sparse) {
+        std::fill(out, out + count, m_default);
+        for (usize i = lower_bound(idx); i < m_sparse.size() && m_sparse[i].idx < idx + count; ++i) {
+            out[m_sparse[i].idx - idx] = m_sparse[i].value;
+        }
+        return;
+    }
+    for (u32 i = 0; i < count; ++i) {
+        out[i] = get(idx + i);
+    }
+}
+
+u32 ChannelData::fill(const voxel::LocalBox& box, u32 value) {
+    u32 changed = 0;
     switch (m_storage) {
     case ChannelStorage::Dense:
         if (box.full() && value == m_default) {
+            changed = m_differs;
             m_dense = {};
             m_differs = 0;
-            return;
+            return changed;
         }
-        for_box(box, [&](u32 idx) { (void)exchange(idx, value); });
-        return;
+        for_box(box, [&](u32 idx) { changed += exchange(idx, value) != value; });
+        return changed;
     case ChannelStorage::Sparse: {
         // One merge instead of an insertion per voxel (each would shift the tail).
         std::vector<Entry> next;
+        const u32 volume = (box.x1 - box.x0 + 1u) * (box.y1 - box.y0 + 1u) * (box.z1 - box.z0 + 1u);
+        u32 listed = 0, same = 0; // entries inside the box, those that already hold the value
         for (const Entry& e : m_sparse) {
             const u32 x = e.idx & 31u, z = (e.idx >> 5) & 31u, y = e.idx >> 10;
             const bool inside =
                 x >= box.x0 && x <= box.x1 && y >= box.y0 && y <= box.y1 && z >= box.z0 && z <= box.z1;
             if (!inside) {
                 next.push_back(e);
+            } else {
+                ++listed;
+                same += e.value == value;
             }
         }
         if (value != m_default) {
@@ -197,13 +221,24 @@ void ChannelData::fill(const voxel::LocalBox& box, u32 value) {
                                [](const Entry& a, const Entry& b) { return a.idx < b.idx; });
         }
         m_sparse = std::move(next);
-        return;
+        return value == m_default ? listed : volume - same;
     }
     case ChannelStorage::Paletted:
     case ChannelStorage::Bitset:
         break;
     }
-    m_brick.fill(box, static_cast<u16>(value));
+    return m_brick.fill(box, static_cast<u16>(value));
+}
+
+u32 ChannelData::count_equal(const voxel::LocalBox& box, u32 value) const {
+    u16 uniform = 0;
+    if (brick() && m_brick.uniform_value(&uniform)) {
+        return uniform == value ? (box.x1 - box.x0 + 1u) * (box.y1 - box.y0 + 1u) * (box.z1 - box.z0 + 1u)
+                                : 0;
+    }
+    u32 n = 0;
+    for_box(box, [&](u32 idx) { n += get(idx) == value; });
+    return n;
 }
 
 bool ChannelData::is_default() const {

@@ -1,0 +1,88 @@
+description = "World commands: chunks, fills, single voxels, reads, search, raycast, slices, errors without changes"
+
+[setup]
+game = "none"
+args = ["--content", "engine/tests/content/core", "--content", "engine/tests/content/extra"]
+
+[[step]]
+cmd = "view.ascii_slice"
+args = { layer = 0 }
+expect_error = "no loaded chunks"
+
+[[step]]
+cmd = "world.create_chunks"
+args = { box = [[-32, 0, -32], [32, 32, 32]] }
+expect = { created = 4, chunks = 4 }
+
+# A floor across the four chunks, a wall, and a pillar with a non-default state.
+[[step]]
+cmd = "world.fill_box"
+args = { box = [[-32, 0, -32], [32, 2, 32]], state = "core:granite" }
+expect = { changed = 8192 }
+
+[[step]]
+cmd = "world.fill_box"
+args = { box = [[-2, 1, 0], [3, 5, 1]], state = "core:basalt" }
+expect = { changed = 20 }
+
+[[step]]
+cmd = "world.set_voxels"
+args = { voxels = [
+    { pos = [5, 2, 5], state = "core:log[axis=x]" },
+    { pos = [5, 3, 5], state = "core:log" },
+    { pos = [5, 3, 5], state = "core:air" },
+] }
+expect = { changed = 3 }
+
+[[step]]
+cmd = "world.get_voxels"
+args = { box = [[4, 2, 4], [7, 4, 7]] }
+expect = { total = 1, truncated = false, loaded = true, voxels = [{ pos = [5, 2, 5], state = "core:log[axis=x]" }] }
+
+[[step]]
+cmd = "world.find_voxels"
+args = { type = "core:basalt", limit = 2 }
+expect = { count = 20, bounds = [[-2, 1, 0], [3, 5, 1]], positions = { count = 2 } }
+
+[[step]]
+cmd = "world.find_voxels"
+args = { state = "core:granite", limit = 0 }
+expect = { count = 8187 }
+
+[[step]]
+cmd = "world.raycast"
+args = { origin = [0.5, 3.5, -10.5], dir = [0, 0, 1] }
+expect = { hit = true, pos = [0, 3, 0], face = "-z", distance = 10.5, state = "core:basalt" }
+
+[[step]]
+cmd = "view.ascii_slice"
+args = { axis = "z", layer = 0, box = [[-3, 0, 0], [4, 6, 1]] }
+expect = { width = 7, height = 6, origin = [-3, 5, 0], legend = { count = 3 } }
+
+# Errors change nothing.
+[[step]]
+cmd = "world.fill_box"
+args = { box = [[0, 0, 0], [40, 1, 1]], state = "core:air" }
+expect_error = "not loaded"
+
+[[step]]
+cmd = "world.set_voxels"
+args = { voxels = [{ pos = [0, 0, 0], state = "core:air" }, { pos = [0, 0, 0], state = "core:cheese" }] }
+expect_error = "voxels[1]"
+
+[[step]]
+cmd = "world.fill_box"
+args = { box = [[0, 0, 0], [1, 1, 1]], value = 3 }
+expect_error = "give 'state'"
+
+[[step]]
+run_ticks = 5
+
+[[assert]]
+query = "world.stats"
+expect = { chunks = 4, non_air = 8208, height = [-1024, 1024], bounds = [[-32, 0, -32], [32, 32, 32]], edits = { changed_total = 8215, not_loaded_total = 0 }, channels = [{ name = "core:blocks", storage = "paletted" }] }
+
+[[assert]]
+query = "world.voxel_types"
+args = { prefix = "core:log" }
+expect = [{ name = "core:log", states = 3, properties = { axis = ["x", "y", "z"] } }]

@@ -456,7 +456,11 @@ int engine_run() {
     }
 
     int exit_code = 0;
-    if (!args.headless) {
+    if (!load_voxel_content(e, args.content)) {
+        VF_ERROR("engine", "content packs have errors (see above)");
+        exit_code = 2;
+    }
+    if (exit_code == 0 && !args.headless) {
         e.window = platform::window_create("VoxForge", 1280, 720, &error);
         if (!e.window) {
             VF_ERROR("engine", "cannot create window: {}", error);

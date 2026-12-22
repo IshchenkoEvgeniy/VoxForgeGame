@@ -41,6 +41,7 @@ int main() {
     run_ui_tests(t);
     run_raycast_tests(t);
     run_world_tests(t);
+    run_world_edit_tests(t);
 
     vf::log::shutdown();
     std::printf("%d checks, %d failures\n", t.checks, t.failures);

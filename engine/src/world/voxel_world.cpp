@@ -4,6 +4,8 @@
 #include "voxel/volume.h"
 
 #include <algorithm>
+#include <cmath>
+#include <limits>
 
 namespace vf::world {
 namespace {
@@ -76,15 +78,26 @@ u32 Chunk::exchange(const ChannelRegistry& channels, ChannelId ch, u32 idx, u32 
     return old;
 }
 
-void Chunk::fill(const ChannelRegistry& channels, ChannelId ch, const voxel::LocalBox& box, u32 value) {
+u32 Chunk::fill(const ChannelRegistry& channels, ChannelId ch, const voxel::LocalBox& box, u32 value) {
     VF_ASSERT(value <= channels[ch].max_value(), "value does not fit into the channel");
     if (!channel(ch) && value == channels[ch].default_value) {
-        return;
+        return 0;
     }
-    for_write(channels, ch).fill(box, value);
+    const u32 changed = for_write(channels, ch).fill(box, value);
     if (value == channels[ch].default_value) {
         drop_if_default(ch);
     }
+    return changed;
+}
+
+u32 Chunk::count_equal(const ChannelRegistry& channels, ChannelId ch, const voxel::LocalBox& box,
+                       u32 value) const {
+    if (const ChannelData* d = channel(ch)) {
+        return d->count_equal(box, value);
+    }
+    return value == channels[ch].default_value
+               ? (box.x1 - box.x0 + 1u) * (box.y1 - box.y0 + 1u) * (box.z1 - box.z0 + 1u)
+               : 0;
 }
 
 usize Chunk::memory_bytes() const {
@@ -182,6 +195,17 @@ std::vector<ChunkHandle> VoxelWorld::sorted_chunks() const {
     return out;
 }
 
+bool VoxelWorld::box_loaded(const IBox& box) const {
+    if (box.empty()) {
+        return true;
+    }
+    u64 covered = 0;
+    for_loaded(box, [&](ChunkHandle, const Chunk&, const IBox& part) {
+        covered += static_cast<u64>(part.volume());
+    });
+    return covered == static_cast<u64>(box.volume());
+}
+
 bool VoxelWorld::get(IVec3 p, ChannelId ch, u32* out) const {
     const Chunk* c = chunk_at(chunk_of(p));
     if (!c) {
@@ -220,8 +244,11 @@ bool VoxelWorld::read_box(const IBox& box, ChannelId ch, u32* out) const {
                 u32* dst = out + static_cast<usize>(y - box.min.y) * layer +
                            static_cast<usize>(z - box.min.z) * row +
                            static_cast<usize>(part.min.x - box.min.x);
-                for (i32 x = part.min.x; x <= part.max.x; ++x) {
-                    *dst++ = d ? d->get(index_of({x, y, z})) : def;
+                const u32 n = static_cast<u32>(part.max.x - part.min.x + 1);
+                if (d) {
+                    d->read_row(index_of({part.min.x, y, z}), n, dst);
+                } else {
+                    std::fill(dst, dst + n, def);
                 }
             }
         }
@@ -241,12 +268,55 @@ bool VoxelWorld::fill_box(const IBox& box, ChannelId ch, u32 value) {
             return;
         }
         const auto local = [](i32 v) { return static_cast<u8>(v & kBrickMask); };
-        c->fill(m_registry, ch,
-                {local(part.min.x), local(part.min.y), local(part.min.z), local(part.max.x),
-                 local(part.max.y), local(part.max.z)},
-                value);
+        (void)c->fill(m_registry, ch,
+                      {local(part.min.x), local(part.min.y), local(part.min.z), local(part.max.x),
+                       local(part.max.y), local(part.max.z)},
+                      value);
     });
     return loaded;
+}
+
+bool raycast(const VoxelWorld& world, const VoxelRegistry& registry, const f64 origin[3], const f64 dir[3],
+             f64 max_distance, VoxelRayHit* hit) {
+    const f64 len = std::sqrt(dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]);
+    if (!(len > 0)) {
+        return false;
+    }
+    i32 cell[3], step[3];
+    f64 t_max[3], t_delta[3];
+    for (int a = 0; a < 3; ++a) {
+        const f64 d = dir[a] / len, base = std::floor(origin[a]);
+        cell[a] = static_cast<i32>(base);
+        step[a] = d > 0 ? 1 : d < 0 ? -1 : 0;
+        t_delta[a] = d != 0 ? std::fabs(1.0 / d) : std::numeric_limits<f64>::infinity();
+        t_max[a] = d > 0   ? (base + 1.0 - origin[a]) / d
+                   : d < 0 ? (base - origin[a]) / d
+                           : std::numeric_limits<f64>::infinity();
+    }
+    IVec3 cached = VoxelWorld::chunk_of({cell[0], cell[1], cell[2]});
+    const Chunk* chunk = world.resolve(world.find_chunk(cached));
+    f64 t = 0;
+    u32 face = 6;
+    while (t <= max_distance) {
+        const IVec3 p{cell[0], cell[1], cell[2]};
+        if (const IVec3 c = VoxelWorld::chunk_of(p); !(c == cached)) {
+            cached = c;
+            chunk = world.resolve(world.find_chunk(c));
+        }
+        if (chunk) {
+            const auto s = static_cast<VoxelState>(chunk->get(world.channels(), kBlocks, index_of(p)));
+            if (s != kAir && !(registry.flags(s) & kVoxelFluid)) {
+                *hit = {p, face, t, s};
+                return true;
+            }
+        }
+        const int a = t_max[0] <= t_max[1] ? (t_max[0] <= t_max[2] ? 0 : 2) : (t_max[1] <= t_max[2] ? 1 : 2);
+        t = t_max[a];
+        t_max[a] += t_delta[a];
+        cell[a] += step[a];
+        face = static_cast<u32>(a) * 2 + (step[a] > 0 ? 1u : 0u); // moving +X enters through -X
+    }
+    return false;
 }
 
 usize VoxelWorld::memory_bytes() const {

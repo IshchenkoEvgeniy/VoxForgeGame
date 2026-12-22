@@ -6,6 +6,7 @@
 #include "app/resources.h"
 #include "app/systems.h"
 #include "app/viewport.h"
+#include "app/voxels.h"
 #include "command/commands.h"
 #include "core/types.h"
 #include "ecs/command_buffer.h"
@@ -51,6 +52,7 @@ struct VfEngine {
     vf::ecs::World world;
     vf::ecs::CommandBuffer command_buffer; // commands: direct mode (main thread, between ticks)
     vf::CommandRegistry commands;
+    vf::VoxelRuntime voxels;    // voxel types, channels, chunks (docs/architecture/04)
     vf::jobs::Pool jobs;        // tick systems and background jobs (docs/architecture/07)
     vf::model::Session models;  // open voxel model documents (editor core, docs/architecture/11)
     std::string command_source; // source and name of the executing native command (model history)

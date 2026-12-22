@@ -97,7 +97,7 @@ pub struct VfIBox {
 // ===================================================================================== constants
 
 pub const VF_ABI_MAJOR: u32 = 0;
-pub const VF_ABI_MINOR: u32 = 5;
+pub const VF_ABI_MINOR: u32 = 6;
 
 pub const VF_OK: VfResult = 0;
 pub const VF_ERR_UNKNOWN: VfResult = 1;
@@ -185,6 +185,8 @@ pub const VF_CHANNEL_STORAGE_SPARSE: u32 = 3;
 pub const VF_CHANNEL_STORAGE_BITSET: u32 = 4;
 pub const VF_CHANNEL_AUTHORITATIVE: u32 = 1;
 pub const VF_CHANNEL_DERIVED: u32 = 2;
+/// Id of `core:blocks`, the channel of voxel states.
+pub const VF_CHANNEL_BLOCKS: VfChannelId = 0;
 
 pub const VF_PRIORITY_CRITICAL: u32 = 0;
 pub const VF_PRIORITY_HIGH: u32 = 1;
@@ -783,7 +785,8 @@ pub mod layout {
             VF_CHANNEL_STORAGE_SPARSE,
             VF_CHANNEL_STORAGE_BITSET,
             VF_CHANNEL_AUTHORITATIVE,
-            VF_CHANNEL_DERIVED
+            VF_CHANNEL_DERIVED,
+            VF_CHANNEL_BLOCKS
         );
         k!(o, VF_PRIORITY_CRITICAL, VF_PRIORITY_HIGH, VF_PRIORITY_NORMAL, VF_PRIORITY_LOW, VF_PRIORITY_IDLE);
         k!(o, VF_LOG_TRACE, VF_LOG_DEBUG, VF_LOG_INFO, VF_LOG_WARN, VF_LOG_ERROR);

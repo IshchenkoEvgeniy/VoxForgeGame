@@ -95,6 +95,10 @@ struct Bench {
     std::unique_ptr<vf::mesh::Scratch> scratch;
     std::unique_ptr<vf::mesh::BrickMesh> mesh;
     u64 quads = 0;
+    // world cases
+    std::vector<VfVoxelEdit> edits;
+    std::vector<u32> values;
+    u64 changes = 0;
 
     explicit Bench(u32 threads) {
         e.jobs.start(threads);
@@ -289,6 +293,48 @@ void run_model_command(Bench& b, const char* name, const std::string& json) {
     }
 }
 
+// ---- world cases (docs/rules/performance.md) ----
+
+// 8 x 4 x 8 loaded chunks: stone with veins below, air above.
+void bench_world(Bench& b) {
+    const std::string packs[] = {"engine/tests/content/core"};
+    if (!vf::load_voxel_content(b.e, packs)) {
+        std::fprintf(stderr, "vf_bench: run it from the engine root (content packs)\n");
+        return;
+    }
+    vf::world::VoxelWorld& w = b.e.voxels.world;
+    vf::world::EditBuffer edits;
+    for (int i = 0; i < 256; ++i) {
+        (void)w.create_chunk({i % 8, i / 64, i / 8 % 8});
+    }
+    edits.fill({{{0, 0, 0}, {255, 63, 255}}, vf::world::kBlocks, 1});
+    for (int i = 0; i < 4000; ++i) {
+        const vf::IVec3 p{i * 37 % 252, i * 11 % 60, i * 101 % 252};
+        edits.fill({{p, p + vf::IVec3{3, 3, 3}}, vf::world::kBlocks, 2 + static_cast<u32>(i % 4)});
+    }
+    const vf::world::EditBuffer* list[] = {&edits};
+    (void)vf::apply_voxel_edits(b.e, list);
+}
+
+// 10k scattered edits per tick: every edit changes its voxel (the value depends on the tick).
+VfResult sys_edit_voxels(VfSystemCtx* ctx, const VfIter* it, void* user) {
+    Bench& b = bench(user);
+    b.edits.resize(10000);
+    for (u32 i = 0; i < 10000; ++i) {
+        const u32 at = (i * 2654435761u) >> 9; // 23 bits: distinct positions all over the world
+        b.edits[i] = {
+            {static_cast<int>(at & 255), static_cast<int>(at >> 16), static_cast<int>(at >> 8 & 255)},
+            VF_CHANNEL_BLOCKS,
+            1 + static_cast<u32>(it->tick % 2)};
+    }
+    return api().voxels_edit(ctx, b.edits.data(), 10000);
+}
+
+VfResult on_voxels(VfSystemCtx*, const VfVoxelChange*, uint32_t n, void* user) {
+    bench(user).changes += n;
+    return VF_OK;
+}
+
 // ---- cases ----
 
 struct Case {
@@ -350,6 +396,49 @@ std::vector<Case> cases() {
                    sys_churn_collect, VF_SYSTEM_FLAG_MAIN_THREAD); // one task at a time
          },
          [](Bench& b, u64) { return b.e.world.entity_count() == 10000 && b.spawned.size() == 10000; }},
+        {"world.edit_10k", "10k scattered voxel edits from a system, with a change subscription", 2.0,
+         [](Bench& b) {
+             bench_world(b);
+             b.add("b:edit", VF_PHASE_TICK, {}, sys_edit_voxels, VF_SYSTEM_FLAG_VOXEL_EDIT);
+             VfVoxelSubscriptionDesc d{};
+             d.struct_size = sizeof(d);
+             d.name = lit("b:watch");
+             d.fn = on_voxels;
+             d.user = &b;
+             b.e.registration_open = true;
+             api().voxel_subscribe(&b.e, &d);
+             b.e.registration_open = false;
+         },
+         [](Bench& b, u64 ticks) {
+             return b.changes >= ticks * 9900 && b.e.voxels.changed_total >= b.changes &&
+                    b.e.voxels.not_loaded_total == 0;
+         }},
+        {"world.fill_128", "fill a 128^3 box (2M voxels, not aligned to chunks) with alternating states", 1.0,
+         [](Bench& b) { bench_world(b); },
+         [](Bench& b, u64) {
+             u32 v = 0;
+             return b.e.voxels.world.get({130, 100, 130}, vf::world::kBlocks, &v) &&
+                    v == 1 + (b.iteration - 1) % 2;
+         },
+         [](Bench& b) {
+             vf::world::EditBuffer edits;
+             edits.fill(
+                 {{{10, 0, 10}, {137, 127, 137}}, vf::world::kBlocks, 1 + static_cast<u32>(b.iteration % 2)});
+             const vf::world::EditBuffer* list[] = {&edits};
+             (void)vf::apply_voxel_edits(b.e, list);
+         }},
+        {"world.read_box_64", "voxels_read_box of 64^3 across 27 chunks", 1.0,
+         [](Bench& b) {
+             bench_world(b);
+             b.values.resize(64 * 64 * 64);
+         },
+         [](Bench& b, u64) { return b.values.front() != 0 && b.values.back() == 0; },
+         [](Bench& b) {
+             VfSystemCtx ctx{};
+             ctx.engine = &b.e;
+             (void)api().voxels_read_box(&ctx, {{10, 10, 10}, {74, 74, 74}}, VF_CHANNEL_BLOCKS,
+                                         b.values.data(), b.values.size());
+         }},
         {"model.brush_r8_256",
          "model.brush, sphere radius 8, one stamp on the surface of a 256^3 model through the "
          "command (params, undo step with zstd delta)",

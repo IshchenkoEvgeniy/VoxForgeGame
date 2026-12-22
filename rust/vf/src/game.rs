@@ -134,6 +134,51 @@ impl App {
         Error::check(unsafe { register(crate::engine::engine(), desc, &mut id) })
     }
 
+    /// Registers a voxel channel. On hot reload the engine keeps its values; changing the bits or
+    /// the storage of a channel needs a restart.
+    pub fn channel<C: crate::VoxelChannel>(&mut self) -> Result<()> {
+        let api = crate::engine::api().ok_or_else(|| Error::not_implemented("engine connection"))?;
+        let register = api.channel_register.ok_or_else(|| Error::not_implemented("channel_register"))?;
+        let desc = sys::VfChannelDesc {
+            struct_size: size_of::<sys::VfChannelDesc>() as u32,
+            name: sys::VfStr::from_str(C::NAME),
+            element_bits: C::BITS,
+            storage: C::STORAGE as u32,
+            persistence: if C::DERIVED { sys::VF_CHANNEL_DERIVED } else { sys::VF_CHANNEL_AUTHORITATIVE },
+            default_value: C::DEFAULT,
+            flags: 0,
+            doc: sys::VfStr::from_str(C::DOC),
+        };
+        let mut id = 0;
+        // SAFETY: desc and its strings are valid for the call; the engine copies them.
+        Error::check(unsafe { register(crate::engine::engine(), &desc, &mut id) })
+    }
+
+    /// Calls `f` in `phase` whenever voxels of `channels` changed (an empty list: any channel). The
+    /// function runs alone, like an exclusive system, and may edit voxels; those edits reach the
+    /// subscribers of this phase in the next tick. `name` must look like `"namespace:snake_name"`.
+    pub fn on_voxel_change(
+        &mut self,
+        name: &str,
+        phase: Phase,
+        channels: &[crate::voxel::ChannelId],
+        f: crate::voxel::VoxelChangeFn,
+    ) -> Result<()> {
+        let api = crate::engine::api().ok_or_else(|| Error::not_implemented("engine connection"))?;
+        let subscribe = api.voxel_subscribe.ok_or_else(|| Error::not_implemented("voxel_subscribe"))?;
+        let desc = sys::VfVoxelSubscriptionDesc {
+            struct_size: size_of::<sys::VfVoxelSubscriptionDesc>() as u32,
+            name: sys::VfStr::from_str(name),
+            channels: channels.as_ptr(),
+            channel_count: channels.len() as u32,
+            phase: phase as u32,
+            r#fn: Some(crate::voxel::change_trampoline),
+            user: f as *mut c_void,
+        };
+        // SAFETY: desc, its array and strings are valid for the call; the engine copies them.
+        Error::check(unsafe { subscribe(crate::engine::engine(), &desc) })
+    }
+
     /// Registers a command or query (see [`Command`]).
     pub fn command<C: Command>(&mut self) -> Result<()> {
         let api = crate::engine::api().ok_or_else(|| Error::not_implemented("engine connection"))?;
@@ -336,6 +381,19 @@ impl<Q: Query> SystemBuilder<'_, Q> {
     /// Runs alone, with access to every resource (rare: world-wide or structural work).
     pub fn exclusive(mut self) -> Self {
         self.flags |= sys::VF_SYSTEM_FLAG_EXCLUSIVE;
+        self
+    }
+
+    /// Declares reading voxels with `ctx.voxels()`.
+    pub fn voxels(mut self) -> Self {
+        self.flags |= sys::VF_SYSTEM_FLAG_VOXEL_READ;
+        self
+    }
+
+    /// Declares reading and editing voxels (`ctx.voxels()`, `ctx.voxels_mut()`). Edits are buffered
+    /// per task, so systems that edit voxels still run in parallel.
+    pub fn voxels_mut(mut self) -> Self {
+        self.flags |= sys::VF_SYSTEM_FLAG_VOXEL_READ | sys::VF_SYSTEM_FLAG_VOXEL_EDIT;
         self
     }
 

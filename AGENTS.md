@@ -63,6 +63,10 @@ target/debug/vfctl.exe scenario --threads 1 <файл>  # сценарий с з
 MCP-сервер `vf-mcp` подключается через `.mcp.json` (нужна сборка: `cargo xtask build`).
 ECS (фаза 2): `ecs.components`, `ecs.query`, `entity.inspect/spawn/set/remove/destroy`, `world.hash`,
 `systems.list`, события `events.list/read/send`.
+Воксельный мир (фаза 4, W2–W3): паки типов — `vfhost --content <папка>` (можно несколько раз); `world.create_chunks` (без
+загруженных чанков правки невозможны), `world.fill_box/set_voxels`, `world.get_voxels/find_voxels/raycast/stats/voxel_types`,
+`view.ascii_slice`; область — `box: [[min],[max]]`, max не включается. Из Rust: `ctx.voxels()`, `ctx.voxels_mut()`,
+`app.channel`, `app.on_voxel_change`.
 Модели (фаза 3, E0): `model.new/list/close`, `model.palette.*`, `model.part.*`, правка
 `model.set_voxels/fill_box/primitive/line/flood_fill/paint`, зрение текстом
 `model.ascii_slice/projection/stats/get_voxels/hash`, история `model.undo/redo/history` (группа правок в один шаг — `model.history.begin_group/end_group`),
@@ -82,7 +86,7 @@ ECS (фаза 2): `ecs.components`, `ecs.query`, `entity.inspect/spawn/set/remov
 `%APPDATA%/VoxForge/keymap.toml`; F3 в окне запускает любую команду из `cmd.list` с формой из её схемы. Автосейв редактора —
 `%APPDATA%/VoxForge/autosave/`, после падения окно предлагает восстановить модели.
 Профилирование: `profiler.tick_stats` (время тика), `profiler.frame_stats` (кадры вьюпорта).
-Появятся позже (см. `docs/roadmap.md`): `world.*` (воксели мира), реплеи.
+Появятся позже (см. `docs/roadmap.md`): генерация и сохранение мира, реплеи.
 Если команды ещё нет, так и скажите: полный список существующих — `cmd.list`.
 
 ## Как проверять свою работу в движке
@@ -96,8 +100,7 @@ ECS (фаза 2): `ecs.components`, `ecs.query`, `entity.inspect/spawn/set/remov
   (`docs/ai/playbooks/write-scenario.md`). Каждая новая механика или команда получает сценарий.
 - Логи: `logs/latest.jsonl` или `log.read`; журнал команд `logs/commands.jsonl`.
 - Уже есть: `ecs.query`, `entity.inspect`, `world.hash`, для моделей `model.ascii_slice` → `view.screenshot`
-  (картинку можно открыть и посмотреть), `profiler.frame_stats`. Целевые инструменты следующих фаз: `world.get_voxels`,
-  `view.ascii_slice` для мира, `debug.draw_*`,
+  (картинку можно открыть и посмотреть), `profiler.frame_stats`. для мира `world.get_voxels`, `view.ascii_slice`. Целевые инструменты следующих фаз: `debug.draw_*`,
   `replay.play` + `state.snapshot`.
 
 ## Определение готовности

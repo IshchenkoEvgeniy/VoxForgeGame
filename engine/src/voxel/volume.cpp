@@ -87,9 +87,9 @@ void Volume::fill_box(const IBox& box, u16 value) {
                 }
                 Brick& b = brick_for_write(key);
                 const u32 before = b.count_nonzero();
-                b.fill({local(part.min.x), local(part.min.y), local(part.min.z), local(part.max.x),
-                        local(part.max.y), local(part.max.z)},
-                       value);
+                (void)b.fill({local(part.min.x), local(part.min.y), local(part.min.z), local(part.max.x),
+                              local(part.max.y), local(part.max.z)},
+                             value);
                 after_write(key, b, before);
             }
         }

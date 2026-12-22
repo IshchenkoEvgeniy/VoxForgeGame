@@ -30,3 +30,4 @@ void run_mesh_tests(vf::test::Runner& t);
 void run_raycast_tests(vf::test::Runner& t);
 void run_ui_tests(vf::test::Runner& t);
 void run_world_tests(vf::test::Runner& t);
+void run_world_edit_tests(vf::test::Runner& t);
