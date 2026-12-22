@@ -229,6 +229,17 @@ impl SysCtx<'_> {
             submit(crate::engine::engine(), sys::VfStr::from_str(C::NAME), (cmd as *const C).cast())
         })
     }
+
+    /// Queues an engine command by name with JSON arguments, e.g. `world.interest.set`. Applied and
+    /// journaled like [`submit`](Self::submit). For rare calls, not per entity.
+    pub fn submit_json(&mut self, name: &str, args_json: &str) -> Result<()> {
+        let api = crate::engine::api().ok_or_else(|| Error::not_implemented("engine connection"))?;
+        let submit = api.command_submit_json.ok_or_else(|| Error::not_implemented("command_submit_json"))?;
+        // SAFETY: the engine copies both strings before it returns.
+        Error::check(unsafe {
+            submit(crate::engine::engine(), sys::VfStr::from_str(name), sys::VfStr::from_str(args_json))
+        })
+    }
 }
 
 /// A system function over query `Q`. Called once per matching table (or row slice); for `Q = ()`

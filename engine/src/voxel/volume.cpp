@@ -3,6 +3,7 @@
 #include "core/assert.h"
 
 #include <algorithm>
+#include <atomic>
 
 namespace vf::voxel {
 namespace {
@@ -24,6 +25,7 @@ u16 Volume::get(IVec3 p) const {
 
 Brick& Volume::brick_for_write(u64 key) {
     auto it = m_bricks.find(key);
+    m_revision = 0;
     if (m_track_changes) {
         m_changed.insert(key);
     }
@@ -87,9 +89,9 @@ void Volume::fill_box(const IBox& box, u16 value) {
                 }
                 Brick& b = brick_for_write(key);
                 const u32 before = b.count_nonzero();
-                b.fill({local(part.min.x), local(part.min.y), local(part.min.z), local(part.max.x),
-                        local(part.max.y), local(part.max.z)},
-                       value);
+                (void)b.fill({local(part.min.x), local(part.min.y), local(part.min.z), local(part.max.x),
+                              local(part.max.y), local(part.max.z)},
+                             value);
                 after_write(key, b, before);
             }
         }
@@ -119,9 +121,8 @@ void Volume::read_box(const IBox& box, u16* out) const {
                             std::fill(dst, dst + (part.max.x - part.min.x + 1), u16{0});
                             continue;
                         }
-                        for (i32 x = part.min.x; x <= part.max.x; ++x) {
-                            *dst++ = it->second.get(local_index(local(x), local(y), local(z)));
-                        }
+                        it->second.read_row(local_index(local(part.min.x), local(y), local(z)),
+                                            static_cast<u32>(part.max.x - part.min.x + 1), dst);
                     }
                 }
             }
@@ -139,27 +140,42 @@ usize Volume::memory_bytes() const {
 
 IBox Volume::bounds() const {
     IBox out = IBox::none();
+    const auto box_of = [](u64 key) {
+        const IVec3 b = brick_from_key(key);
+        const IVec3 base{b.x * kBrickSize, b.y * kBrickSize, b.z * kBrickSize};
+        return IBox{base, base + IVec3{kBrickMask, kBrickMask, kBrickMask}};
+    };
     for (const auto& [key, b] : m_bricks) {
-        const IVec3 origin = brick_from_key(key);
-        const IVec3 base{origin.x * kBrickSize, origin.y * kBrickSize, origin.z * kBrickSize};
         u16 v = 0;
         if (b.uniform_value(&v)) { // non-empty bricks only are stored, so v != 0
-            out.extend(IBox{base, base + IVec3{kBrickMask, kBrickMask, kBrickMask}});
+            out.extend(box_of(key));
+        }
+    }
+    // Partial bricks are scanned only if they can still move a side: few of them do.
+    u16 row[kBrickSize];
+    for (const auto& [key, b] : m_bricks) {
+        const IBox box = box_of(key);
+        if (!out.empty() && out.intersect(box) == box) {
             continue;
         }
-        // The local box of a partial brick: scan for the extents.
         IBox local_box = IBox::none();
-        for (u32 y = 0; y < kBrickSize; ++y) {
-            for (u32 z = 0; z < kBrickSize; ++z) {
-                for (u32 x = 0; x < kBrickSize; ++x) {
-                    if (b.get(local_index(x, y, z)) != 0) {
-                        local_box.extend(
-                            IVec3{static_cast<i32>(x), static_cast<i32>(y), static_cast<i32>(z)});
-                    }
+        for (i32 y = 0; y < kBrickSize; ++y) {
+            for (i32 z = 0; z < kBrickSize; ++z) {
+                b.read_row(local_index(0, static_cast<u32>(y), static_cast<u32>(z)), kBrickSize, row);
+                i32 lo = 0, hi = kBrickSize - 1;
+                while (lo < kBrickSize && row[lo] == 0) {
+                    ++lo;
                 }
+                if (lo == kBrickSize) {
+                    continue;
+                }
+                while (row[hi] == 0) {
+                    --hi;
+                }
+                local_box.extend(IBox{{lo, y, z}, {hi, y, z}});
             }
         }
-        out.extend(IBox{base + local_box.min, base + local_box.max});
+        out.extend(IBox{box.min + local_box.min, box.min + local_box.max});
     }
     return out;
 }
@@ -189,6 +205,16 @@ void Volume::clear() {
     }
     m_bricks.clear();
     m_count = 0;
+    m_revision = 0;
+}
+
+u64 Volume::revision() const {
+    // An id source, not state: results never depend on its values, only on them being unique.
+    static std::atomic<u64> next{1};
+    if (m_revision == 0) {
+        m_revision = next.fetch_add(1, std::memory_order_relaxed);
+    }
+    return m_revision;
 }
 
 const Brick* Volume::find_brick(IVec3 brick) const {

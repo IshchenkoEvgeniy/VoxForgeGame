@@ -5,6 +5,7 @@
 #include "ui/i18n.h"
 
 #include <string>
+#include <string_view>
 
 namespace vf::platform {
 struct Window;
@@ -15,6 +16,11 @@ struct Window;
 // and end_frame, the renderer draws them over the scene through overlay(). ImGui keeps its
 // context in a library global (GImGui): the one exception to P8 here, owned by this object.
 namespace vf::ui {
+
+// Colour themes of the interface (E2.4). The viewport keeps its own colours.
+enum class Theme : u8 { Dark, Light, Contrast };
+const char* theme_code(Theme t); // "dark", "light", "contrast"
+bool theme_from_code(std::string_view code, Theme* out);
 
 class Ui {
   public:
@@ -40,6 +46,8 @@ class Ui {
     // Interface scale (1 = 100%): fonts and spacing; applied at the next begin_frame.
     void set_scale(f32 scale);
     f32 scale() const { return m_scale; }
+    void set_theme(Theme theme); // applied at the next begin_frame
+    Theme theme() const { return m_theme; }
 
     Translator& i18n() { return m_i18n; }
     const char* tr(const char* english) const { return m_i18n.tr(english); }
@@ -53,6 +61,7 @@ class Ui {
     render::Renderer* m_renderer = nullptr;
     std::string m_ini_path;
     f32 m_scale = 1.0f;
+    Theme m_theme = Theme::Dark;
     bool m_style_dirty = true;
     bool m_has_draw_data = false;
     VkFormat m_color_format = VK_FORMAT_UNDEFINED;

@@ -5,6 +5,7 @@
 #include "app/engine.h"
 #include "editor/editor.h"
 #include "editor/json.h"
+#include "model/sculpt.h"
 #include "model/session.h"
 #include "render/math3d.h"
 
@@ -27,22 +28,23 @@ constexpr const char* kModeLabels[] = {"Add", "Remove", "Paint"};
 
 struct ToolInfo {
     const char* name; // English, translated with tr()
-    const char* key;  // hotkey shown in the panel
     const char* hint; // status bar
 };
 // Indexed by Editor::Tool.
 constexpr ToolInfo kTools[] = {
-    {"Pencil", "B", "LMB: draw  Ctrl+LMB: pick colour  [ ]: size"},
-    {"Eraser", "E", "LMB: erase  [ ]: size"},
-    {"Paint", "R", "LMB: recolour  Ctrl+LMB: pick colour  [ ]: size"},
-    {"Fill", "G", "LMB: recolour the region  Shift+LMB: fill the empty area in front of the face"},
-    {"Eyedropper", "I", "LMB: pick the colour under the cursor"},
-    {"Box select", "M", "Drag: select in a rectangle  Click: face  Shift: add  Ctrl: subtract"},
-    {"Lasso select", "Q", "Drag: select in a freehand outline  Shift: add  Ctrl: subtract"},
-    {"Wand", "W", "Click: connected voxels  Shift: add  Ctrl: subtract"},
-    {"Face select", "F", "Click: the flat face under the cursor  Shift: add  Ctrl: subtract  Alt+E: extrude"},
+    {"Pencil", "LMB: draw  Ctrl+LMB: pick colour  [ ]: size"},
+    {"Eraser", "LMB: erase  [ ]: size"},
+    {"Paint", "LMB: recolour  Ctrl+LMB: pick colour  [ ]: size"},
+    {"Fill", "LMB: recolour the region  Shift+LMB: fill the empty area in front of the face"},
+    {"Eyedropper", "LMB: pick the colour under the cursor"},
+    {"Sculpt", "LMB: sculpt  Ctrl: reverse  Shift: smooth  [ ]: size"},
+    {"Box select", "Drag: select in a rectangle  Click: face  Shift: add  Ctrl: subtract"},
+    {"Lasso select", "Drag: select in a freehand outline  Shift: add  Ctrl: subtract"},
+    {"Wand", "Click: connected voxels  Shift: add  Ctrl: subtract"},
+    {"Face select", "Click: the flat face under the cursor  Shift: add  Ctrl: subtract  Alt+E: extrude"},
+    {"Ruler", "Drag: measure between two points of the model or the floor"},
 };
-static_assert(std::size(kTools) == 9, "one entry per tool");
+static_assert(std::size(kTools) == 11, "one entry per tool");
 
 std::string vec3(IVec3 v) {
     return std::format("[{},{},{}]", v.x, v.y, v.z);
@@ -95,14 +97,40 @@ void draw_box(const VfEngine& e, const ViewProjector& proj, IVec3 min, IVec3 max
 
 } // namespace
 
-const char* Editor::tool_hint() const {
+std::string Editor::tool_hint() const {
+    if (m_modal != kModalNone) {
+        return tr("X/Y/Z: axis  digits: value  Ctrl: fine steps  LMB/Enter: apply  RMB/Esc: cancel");
+    }
+    if (m_pose_mode) {
+        std::string out = tr("Pose: LMB select a bone  Shift+RMB: 3D cursor");
+        for (const Action a :
+             {Action::Move, Action::Rotate, Action::InsertKey, Action::PlayStop, Action::TogglePose}) {
+            const std::string key = m_keymap.hint(a);
+            if (!key.empty()) {
+                out += std::format("  {} {}", key, tr(action_info(a).label));
+            }
+        }
+        return out;
+    }
+    if (m_object_mode) {
+        // The keys come from the keymap: a remapped key shows up here too.
+        std::string out = tr("Object: LMB select  Shift: add");
+        for (const Action a : {Action::Move, Action::Rotate, Action::Scale, Action::Duplicate, Action::Join,
+                               Action::Hide, Action::ShowAll, Action::DeleteParts, Action::ToggleMode}) {
+            const std::string key = m_keymap.hint(a);
+            if (!key.empty()) {
+                out += std::format("  {} {}", key, tr(action_info(a).label));
+            }
+        }
+        return out;
+    }
     return tr(kTools[static_cast<u32>(m_tool)].hint);
 }
 
 bool Editor::pick_at(VfEngine& e, f32 x, f32 y, u32 only_part, ViewportHit* hit) const {
     Vec3 o, d;
     viewport_ray(e, x, y, e.view.rect_w, e.view.rect_h, &o, &d);
-    *hit = viewport_pick(e, o, d, only_part);
+    *hit = viewport_pick(e, o, d, only_part, m_object_mode ? 0 : only_part);
     return hit->hit;
 }
 
@@ -125,7 +153,7 @@ bool Editor::brush_target(VfEngine& e, f32 x, f32 y, bool start, IVec3* out) {
     Vec3 o, dir;
     viewport_ray(e, x, y, e.view.rect_w, e.view.rect_h, &o, &dir);
     if (start) {
-        const ViewportHit h = viewport_pick(e, o, dir);
+        const ViewportHit h = viewport_pick(e, o, dir, 0, d->active_part);
         if (h.hit) {
             *out = h.voxel + h.normal;
             m_stroke_axis = normal_axis(h.normal);
@@ -198,7 +226,8 @@ void Editor::finish_stroke(VfEngine& e) {
     if (!m_stroke) {
         return;
     }
-    m_stroke = false;
+    m_stroke = m_sculpting = false;
+    m_sculpt_before.clear();
     if (e.models.find(m_stroke_doc)) {
         run(e, "model.history.end_group", std::format("{{\"model\":{}}}", m_stroke_doc));
     }
@@ -245,40 +274,90 @@ void Editor::tools_panel(VfEngine& e) {
         return;
     }
     const f32 w = ImGui::GetContentRegionAvail().x;
+    // Mode switch (Tab, Ctrl+Tab), like Blender's Edit / Object / Pose modes.
+    const f32 third = (w - ImGui::GetStyle().ItemSpacing.x * 2) / 3.0f;
+    static constexpr const char* kModeNames[] = {"Edit Mode", "Object Mode", "Pose Mode"};
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(1, ImGui::GetStyle().FramePadding.y));
+    const int current = m_pose_mode ? 2 : m_object_mode ? 1 : 0;
+    for (int m = 0; m < 3; ++m) {
+        if (m > 0) {
+            ImGui::SameLine();
+        }
+        const bool on = m == current;
+        if (on) {
+            ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
+        }
+        if (ImGui::Button(tr(kModeNames[m]), ImVec2(third, 0)) && !on) {
+            if (m == 2) {
+                set_pose_mode(e, true);
+            } else {
+                set_mode(e, m == 1);
+            }
+        }
+        if (on) {
+            ImGui::PopStyleColor();
+        }
+        tip(m == 2 ? tr("Bones, poses and animation")
+                   : tr("Switch between Edit (voxels) and Object (whole parts)"),
+            m == 2 ? Action::TogglePose : Action::ToggleMode);
+    }
+    ImGui::PopStyleVar();
+    ImGui::Separator();
+    if (m_pose_mode) {
+        pose_panel(e);
+        ImGui::End();
+        return;
+    }
+    if (m_object_mode) {
+        object_panel(e);
+        ImGui::Separator();
+        bool xray = e.view.xray;
+        if (ImGui::Checkbox(tr("X-Ray"), &xray)) {
+            run(e, "view.options", std::format("{{\"xray\":{}}}", xray ? "true" : "false"));
+        }
+        tip(tr("See through the model"), Action::ToggleXRay);
+        ImGui::End();
+        return;
+    }
     for (u32 i = 0; i < static_cast<u32>(Tool::Count); ++i) {
         if (i == static_cast<u32>(Tool::SelectBox)) {
             ImGui::Separator();
         }
         const bool on = static_cast<u32>(m_tool) == i;
         if (ImGui::Selectable(std::format("{}##tool{}", tr(kTools[i].name), i).c_str(), on)) {
-            finish_stroke(e);
-            m_tool = static_cast<Tool>(i);
+            select_tool(e, static_cast<u8>(i));
         }
-        if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("%s", tr(kTools[i].hint));
-        }
-        // The hotkey at the right edge of the row.
+        const Action action = static_cast<Action>(static_cast<u32>(Action::ToolPencil) + i);
+        tip(tr(kTools[i].hint), action);
+        // The hotkey at the right edge of the row (from the keymap).
+        const std::string key = m_keymap.hint(action);
         const ImVec2 lo = ImGui::GetItemRectMin(), hi = ImGui::GetItemRectMax();
-        const ImVec2 ks = ImGui::CalcTextSize(kTools[i].key);
+        const ImVec2 ks = ImGui::CalcTextSize(key.c_str());
         ImGui::GetWindowDrawList()->AddText(ImVec2(hi.x - ks.x - 4, lo.y + (hi.y - lo.y - ks.y) * 0.5f),
-                                            ImGui::GetColorU32(ImGuiCol_TextDisabled), kTools[i].key);
+                                            ImGui::GetColorU32(ImGuiCol_TextDisabled), key.c_str());
     }
     ImGui::Separator();
-    if (m_tool == Tool::Pencil || m_tool == Tool::Eraser || m_tool == Tool::Paint) {
-        ImGui::TextUnformatted(tr("Size"));
-        ImGui::SetNextItemWidth(w);
-        ImGui::SliderInt("##size", &m_brush_radius, 0, 32);
-        int shape = m_brush_sphere ? 1 : 0;
-        ImGui::RadioButton(tr("Cube"), &shape, 0);
-        ImGui::SameLine();
-        ImGui::RadioButton(tr("Sphere"), &shape, 1);
-        m_brush_sphere = shape == 1;
+    if (m_tool == Tool::Pencil || m_tool == Tool::Eraser || m_tool == Tool::Paint || m_tool == Tool::Sculpt) {
+        if (m_tool == Tool::Sculpt) {
+            sculpt_panel(w);
+        } else {
+            ImGui::TextUnformatted(tr("Size"));
+            ImGui::SetNextItemWidth(w);
+            ImGui::SliderInt("##size", &m_brush_radius, 0, 32);
+            int shape = m_brush_sphere ? 1 : 0;
+            ImGui::RadioButton(tr("Cube"), &shape, 0);
+            ImGui::SameLine();
+            ImGui::RadioButton(tr("Sphere"), &shape, 1);
+            m_brush_sphere = shape == 1;
+        }
         ImGui::TextUnformatted(tr("Symmetry"));
         for (i32 a = 0; a < 3; ++a) {
             if (a > 0) {
                 ImGui::SameLine();
             }
             ImGui::Checkbox(std::format("{}##sym", static_cast<char>('X' + a)).c_str(), &m_symmetry[a]);
+            tip(tr("Mirror strokes across the plane through the model origin"),
+                static_cast<Action>(static_cast<u32>(Action::SymmetryX) + static_cast<u32>(a)));
         }
     } else if (m_tool == Tool::Fill) {
         ImGui::Checkbox(tr("In the clicked layer"), &m_fill_layer);
@@ -292,25 +371,31 @@ void Editor::tools_panel(VfEngine& e) {
         if (ImGui::Button(tr("Extrude"))) {
             extrude(e);
         }
+        tip(tr("Copy the selection one voxel along the face normal"), Action::Extrude);
         ImGui::SameLine();
         if (ImGui::Button(tr("Delete"))) {
             run(e, "model.selection.delete", std::format("{{\"model\":{}}}", d->id));
         }
+        tip(nullptr, Action::SelectionDelete);
         ImGui::SameLine();
         if (ImGui::Button(tr("Paint##sel"))) {
             run(e, "model.selection.paint", std::format("{{\"model\":{},\"color\":{}}}", d->id, m_color));
         }
+        tip(tr("Recolour the selection with the current colour"), Action::None, "model.selection.paint");
         if (ImGui::Button(tr("Grow"))) {
             run(e, "model.select", std::format("{{\"model\":{},\"by\":\"grow\"}}", d->id));
         }
+        tip(nullptr, Action::SelectGrow);
         ImGui::SameLine();
         if (ImGui::Button(tr("Shrink"))) {
             run(e, "model.select", std::format("{{\"model\":{},\"by\":\"shrink\"}}", d->id));
         }
+        tip(nullptr, Action::SelectShrink);
         ImGui::SameLine();
         if (ImGui::Button(tr("Invert"))) {
             run(e, "model.select", std::format("{{\"model\":{},\"by\":\"invert\"}}", d->id));
         }
+        tip(nullptr, Action::SelectInvert);
         ImGui::SameLine();
         if (ImGui::Button(tr("None"))) {
             run(e, "model.select", std::format("{{\"model\":{},\"by\":\"none\"}}", d->id));
@@ -319,117 +404,20 @@ void Editor::tools_panel(VfEngine& e) {
     ImGui::End();
 }
 
-// ---- keys ----
-
-void Editor::tool_hotkeys(VfEngine& e, const platform::WindowEvents& ev) {
-    if (ImGui::GetIO().WantTextInput) {
-        return;
+// The corner of the voxel grid nearest to what is under the mouse: a surface, or the floor.
+bool Editor::ruler_point(const VfEngine& e, f32 x, f32 y, Vec3* out) const {
+    Vec3 o, dir, p;
+    viewport_ray(e, x, y, e.view.rect_w, e.view.rect_h, &o, &dir);
+    const ViewportHit h = viewport_pick(e, o, dir);
+    if (h.hit) {
+        p = o + render::normalize(dir) * h.t;
+    } else if (std::abs(dir.y) > 1e-6f && -o.y / dir.y > 0) {
+        p = o + dir * (-o.y / dir.y);
+    } else {
+        return false;
     }
-    model::Document* d = e.models.active();
-    for (u32 i = 0; i < ev.key_count; ++i) {
-        const platform::KeyPress k = ev.keys[i];
-        const bool ctrl = (k.mods & platform::kModCtrl) != 0;
-        const bool shift = (k.mods & platform::kModShift) != 0;
-        const bool alt = (k.mods & platform::kModAlt) != 0;
-        auto tool = [&](Tool t) {
-            if (!ctrl && !shift && !alt) {
-                finish_stroke(e);
-                m_tool = t;
-            }
-        };
-        auto select = [&](const char* by) {
-            if (d) {
-                run(e, "model.select", std::format("{{\"model\":{},\"by\":\"{}\"}}", d->id, by));
-            }
-        };
-        switch (k.key) {
-        case platform::Key::B:
-            tool(Tool::Pencil);
-            break;
-        case platform::Key::E:
-            if (alt && !ctrl && !shift) {
-                extrude(e);
-            } else {
-                tool(Tool::Eraser);
-            }
-            break;
-        case platform::Key::R:
-            tool(Tool::Paint);
-            break;
-        case platform::Key::G:
-            tool(Tool::Fill);
-            break;
-        case platform::Key::I:
-            if (ctrl && !shift && !alt) {
-                select("invert");
-            } else {
-                tool(Tool::Eyedropper);
-            }
-            break;
-        case platform::Key::M:
-            tool(Tool::SelectBox);
-            break;
-        case platform::Key::Q:
-            tool(Tool::SelectLasso);
-            break;
-        case platform::Key::W:
-            tool(Tool::SelectWand);
-            break;
-        case platform::Key::F:
-            tool(Tool::SelectFace);
-            break;
-        case platform::Key::LeftBracket:
-            m_brush_radius = std::max(0, m_brush_radius - 1);
-            break;
-        case platform::Key::RightBracket:
-            m_brush_radius = std::min(32, m_brush_radius + 1);
-            break;
-        case platform::Key::A:
-            if (shift && !ctrl && !alt) {
-                m_open_add_menu = true;
-            } else if (alt && !ctrl && !shift) {
-                select("none");
-            } else if (!ctrl && !shift) {
-                select("all");
-            }
-            break;
-        case platform::Key::Equals:
-        case platform::Key::KpPlus:
-            if (ctrl) {
-                select("grow");
-            }
-            break;
-        case platform::Key::Minus:
-        case platform::Key::KpMinus:
-            if (ctrl) {
-                select("shrink");
-            }
-            break;
-        case platform::Key::Delete:
-        case platform::Key::X:
-            if (d && d->selection.count() > 0 && !ctrl && !alt) {
-                run(e, "model.selection.delete", std::format("{{\"model\":{}}}", d->id));
-            } else if (k.key == platform::Key::X && shift && !ctrl && !alt) {
-                m_symmetry[0] = !m_symmetry[0];
-            }
-            break;
-        case platform::Key::C:
-            if (ctrl && d) {
-                run(e, "model.copy", std::format("{{\"model\":{}}}", d->id));
-            }
-            break;
-        case platform::Key::V:
-            if (ctrl && d) {
-                paste(e);
-            }
-            break;
-        case platform::Key::F9:
-            m_last_op_open = !m_last_op_open;
-            break;
-        default:
-            break;
-        }
-    }
+    *out = {std::round(p.x), std::round(p.y), std::round(p.z)};
+    return true;
 }
 
 // ---- mouse ----
@@ -439,7 +427,16 @@ void Editor::tool_input(VfEngine& e, const platform::WindowEvents& ev, bool over
     const f32 x = ev.mouse_x - static_cast<f32>(e.view.rect_x);
     const f32 y = ev.mouse_y - static_cast<f32>(e.view.rect_y);
 
+    if (m_ruler_drag) {
+        ruler_point(e, x, y, &m_ruler_b);
+        m_ruler_drag = ev.left;
+        return;
+    }
     // Continue or finish what a press started (even outside the view: the drag keeps going).
+    if (m_sculpting) {
+        sculpt_move(e, ev, x, y);
+        return;
+    }
     if (m_stroke) {
         if (!ev.left) {
             finish_stroke(e);
@@ -546,12 +543,19 @@ void Editor::tool_input(VfEngine& e, const platform::WindowEvents& ev, bool over
                         vec3(start), m_color, plane));
         break;
     }
+    case Tool::Sculpt:
+        sculpt_press(e, ev, x, y);
+        break;
     case Tool::SelectBox:
     case Tool::SelectLasso:
         m_tool_drag = true;
         m_drag_x0 = m_drag_x1 = x;
         m_drag_y0 = m_drag_y1 = y;
         m_lasso.assign({x, y});
+        break;
+    case Tool::Ruler:
+        m_ruler = m_ruler_drag = ruler_point(e, x, y, &m_ruler_a);
+        m_ruler_b = m_ruler_a;
         break;
     case Tool::SelectWand:
     case Tool::SelectFace:
@@ -586,10 +590,67 @@ void Editor::tool_overlay(VfEngine& e) {
         }
         return;
     }
+    if (m_tool == Tool::Ruler) {
+        const ViewProjector proj = viewport_projector(e, e.view.rect_w, e.view.rect_h);
+        f32 ax, ay, bx, by;
+        if (m_ruler && proj.project(m_ruler_a, &ax, &ay) && proj.project(m_ruler_b, &bx, &by)) {
+            const ImU32 color = IM_COL32(255, 230, 120, 255);
+            const ImVec2 a = to_screen(e, ax, ay), b = to_screen(e, bx, by);
+            dl->AddLine(a, b, color, 2);
+            dl->AddCircleFilled(a, 4, color);
+            dl->AddCircleFilled(b, 4, color);
+            const Vec3 v = m_ruler_b - m_ruler_a;
+            const f32 len = render::length(v);
+            const std::string text =
+                std::format("{:.1f}  ({:.2f} {})   X {:.0f}  Y {:.0f}  Z {:.0f}", len,
+                            len * d->model.voxel_size, tr("m"), std::abs(v.x), std::abs(v.y), std::abs(v.z));
+            const ImVec2 at{(a.x + b.x) * 0.5f + 10, (a.y + b.y) * 0.5f + 6},
+                size = ImGui::CalcTextSize(text.c_str());
+            dl->AddRectFilled({at.x - 4, at.y - 2}, {at.x + size.x + 4, at.y + size.y + 2},
+                              IM_COL32(20, 20, 22, 200), 3);
+            dl->AddText(at, color, text.c_str());
+        }
+        return;
+    }
     if (!m_hover.hit && m_tool != Tool::Pencil && !m_stroke) {
         return;
     }
     const ViewProjector proj = viewport_projector(e, e.view.rect_w, e.view.rect_h);
+    if (m_tool == Tool::Sculpt) {
+        const bool grab = m_sculpting && m_sculpting_brush == static_cast<u8>(model::SculptBrush::Grab);
+        IVec3 p;
+        if (m_sculpting) {
+            p = m_stroke_last + m_sculpt_offset;
+        } else if (m_hover.hit) {
+            p = m_hover.voxel;
+        } else {
+            return;
+        }
+        // A circle as wide as the brush, facing the camera.
+        const ImU32 color = IM_COL32(255, 170, 60, 230);
+        Vec3 o0, d0, o1, d1; // left and right edge of the view: their difference points right
+        const f32 mid = static_cast<f32>(e.view.rect_h) * 0.5f;
+        viewport_ray(e, 0, mid, e.view.rect_w, e.view.rect_h, &o0, &d0);
+        viewport_ray(e, static_cast<f32>(e.view.rect_w), mid, e.view.rect_w, e.view.rect_h, &o1, &d1);
+        const Vec3 right = render::normalize((o1 + d1) - (o0 + d0)) * static_cast<f32>(m_sculpt_radius);
+        auto ring = [&](IVec3 v) {
+            const Vec3 centre{static_cast<f32>(v.x) + 0.5f, static_cast<f32>(v.y) + 0.5f,
+                              static_cast<f32>(v.z) + 0.5f};
+            f32 cx, cy, rx, ry;
+            if (proj.project(centre, &cx, &cy) && proj.project(centre + right, &rx, &ry)) {
+                const ImVec2 a = to_screen(e, cx, cy), b = to_screen(e, rx, ry);
+                dl->AddCircle(a, std::hypot(b.x - a.x, b.y - a.y), color, 48, 1.5f);
+                dl->AddCircleFilled(a, 2.0f, color);
+                return a;
+            }
+            return ImVec2(-1, -1);
+        };
+        const ImVec2 a = ring(p);
+        if (grab) {
+            dl->AddLine(a, ring(m_sculpt_target + m_sculpt_offset), color, 1.5f);
+        }
+        return;
+    }
     const bool brush = m_tool == Tool::Pencil || m_tool == Tool::Eraser || m_tool == Tool::Paint;
     if (brush) {
         // The brush footprint where the next dab goes.

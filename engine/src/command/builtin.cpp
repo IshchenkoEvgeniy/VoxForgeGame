@@ -433,6 +433,11 @@ VfResult systems_list(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* 
             out.boolean(s.enabled);
             out.key("exclusive");
             out.boolean((s.flags & VF_SYSTEM_FLAG_EXCLUSIVE) != 0);
+            out.key("voxels");
+            out.string(s.voxel_fn                              ? "changes"
+                       : (s.flags & VF_SYSTEM_FLAG_VOXEL_EDIT) ? "edit"
+                       : (s.flags & VF_SYSTEM_FLAG_VOXEL_READ) ? "read"
+                                                               : "none");
             out.key("terms");
             out.begin_array();
             for (const ecs::QueryTerm& t : s.terms) {
@@ -630,7 +635,12 @@ void register_builtin_commands(VfEngine& e) {
     }
     register_ecs_commands(e);
     register_model_commands(e);
+    register_modifier_commands(e);
+    register_generate_commands(e);
+    register_rig_commands(e);
     register_view_commands(e);
+    register_render_commands(e);
+    register_world_commands(e);
 }
 
 } // namespace vf

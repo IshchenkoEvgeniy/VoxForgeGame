@@ -1,0 +1,691 @@
+# VoxForge voxel model (docs/architecture/11-voxel-editor.md). The voxels are in voxels_file.
+format = "vfmodel"
+version = 3
+name = "miner"
+voxel_size = 0.0625
+next_part_id = 13
+active_part = 12
+next_bone_id = 13
+next_clip_id = 4
+voxels_file = "miner.vfmodel.bin"
+
+# index 0 is the empty voxel. Defaults: material = "diffuse", roughness = 0.8, emission = 0.0
+palette = [
+  { index = 1, color = "#f2f2f2", name = "white" },
+  { index = 2, color = "#bfbfbf", name = "light_gray" },
+  { index = 3, color = "#8c8c8c", name = "gray" },
+  { index = 4, color = "#595959", name = "dark_gray" },
+  { index = 5, color = "#333333", name = "charcoal" },
+  { index = 6, color = "#141414", name = "black" },
+  { index = 7, color = "#d63a2f", name = "red" },
+  { index = 8, color = "#8a1f1a", name = "dark_red" },
+  { index = 9, color = "#e8822a", name = "orange" },
+  { index = 10, color = "#f2d13d", name = "yellow" },
+  { index = 11, color = "#c9a227", name = "gold" },
+  { index = 12, color = "#8ccf3f", name = "lime" },
+  { index = 13, color = "#3e9c3a", name = "green" },
+  { index = 14, color = "#24592a", name = "dark_green" },
+  { index = 15, color = "#2a9d8f", name = "teal" },
+  { index = 16, color = "#4cc9e0", name = "cyan" },
+  { index = 17, color = "#7fb8f0", name = "sky" },
+  { index = 18, color = "#2f5fd0", name = "blue" },
+  { index = 19, color = "#1d2f73", name = "dark_blue" },
+  { index = 20, color = "#4b3ba8", name = "indigo" },
+  { index = 21, color = "#8044b8", name = "purple" },
+  { index = 22, color = "#c23fa6", name = "magenta" },
+  { index = 23, color = "#f09ab8", name = "pink" },
+  { index = 24, color = "#e8b48f", name = "skin" },
+  { index = 25, color = "#9c6b4a", name = "skin_dark" },
+  { index = 26, color = "#c9a878", name = "tan" },
+  { index = 27, color = "#7a4e2d", name = "brown" },
+  { index = 28, color = "#4a2e1a", name = "dark_brown" },
+  { index = 29, color = "#9e7044", name = "wood" },
+  { index = 30, color = "#7d7a73", name = "stone" },
+  { index = 31, color = "#dcc896", name = "sand" },
+  { index = 32, color = "#5e9b3a", name = "grass" },
+  { index = 33, color = "#9aa3ad", name = "steel", material = "metal", roughness = 0.35 },
+  { index = 34, color = "#fff3b0", name = "lamp", material = "emissive", emission = 4.0 },
+  { index = 35, color = "#b5432f" },
+  { index = 36, color = "#3f5f8f" },
+  { index = 37, color = "#efb21e" },
+  { index = 38, color = "#34507a" },
+  { index = 39, color = "#4a3222" },
+  { index = 40, color = "#e0a47c" },
+  { index = 41, color = "#a83e2c" },
+  { index = 42, color = "#b1412e" },
+  { index = 43, color = "#b74734" },
+  { index = 44, color = "#ba503e" },
+  { index = 45, color = "#3c5a88" },
+  { index = 46, color = "#3e5d8d" },
+  { index = 47, color = "#426291" },
+  { index = 48, color = "#496795" },
+  { index = 49, color = "#7a4322" },
+  { index = 50, color = "#7d2f2a" },
+  { index = 51, color = "#d08c66" },
+  { index = 52, color = "#ffffff" },
+  { index = 53, color = "#2a211d" },
+  { index = 54, color = "#d79a12" },
+  { index = 55, color = "#6b3b1e" },
+  { index = 56, color = "#754021" },
+  { index = 57, color = "#7f4b2b" },
+  { index = 58, color = "#8a5a3d" },
+  { index = 59, color = "#cf9069" },
+  { index = 60, color = "#c9a066" },
+  { index = 61, color = "#8a5a33" },
+  { index = 62, color = "#794f2d" },
+  { index = 63, color = "#845631" },
+  { index = 64, color = "#8f613b" },
+  { index = 65, color = "#986e4b" },
+  { index = 66, color = "#c9d1d8" },
+]
+
+[[parts]]
+id = 1
+name = "body"
+parent = 0
+offset = [0, 0, 0]
+visible = true
+locked = false
+voxels = 812 # informative
+bone = 2
+
+[[parts]]
+id = 2
+name = "head"
+parent = 1
+offset = [0, 0, 0]
+visible = true
+locked = false
+voxels = 1594 # informative
+bone = 3
+
+[[parts]]
+id = 3
+name = "lids"
+parent = 2
+offset = [0, 0, 0]
+visible = true
+locked = false
+voxels = 8 # informative
+bone = 3
+
+[[parts]]
+id = 4
+name = "leg.L"
+parent = 1
+offset = [0, 0, 0]
+visible = true
+locked = false
+voxels = 80 # informative
+bone = 4
+
+[[parts]]
+id = 5
+name = "shin.L"
+parent = 4
+offset = [0, 0, 0]
+visible = true
+locked = false
+voxels = 104 # informative
+bone = 5
+
+[[parts]]
+id = 6
+name = "arm.L"
+parent = 1
+offset = [0, 0, 0]
+visible = true
+locked = false
+voxels = 68 # informative
+bone = 6
+
+[[parts]]
+id = 7
+name = "hand.L"
+parent = 6
+offset = [0, 0, 0]
+visible = true
+locked = false
+voxels = 64 # informative
+bone = 7
+
+[[parts]]
+id = 8
+name = "leg.R"
+parent = 1
+offset = [0, 0, 0]
+visible = true
+locked = false
+voxels = 80 # informative
+bone = 8
+
+[[parts]]
+id = 9
+name = "shin.R"
+parent = 8
+offset = [0, 0, 0]
+visible = true
+locked = false
+voxels = 104 # informative
+bone = 9
+
+[[parts]]
+id = 10
+name = "arm.R"
+parent = 1
+offset = [0, 0, 0]
+visible = true
+locked = false
+voxels = 68 # informative
+bone = 10
+
+[[parts]]
+id = 11
+name = "hand.R"
+parent = 10
+offset = [0, 0, 0]
+visible = true
+locked = false
+voxels = 64 # informative
+bone = 11
+
+[[parts]]
+id = 12
+name = "pick"
+parent = 11
+offset = [0, 0, 0]
+visible = true
+locked = false
+voxels = 64 # informative
+bone = 12
+
+[[bones]]
+id = 1
+name = "hips"
+parent = 0
+head = [0.0, 9.5, -0.5]
+tail = [0.0, 13.0, -0.5]
+
+[[bones]]
+id = 2
+name = "chest"
+parent = 1
+head = [0.0, 12.0, -0.5]
+tail = [0.0, 20.0, -0.5]
+
+[[bones]]
+id = 3
+name = "head"
+parent = 2
+head = [0.0, 20.5, -0.5]
+tail = [0.0, 33.0, -0.5]
+
+[[bones]]
+id = 4
+name = "thigh.L"
+parent = 1
+head = [3.0, 9.5, -0.5]
+tail = [3.0, 5.0, -0.5]
+
+[[bones]]
+id = 5
+name = "shin.L"
+parent = 4
+head = [3.0, 5.0, -0.5]
+tail = [3.0, 0.0, -0.5]
+
+[[bones]]
+id = 6
+name = "arm.L"
+parent = 2
+head = [7.5, 18.5, -0.5]
+tail = [7.5, 14.0, -0.5]
+
+[[bones]]
+id = 7
+name = "hand.L"
+parent = 6
+head = [7.5, 14.0, -0.5]
+tail = [7.5, 9.0, -0.5]
+
+[[bones]]
+id = 8
+name = "thigh.R"
+parent = 1
+head = [-3.0, 9.5, -0.5]
+tail = [-3.0, 5.0, -0.5]
+
+[[bones]]
+id = 9
+name = "shin.R"
+parent = 8
+head = [-3.0, 5.0, -0.5]
+tail = [-3.0, 0.0, -0.5]
+
+[[bones]]
+id = 10
+name = "arm.R"
+parent = 2
+head = [-7.5, 18.5, -0.5]
+tail = [-7.5, 14.0, -0.5]
+
+[[bones]]
+id = 11
+name = "hand.R"
+parent = 10
+head = [-7.5, 14.0, -0.5]
+tail = [-7.5, 9.0, -0.5]
+
+[[bones]]
+id = 12
+name = "pick"
+parent = 11
+head = [-7.5, 10.5, -0.5]
+tail = [-7.5, 10.5, 14.0]
+
+[[clips]]
+id = 1
+name = "idle"
+fps = 24.0
+length = 72
+loop = "loop"
+
+[[clips.tracks]]
+bone = 1
+channel = "location"
+keys = [
+  { frame = 0, value = [0.0, 0.0, 0.0] },
+  { frame = 36, value = [0.0, -0.4, 0.0] },
+  { frame = 72, value = [0.0, 0.0, 0.0] },
+]
+
+[[clips.tracks]]
+bone = 2
+channel = "rotation"
+keys = [
+  { frame = 0, value = [1.0, 0.0, 0.0] },
+  { frame = 36, value = [4.0, 0.0, 0.0] },
+  { frame = 72, value = [1.0, 0.0, 0.0] },
+]
+
+[[clips.tracks]]
+bone = 3
+channel = "rotation"
+keys = [
+  { frame = 0, value = [0.0, 0.0, 0.0] },
+  { frame = 18, value = [0.0, 14.0, 0.0] },
+  { frame = 36, value = [-3.0, 14.0, 0.0] },
+  { frame = 54, value = [0.0, -12.0, 0.0] },
+  { frame = 72, value = [0.0, 0.0, 0.0] },
+]
+
+[[clips.tracks]]
+bone = 4
+channel = "rotation"
+keys = [
+  { frame = 0, value = [0.0, 0.0, 3.0] },
+  { frame = 72, value = [0.0, 0.0, 3.0] },
+]
+
+[[clips.tracks]]
+bone = 6
+channel = "rotation"
+keys = [
+  { frame = 0, value = [4.0, 0.0, 8.0] },
+  { frame = 36, value = [-3.0, 0.0, 11.0] },
+  { frame = 72, value = [4.0, 0.0, 8.0] },
+]
+
+[[clips.tracks]]
+bone = 7
+channel = "rotation"
+keys = [
+  { frame = 0, value = [-14.0, 0.0, 0.0] },
+  { frame = 36, value = [-20.0, 0.0, 0.0] },
+  { frame = 72, value = [-14.0, 0.0, 0.0] },
+]
+
+[[clips.tracks]]
+bone = 8
+channel = "rotation"
+keys = [
+  { frame = 0, value = [0.0, 0.0, -3.0] },
+  { frame = 72, value = [0.0, 0.0, -3.0] },
+]
+
+[[clips.tracks]]
+bone = 10
+channel = "rotation"
+keys = [
+  { frame = 0, value = [-18.0, 0.0, -6.0] },
+  { frame = 36, value = [-22.0, 0.0, -8.0] },
+  { frame = 72, value = [-18.0, 0.0, -6.0] },
+]
+
+[[clips.tracks]]
+bone = 11
+channel = "rotation"
+keys = [
+  { frame = 0, value = [-98.0, 0.0, 0.0] },
+  { frame = 36, value = [-94.0, 0.0, 0.0] },
+  { frame = 72, value = [-98.0, 0.0, 0.0] },
+]
+
+[[clips.visibility]]
+part = 3
+keys = [{ frame = 0, visible = false }, { frame = 28, visible = true }, { frame = 31, visible = false }, { frame = 60, visible = true }, { frame = 63, visible = false }]
+
+[[clips]]
+id = 2
+name = "walk"
+fps = 24.0
+length = 24
+loop = "loop"
+events = [
+  { frame = 0, name = "step" },
+  { frame = 12, name = "step" },
+]
+
+[[clips.tracks]]
+bone = 1
+channel = "location"
+keys = [
+  { frame = 0, value = [0.0, -1.3, 0.0] },
+  { frame = 6, value = [0.0, 0.3, 0.0] },
+  { frame = 12, value = [0.0, -1.3, 0.0] },
+  { frame = 18, value = [0.0, 0.3, 0.0] },
+  { frame = 24, value = [0.0, -1.3, 0.0] },
+]
+
+[[clips.tracks]]
+bone = 1
+channel = "rotation"
+keys = [
+  { frame = 0, value = [3.0, -7.0, 0.0] },
+  { frame = 6, value = [3.0, 0.0, -2.0] },
+  { frame = 12, value = [3.0, 7.0, 0.0] },
+  { frame = 18, value = [3.0, 0.0, 2.0] },
+  { frame = 24, value = [3.0, -7.0, 0.0] },
+]
+
+[[clips.tracks]]
+bone = 2
+channel = "rotation"
+keys = [
+  { frame = 0, value = [3.0, 13.0, 0.0] },
+  { frame = 6, value = [2.0, 0.0, 1.0] },
+  { frame = 12, value = [3.0, -13.0, 0.0] },
+  { frame = 18, value = [2.0, 0.0, -1.0] },
+  { frame = 24, value = [3.0, 13.0, 0.0] },
+]
+
+[[clips.tracks]]
+bone = 3
+channel = "rotation"
+keys = [
+  { frame = 0, value = [-5.0, -6.0, 0.0] },
+  { frame = 6, value = [-3.0, 0.0, 0.0] },
+  { frame = 12, value = [-5.0, 6.0, 0.0] },
+  { frame = 18, value = [-3.0, 0.0, 0.0] },
+  { frame = 24, value = [-5.0, -6.0, 0.0] },
+]
+
+[[clips.tracks]]
+bone = 4
+channel = "rotation"
+keys = [
+  { frame = 0, value = [-34.0, 0.0, 0.0] },
+  { frame = 6, value = [-4.0, 0.0, 0.0] },
+  { frame = 12, value = [30.0, 0.0, 0.0] },
+  { frame = 18, value = [-22.0, 0.0, 0.0] },
+  { frame = 24, value = [-34.0, 0.0, 0.0] },
+]
+
+[[clips.tracks]]
+bone = 5
+channel = "rotation"
+keys = [
+  { frame = 0, value = [4.0, 0.0, 0.0] },
+  { frame = 6, value = [10.0, 0.0, 0.0] },
+  { frame = 12, value = [28.0, 0.0, 0.0] },
+  { frame = 18, value = [62.0, 0.0, 0.0] },
+  { frame = 24, value = [4.0, 0.0, 0.0] },
+]
+
+[[clips.tracks]]
+bone = 6
+channel = "rotation"
+keys = [
+  { frame = 0, value = [34.0, 0.0, 5.0] },
+  { frame = 6, value = [0.0, 0.0, 6.0] },
+  { frame = 12, value = [-36.0, 0.0, 5.0] },
+  { frame = 18, value = [0.0, 0.0, 6.0] },
+  { frame = 24, value = [34.0, 0.0, 5.0] },
+]
+
+[[clips.tracks]]
+bone = 7
+channel = "rotation"
+keys = [
+  { frame = 0, value = [-12.0, 0.0, 0.0] },
+  { frame = 6, value = [-22.0, 0.0, 0.0] },
+  { frame = 12, value = [-42.0, 0.0, 0.0] },
+  { frame = 18, value = [-22.0, 0.0, 0.0] },
+  { frame = 24, value = [-12.0, 0.0, 0.0] },
+]
+
+[[clips.tracks]]
+bone = 8
+channel = "rotation"
+keys = [
+  { frame = 0, value = [30.0, 0.0, 0.0] },
+  { frame = 6, value = [-22.0, 0.0, 0.0] },
+  { frame = 12, value = [-34.0, 0.0, 0.0] },
+  { frame = 18, value = [-4.0, 0.0, 0.0] },
+  { frame = 24, value = [30.0, 0.0, 0.0] },
+]
+
+[[clips.tracks]]
+bone = 9
+channel = "rotation"
+keys = [
+  { frame = 0, value = [28.0, 0.0, 0.0] },
+  { frame = 6, value = [62.0, 0.0, 0.0] },
+  { frame = 12, value = [4.0, 0.0, 0.0] },
+  { frame = 18, value = [10.0, 0.0, 0.0] },
+  { frame = 24, value = [28.0, 0.0, 0.0] },
+]
+
+[[clips.tracks]]
+bone = 10
+channel = "rotation"
+keys = [
+  { frame = 0, value = [-28.0, 0.0, -5.0] },
+  { frame = 6, value = [-20.0, 0.0, -5.0] },
+  { frame = 12, value = [-10.0, 0.0, -5.0] },
+  { frame = 18, value = [-20.0, 0.0, -5.0] },
+  { frame = 24, value = [-28.0, 0.0, -5.0] },
+]
+
+[[clips.tracks]]
+bone = 11
+channel = "rotation"
+keys = [
+  { frame = 0, value = [-96.0, 0.0, 0.0] },
+  { frame = 6, value = [-102.0, 0.0, 0.0] },
+  { frame = 12, value = [-100.0, 0.0, 0.0] },
+  { frame = 18, value = [-94.0, 0.0, 0.0] },
+  { frame = 24, value = [-96.0, 0.0, 0.0] },
+]
+
+[[clips.tracks]]
+bone = 12
+channel = "rotation"
+keys = [
+  { frame = 0, value = [-6.0, 0.0, 0.0] },
+  { frame = 6, value = [0.0, 0.0, 0.0] },
+  { frame = 12, value = [-6.0, 0.0, 0.0] },
+  { frame = 18, value = [0.0, 0.0, 0.0] },
+  { frame = 24, value = [-6.0, 0.0, 0.0] },
+]
+
+[[clips.visibility]]
+part = 3
+keys = [{ frame = 0, visible = false }]
+
+[[clips]]
+id = 3
+name = "mine"
+fps = 24.0
+length = 32
+loop = "loop"
+events = [
+  { frame = 15, name = "hit" },
+]
+
+[[clips.tracks]]
+bone = 1
+channel = "location"
+keys = [
+  { frame = 0, value = [0.0, -0.7, 0.0] },
+  { frame = 11, value = [0.0, -0.3, -1.0] },
+  { frame = 15, value = [0.0, -1.8, 1.0] },
+  { frame = 18, value = [0.0, -1.5, 0.8] },
+  { frame = 32, value = [0.0, -0.7, 0.0] },
+]
+
+[[clips.tracks]]
+bone = 1
+channel = "rotation"
+keys = [
+  { frame = 0, value = [0.0, 0.0, 0.0] },
+  { frame = 11, value = [-4.0, -12.0, 0.0] },
+  { frame = 15, value = [6.0, 10.0, 0.0] },
+  { frame = 18, value = [5.0, 8.0, 0.0] },
+  { frame = 32, value = [0.0, 0.0, 0.0] },
+]
+
+[[clips.tracks]]
+bone = 2
+channel = "rotation"
+keys = [
+  { frame = 0, value = [4.0, 0.0, 0.0] },
+  { frame = 11, value = [-14.0, -16.0, 0.0], interp = "linear" },
+  { frame = 15, value = [26.0, 14.0, 0.0] },
+  { frame = 18, value = [20.0, 10.0, 0.0] },
+  { frame = 32, value = [4.0, 0.0, 0.0] },
+]
+
+[[clips.tracks]]
+bone = 3
+channel = "rotation"
+keys = [
+  { frame = 0, value = [0.0, 0.0, 0.0] },
+  { frame = 11, value = [10.0, 22.0, 0.0] },
+  { frame = 15, value = [-20.0, -14.0, 0.0] },
+  { frame = 18, value = [-14.0, -10.0, 0.0] },
+  { frame = 32, value = [0.0, 0.0, 0.0] },
+]
+
+[[clips.tracks]]
+bone = 4
+channel = "rotation"
+keys = [
+  { frame = 0, value = [-20.0, 0.0, 3.0] },
+  { frame = 11, value = [-12.0, 0.0, 3.0] },
+  { frame = 15, value = [-36.0, 0.0, 3.0] },
+  { frame = 18, value = [-32.0, 0.0, 3.0] },
+  { frame = 32, value = [-20.0, 0.0, 3.0] },
+]
+
+[[clips.tracks]]
+bone = 5
+channel = "rotation"
+keys = [
+  { frame = 0, value = [18.0, 0.0, 0.0] },
+  { frame = 11, value = [12.0, 0.0, 0.0] },
+  { frame = 15, value = [34.0, 0.0, 0.0] },
+  { frame = 18, value = [30.0, 0.0, 0.0] },
+  { frame = 32, value = [18.0, 0.0, 0.0] },
+]
+
+[[clips.tracks]]
+bone = 6
+channel = "rotation"
+keys = [
+  { frame = 0, value = [-20.0, 0.0, 10.0] },
+  { frame = 11, value = [-50.0, 0.0, 18.0] },
+  { frame = 15, value = [25.0, 0.0, 22.0] },
+  { frame = 18, value = [20.0, 0.0, 20.0] },
+  { frame = 32, value = [-20.0, 0.0, 10.0] },
+]
+
+[[clips.tracks]]
+bone = 7
+channel = "rotation"
+keys = [
+  { frame = 0, value = [-45.0, 0.0, 0.0] },
+  { frame = 11, value = [-60.0, 0.0, 0.0] },
+  { frame = 15, value = [-40.0, 0.0, 0.0] },
+  { frame = 32, value = [-45.0, 0.0, 0.0] },
+]
+
+[[clips.tracks]]
+bone = 8
+channel = "rotation"
+keys = [
+  { frame = 0, value = [16.0, 0.0, -3.0] },
+  { frame = 11, value = [18.0, 0.0, -3.0] },
+  { frame = 15, value = [14.0, 0.0, -3.0] },
+  { frame = 18, value = [14.0, 0.0, -3.0] },
+  { frame = 32, value = [16.0, 0.0, -3.0] },
+]
+
+[[clips.tracks]]
+bone = 9
+channel = "rotation"
+keys = [
+  { frame = 0, value = [12.0, 0.0, 0.0] },
+  { frame = 11, value = [6.0, 0.0, 0.0] },
+  { frame = 15, value = [22.0, 0.0, 0.0] },
+  { frame = 18, value = [20.0, 0.0, 0.0] },
+  { frame = 32, value = [12.0, 0.0, 0.0] },
+]
+
+[[clips.tracks]]
+bone = 10
+channel = "rotation"
+keys = [
+  { frame = 0, value = [-35.0, 0.0, -4.0] },
+  { frame = 8, value = [-140.0, 0.0, -8.0] },
+  { frame = 11, value = [-165.0, 0.0, -8.0], interp = "linear" },
+  { frame = 15, value = [-68.0, 0.0, 4.0] },
+  { frame = 18, value = [-74.0, 0.0, 2.0] },
+  { frame = 32, value = [-35.0, 0.0, -4.0] },
+]
+
+[[clips.tracks]]
+bone = 11
+channel = "rotation"
+keys = [
+  { frame = 0, value = [-50.0, 0.0, 0.0] },
+  { frame = 11, value = [-65.0, 0.0, 0.0], interp = "linear" },
+  { frame = 15, value = [-8.0, 0.0, 0.0] },
+  { frame = 18, value = [-14.0, 0.0, 0.0] },
+  { frame = 32, value = [-50.0, 0.0, 0.0] },
+]
+
+[[clips.tracks]]
+bone = 12
+channel = "rotation"
+keys = [
+  { frame = 0, value = [0.0, 0.0, 0.0] },
+  { frame = 11, value = [-20.0, 0.0, 0.0], interp = "linear" },
+  { frame = 15, value = [22.0, 0.0, 0.0] },
+  { frame = 18, value = [10.0, 0.0, 0.0] },
+  { frame = 32, value = [0.0, 0.0, 0.0] },
+]
+
+[[clips.visibility]]
+part = 3
+keys = [{ frame = 0, visible = false }, { frame = 14, visible = true }, { frame = 17, visible = false }]

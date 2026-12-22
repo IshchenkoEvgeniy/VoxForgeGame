@@ -32,6 +32,7 @@ pub mod profile;
 pub mod query;
 pub mod schema;
 mod system;
+pub mod voxel;
 
 pub use command::{CmdCtx, Command, CommandKind, JsonOut};
 pub use ecs::{Bundle, Component, Entity};
@@ -44,3 +45,4 @@ pub use schema::{DVec3, IBox, IVec3, Schema, StringId, Vec3};
 pub use system::{Phase, Resource, SimTime, SysCtx, SystemFn};
 pub use vf_macros::Schema;
 pub use vf_sys as sys;
+pub use voxel::{ChannelStorage, VoxelChange, VoxelChannel, VoxelEdit};

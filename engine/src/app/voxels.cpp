@@ -1,0 +1,261 @@
+#include "app/voxels.h"
+
+#include "app/engine.h"
+#include "core/assert.h"
+#include "core/log.h"
+#include "platform/platform.h"
+#include "voxel/volume.h"
+
+#include <algorithm>
+#include <format>
+
+namespace vf {
+
+bool load_voxel_content(VfEngine& e, std::span<const std::string> packs) {
+    std::vector<world::ContentPack> loaded(packs.size());
+    std::vector<std::string> errors;
+    for (usize i = 0; i < packs.size(); ++i) {
+        std::string error;
+        if (!world::read_content_pack(packs[i], &loaded[i], &error)) {
+            errors.push_back(error);
+        }
+    }
+    if (errors.empty() && world::load_voxel_types(loaded, &e.voxels.registry, &errors) &&
+        worldgen::load_terrains(loaded, e.voxels.registry, &e.voxels.terrains, &errors)) {
+        if (!packs.empty()) {
+            VF_INFO("content", "{} content pack(s): {} voxel types, {} states, {} terrains", packs.size(),
+                    e.voxels.registry.types().size(), e.voxels.registry.state_count(),
+                    e.voxels.terrains.size());
+        }
+        return true;
+    }
+    for (const std::string& error : errors) {
+        VF_ERROR("content", "{}", error);
+    }
+    return false;
+}
+
+const worldgen::Terrain* VoxelRuntime::find_terrain(std::string_view name) const {
+    const auto it = std::find_if(terrains.begin(), terrains.end(),
+                                 [&](const worldgen::Terrain& t) { return t.name == name; });
+    return it == terrains.end() ? nullptr : &*it;
+}
+
+void create_world(VfEngine& e, const worldgen::Terrain* terrain, u64 seed) {
+    poll_world_save(e, true);
+    VoxelRuntime& v = e.voxels;
+    v.streamer.set_generator(terrain, seed, e.jobs);
+    v.world.clear();
+    for (world::ChangeLog& log : v.logs) {
+        log.clear();
+    }
+    v.save.dir.clear(); // a new world must not continue the save of the old one
+    v.save.name.clear();
+    v.save.generation = 0;
+}
+
+world::EditStats apply_voxel_edits(VfEngine& e, std::span<const world::EditBuffer* const> buffers) {
+    VoxelRuntime& v = e.voxels;
+    world::EditApplier::LogTarget targets[world::EditApplier::kMaxLogs];
+    usize count = 0;
+    for (VfPhaseId phase = VF_PHASE_BEGIN_TICK; phase <= VF_PHASE_END_TICK; ++phase) {
+        const u64 channels = e.systems.voxel_channels(phase);
+        if (channels != 0) {
+            targets[count++] = {&v.logs[phase], channels};
+        } else {
+            v.logs[phase].clear(); // the subscribers are gone (hot reload)
+        }
+    }
+    const world::EditStats stats = v.applier.apply(v.world, buffers, {targets, count}, &e.jobs);
+    v.changed_total += stats.changed;
+    v.not_loaded_total += stats.not_loaded;
+    return stats;
+}
+
+namespace {
+
+void finish_save(VfEngine& e, SaveJob& job) {
+    WorldSaveState& s = e.voxels.save;
+    s.has_last = true;
+    s.last_ms = static_cast<f64>(job.finished_ns - job.started_ns) / 1e6;
+    s.last_error = job.ok ? std::string() : job.error;
+    if (!job.ok) {
+        world::mark_unsaved(e.voxels.world, job.snapshot);
+        return;
+    }
+    s.dir = job.request.dir;
+    s.name = job.request.meta.name;
+    s.generation = job.result.manifest.generation;
+    s.last = std::move(job.result);
+    VF_INFO("world", "saved {} chunks in {} regions to {} ({} bytes, {:.0f} ms)", s.last.chunks,
+            s.last.regions, s.dir, s.last.bytes, s.last_ms);
+}
+
+void run_save(SaveJob& job, jobs::Pool* pool) {
+    job.ok = world::write_save(job.request, job.snapshot, pool, &job.result, &job.error);
+    job.finished_ns = platform::now_ns();
+}
+
+} // namespace
+
+void poll_world_save(VfEngine& e, bool wait) {
+    WorldSaveState& s = e.voxels.save;
+    if (!s.job) {
+        return;
+    }
+    if (wait) {
+        e.jobs.wait(s.job->handle);
+    } else if (!e.jobs.done(s.job->handle)) {
+        return;
+    }
+    const std::unique_ptr<SaveJob> job = std::move(s.job);
+    finish_save(e, *job);
+    if (!job->ok) {
+        VF_ERROR("world", "saving to {} failed: {}", job->request.dir, job->error);
+    }
+}
+
+VfResult start_world_save(VfEngine& e, std::string_view dir, bool overwrite, bool background,
+                          std::string* error) {
+    WorldSaveState& s = e.voxels.save;
+    poll_world_save(e, !background);
+    if (s.job) {
+        *error = "a save is already running (world.save_status)";
+        return VF_ERR_WRONG_PHASE;
+    }
+    if (dir.empty() && s.dir.empty()) {
+        *error = "the world has no save yet: give 'path', a folder like \"saves/my_world\"";
+        return VF_ERR_INVALID_ARG;
+    }
+    auto job = std::make_unique<SaveJob>();
+    job->request.dir = dir.empty() ? s.dir : platform::path_absolute(dir);
+    while (job->request.dir.size() > 3 &&
+           (job->request.dir.back() == '\\' || job->request.dir.back() == '/')) {
+        job->request.dir.pop_back();
+    }
+    const bool same = job->request.dir == s.dir && !overwrite;
+    const std::string& path = job->request.dir;
+    job->request.meta.name = path.substr(path.find_last_of("/\\") + 1);
+    job->request.meta.seed = e.world_seed;
+    job->request.meta.tick = e.tick;
+    if (const worldgen::Terrain* t = e.voxels.streamer.terrain()) {
+        job->request.meta.generator = {t->name, e.voxels.streamer.seed(), t->fingerprint};
+    }
+    job->request.base_generation = same ? s.generation : 0;
+    job->request.overwrite = overwrite;
+    job->request.registry = &e.voxels.registry;
+    if (!same && !overwrite && platform::file_exists(path + "/" + std::string(world::kSaveManifest))) {
+        *error = path + " already holds a save: choose another path or use overwrite: true";
+        return VF_ERR_ALREADY_EXISTS;
+    }
+    job->started_ns = platform::now_ns();
+    job->snapshot = world::take_snapshot(e.voxels.world, !same);
+    if (background) {
+        s.job = std::move(job);
+        s.job->handle = e.jobs.spawn(
+            VF_PRIORITY_LOW, [](void* user) { run_save(*static_cast<SaveJob*>(user), nullptr); },
+            s.job.get());
+        return VF_OK;
+    }
+    run_save(*job, &e.jobs);
+    finish_save(e, *job);
+    if (!job->ok) {
+        *error = job->error;
+        return VF_ERR_UNKNOWN;
+    }
+    return VF_OK;
+}
+
+VfResult load_world(VfEngine& e, std::string_view dir, bool allow_missing, std::vector<std::string>* missing,
+                    world::SaveManifest* manifest, std::string* error) {
+    poll_world_save(e, true);
+    VoxelRuntime& v = e.voxels;
+    std::string path = platform::path_absolute(dir);
+    while (path.size() > 3 && (path.back() == '\\' || path.back() == '/')) {
+        path.pop_back();
+    }
+    if (!platform::file_exists(path + "/" + std::string(world::kSaveManifest))) {
+        *error = std::format("no save in {} ({} not found)", path, world::kSaveManifest);
+        return VF_ERR_NOT_FOUND;
+    }
+    world::LoadedWorld loaded;
+    const world::DecodeContext ctx{&v.registry, &v.channels, allow_missing};
+    if (!world::read_save(path, ctx, v.world.height(), &e.jobs, &loaded, error)) {
+        return VF_ERR_UNKNOWN;
+    }
+    const world::SavedGenerator& g = loaded.manifest.generator;
+    const worldgen::Terrain* terrain = v.find_terrain(g.terrain);
+    if (!g.terrain.empty() && (!terrain || terrain->fingerprint != g.fingerprint)) {
+        const char* why = terrain ? "has changed since the save" : "is not loaded";
+        if (!allow_missing) {
+            *error =
+                std::format("the terrain '{}' of the save {}: new chunks would not fit to the saved ones. "
+                            "Start the engine with the content pack of the save, or use allow_missing: "
+                            "true to go on with {}",
+                            g.terrain, why, terrain ? "the changed terrain" : "no terrain");
+            return VF_ERR_NOT_FOUND;
+        }
+        loaded.missing.push_back(std::format("terrain {} ({})", g.terrain, why));
+    }
+    v.streamer.set_generator(terrain, g.seed, e.jobs);
+    v.world.clear();
+    for (world::ChangeLog& log : v.logs) {
+        log.clear(); // changes of the old world
+    }
+    for (std::unique_ptr<world::Chunk>& c : loaded.chunks) {
+        VF_VERIFY(v.world.insert_chunk(std::move(c)), "read_save checked the chunk coordinates");
+    }
+    v.save.dir = path;
+    v.save.name = loaded.manifest.name;
+    v.save.generation = loaded.manifest.generation;
+    VF_INFO("world", "loaded {} chunks from {}", v.world.chunk_count(), path);
+    for (const std::string& name : loaded.missing) {
+        VF_WARN("world", "{} is missing or different", name);
+    }
+    *missing = std::move(loaded.missing);
+    *manifest = std::move(loaded.manifest);
+    return VF_OK;
+}
+
+bool voxel_box(const VfIBox& in, i64 max_volume, IBox* out, std::string* error) {
+    const i64 lo[3] = {in.min.x, in.min.y, in.min.z}, hi[3] = {in.max.x, in.max.y, in.max.z};
+    f64 volume = 1;
+    bool empty = false;
+    for (int a = 0; a < 3; ++a) {
+        if (lo[a] < -voxel::kCoordLimit || hi[a] > voxel::kCoordLimit) {
+            *error =
+                std::format("box coordinates must lie in {}..{}", -voxel::kCoordLimit, voxel::kCoordLimit);
+            return false;
+        }
+        empty = empty || hi[a] <= lo[a];
+        volume *= static_cast<f64>(hi[a] - lo[a]);
+    }
+    if (empty) {
+        *out = IBox::none();
+        return true;
+    }
+    if (volume > static_cast<f64>(max_volume)) {
+        *error = std::format("the box has {:.0f} voxels, the limit is {}: split it", volume, max_volume);
+        return false;
+    }
+    *out = {{in.min.x, in.min.y, in.min.z}, {in.max.x - 1, in.max.y - 1, in.max.z - 1}};
+    return true;
+}
+
+bool check_voxel_value(const VoxelRuntime& v, world::ChannelId channel, u32 value, std::string* error) {
+    if (channel == world::kBlocks) {
+        if (value >= v.registry.state_count()) {
+            *error = std::format("{} is not a voxel state (there are {})", value, v.registry.state_count());
+            return false;
+        }
+        return true;
+    }
+    const world::ChannelDesc& c = v.channels[channel];
+    if (value > c.max_value()) {
+        *error = std::format("value {} does not fit into channel '{}' ({} bits)", value, c.name, c.bits);
+        return false;
+    }
+    return true;
+}
+
+} // namespace vf

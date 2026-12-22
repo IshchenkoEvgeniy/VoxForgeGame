@@ -13,6 +13,8 @@ swapchain, `render::Overlay`). От него зависит `editor/` (L5).
 - `Ui` (`ui.h`): `init` создаёт контекст ImGui и бэкенды SDL3 и Vulkan (dynamic rendering, функции
   из volk), `begin_frame` / `end_frame` обрамляют кадр, `overlay()` отдаёт рендеру функцию записи
   draw data в тот же кадр, что и сцена.
+- Темы (`ui::Theme`): тёмная (по умолчанию, близкая к Blender), светлая, контрастная;
+  `set_theme` применяется в начале следующего кадра. Выбор хранит `editor/`.
 - Шрифт — Noto Sans Regular, встроен в движок (`generated/embed/noto_sans.h`, лицензия OFL
   в `docs/third-party/`). ImGui 1.92+ сам растеризует нужные глифы, кириллица работает без
   таблиц диапазонов.
@@ -36,4 +38,4 @@ swapchain, `render::Overlay`). От него зависит `editor/` (L5).
 модели.
 
 ## Ссылки
-Глава 11 («Архитектура», этап E2), ADR-026, ADR-034.
+Глава 11 («Архитектура», этап E2), ADR-026, ADR-034, ADR-037.

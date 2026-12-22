@@ -1,0 +1,96 @@
+#pragma once
+
+#include "vf/vf_api.h"
+
+#include "core/types.h"
+#include "world/edits.h"
+#include "world/voxel_content.h"
+#include "world/voxel_world.h"
+#include "world/world_save.h"
+#include "worldgen/streamer.h"
+
+#include <span>
+#include <string>
+#include <vector>
+
+struct VfEngine;
+
+namespace vf {
+
+// A save that runs in the background. The job owns nothing but this struct; the main thread reads
+// it after the job is done.
+struct SaveJob {
+    u64 handle = 0;
+    world::SaveRequest request;
+    world::WorldSnapshot snapshot;
+    world::SaveResult result;
+    std::string error;
+    bool ok = false;
+    u64 started_ns = 0; // reporting only
+    u64 finished_ns = 0;
+};
+
+struct WorldSaveState {
+    std::string dir; // the save this world belongs to; empty: never saved or loaded
+    std::string name;
+    u32 generation = 0; // its number: a mismatch on disk means that someone else wrote there
+    std::unique_ptr<SaveJob> job;
+    // The last finished save.
+    bool has_last = false;
+    std::string last_error; // empty: it succeeded
+    world::SaveResult last;
+    f64 last_ms = 0;
+};
+
+// The voxel world of an engine and what connects it to the tick (docs/architecture/04, ADR-041).
+struct VoxelRuntime {
+    VoxelRuntime() = default;
+    VoxelRuntime(const VoxelRuntime&) = delete; // `world` refers to `channels`
+    VoxelRuntime& operator=(const VoxelRuntime&) = delete;
+
+    world::VoxelRegistry registry;
+    world::ChannelRegistry channels;
+    world::VoxelWorld world{channels};
+    // Per phase: changes that the subscribers of this phase have not seen yet. A log is emptied when
+    // its phase has run, so it covers one tick (or one pause: it is bounded by the touched chunks).
+    world::ChangeLog logs[VF_PHASE_END_TICK + 1];
+    world::EditApplier applier;
+    u64 changed_total = 0;
+    u64 not_loaded_total = 0;
+    u64 next_warning_tick = 0;
+    WorldSaveState save;
+    std::vector<worldgen::Terrain> terrains; // by name; fixed after the content is loaded
+    worldgen::Streamer streamer;
+    const worldgen::Terrain* find_terrain(std::string_view name) const;
+};
+
+// Largest box of one read (values) and of one fill (voxels).
+constexpr i64 kMaxVoxelRead = i64{1} << 24;
+constexpr i64 kMaxVoxelFill = i64{1} << 33;
+
+// Loads voxel types from pack folders (--content). Before the game: its init looks states up.
+bool load_voxel_content(VfEngine& e, std::span<const std::string> packs);
+
+// Applies edit buffers in order. Only at sync points and in commands (main thread).
+world::EditStats apply_voxel_edits(VfEngine& e, std::span<const world::EditBuffer* const> buffers);
+
+// [min, max) to an inclusive box; an error for coordinates out of range and too large boxes. An
+// empty box is valid.
+bool voxel_box(const VfIBox& in, i64 max_volume, IBox* out, std::string* error);
+// A value that the channel can hold (for core:blocks: a known state).
+bool check_voxel_value(const VoxelRuntime& v, world::ChannelId channel, u32 value, std::string* error);
+
+// Replaces the voxel world by an empty one that `terrain` (nullptr: nothing) fills on demand.
+void create_world(VfEngine& e, const worldgen::Terrain* terrain, u64 seed);
+// Starts a save into `dir` (empty: where the world was saved or loaded last). Main thread, between
+// ticks. In the background only the snapshot happens now; poll_world_save picks up the result.
+// Otherwise returns when the save is complete.
+VfResult start_world_save(VfEngine& e, std::string_view dir, bool overwrite, bool background,
+                          std::string* error);
+// Takes over the result of a finished background save. `wait`: blocks until it is finished.
+void poll_world_save(VfEngine& e, bool wait);
+// Replaces the voxel world by a save. On failure the running world stays as it is.
+VfResult load_world(VfEngine& e, std::string_view dir, bool allow_missing, std::vector<std::string>* missing,
+                    world::SaveManifest* manifest, std::string* error);
+
+} // namespace vf

@@ -260,6 +260,7 @@ VfResult world_hash(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* er
         h = ecs::hash_bytes(r->type.name.data(), r->type.name.size(), h);
         h = ecs::hash_value(r->type, r->data, h);
     }
+    h = e.voxels.world.hash(h);
     out.begin_object();
     out.key("tick");
     out.u64(e.tick);
@@ -551,7 +552,8 @@ void register_ecs_commands(VfEngine& e) {
          R"({"type":"object","properties":{"name":{"type":"string"},"events":{"type":"array","items":{"type":"object"},"minItems":1}},"required":["name","events"],"additionalProperties":false})",
          events_send},
         {"world.hash", CmdKind::Query, VF_CMD_FLAG_AI_EXPOSED,
-         "Deterministic hash of the world state (saved components of all entities and game resources). "
+         "Deterministic hash of the world state (saved components of all entities, game resources and "
+         "saved voxel channels). "
          "Equal seeds and command journals must give equal hashes.",
          kNoParams, world_hash},
         {"entity.spawn", CmdKind::Command, kEdit,

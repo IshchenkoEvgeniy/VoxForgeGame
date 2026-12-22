@@ -63,19 +63,34 @@ target/debug/vfctl.exe scenario --threads 1 <файл>  # сценарий с з
 MCP-сервер `vf-mcp` подключается через `.mcp.json` (нужна сборка: `cargo xtask build`).
 ECS (фаза 2): `ecs.components`, `ecs.query`, `entity.inspect/spawn/set/remove/destroy`, `world.hash`,
 `systems.list`, события `events.list/read/send`.
+Воксельный мир (фаза 4): паки типов — `vfhost --content <папка>` (можно несколько раз); `world.create_chunks` (без
+загруженных чанков правки невозможны), `world.fill_box/set_voxels`, `world.get_voxels/find_voxels/raycast/stats/voxel_types`,
+`view.ascii_slice`; сохранения вокселей (без сущностей и ресурсов) — `world.save/load/save_status`; область — `box: [[min],[max]]`, max не включается. Рельеф из паков (`worldgen/*.toml`): `world.terrains`, `world.create {terrain, seed}`, `world.generate {box}`;
+стриминг: `world.interest.set/remove`, `world.stream_status`. Из Rust: `ctx.voxels()`, `ctx.voxels_mut()`,
+`app.channel`, `app.on_voxel_change`.
 Модели (фаза 3, E0): `model.new/list/close`, `model.palette.*`, `model.part.*`, правка
 `model.set_voxels/fill_box/primitive/line/flood_fill/paint`, зрение текстом
 `model.ascii_slice/projection/stats/get_voxels/hash`, история `model.undo/redo/history` (группа правок в один шаг — `model.history.begin_group/end_group`),
+части целиком `model.part.duplicate/separate/join/transform` (поворот и масштаб запекаются в воксели),
 выделение `model.select/selection` (box, color, wand, face, rect, lasso, grow, shrink), `model.selection.delete/paint`, `model.transform_selection`,
-`model.copy/paste`, кисть `model.brush`, файлы `model.save/open` (`.vfmodel.toml` + `.vfmodel.bin`), `.vox` через
-`model.import/export`, рецепты `model.recipe.run/record`.
+`model.copy/paste`, неразрушающие модификаторы `model.modifier.types/list/add/set/remove/apply` (mirror, array, radial,
+boolean, hollow, thicken, smooth, noise, twist, bend, taper, recolor: правки меняют исходные воксели, запросы и вид показывают результат), кисть `model.brush`, файлы `model.save/open` (`.vfmodel.toml` + `.vfmodel.bin`; `model.save {incremental}` —
+следующая версия `robot_001`), `model.recover` (копия, например автосейв, вместо оригинала), `.vox` через
+`model.import/export` (там же `.glb/.gltf/.obj`: экспорт сетки и вокселизация чужой модели — `resolution` или `voxel_size`, `fill`, `split`, `colors`), лепка `model.sculpt` (draw, clay, smooth, flatten, inflate, grab, pinch, crease), скелет и анимация (ADR-049) `model.bone.list/add/set/remove`, `model.pose.get/set/reset`,
+`model.clip.list/get/add/set/remove`, `model.key.set/remove/move`, привязка части `model.part.set {bone, pivot}`,
+зеркало `model.pose.mirror`, `model.clip.mirror`, проверка `model.check` (мерцающие перекрытия частей), картинки-образцы `model.reference.*`, показ кадра `view.timeline`, 3D-курсор `view.cursor`; генераторы `model.lathe/tube/image/gradient/color_noise`, рецепты `model.recipe.run/record`.
+Источник правок: клиент RPC называет себя `rpc.auth {client}` → его команды идут как `ai:<имя>` в журнале и истории
+(`vf-mcp` — по имени MCP-клиента, `vfctl --client <имя>` или `VF_CLIENT`, сценарий — `[setup] client`).
 Вьюпорт и редактор (фаза 3, E1–E2): `vfhost --editor [file]` — окно редактора с панелями (ImGui) и моделью; `view.camera`,
-`view.options`, `view.clip` (секущий бокс, срез по слою), `view.pick` (воксель под пикселем),
+`view.options` (сетка, AO, X-Ray, `shading`: solid, studio, sun — материалы, тени, свечение), `view.render` (PNG, спрайт-лист, GIF клипа или облёта), `model.icons` (иконки папки моделей), `view.clip` (секущий бокс, срез по слою), `view.pick` (воксель под пикселем),
 `view.screenshot` (PNG, в том числе headless и `turntable4` — 4 ракурса; `window: true` — окно редактора
 вместе с интерфейсом, как его видит человек), `gpu.info`. Интерфейс редактора меняет модели только командами
-(источник `user`), поэтому всё, что сделал человек, видно в журнале и истории.
+(источник `user`), поэтому всё, что сделал человек, видно в журнале и истории. Горячие клавиши редактора —
+таблица действий `engine/src/editor/keymap.h` (новое действие добавляется туда), раскладка человека —
+`%APPDATA%/VoxForge/keymap.toml`; F3 в окне запускает любую команду из `cmd.list` с формой из её схемы. Автосейв редактора —
+`%APPDATA%/VoxForge/autosave/`, после падения окно предлагает восстановить модели.
 Профилирование: `profiler.tick_stats` (время тика), `profiler.frame_stats` (кадры вьюпорта).
-Появятся позже (см. `docs/roadmap.md`): `world.*` (воксели мира), реплеи.
+Появятся позже (см. `docs/roadmap.md`): сохранение сущностей и ресурсов, реплеи.
 Если команды ещё нет, так и скажите: полный список существующих — `cmd.list`.
 
 ## Как проверять свою работу в движке
@@ -89,8 +104,7 @@ ECS (фаза 2): `ecs.components`, `ecs.query`, `entity.inspect/spawn/set/remov
   (`docs/ai/playbooks/write-scenario.md`). Каждая новая механика или команда получает сценарий.
 - Логи: `logs/latest.jsonl` или `log.read`; журнал команд `logs/commands.jsonl`.
 - Уже есть: `ecs.query`, `entity.inspect`, `world.hash`, для моделей `model.ascii_slice` → `view.screenshot`
-  (картинку можно открыть и посмотреть), `profiler.frame_stats`. Целевые инструменты следующих фаз: `world.get_voxels`,
-  `view.ascii_slice` для мира, `debug.draw_*`,
+  (картинку можно открыть и посмотреть), `profiler.frame_stats`. для мира `world.get_voxels`, `view.ascii_slice`. Целевые инструменты следующих фаз: `debug.draw_*`,
   `replay.play` + `state.snapshot`.
 
 ## Определение готовности

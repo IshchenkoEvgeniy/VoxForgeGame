@@ -12,8 +12,8 @@ use serde_json::{Map, Value, json};
 use std::io::{BufRead, Write};
 use std::path::PathBuf;
 use vf_client::{
-    Client, LaunchOptions, RpcError, current_project, default_game, engine_root, pretty, resolve_game,
-    scenario,
+    Client, LaunchOptions, RpcError, client_name, current_project, default_game, engine_root, pretty,
+    resolve_game, scenario,
 };
 
 const SERVER_NAME: &str = "vf-mcp";
@@ -32,6 +32,9 @@ struct Server {
     /// The project this session works in (game or engine repository): game dll, logs, scenarios.
     project: PathBuf,
     client: Option<Client>,
+    /// Name the engine records as the source of this session's commands (`ai:<name>`): the MCP
+    /// client's `clientInfo.name`, sanitized.
+    client_name: String,
     /// MCP tool name -> engine command name, for the dynamic tools.
     dynamic: Vec<(String, String, Value)>, // (tool, command, tool json)
     out: std::io::Stdout,
@@ -42,6 +45,7 @@ fn main() {
         engine: engine_root(),
         project: current_project(),
         client: None,
+        client_name: client_name("agent"),
         dynamic: Vec::new(),
         out: std::io::stdout(),
     };
@@ -96,7 +100,10 @@ impl Server {
         self.send(&reply);
     }
 
-    fn initialize(&self, params: &Value) -> Value {
+    fn initialize(&mut self, params: &Value) -> Value {
+        if let Some(name) = params["clientInfo"]["name"].as_str() {
+            self.client_name = client_name(name);
+        }
         let requested = params["protocolVersion"].as_str().unwrap_or(SUPPORTED_VERSIONS[0]);
         let version = if SUPPORTED_VERSIONS.contains(&requested) { requested } else { SUPPORTED_VERSIONS[0] };
         json!({
@@ -273,6 +280,7 @@ impl Server {
             c.close();
         }
         let mut client = Client::launch(&opts).map_err(|e| e.to_string())?;
+        client.identify(&self.client_name).map_err(|e| e.to_string())?;
         let status = client.call("engine.status", json!({})).map_err(|e| e.to_string())?;
         self.set_client(Some(client));
         Ok(
@@ -286,6 +294,7 @@ impl Server {
             None => self.project.join(".vf").join("rpc.json"),
         };
         let mut client = Client::attach(&path).map_err(|e| e.to_string())?;
+        client.identify(&self.client_name).map_err(|e| e.to_string())?;
         let status = client.call("engine.status", json!({})).map_err(|e| e.to_string())?;
         self.set_client(Some(client));
         Ok(

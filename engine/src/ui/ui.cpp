@@ -78,7 +78,102 @@ void dark_theme(ImGuiStyle& s) {
     s.ItemSpacing = ImVec2{6, 5};
 }
 
+// Light theme: light greys, the same blue accent.
+void light_theme(ImGuiStyle& s) {
+    dark_theme(s); // sizes and rounding
+    ImGui::StyleColorsLight(&s);
+    ImVec4* c = s.Colors;
+    const ImVec4 bg{0.86f, 0.86f, 0.86f, 1.0f};
+    const ImVec4 panel{0.78f, 0.78f, 0.78f, 1.0f};
+    const ImVec4 widget{0.95f, 0.95f, 0.95f, 1.0f};
+    const ImVec4 hover{1.0f, 1.0f, 1.0f, 1.0f};
+    const ImVec4 accent{0.28f, 0.45f, 0.70f, 1.0f};
+    c[ImGuiCol_WindowBg] = bg;
+    c[ImGuiCol_ChildBg] = bg;
+    c[ImGuiCol_PopupBg] = ImVec4{0.93f, 0.93f, 0.93f, 0.98f};
+    c[ImGuiCol_MenuBarBg] = panel;
+    c[ImGuiCol_TitleBg] = panel;
+    c[ImGuiCol_TitleBgActive] = panel;
+    c[ImGuiCol_TitleBgCollapsed] = panel;
+    c[ImGuiCol_Border] = ImVec4{0.60f, 0.60f, 0.60f, 1.0f};
+    c[ImGuiCol_FrameBg] = widget;
+    c[ImGuiCol_FrameBgHovered] = hover;
+    c[ImGuiCol_FrameBgActive] = hover;
+    c[ImGuiCol_Button] = ImVec4{0.80f, 0.80f, 0.80f, 1.0f};
+    c[ImGuiCol_ButtonHovered] = ImVec4{0.90f, 0.90f, 0.90f, 1.0f};
+    c[ImGuiCol_ButtonActive] = ImVec4{0.55f, 0.68f, 0.88f, 1.0f};
+    c[ImGuiCol_Header] = ImVec4{0.28f, 0.45f, 0.70f, 0.35f};
+    c[ImGuiCol_HeaderHovered] = ImVec4{0.28f, 0.45f, 0.70f, 0.50f};
+    c[ImGuiCol_HeaderActive] = ImVec4{0.28f, 0.45f, 0.70f, 0.65f};
+    c[ImGuiCol_CheckMark] = accent;
+    c[ImGuiCol_SliderGrab] = accent;
+    c[ImGuiCol_Tab] = panel;
+    c[ImGuiCol_TabHovered] = hover;
+    c[ImGuiCol_TabSelected] = bg;
+    c[ImGuiCol_TabSelectedOverline] = accent;
+    c[ImGuiCol_TabDimmed] = panel;
+    c[ImGuiCol_TabDimmedSelected] = bg;
+    c[ImGuiCol_DockingPreview] = ImVec4{0.28f, 0.45f, 0.70f, 0.6f};
+    c[ImGuiCol_DockingEmptyBg] = ImVec4{0, 0, 0, 0};
+    c[ImGuiCol_Separator] = ImVec4{0.60f, 0.60f, 0.60f, 1.0f};
+}
+
+// High contrast: black panels, white text, a yellow accent and visible borders.
+void contrast_theme(ImGuiStyle& s) {
+    dark_theme(s);
+    ImVec4* c = s.Colors;
+    const ImVec4 black{0.0f, 0.0f, 0.0f, 1.0f};
+    const ImVec4 widget{0.12f, 0.12f, 0.12f, 1.0f};
+    const ImVec4 hover{0.25f, 0.25f, 0.25f, 1.0f};
+    const ImVec4 accent{1.0f, 0.80f, 0.0f, 1.0f};
+    const ImVec4 accent_dim{1.0f, 0.80f, 0.0f, 0.45f};
+    c[ImGuiCol_Text] = ImVec4{1, 1, 1, 1};
+    c[ImGuiCol_TextDisabled] = ImVec4{0.75f, 0.75f, 0.75f, 1.0f};
+    c[ImGuiCol_WindowBg] = black;
+    c[ImGuiCol_ChildBg] = black;
+    c[ImGuiCol_PopupBg] = black;
+    c[ImGuiCol_MenuBarBg] = black;
+    c[ImGuiCol_TitleBg] = black;
+    c[ImGuiCol_TitleBgActive] = black;
+    c[ImGuiCol_TitleBgCollapsed] = black;
+    c[ImGuiCol_Border] = ImVec4{0.85f, 0.85f, 0.85f, 1.0f};
+    c[ImGuiCol_FrameBg] = widget;
+    c[ImGuiCol_FrameBgHovered] = hover;
+    c[ImGuiCol_FrameBgActive] = hover;
+    c[ImGuiCol_Button] = widget;
+    c[ImGuiCol_ButtonHovered] = hover;
+    c[ImGuiCol_ButtonActive] = accent_dim;
+    c[ImGuiCol_Header] = accent_dim;
+    c[ImGuiCol_HeaderHovered] = ImVec4{1.0f, 0.80f, 0.0f, 0.6f};
+    c[ImGuiCol_HeaderActive] = accent_dim;
+    c[ImGuiCol_CheckMark] = accent;
+    c[ImGuiCol_SliderGrab] = accent;
+    c[ImGuiCol_SliderGrabActive] = accent;
+    c[ImGuiCol_Tab] = black;
+    c[ImGuiCol_TabSelected] = widget;
+    c[ImGuiCol_TabSelectedOverline] = accent;
+    c[ImGuiCol_TabDimmed] = black;
+    c[ImGuiCol_TabDimmedSelected] = widget;
+    c[ImGuiCol_Separator] = ImVec4{0.85f, 0.85f, 0.85f, 1.0f};
+    c[ImGuiCol_NavCursor] = accent;
+    s.FrameBorderSize = 1;
+}
+
 } // namespace
+
+const char* theme_code(Theme t) {
+    return t == Theme::Light ? "light" : t == Theme::Contrast ? "contrast" : "dark";
+}
+
+bool theme_from_code(std::string_view code, Theme* out) {
+    for (const Theme t : {Theme::Dark, Theme::Light, Theme::Contrast}) {
+        if (code == theme_code(t)) {
+            *out = t;
+            return true;
+        }
+    }
+    return false;
+}
 
 bool Ui::init(platform::Window* window, render::Renderer& renderer, std::string ini_path,
               std::string* error) {
@@ -153,7 +248,17 @@ void Ui::shutdown() {
 void Ui::apply_style() {
     ImGuiStyle& s = ImGui::GetStyle();
     s = ImGuiStyle();
-    dark_theme(s);
+    switch (m_theme) {
+    case Theme::Light:
+        light_theme(s);
+        break;
+    case Theme::Contrast:
+        contrast_theme(s);
+        break;
+    default:
+        dark_theme(s);
+        break;
+    }
     s.ScaleAllSizes(m_scale);
     s.FontScaleMain = m_scale;
     m_style_dirty = false;
@@ -163,6 +268,13 @@ void Ui::set_scale(f32 scale) {
     scale = std::clamp(scale, 0.5f, 3.0f);
     if (scale != m_scale) {
         m_scale = scale;
+        m_style_dirty = true;
+    }
+}
+
+void Ui::set_theme(Theme theme) {
+    if (theme != m_theme) {
+        m_theme = theme;
         m_style_dirty = true;
     }
 }

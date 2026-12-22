@@ -2,6 +2,9 @@
 
 #include "app/viewport.h"
 #include "core/types.h"
+#include "editor/autosave.h"
+#include "editor/keymap.h"
+#include "model/model.h"
 #include "platform/window.h"
 #include "ui/ui.h"
 
@@ -16,6 +19,14 @@ struct VfEngine;
 // person's actions into commands (source "user"): everything it does an agent can do through RPC,
 // and every action lands in the command journal and the model history.
 namespace vf::editor {
+
+struct TimelineKey { // a key of a bone's channel, or of a part's visibility
+    u32 bone = 0, part = 0;
+    model::Channel channel = model::Channel::Location;
+    i32 frame = 0;
+    friend bool operator==(const TimelineKey&, const TimelineKey&) = default;
+};
+enum class TimelineDrag : u8 { None, Scrub, Keys, Event, Box, Value };
 
 class Editor {
   public:
@@ -35,38 +46,82 @@ class Editor {
     bool in_frame() const { return m_in_frame; }
 
     // Runs a command as the person at the window (history source "user"). Errors become a
-    // notification and a log warning. `result`: the command's JSON result.
-    bool run(VfEngine& e, std::string_view name, std::string_view params_json, std::string* result = nullptr);
+    // notification and a log warning. `result`: the command's JSON result; `error_out`: the error text.
+    bool run(VfEngine& e, std::string_view name, std::string_view params_json, std::string* result = nullptr,
+             std::string* error_out = nullptr);
     void notify(std::string text, bool error);
     const char* tr(const char* english) const { return m_ui.tr(english); }
 
   private:
-    friend struct SettingsAccess; // ImGui ini handler (editor.cpp)
+    friend struct SettingsAccess;   // ImGui ini handler (editor.cpp)
+    friend struct EditorTestAccess; // engine/tests/rig_tests.cpp
     // Pending action after the "unsaved changes" question.
     enum class Pending : u8 { None, Quit, Close };
-    enum DialogTag : u32 { kDialogOpen = 1, kDialogSaveAs, kDialogImport, kDialogExport };
+    enum DialogTag : u32 {
+        kDialogOpen = 1,
+        kDialogSaveAs,
+        kDialogImport,
+        kDialogExport,
+        kDialogImage,
+        kDialogReference
+    };
 
     void dockspace(VfEngine& e);
     void build_default_layout(u32 dock_id);
     void main_menu(VfEngine& e);
     void status_bar(VfEngine& e);
+
+    // Actions and keys (actions.cpp, E2.4): every hotkey is an Action of the keymap.
     void hotkeys(VfEngine& e, const platform::WindowEvents& ev);
+    void do_action(VfEngine& e, Action a, const platform::WindowEvents& ev);
+    bool action_available(VfEngine& e, Action a) const; // in the current mode, with what it needs
+    void select_tool(VfEngine& e, u8 tool);
+    void repeat_last(VfEngine& e, const platform::WindowEvents& ev);
+    void remember_repeat(std::string_view name, std::string_view params);
+    void load_keymap();
+    void save_keymap();
+    void keys_settings(VfEngine& e);
+    void capture_key(const platform::WindowEvents& ev);
+    // Tooltip of the last item: text, its key and (if enabled) the command it runs.
+    void tip(const char* text, Action a = Action::None, const char* command = nullptr);
+    const char* key_hint(Action a); // for menus: "" if unbound; valid until the next call
+
+    // F3 command search and the command form (command_search.cpp, E2.4).
+    void command_search(VfEngine& e);
+    // `field` = `value` fills in one parameter.
+    void open_command_form(VfEngine& e, std::string_view name, std::string_view field = {},
+                           std::string_view value = {});
+    void command_form(VfEngine& e);
+    void push_recent(std::string id);
+    void run_form(VfEngine& e);
+    std::string form_params(std::string* error) const;
     void viewport_hover(VfEngine& e, const platform::WindowEvents& ev);
     void outliner(VfEngine& e);
     void part_rows(VfEngine& e, u32 doc, u32 parent, int depth);
     void properties(VfEngine& e);
+    void modifiers_panel(VfEngine& e, u32 doc, u32 part); // modifiers.cpp (E3.1)
+    bool modifier_param(const model::Model& m, const model::Part& part, const model::ParamDesc& d,
+                        model::ParamValue* v);
     void palette(VfEngine& e);
     void history(VfEngine& e);
-    void settings_window();
+    void settings_window(VfEngine& e);
+    void interface_settings();
     void about_window();
     void notifications();
     void unsaved_modal(VfEngine& e);
+    void recovery_window(VfEngine& e); // copies left by a crash (E2.5)
+    void files_settings(VfEngine& e);
     void dialog_results(VfEngine& e);
 
     // Tools of the viewport (tools.cpp, E2.2): each action is a command on the active part.
     void tools_panel(VfEngine& e);
-    void tool_hotkeys(VfEngine& e, const platform::WindowEvents& ev);
+    void sculpt_panel(f32 width);
+    bool sculpt_pick(const VfEngine& e, f32 x, f32 y, IVec3* out) const;
+    void sculpt_send(VfEngine& e, const std::vector<IVec3>& points);
+    void sculpt_press(VfEngine& e, const platform::WindowEvents& ev, f32 x, f32 y);
+    void sculpt_move(VfEngine& e, const platform::WindowEvents& ev, f32 x, f32 y);
     void tool_input(VfEngine& e, const platform::WindowEvents& ev, bool over_view);
+    bool ruler_point(const VfEngine& e, f32 x, f32 y, render::Vec3* out) const;
     void tool_overlay(VfEngine& e);
     void add_menu(VfEngine& e);
     void last_op_panel(VfEngine& e);
@@ -78,11 +133,63 @@ class Editor {
     void run_primitive(VfEngine& e, bool replace_last);
     void extrude(VfEngine& e);
     void paste(VfEngine& e);
-    const char* tool_hint() const;
+    std::string tool_hint() const;
+
+    // Object mode and modal transforms (object.cpp, E2.3).
+    bool object_input(VfEngine& e, const platform::WindowEvents& ev, bool over_view); // true: consumed
+    void object_overlay(VfEngine& e);
+    void object_panel(VfEngine& e);
+    bool axis_gizmo(VfEngine& e, const platform::WindowEvents& ev, bool over_view); // true: clicked
+    void begin_modal(VfEngine& e, u8 kind, const platform::WindowEvents& ev);
+    void update_modal(VfEngine& e, const platform::WindowEvents& ev);
+    void apply_modal(VfEngine& e, const platform::WindowEvents& ev);
+    void end_modal(VfEngine& e, bool confirm);
+    void set_mode(VfEngine& e, bool object);
+    void select_part(VfEngine& e, u32 part, bool add);
+    void hide_parts(VfEngine& e, int how); // 0 selected, 1 others, 2 show all
+    void delete_parts(VfEngine& e);
+    void join_parts(VfEngine& e);
+    void apply_part_transform(VfEngine& e, const std::string& params);
+    std::vector<u32> selected_parts(const VfEngine& e) const;
+
+    void local_view(VfEngine& e); // only the selected parts, or all again
+    void references_panel(VfEngine& e);
+
+    // Pose mode (pose.cpp, E4.1).
+    std::vector<u32> selected_bones(const VfEngine& e) const;
+    u32 active_bone(const VfEngine& e) const; // the last selected, 0: none
+    void select_bone(VfEngine& e, u32 bone, bool add);
+    void set_pose_mode(VfEngine& e, bool on);
+    void end_pose_drag(VfEngine& e);
+    void insert_keys(VfEngine& e, u32 channels);
+    void add_bone(VfEngine& e);
+    void delete_bones(VfEngine& e);
+    void reset_pose(VfEngine& e);
+    void mirror_pose(VfEngine& e);
+    void check_model(VfEngine& e);
+    void begin_pose_modal(VfEngine& e, u8 kind, const platform::WindowEvents& ev);
+    void update_pose_modal(VfEngine& e, const platform::WindowEvents& ev, f32 number);
+    void end_pose_modal(VfEngine& e, u8 kind, bool confirm);
+    void cursor_input(VfEngine& e, const platform::WindowEvents& ev, bool over_view);
+    void pose_input(VfEngine& e, const platform::WindowEvents& ev, bool over_view);
+    void pose_overlay(VfEngine& e);
+    void bone_rows(VfEngine& e, const model::Rig& rig, u32 parent, u32 depth);
+    void pose_panel(VfEngine& e);
+
+    // Timeline (timeline.cpp, E4.2).
+    void timeline(VfEngine& e);
+    void timeline_bar(VfEngine& e);
+    void key_menu(VfEngine& e, const model::Clip& c);
+    void event_menu(VfEngine& e, const model::Clip& c);
+    void send_events(VfEngine& e, const model::Clip& c, const std::vector<model::ClipEvent>& events);
+    void show_frame(VfEngine& e, f32 frame);
+    void toggle_play(VfEngine& e);
+    void jump_key(VfEngine& e, i32 direction);
+    bool delete_keys(VfEngine& e); // the selected ones; false: none
 
     void new_model(VfEngine& e);
     void open_dialog(bool import_vox);
-    void save(VfEngine& e, u32 doc, bool save_as);
+    void save(VfEngine& e, u32 doc, bool save_as, bool incremental = false);
     void export_dialog(VfEngine& e);
     void close_model(VfEngine& e, u32 doc);
     void undo(VfEngine& e, bool redo, u64 steps = 1);
@@ -109,10 +216,12 @@ class Editor {
         Paint,
         Fill,
         Eyedropper,
+        Sculpt,
         SelectBox,
         SelectLasso,
         SelectWand,
         SelectFace,
+        Ruler,
         Count
     };
     Tool m_tool = Tool::Pencil;
@@ -129,10 +238,81 @@ class Editor {
     IVec3 m_stroke_last{}; // last stroke point (model coordinates)
     i32 m_stroke_axis = 1; // pencil: the stroke stays in this layer across the start face
     i32 m_stroke_layer = 0;
+    // Sculpt tool (sculpt.cpp, E3.2): settings, then the stroke under way (with m_stroke).
+    u8 m_sculpt_brush = 0; // model::SculptBrush
+    i32 m_sculpt_radius = 6;
+    f32 m_sculpt_strength = 1.0f;
+    bool m_sculpt_color = false; // added voxels take the current colour, not the surface's
+    bool m_sculpting = false;
+    u8 m_sculpting_brush = 0;      // of this stroke: Shift makes it Smooth
+    voxel::Volume m_sculpt_before; // the part when the stroke began: picking and normals
+    IVec3 m_sculpt_offset{};       // of the part
+    IVec3 m_sculpt_target{};       // grab: where the start point goes
+    bool m_sculpt_shift = false, m_sculpt_invert = false;
+    f32 m_sculpt_pressure = 1.0f;
+    u32 m_sculpt_dab = 0;
     bool m_tool_drag = false; // a select tool drag (box or lasso) is under way
     f32 m_drag_x0 = 0, m_drag_y0 = 0, m_drag_x1 = 0, m_drag_y1 = 0; // view pixels
     std::vector<f32> m_lasso;                                       // x, y pairs, view pixels
     IVec3 m_face_normal{}; // normal of the last face selection (Alt+E extrudes along it)
+
+    // Object mode (Tab): parts are picked and transformed whole; Edit mode: voxels and the tools.
+    bool m_object_mode = false;
+    std::vector<u32> m_part_sel; // Object mode: selected parts of m_part_sel_doc (editor state)
+    u32 m_part_sel_doc = 0;
+    // Modal transform G / R / S (Blender): the mouse drives it, X/Y/Z constrain the axis, digits
+    // type the value, LMB or Enter confirm, RMB or Esc cancel. Moves run inside a history group.
+    enum ModalKind : u8 { kModalNone, kModalMove, kModalRotate, kModalScale };
+    u8 m_modal = kModalNone;
+    bool m_modal_edit = false; // moving the voxel selection (Edit mode) instead of parts
+    i32 m_modal_axis = -1;     // -1: free (move in the view plane; rotate around the view axis)
+    std::string m_modal_number;
+    f32 m_modal_x0 = 0, m_modal_y0 = 0; // view pixels where it started
+    render::Vec3 m_modal_pivot{};       // model coordinates
+    IVec3 m_modal_applied{};            // move: delta already applied
+    usize m_modal_history = 0;          // history position before it started
+    u32 m_modal_doc = 0;
+    f32 m_modal_degrees = 0, m_modal_scale = 1;         // current value of R / S
+    std::vector<std::pair<u32, IVec3>> m_modal_offsets; // move: parts and their offsets at the start
+    // The same transforms on bones: what they started from, and the text shown at the mouse.
+    struct PoseStart {
+        model::BonePose pose;
+        model::Affine parent; // posed matrix of the parent bone
+    };
+    bool m_modal_pose = false;
+    std::vector<PoseStart> m_pose_start;
+    std::string m_modal_sent, m_modal_text;
+    // Pose mode.
+    bool m_pose_mode = false;
+    std::vector<u32> m_bone_sel; // of m_bone_sel_doc; the last one is active
+    u32 m_bone_sel_doc = 0;
+    bool m_auto_key = false;
+    u32 m_pose_group = 0;                     // model whose history group a drag in the panel holds open
+    model::Vec3 m_bone_head{}, m_bone_tail{}; // being dragged in the panel
+    bool m_bone_head_drag = false, m_bone_tail_drag = false;
+    // Timeline: view, selection, the drag under way.
+    bool m_show_timeline = true;
+    bool m_tl_curves = false, m_tl_hovered = false;
+    i32 m_tl_channel = 1;                               // model::Channel of the graph
+    u32 m_tl_doc = 0, m_tl_clip = 0;                    // the clip the view below was set up for
+    f32 m_tl_start = 0, m_tl_zoom = 0, m_tl_scroll = 0; // first frame, pixels per frame, pixels
+    f32 m_tl_low = 0, m_tl_high = 1;                    // values of the graph
+    std::vector<TimelineKey> m_keys_sel;
+    TimelineDrag m_tl_drag = TimelineDrag::None;
+    f32 m_tl_x = 0, m_tl_y = 0; // where it started
+    TimelineKey m_tl_grab{};    // Value: the dragged key, its component and handle (-1, 0, 1)
+    model::Key m_tl_key;        // and its new state
+    i32 m_tl_component = 0, m_tl_handle = 0;
+    usize m_tl_event = 0;
+    char m_event_name[64] = {};
+    model::Reference m_ref_edit; // the picture whose value is being dragged in the panel
+    bool m_ref_dragging = false;
+    // Ruler (view pixels are not kept: the points stay in the model).
+    bool m_ruler = false, m_ruler_drag = false;
+    render::Vec3 m_ruler_a{}, m_ruler_b{};
+    IBox m_modal_box{}; // R / S preview: the box being transformed
+    i32 m_xf_axis = 1;  // Object panel: exact transform of the active part
+    f32 m_xf_degrees = 90, m_xf_scale = 2;
 
     // Shift+A primitive and its "last operation" panel: changing a value redoes the primitive.
     struct LastPrimitive {
@@ -155,9 +335,78 @@ class Editor {
     u32 m_shown_doc = 0;  // the tab the outliner showed last frame
     u32 m_edit_color = 0; // palette entry in the colour editor popup
     f32 m_edit_rgb[3] = {};
+    f32 m_edit_alpha = 1, m_edit_roughness = 0.8f, m_edit_emission = 0;
     IVec3 m_offset_edit{}; // properties: the offset being dragged
     u32 m_offset_part = 0;
     bool m_offset_dragging = false;
+    bool m_mod_drag = false; // properties: the modifier parameter being dragged
+    u32 m_mod_doc = 0, m_mod_part = 0, m_mod_id = 0;
+    usize m_mod_param = 0;
+    model::ParamValue m_mod_value;
+
+    // Keys (E2.4): the keymap, its file and the key being rebound in Settings > Keys.
+    // Autosave and crash recovery (E2.5, autosave.h).
+    Autosave m_autosave;
+    int m_autosave_min = 2; // minutes between copies, 0: off (kept in the settings)
+    std::vector<RecoveryItem> m_recovery;
+    bool m_open_recovery = false;
+
+    Keymap m_keymap;
+    std::string m_keymap_path;
+    Action m_capture_action = Action::None;
+    u32 m_capture_slot = 0;
+    char m_keys_filter[64] = {};
+    std::string m_hint_buf;
+    bool m_cmd_tooltips = true; // tooltips name the command an item runs (Blender's Python tooltips)
+    const platform::WindowEvents* m_frame_ev = nullptr; // input of the current frame (inside frame())
+
+    // Shift+R: what the last discrete action did. Brush strokes and selection clicks do not count.
+    struct RepeatOp {
+        enum Kind : u8 { None, Command, MoveParts, DuplicateMove };
+        Kind kind = None;
+        std::string name, params; // Command
+        IVec3 delta{};            // MoveParts, DuplicateMove
+    };
+    RepeatOp m_repeat;
+    u32 m_repeat_depth = 0;        // inside repeat_last: do not record
+    bool m_force_repeat = false;   // the next successful run() is repeatable whatever it is (F3)
+    bool m_duplicate_move = false; // the current modal move follows Shift+D
+
+    // F3: search over the actions of the current mode and every engine command.
+    bool m_open_search = false;
+    bool m_search_focus = false;
+    char m_search_buf[128] = {};
+    i32 m_search_sel = 0;
+    std::vector<std::string> m_recent; // "a:<action id>" / "c:<command>", newest first, at most 8
+    // The command form: fields built from the command's JSON Schema.
+    struct FormField {
+        enum Type : u8 { Int, Number, Bool, Enum, String, Auto, IntVec, NumVec, Json };
+        std::string name, description;
+        Type type = Auto;
+        bool required = false, use = false;
+        bool has_min = false, has_max = false;
+        f64 min = 0, max = 0;
+        i64 i = 0;
+        f64 f = 0;
+        bool b = false;
+        i32 choice = 0;
+        i32 count = 0; // vectors: 2..4 components
+        i32 iv[4] = {};
+        f32 fv[4] = {};
+        std::vector<std::string> options;
+        std::vector<char> text; // String, Auto, Json (NUL-terminated, fixed capacity)
+    };
+    struct CommandForm {
+        bool open = false;
+        bool focus = false;
+        std::string name, doc, kind;
+        bool raw = false; // no usable "properties": the params are edited as JSON text
+        std::vector<FormField> fields;
+        std::vector<char> raw_text;
+        std::string result;
+        bool result_error = false;
+    };
+    CommandForm m_form;
 
     Pending m_pending = Pending::None;
     u32 m_pending_doc = 0;
@@ -179,8 +428,10 @@ class Editor {
     std::string m_title_tools;
     std::string m_title_outliner, m_title_properties, m_title_palette, m_title_history, m_title_settings,
         m_title_about;
+    std::string m_title_form, m_title_timeline;
     std::string m_language_setting = "ru";
     f32 m_scale_setting = 1.0f;
+    std::string m_theme_setting = "dark";
 };
 
 } // namespace vf::editor

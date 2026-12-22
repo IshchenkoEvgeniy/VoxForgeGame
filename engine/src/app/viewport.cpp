@@ -1,6 +1,9 @@
 #include "app/viewport.h"
 
 #include "app/engine.h"
+#include "core/log.h"
+#include "model/evaluate.h"
+#include "platform/platform.h"
 #include "platform/window.h"
 #include "render/renderer.h"
 #include "voxel/raycast.h"
@@ -109,51 +112,223 @@ bool ViewProjector::project(render::Vec3 p, f32* x, f32* y) const {
     return true;
 }
 
-ViewportHit viewport_pick(const VfEngine& e, render::Vec3 origin, render::Vec3 dir, u32 only_part) {
+bool viewport_shows(const VfEngine& e, u32 part) {
+    return e.view.local.empty() ||
+           std::find(e.view.local.begin(), e.view.local.end(), part) != e.view.local.end();
+}
+
+void model_instances(const model::Model& m, const model::Pose* pose, const model::Clip* clip, f32 frame,
+                     std::vector<render::PartInstance>* out) {
+    std::vector<model::Affine> bones;
+    if (pose) {
+        model::bone_matrices(m.rig, *pose, &bones);
+    }
+    for (const model::Part& p : m.parts) {
+        if (!model::part_visible(p, clip, frame)) {
+            continue;
+        }
+        render::PartInstance in;
+        in.part = p.id;
+        const u32 bone = pose ? model::part_bone(m, p) : 0;
+        for (usize i = 0; bone != 0 && i < bones.size(); ++i) {
+            if (m.rig.bones[i].id == bone) {
+                in.transform = bones[i];
+            }
+        }
+        out->push_back(in);
+    }
+}
+
+void viewport_play(VfEngine& e, bool play) {
+    const model::Document* d = e.models.active();
+    const model::Clip* c = d ? d->model.rig.find_clip(d->clip) : nullptr;
+    e.view.playing = play && c;
+    if (e.view.playing) {
+        e.view.play_ns = platform::now_ns();
+        const bool ended = c->loop == model::Loop::Once && d->frame >= static_cast<f32>(c->length);
+        e.view.play_from = ended ? 0.0 : static_cast<f64>(d->frame) / static_cast<f64>(c->fps);
+    }
+}
+
+namespace {
+
+// The shown clip advances with real time.
+void advance_clip(VfEngine& e, model::Document& d) {
+    const model::Clip* c = d.model.rig.find_clip(d.clip);
+    if (!c) {
+        e.view.playing = false;
+        return;
+    }
+    const f64 t = e.view.play_from + static_cast<f64>(platform::now_ns() - e.view.play_ns) / 1e9;
+    model::show_clip(d, d.clip, model::clip_frame(*c, t));
+    if (c->loop == model::Loop::Once && d.frame >= static_cast<f32>(c->length)) {
+        e.view.playing = false;
+    }
+}
+
+// What the viewport shows of one frame of the clip.
+void add_instances(const VfEngine& e, const model::Document& d, const model::Pose& pose, f32 frame,
+                   const f32* ghost, std::vector<render::PartInstance>* out) {
+    const usize first = out->size();
+    model_instances(d.model, e.view.pose ? &pose : nullptr,
+                    e.view.pose ? d.model.rig.find_clip(d.clip) : nullptr, frame, out);
+    out->erase(std::remove_if(out->begin() + static_cast<std::ptrdiff_t>(first), out->end(),
+                              [&](const render::PartInstance& in) { return !viewport_shows(e, in.part); }),
+               out->end());
+    for (usize i = first; ghost && i < out->size(); ++i) {
+        (*out)[i].ghost = true;
+        std::copy(ghost, ghost + 4, (*out)[i].tint);
+    }
+}
+
+void add_ghosts(const VfEngine& e, const model::Document& d, std::vector<render::PartInstance>* out) {
+    const model::Clip* c = d.model.rig.find_clip(d.clip);
+    if (!c || !e.view.pose || e.view.playing) {
+        return;
+    }
+    for (const i32 side : {-1, 1}) {
+        const i32 count = side < 0 ? e.view.onion_before : e.view.onion_after;
+        for (i32 k = count; k >= 1; --k) { // far ones first
+            f32 frame = d.frame + static_cast<f32>(side * k * e.view.onion_step);
+            const f32 len = static_cast<f32>(c->length);
+            if (c->loop == model::Loop::Loop) {
+                frame = frame - std::floor(frame / len) * len;
+            } else if (frame < 0 || frame > len) {
+                continue;
+            }
+            model::Pose pose;
+            model::apply_clip(*c, frame, &pose);
+            const f32 a = 0.35f * static_cast<f32>(count - k + 1) / static_cast<f32>(count);
+            const f32 tint[4] = {side < 0 ? 0.95f : 0.3f, side < 0 ? 0.4f : 0.85f, side < 0 ? 0.35f : 0.45f,
+                                 a};
+            add_instances(e, d, pose, frame, tint, out);
+        }
+    }
+}
+
+void add_pictures(VfEngine& e, const model::Document& d, render::Scene* s) {
+    constexpr i32 kMaxSide = 1024;
+    std::vector<ViewState::PictureFile>& files = e.view.pictures;
+    // Pictures of a closed model or a changed path are read again when shown next time.
+    std::erase_if(files, [&](const ViewState::PictureFile& f) {
+        return f.doc != d.id || std::none_of(d.model.references.begin(), d.model.references.end(),
+                                             [&](const model::Reference& r) { return r.path == f.path; });
+    });
+    for (const model::Reference& r : d.model.references) {
+        if (std::any_of(files.begin(), files.end(),
+                        [&](const ViewState::PictureFile& f) { return f.path == r.path; })) {
+            continue;
+        }
+        ViewState::PictureFile f;
+        f.key = e.view.next_picture_key++;
+        f.doc = d.id;
+        f.path = r.path;
+        std::string error;
+        f.ok = model::load_image(r.path, &f.image, &error);
+        if (!f.ok) {
+            VF_WARN("view", "reference '{}': {}", r.name, error); // once: the entry stays
+        } else if (const i32 side = std::max(f.image.width, f.image.height); side > kMaxSide) {
+            f.image = model::resize_image(f.image, std::max(1, f.image.width * kMaxSide / side),
+                                          std::max(1, f.image.height * kMaxSide / side));
+        }
+        files.push_back(std::move(f));
+    }
+    for (const model::Reference& r : d.model.references) {
+        for (const ViewState::PictureFile& f : files) {
+            if (!f.ok || !r.visible || f.path != r.path) {
+                continue;
+            }
+            // As seen from +X, +Y (top) or +Z (front).
+            constexpr f32 kRight[3][3] = {{0, 0, -1}, {1, 0, 0}, {1, 0, 0}};
+            constexpr f32 kDown[3][3] = {{0, -1, 0}, {0, 0, 1}, {0, -1, 0}};
+            const f32 h = r.width * static_cast<f32>(f.image.height) / static_cast<f32>(f.image.width);
+            render::Picture p;
+            p.key = f.key;
+            p.image = &f.image;
+            p.opacity = r.opacity;
+            for (usize i = 0; i < 3; ++i) {
+                p.right[i] = kRight[r.axis][i] * r.width * (r.flip ? -1.0f : 1.0f);
+                p.down[i] = kDown[r.axis][i] * h;
+                p.corner[i] = r.center[i] - (p.right[i] + p.down[i]) * 0.5f;
+            }
+            s->pictures.push_back(p);
+        }
+    }
+}
+
+} // namespace
+
+ViewportHit viewport_pick(const VfEngine& e, render::Vec3 origin, render::Vec3 dir, u32 only_part,
+                          u32 source_part) {
     ViewportHit best;
     const model::Document* d = e.models.active();
     if (!d) {
         return best;
     }
-    for (const model::Part& part : d->model.parts) {
-        if (!part.visible || (only_part != 0 && part.id != only_part)) {
+    std::vector<render::PartInstance> shown;
+    add_instances(e, *d, d->pose, d->frame, nullptr, &shown);
+    for (const render::PartInstance& in : shown) {
+        const model::Part& part = *d->model.find_part(in.part);
+        if (only_part != 0 && part.id != only_part) {
             continue;
         }
-        const f32 o[3] = {origin.x - static_cast<f32>(part.offset.x),
-                          origin.y - static_cast<f32>(part.offset.y),
-                          origin.z - static_cast<f32>(part.offset.z)};
-        const f32 dv[3] = {dir.x, dir.y, dir.z};
+        // The ray goes into the part's own space; t stays the same along it.
+        const model::Affine inv = in.transform.identity() ? in.transform : model::inverse(in.transform);
+        const model::Vec3 po = inv.point({origin.x, origin.y, origin.z}),
+                          pd = inv.vector({dir.x, dir.y, dir.z});
+        const f32 o[3] = {po[0] - static_cast<f32>(part.offset.x), po[1] - static_cast<f32>(part.offset.y),
+                          po[2] - static_cast<f32>(part.offset.z)};
+        const f32 dv[3] = {pd[0], pd[1], pd[2]};
         IBox clip;
         if (e.view.clip) {
             clip = {e.view.clip_box.min - part.offset, e.view.clip_box.max - part.offset};
         }
         voxel::RayHit hit;
-        if (voxel::raycast(part.volume, o, dv, 1e7f, e.view.clip ? &clip : nullptr, &hit) &&
-            (!best.hit || hit.t < best.t)) {
+        const bool found = voxel::raycast(part.id == source_part ? part.volume : part.shown(), o, dv, 1e7f,
+                                          e.view.clip ? &clip : nullptr, &hit);
+        // Along the normalised ray: back to model units if the bone scales the part.
+        const f32 len = std::sqrt(pd[0] * pd[0] + pd[1] * pd[1] + pd[2] * pd[2]);
+        const f32 t = found ? hit.t * render::length(dir) / len : 0.0f;
+        if (found && (!best.hit || t < best.t)) {
             best.hit = true;
             best.voxel = hit.voxel + part.offset;
             best.normal = hit.normal;
             best.value = hit.value;
-            best.t = hit.t;
+            best.t = t;
             best.part = &part;
         }
     }
     return best;
 }
-render::Scene viewport_scene(VfEngine& e) {
+
+render::Scene viewport_scene(VfEngine& e, bool evaluate) {
     render::Scene s;
     model::Document* d = e.models.active();
+    if (d && evaluate) {
+        model::evaluate(d->model, &e.jobs);
+    }
     if (d && e.view.framed_doc != d->id) {
         viewport_frame_model(e);
         if (!d->model.bounds().empty()) { // an empty model is fitted again once it has voxels
             e.view.framed_doc = d->id;
         }
     }
+    if (d) {
+        if (e.view.playing) {
+            advance_clip(e, *d);
+        }
+        std::erase_if(e.view.local, [&](u32 id) { return !d->model.find_part(id); });
+        add_instances(e, *d, d->pose, d->frame, nullptr, &s.instances);
+        add_ghosts(e, *d, &s.instances);
+        add_pictures(e, *d, &s);
+    }
     s.camera = e.view.camera;
     s.model = d ? &d->model : nullptr;
     s.doc = d ? d->id : 0;
     s.grid = e.view.grid;
     s.ao = e.view.ao;
+    s.xray = e.view.xray;
+    s.light = e.view.light;
     s.clip = e.view.clip;
     s.clip_min = e.view.clip_box.min;
     s.clip_max = e.view.clip_box.max;
@@ -161,9 +336,9 @@ render::Scene viewport_scene(VfEngine& e) {
     s.rect_y = e.view.rect_y;
     s.rect_w = e.view.rect_w;
     s.rect_h = e.view.rect_h;
-    if (d && e.view.selection && d->selection.count() > 0) {
+    if (d && e.view.selection && !e.view.pose && d->selection.count() > 0) {
         const model::Part* part = d->model.find_part(d->selection.part);
-        if (part && part->visible) {
+        if (part && part->visible && viewport_shows(e, part->id)) {
             s.selection = &d->selection.mask;
             s.selection_offset = part->offset;
             s.selection_key = (d->id << 16) ^ part->id;

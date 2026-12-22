@@ -295,6 +295,7 @@ int run_loop(VfEngine& e) {
                 }
             }
         }
+        poll_world_save(e, false);
         if (rpc_on) {
             rpc::process_requests(e, e.rpc, kMaxRpcRequestsPerFrame); // between ticks
             update_time_resource(e);
@@ -334,7 +335,9 @@ int run_loop(VfEngine& e) {
                 e.editor->frame(e, events); // panels, hotkeys; the viewport gets the rest of the input
                 overlay = e.editor->overlay();
             }
-            render::Scene scene = viewport_scene(e);
+            model::Document* shown = e.models.active();
+            e.modifiers.update(shown ? &shown->model : nullptr, shown ? shown->id : 0, e.jobs);
+            render::Scene scene = viewport_scene(e, false);
             if (!e.renderer->frame(scene, e.editor ? &overlay : nullptr)) {
                 platform::sleep_ns(kRpcPollNs); // minimised: nothing to draw, don't spin
             }
@@ -381,6 +384,7 @@ void run_tick(VfEngine& e) {
     update_time_resource(e);
     e.events.begin_tick(e.tick); // events live two ticks
     apply_pending_commands(e);
+    e.voxels.streamer.tick(e.voxels.world, e.jobs); // chunks come and go only here
     for (VfPhaseId phase : kPhases) {
         // Includes the sync point: structural changes of the phase become visible to the next one.
         e.systems.run_phase(e, phase, e.tick, e.dt);
@@ -456,7 +460,11 @@ int engine_run() {
     }
 
     int exit_code = 0;
-    if (!args.headless) {
+    if (!load_voxel_content(e, args.content)) {
+        VF_ERROR("engine", "content packs have errors (see above)");
+        exit_code = 2;
+    }
+    if (exit_code == 0 && !args.headless) {
         e.window = platform::window_create("VoxForge", 1280, 720, &error);
         if (!e.window) {
             VF_ERROR("engine", "cannot create window: {}", error);
@@ -493,6 +501,8 @@ int engine_run() {
     }
 
     stop_rpc(e);
+    e.voxels.streamer.restart(e.jobs); // no chunk job outlives the engine
+    poll_world_save(e, true);          // a background save is finished, never cut off
     e.game.unload(e);
     e.journal.close();
     if (e.editor) {

@@ -1,0 +1,340 @@
+// Native tests of terrain generation and streaming (phase 4, W5): determinism of noise, chunks and
+// ticks, recipe errors, seams between chunks, parking of edited chunks, saves with a generator.
+#include "core/noise.h"
+#include "platform/platform.h"
+#include "test.h"
+#include "world/voxel_content.h"
+#include "world/world_save.h"
+#include "worldgen/streamer.h"
+#include "worldgen/terrain.h"
+
+#include <algorithm>
+#include <string>
+#include <vector>
+
+using namespace vf;
+using namespace vf::world;
+using namespace vf::noise;
+using namespace vf::worldgen;
+
+namespace {
+
+struct Content {
+    VoxelRegistry registry;
+    std::vector<Terrain> terrains;
+    std::vector<std::string> errors;
+    bool ok = false;
+
+    explicit Content(const char* worldgen_text = nullptr) {
+        ContentPack pack;
+        std::string error;
+        if (!read_content_pack("engine/tests/content/core", &pack, &error)) {
+            errors.push_back(error);
+            return;
+        }
+        if (worldgen_text) {
+            pack.worldgen = {{"w.toml", worldgen_text}};
+        }
+        const ContentPack packs[] = {std::move(pack)};
+        ok =
+            load_voxel_types(packs, &registry, &errors) && load_terrains(packs, registry, &terrains, &errors);
+    }
+    const Terrain& get(std::string_view name) const {
+        return *std::find_if(terrains.begin(), terrains.end(),
+                             [&](const Terrain& t) { return t.name == name; });
+    }
+};
+
+bool has_error(const Content& c, std::string_view part) {
+    return std::any_of(c.errors.begin(), c.errors.end(),
+                       [&](const std::string& e) { return e.find(part) != std::string::npos; });
+}
+
+void test_noise(vf::test::Runner& t) {
+    VF_CHECK(t, floor_div(-1, 8) == -1 && floor_div(-8, 8) == -1 && floor_div(-9, 8) == -2 &&
+                    floor_div(7, 8) == 0);
+    i32 lo = 0, hi = 0, step2 = 0, step3 = 0;
+    for (i32 i = -20000; i < 20000; ++i) {
+        const i32 a = noise2(7, i, i / 3, 64), b = noise3(7, i, i / 5, -i / 7, 64);
+        lo = std::min({lo, a, b});
+        hi = std::max({hi, a, b});
+        step2 = std::max(step2, std::abs(a - noise2(7, i + 1, i / 3, 64)));
+        step3 = std::max(step3, std::abs(b - noise3(7, i + 1, i / 5, -i / 7, 64)));
+    }
+    VF_CHECK(t, lo >= -kOne && hi <= kOne && lo < -kOne / 2 && hi > kOne / 2);
+    VF_CHECK(t, step2 < kOne / 10 && step3 < kOne / 10); // smooth, also across cells and zero
+    VF_CHECK(t, noise2(7, 64, -128, 64) == 0 && noise3(7, 64, 0, -128, 64) == 0);
+    VF_CHECK(t, noise2(7, 10, 10, 64) != noise2(8, 10, 10, 64));
+    // Far away: no overflow.
+    const i32 far_value = fractal2(7, (1 << 24) - 1, -(1 << 24), 65536, 8);
+    VF_CHECK(t, far_value >= -kOne && far_value <= kOne);
+}
+
+void test_recipes(vf::test::Runner& t) {
+    const Content good;
+    VF_CHECK(t, good.ok && good.terrains.size() == 2 && good.terrains[0].name == "core:flat");
+    VF_CHECK(t, good.get("core:hills").fingerprint != good.get("core:flat").fingerprint);
+
+    const Content bad(R"([a]
+rock = "core:nothing"
+height = { base = 1, scale = 1 }
+colour = 3
+
+[b]
+rock = "core:granite"
+veins = [{ state = "core:basalt", radius = [3, 40], y = [0, 10] }]
+)");
+    VF_CHECK(t, !bad.ok && bad.terrains.empty());
+    VF_CHECK(t,
+             has_error(bad, "w.toml:2: ") && has_error(bad, "w.toml:3: 'scale' expects an integer 2..65536"));
+    VF_CHECK(t, has_error(bad, "w.toml:4: unknown key 'colour'"));
+    VF_CHECK(t, has_error(bad, "missing 'height'") && has_error(bad, "'radius' expects [low, high]"));
+
+    const Content changed("[hills]\nrock = \"core:granite\"\nheight = { base = 41 }\n");
+    VF_CHECK(t, changed.ok && changed.terrains[0].fingerprint != good.get("core:hills").fingerprint);
+}
+
+void test_terrain(vf::test::Runner& t) {
+    const Content c;
+    const Terrain& hills = c.get("core:hills");
+    const ChannelRegistry channels;
+    VoxelState granite = 0, grass = 0, water = 0;
+    std::string error;
+    VF_CHECK(t, c.registry.find_state("core:granite", &granite, &error) &&
+                    c.registry.find_state("core:log", &grass, &error) &&
+                    c.registry.find_state("core:lamp", &water, &error));
+
+    // Four chunks up and down, 6 x 6: any order gives the same world.
+    VoxelWorld a(channels), b(channels), other(channels);
+    std::vector<IVec3> coords;
+    for (i32 i = 0; i < 6 * 6 * 6; ++i) {
+        coords.push_back({i % 6 - 3, i / 36 - 2, i / 6 % 6 - 3});
+    }
+    bool ok = true;
+    for (usize i = 0; i < coords.size(); ++i) {
+        ok = ok && a.insert_chunk(generate_chunk(hills, 1, channels, coords[i]));
+        ok = ok && b.insert_chunk(generate_chunk(hills, 1, channels, coords[coords.size() - 1 - i]));
+        ok = ok && other.insert_chunk(generate_chunk(hills, 2, channels, coords[i]));
+    }
+    VF_CHECK(t, ok && a.hash() == b.hash() && a.hash() != other.hash());
+    // Changes of this value change every existing world: raise kTerrainVersion then.
+    VF_CHECK(t, a.hash() == 0xEAD9181CC3C6855Eull);
+
+    // Surface, fluid and air are where the height says.
+    u32 wrong = 0, columns_under_water = 0, caves = 0;
+    for (i32 z = -96; z < 96; z += 3) {
+        for (i32 x = -96; x < 96; x += 3) {
+            const i32 h = terrain_height(hills, 1, x, z);
+            u32 v = 0;
+            for (i32 y = -64; y < 128; ++y) {
+                (void)a.get({x, y, z}, kBlocks, &v);
+                if (y >= h) {
+                    wrong += v != (y < 32 ? water : kAir);
+                } else if (v == kAir) {
+                    ++caves;
+                    wrong += h < 32 && y >= h - 8; // the sea does not leak
+                } else {
+                    wrong += v == water || (y == h - 1) != (v == grass);
+                }
+            }
+            columns_under_water += h < 32;
+        }
+    }
+    VF_CHECK(t, wrong == 0);
+    VF_CHECK(t, columns_under_water > 0 && caves > 100);
+
+    // No seams: as many voxels change across a chunk border as across the planes next to it.
+    const auto changes = [&](int axis, i32 at) { // between the planes at - 1 and at
+        u32 n = 0;
+        for (i32 i = 0; i < 64 * 64; ++i) {
+            const i32 u = i % 64 - 32, w = i / 64 - 64;
+            const IVec3 q = axis == 0 ? IVec3{at, w, u} : axis == 1 ? IVec3{u, at, w} : IVec3{u, w, at};
+            const IVec3 p = q - IVec3{axis == 0, axis == 1, axis == 2};
+            u32 x = 0, y = 0;
+            n += !a.get(p, kBlocks, &x) || !a.get(q, kBlocks, &y) || x != y;
+        }
+        return n;
+    };
+    for (int axis = 0; axis < 3; ++axis) {
+        for (const i32 at : {-32, 0}) {
+            u32 near = 0;
+            for (const i32 d : {-2, -1, 1, 2}) {
+                near = std::max(near, changes(axis, at + d));
+            }
+            VF_CHECK(t, near > 0 && changes(axis, at) <= near * 2);
+        }
+    }
+}
+
+struct Rig {
+    const Content& content;
+    ChannelRegistry channels;
+    VoxelWorld world{channels};
+    jobs::Pool pool;
+    Streamer streamer;
+    std::string error;
+
+    Rig(const Content& c, u32 threads, const char* terrain = "core:hills") : content(c) {
+        pool.start(threads);
+        streamer.set_generator(terrain ? &c.get(terrain) : nullptr, 5, pool);
+    }
+    ~Rig() { streamer.restart(pool); }
+    bool source(const char* name, IVec3 pos, i32 radius, i32 height) {
+        return streamer.set_source({name, pos, radius, height}, &error);
+    }
+    bool settle() {
+        for (int i = 0; i < 2000; ++i) {
+            streamer.tick(world, pool);
+            if (streamer.idle() && i > 64) { // unloading needs a few ticks more
+                return true;
+            }
+        }
+        return false;
+    }
+};
+
+// Everything that a tick can see: which chunks are loaded and what they hold.
+u64 loaded_hash(const VoxelWorld& w) {
+    u64 h = w.hash(w.chunk_count());
+    for (const ChunkHandle c : w.sorted_chunks()) {
+        const IVec3 p = w.resolve(c)->coord();
+        h = hash3(h, p.x, p.y, p.z);
+    }
+    return h;
+}
+
+void test_streaming_threads(vf::test::Runner& t) {
+    const Content c;
+    std::vector<u64> expected;
+    for (const u32 threads : {1u, 4u, 8u}) {
+        Rig r(c, threads);
+        std::vector<u64> seen;
+        for (i32 tick = 0; tick < 120; ++tick) {
+            const i32 x = tick * 11 + (tick >= 20 ? 3000 : 0); // a jump while chunks are in flight
+            VF_CHECK(t, r.source("a", {x, 40, -tick * 5}, 4, 2));
+            if (tick == 30) {
+                VF_CHECK(t, r.source("b", {-300, 0, 200}, 3, 1));
+            }
+            if (tick == 70) {
+                VF_CHECK(t, r.streamer.remove_source("b"));
+            }
+            if (tick % 7 == 0) { // edits what is there; some of it is parked later
+                (void)r.world.fill_box({{x - 20, 0, 0}, {x + 20, 50, 9}}, kBlocks, 2);
+            }
+            r.streamer.tick(r.world, r.pool);
+            seen.push_back(loaded_hash(r.world));
+        }
+        VF_CHECK(t, r.streamer.stats().cancelled > 0 && r.streamer.stats().unloaded > 0);
+        VF_CHECK(t, r.streamer.stats().parked > 0);
+        if (expected.empty()) {
+            expected = seen;
+        }
+        VF_CHECK(t, seen == expected);
+    }
+}
+
+void test_streaming(vf::test::Runner& t) {
+    const Content c;
+    Rig r(c, 4);
+    r.streamer.tick(r.world, r.pool);
+    VF_CHECK(t, r.world.chunk_count() == 0 && r.streamer.idle()); // nobody is interested
+
+    VF_CHECK(t, r.source("cam", {0, 0, 0}, 3, 1));
+    r.streamer.tick(r.world, r.pool);
+    VF_CHECK(t, r.streamer.in_flight() == kLoadsPerTick && r.world.chunk_count() == 0);
+    for (u32 i = 0; i < kLatency; ++i) {
+        r.streamer.tick(r.world, r.pool);
+    }
+    VF_CHECK(t, r.world.chunk_count() == kLoadsPerTick && r.world.find_chunk({0, 0, 0}).valid());
+    VF_CHECK(t, r.settle() && r.world.chunk_count() == 29 * 3); // 29 columns in radius 3
+
+    // An edited chunk survives being out of interest; a generated one is made anew.
+    const u64 before = r.world.hash();
+    VF_CHECK(t, r.world.set({1, 1, 1}, kBlocks, 3));
+    const u64 edited = r.world.hash();
+    VF_CHECK(t, edited != before && r.source("cam", {3200, 0, 0}, 3, 1) && r.settle());
+    VF_CHECK(t, r.world.parked_count() == 1 && r.world.chunk_count() == 29 * 3);
+    u32 v = 0;
+    VF_CHECK(t, !r.world.get({1, 1, 1}, kBlocks, &v) && !r.world.set({1, 1, 1}, kBlocks, 1));
+    VF_CHECK(t, r.source("cam", {0, 0, 0}, 3, 1) && r.settle());
+    VF_CHECK(t, r.world.parked_count() == 0 && r.world.hash() == edited);
+
+    // Commands: a box at once, creation over a parked chunk brings it back.
+    VF_CHECK(t, r.streamer.load_box(r.world, r.pool, {{0, 0, 0}, {5, 0, 0}}) == 2);
+    r.world.park_chunk(r.world.find_chunk({0, 0, 0}));
+    VF_CHECK(t, r.world.create_chunk({0, 0, 0}).valid() && r.world.get({1, 1, 1}, kBlocks, &v) && v == 3);
+
+    // Hysteresis: a step to the next chunk unloads nothing.
+    const u64 unloaded = r.streamer.stats().unloaded;
+    VF_CHECK(t, r.source("cam", {32, 0, 0}, 3, 1) && r.settle() && r.streamer.stats().unloaded == unloaded);
+
+    VF_CHECK(t, !r.source("big", {0, 0, 0}, 64, 64) && r.error.find("the limit is") != std::string::npos);
+    VF_CHECK(t, r.streamer.sources().size() == 1 && !r.streamer.remove_source("big"));
+    // Above and below the world there is nothing to load.
+    VF_CHECK(t, r.source("cam", {0, 1023, 0}, 0, 3) && r.settle());
+    VF_CHECK(t, r.world.find_chunk({0, 31, 0}).valid() && !r.world.find_chunk({0, 32, 0}).valid());
+}
+
+void test_save(vf::test::Runner& t) {
+    const Content c;
+    Rig r(c, 4);
+    const std::string dir = platform::temp_dir() + "vf_worldgen_" + std::to_string(platform::process_id());
+    VF_CHECK(t, r.source("cam", {0, 40, 0}, 3, 1) && r.settle());
+    VF_CHECK(t, take_snapshot(r.world, true).chunks.empty()); // nothing was edited
+    VF_CHECK(t, r.world.set({5, 40, 5}, kBlocks, 3));
+    VF_CHECK(t, r.world.fill_box({{64, 32, 0}, {95, 63, 31}}, kBlocks, kAir)); // dug out completely
+    r.world.park_chunk(r.world.find_chunk({0, 1, 0}));
+
+    SaveRequest q;
+    q.dir = dir;
+    q.registry = &c.registry;
+    q.meta.name = "g";
+    q.meta.generator = {"core:hills", 5, c.get("core:hills").fingerprint};
+    SaveResult saved;
+    const WorldSnapshot s = take_snapshot(r.world, true);
+    VF_CHECK(t, s.chunks.size() == 2 && write_save(q, s, &r.pool, &saved, &r.error)); // the parked one too
+    VF_CHECK(t, take_snapshot(r.world, false).chunks.empty());
+    mark_unsaved(r.world, s);
+    VF_CHECK(t, r.world.find_any({0, 1, 0})->unsaved());
+
+    Rig copy(c, 4);
+    LoadedWorld loaded;
+    const DecodeContext ctx{&c.registry, &copy.channels, false};
+    VF_CHECK(t, read_save(dir, ctx, copy.world.height(), nullptr, &loaded, &copy.error));
+    VF_CHECK(t, loaded.manifest.generator.terrain == "core:hills" && loaded.manifest.generator.seed == 5 &&
+                    loaded.manifest.generator.fingerprint == q.meta.generator.fingerprint);
+    for (auto& chunk : loaded.chunks) {
+        VF_CHECK(t, chunk->modified() && !chunk->unsaved() && copy.world.insert_chunk(std::move(chunk)));
+    }
+    VF_CHECK(t, copy.source("cam", {0, 40, 0}, 3, 1) && copy.settle());
+    (void)r.world.unpark_chunk({0, 1, 0});
+    VF_CHECK(t, loaded_hash(copy.world) == loaded_hash(r.world));
+
+    SaveManifest m;
+    VF_CHECK(t, !manifest_from_toml("format = 1\nname = \"a\"\nseed = \"1\"\ntick = 0\ngeneration = 1\n"
+                                    "regions = []\n[generator]\nterrain = \"core:hills\"\nseed = 5\n",
+                                    "m", &m, &r.error));
+    for (const std::string& f : platform::dir_list(dir + "/regions")) {
+        (void)platform::file_delete(dir + "/regions/" + f);
+    }
+    (void)platform::file_delete(dir + "/world.toml");
+    (void)platform::dir_remove_empty(dir + "/regions");
+    (void)platform::dir_remove_empty(dir);
+}
+
+} // namespace
+
+void run_worldgen_tests(vf::test::Runner& t) {
+    t.begin("worldgen: noise");
+    test_noise(t);
+    t.begin("worldgen: recipes");
+    test_recipes(t);
+    t.begin("worldgen: terrain");
+    test_terrain(t);
+    t.begin("worldgen: streaming threads");
+    test_streaming_threads(t);
+    t.begin("worldgen: streaming");
+    test_streaming(t);
+    t.begin("worldgen: save");
+    test_save(t);
+}

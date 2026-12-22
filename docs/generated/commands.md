@@ -25,36 +25,75 @@
 | [`mem.stats`](#memstats) | query | engine | Live bytes and allocations per memory tag. |
 | [`model.activate`](#modelactivate) | command | engine | Makes a model the default target of model.* commands. |
 | [`model.ascii_slice`](#modelascii_slice) | query | engine | One layer of the model as text: a character per voxel ('.' empty, legend maps characters to colours). Axis z reads like the front view, x like the right view, y like the top view. |
+| [`model.bone.add`](#modelboneadd) | command | engine | Adds a bone: `head` is the joint, `tail` only shows where the bone points (model coordinates, voxels; fractions allowed). `parts` follow the bone; a part without a bone follows its parent part. At rest a bone has the axes of the model. |
+| [`model.bone.list`](#modelbonelist) | query | engine | Bones of the skeleton with the parts that follow each. |
+| [`model.bone.remove`](#modelboneremove) | command | engine | Removes a bone and its keys; its children and parts go to its parent. |
+| [`model.bone.set`](#modelboneset) | command | engine | Changes a bone; a new `head` moves the whole bone unless `tail` is given. `parts` replaces the list of parts that follow it. The parts stay in place: only the joint moves. |
 | [`model.brush`](#modelbrush) | command | engine | Brush stroke through points (pencil, eraser, paint brush): a sphere swept along the segments, or a cube of half-size floor(radius) stamped at every voxel step. One point = one stamp. |
+| [`model.check`](#modelcheck) | query | engine | Looks for mistakes that are hard to see: `overlaps` are parts showing different colours on the same visible face, which flickers (move the voxels into one part, or carve one of them). Hidden overlaps (joints) and parts never shown together are fine. |
+| [`model.clip.add`](#modelclipadd) | command | engine | Adds an animation clip and shows it. `from`: a copy of another clip. In a loop frame `length` is frame 0 again: put the same key on both. |
+| [`model.clip.get`](#modelclipget) | query | engine | One clip with all its keys (default: the shown one). |
+| [`model.clip.list`](#modelcliplist) | query | engine | Animation clips of the model. |
+| [`model.clip.mirror`](#modelclipmirror) | command | engine | Replaces the keys of `bones` (default: all, a flipped clip) by the mirrored keys of their counterparts (see model.pose.mirror), `offset` frames later; loops wrap around. Animate one leg, then {bones: ["leg_r"], offset: half the length} makes the other. `name`: into a new clip. |
+| [`model.clip.remove`](#modelclipremove) | command | engine | Removes a clip. |
+| [`model.clip.set`](#modelclipset) | command | engine | Changes a clip: name, fps, length, loop, events for the game ("step", "hit"). Keys stay where they are: see model.key.move. |
 | [`model.close`](#modelclose) | command | engine | Closes a model (unsaved changes are lost; the result says if there were any). |
+| [`model.color_noise`](#modelcolor_noise) | command | engine | Breaks up flat colours: spots of the given `colors`, or without them shades of each voxel's own colour (natural stone, wood, grass). |
 | [`model.copy`](#modelcopy) | command | engine | Copies the selected voxels with their colours to the clipboard (shared by all open models). |
-| [`model.export`](#modelexport) | command | engine | Exports a model to MagicaVoxel .vox: one shape per non-empty part at its place. Fails if the model uses more than 255 colours or a part exceeds 256 voxels along an axis. Lost: palette names, part parents and locks. |
+| [`model.export`](#modelexport) | command | engine | Exports a model with its modifiers applied. .glb or .gltf: glTF 2.0 for Blender and other tools (visible parts as nodes, palette texture, materials, metres). .obj: with an .mtl next to it. .vox: MagicaVoxel, one shape per part; fails above 255 colours or 256 voxels along an axis; loses palette names, part parents and locks. |
 | [`model.fill_box`](#modelfill_box) | command | engine | Fills the box min..max (inclusive corners, any order) in the part: add, remove or paint. |
 | [`model.flood_fill`](#modelflood_fill) | command | engine | Replaces the 6-connected region of voxels equal to the start voxel by `color` (empty regions too). Limited to min..max, by default the part's bounds grown by one voxel; `plane` keeps the fill in one layer. |
 | [`model.get_voxels`](#modelget_voxels) | query | engine | Voxels of the box min..max (up to 2^20): list of non-empty [x, y, z, color] or dense values. |
+| [`model.gradient`](#modelgradient) | command | engine | Recolours voxels with a gradient through `colors`: along an axis, between two points or outwards from a centre. New in-between colours are added to the palette. |
 | [`model.hash`](#modelhash) | query | engine | Deterministic hash of the model (palette, parts, voxels). Equal commands on equal files give equal hashes. |
 | [`model.history`](#modelhistory) | query | engine | Undo history: the newest `limit` steps with command, source, touched bricks and memory; `position` = number of applied steps. Old steps are evicted above the memory budget (512 MB). |
 | [`model.history.begin_group`](#modelhistorybegin_group) | command | engine | Opens a group: the editing commands until model.history.end_group become one undo step labelled `label` (the editor uses it for a brush stroke). model.recipe.record replays the commands of a group. Undo and redo are refused while a group is open. |
 | [`model.history.end_group`](#modelhistoryend_group) | command | engine | Closes the open group into one undo step. `step` = false if the group changed nothing. |
-| [`model.import`](#modelimport) | command | engine | Imports a MagicaVoxel .vox as a new model: every shape of the scene becomes a part (name from the scene, translations and rotations applied), palette indices 1..255 and materials kept. .vox is Z-up: engine (x, y, z) = vox (x, z, -y). |
+| [`model.icons`](#modelicons) | query | engine | Icons of every model file (.vfmodel.toml) of a folder, <out>/<name>.png (out default: <folder>/icons), each model at rest, fitted, by default in studio light without a background. Broken files are listed in `failed`, the others are still drawn. |
+| [`model.image`](#modelimage) | command | engine | Turns a PNG or JPEG into voxels. flat: a slab (pixel art, signs); height: columns as high as the pixel is bright; layers: the picture is a column of equal frames, top layer first. Transparent pixels are empty. An ascii_slice along `axis` shows the picture upright. |
+| [`model.import`](#modelimport) | command | engine | Imports a foreign file as a new model. .vox (MagicaVoxel): every shape of the scene becomes a part, palette and materials kept; .vox is Z-up: engine (x, y, z) = vox (x, z, -y). .gltf, .glb, .obj: the triangles are turned into voxels with their colours and textures, a part per object; skeletons and animations are ignored. |
+| [`model.key.move`](#modelkeymove) | command | engine | Moves keys in time (all keys of the clip by default): frame = (frame - around) * scale + around + shift, rounded. Keys already on the new frames are replaced. copy: the old keys stay. |
+| [`model.key.remove`](#modelkeyremove) | command | engine | Removes keys of a clip, all or none. |
+| [`model.key.set`](#modelkeyset) | command | engine | Adds or changes keys of a clip, all or none. A key of a bone: {bone, channel: location\|rotation\|scale, frame, value: [x, y, z], interp: constant\|linear\|smooth\|bezier (to the next key; default smooth), in, out: slopes per frame for bezier}; an existing key keeps what is not given. A key of a part: {part, frame, visible} (frame-by-frame animation out of parts). |
+| [`model.lathe`](#modellathe) | command | engine | Body of revolution: turns a profile of [radius, height] points around an axis (vase, column, wheel). The profile is filled to the axis; with `closed` it is an outline of its own (ring, wall with a hole). |
 | [`model.line`](#modelline) | command | engine | Draws a line from..to: radius 0 is a connected one-voxel line, radius > 0 a capsule. |
 | [`model.list`](#modellist) | query | engine | Open models with parts, voxel counts, path and dirty flag. |
+| [`model.modifier.add`](#modelmodifieradd) | command | engine | Adds a modifier to a part: mirror, array, radial, boolean, hollow, thicken, smooth, noise, twist, bend, taper, recolor. The source voxels stay as they are: editing commands change them, views, stats and export show the result. |
+| [`model.modifier.apply`](#modelmodifierapply) | command | engine | Bakes modifiers into the source voxels and removes them: the whole stack, or everything up to and including `modifier`. Disabled modifiers stay in the stack. |
+| [`model.modifier.list`](#modelmodifierlist) | query | engine | Modifier stack of a part in the order of application, with the size of the source and of the result. `error`: why a modifier is skipped now. |
+| [`model.modifier.remove`](#modelmodifierremove) | command | engine | Removes a modifier; the source voxels stay. |
+| [`model.modifier.set`](#modelmodifierset) | command | engine | Changes a modifier: the given parameters, enabled, place in the stack. |
+| [`model.modifier.types`](#modelmodifiertypes) | query | engine | Types of modifiers with their parameters, defaults and limits. |
 | [`model.new`](#modelnew) | command | engine | Creates a voxel model with one empty part "body" and makes it active. Y is up, the model faces +Z; a voxel is a palette index (0 = empty). |
 | [`model.open`](#modelopen) | command | engine | Opens a .vfmodel.toml (and its .vfmodel.bin) as a new model and makes it active. Errors name the file, line and what to fix. The result has model.hash for checking a save/open round trip. |
 | [`model.paint`](#modelpaint) | command | engine | Recolours non-empty voxels of the part (only those of colour `from`, if given) inside min..max (default: the whole part). |
 | [`model.palette.get`](#modelpaletteget) | query | engine | Palette entries (index, colour, name, material) from `offset`. |
 | [`model.palette.set`](#modelpaletteset) | command | engine | Changes palette entries or appends new ones (no index, or index = size + 1). All entries are validated before any is applied. |
 | [`model.part.add`](#modelpartadd) | command | engine | Adds an empty part (like a Blender object) and by default makes it the active part. |
+| [`model.part.duplicate`](#modelpartduplicate) | command | engine | Copies a part (default: the active part) with its voxels into a new part, moved by `offset`; the copy becomes active. Name defaults to the next free "<name>.001". |
+| [`model.part.join`](#modelpartjoin) | command | engine | Merges `parts` into `into` (default: the active part) keeping every voxel where it is in the model, then removes them (Blender Ctrl+J); voxels of later parts win where they overlap. |
 | [`model.part.list`](#modelpartlist) | query | engine | Parts with flags, offsets, voxel counts and bounds. |
 | [`model.part.remove`](#modelpartremove) | command | engine | Removes a part with its voxels; its children move to its parent. The last part cannot be removed. |
-| [`model.part.set`](#modelpartset) | command | engine | Changes a part: name, parent (0 = root), offset, visible, locked (locked parts refuse edits), active. |
+| [`model.part.separate`](#modelpartseparate) | command | engine | Moves the selected voxels out of their part into a new part at the same place (Blender P); the new part becomes active and keeps the selection. |
+| [`model.part.set`](#modelpartset) | command | engine | Changes a part: name, parent (0 = root), offset, visible, locked (locked parts refuse edits), active, bone (it follows this bone; 0: its parent's), pivot (the point it turns and scales about, part coordinates; null: none). |
+| [`model.part.transform`](#modelparttransform) | command | engine | Bakes a transform into a part's voxels: mirror, then scale, then rotate by `degrees` around `axis` (right-hand rule). Quarter turns and mirrors at scale 1 are exact; other angles and scales resample with the nearest voxel (`exact` in the result). center: auto (the part's pivot, else the joint of its bone, else the centre of its bounds), bounds, cursor (view.cursor) or a point. |
 | [`model.paste`](#modelpaste) | command | engine | Pastes the clipboard into a part at `at` (default: where it was copied from), maps colours to the palette and selects the pasted voxels. |
+| [`model.pose.get`](#modelposeget) | query | engine | The pose the viewport shows: bones out of rest, and where every joint is. |
+| [`model.pose.mirror`](#modelposemirror) | command | engine | Reflects the shown pose left to right: each bone of `bones` (default: all, a flipped pose) takes the mirrored pose of its counterpart by name (left/right, or L/R as in arm.L, R_leg); a bone without one mirrors itself. Key it with model.key.set. |
+| [`model.pose.reset`](#modelposereset) | command | engine | Puts bones (all by default) back to rest. |
+| [`model.pose.set`](#modelposeset) | command | engine | Poses bones and turns Pose view on: location (voxels), rotation (degrees, about X, then Y, then Z of the parent), scale; channels not given stay. A pose is not saved with the model: write it into a clip with model.key.set. |
 | [`model.primitive`](#modelprimitive) | command | engine | Draws a shape inscribed in the box min..max: box, ellipsoid, cylinder, cone, pyramid, torus (axis for cylinder/cone/pyramid/torus; flip puts the apex at the low end; hollow = shell thickness). |
 | [`model.projection`](#modelprojection) | query | engine | Silhouette of the model from a side as text: the nearest voxel's colour per pixel and its depth. |
 | [`model.recipe.record`](#modelreciperecord) | command | engine | Turns a model's undo history into a recipe (TOML, plain values): model.recipe.run of it gives the same model.hash. Works for models made by model.new or model.recipe.run; selection operations cannot be recorded yet. |
 | [`model.recipe.run`](#modelreciperun) | command | engine | Builds a new model from a recipe: TOML with [model] (name, voxel_size, palette), [params] and [[step]] cmd/args/repeat. In args "$p" is a parameter, "=expr" a number computed from parameters (+ - * / // % min max abs floor ceil round sqrt), "{expr}" inside strings is replaced ("leg_{i}"); repeat = n runs a step n times with i = 0..n-1. Every step is one undo step. On an error nothing stays open and the error names the line. |
+| [`model.recover`](#modelrecover) | command | engine | Opens a copy of a model (for example an editor autosave after a crash) as a new unsaved model that refers to the original path, so model.save writes over the original. 'path' empty or absent: the model had never been saved. |
 | [`model.redo`](#modelredo) | command | engine | Redoes `steps` undone changes (a new edit drops them). |
-| [`model.save`](#modelsave) | command | engine | Saves a model as <name>.vfmodel.toml (meta, palette, parts: readable text) plus <name>.vfmodel.bin (voxels, zstd) next to it. Without 'path' saves where it was opened or last saved. Equal models give byte-identical files. Paths are relative to the engine's working directory or absolute. |
+| [`model.reference.add`](#modelreferenceadd) | command | engine | Hangs a picture (PNG, JPEG) in the viewport to model after. It is not part of the model: export leaves it out. The file is read from `path` every time the model is opened. |
+| [`model.reference.list`](#modelreferencelist) | query | engine | Reference pictures of the model. |
+| [`model.reference.remove`](#modelreferenceremove) | command | engine | Removes a reference picture (the file stays). |
+| [`model.reference.set`](#modelreferenceset) | command | engine | Moves or changes a reference picture. |
+| [`model.save`](#modelsave) | command | engine | Saves a model as <name>.vfmodel.toml (meta, palette, parts: readable text) plus <name>.vfmodel.bin (voxels, zstd) next to it. Without 'path' saves where it was opened or last saved. Equal models give byte-identical files. Paths are relative to the engine's working directory or absolute. incremental: true saves the next free version instead (robot_001, robot_002, ...). |
+| [`model.sculpt`](#modelsculpt) | command | engine | Sculpts the surface with a soft brush along a stroke. draw: raise along the surface normal; clay: add a flat layer and fill dents; smooth: round off; flatten: level to the mean height; inflate: grow in all directions; grab: pull the voxels at the first point to the last one; pinch: draw towards the brush axis; crease: cut a sharp groove. Points are voxels of the surface. |
 | [`model.select`](#modelselect) | command | engine | Selects non-empty voxels of a part (default: the active part): by box (min..max), color (optionally within min..max), wand (connected from start; same_color=false: any colour), face (the flat region of exposed faces at start facing `normal`, like a click on a surface), rect / lasso (voxels whose centre is inside a rectangle or polygon in view pixels with the current camera, at any depth), all, invert, grow, shrink (one voxel layer), none. mode: replace, add, subtract, intersect. The selection is not saved and not undone. |
 | [`model.selection`](#modelselection) | query | engine | The current selection (made by a person in the editor or by model.select): part, voxel count, bounds, colours. |
 | [`model.selection.delete`](#modelselectiondelete) | command | engine | Erases the selected voxels. |
@@ -62,6 +101,7 @@
 | [`model.set_voxels`](#modelset_voxels) | command | engine | Sets single voxels: [x, y, z, color] or [x, y, z] with the top-level colour (colour 0 / "empty" erases). Batch: up to 1 000 000 per call. |
 | [`model.stats`](#modelstats) | query | engine | Size and content: voxel count, bounds, colours used with counts, bricks, memory, 6-connected components (null if the bounds exceed 2^24 voxels). |
 | [`model.transform_selection`](#modeltransform_selection) | command | engine | Moves the selected voxels: mirror along an axis, rotate by quarter turns (right-hand rule) around the selection centre, then move by an offset; copy=true keeps the originals. The selection follows. |
+| [`model.tube`](#modeltube) | command | engine | A round tube through points: pipes, ropes, horns, branches. Each point may have its own radius. |
 | [`model.undo`](#modelundo) | command | engine | Undoes the last `steps` changes of the model (each editing command is one step). |
 | [`profiler.frame_stats`](#profilerframe_stats) | query | engine | Rendering statistics: frames drawn, frame interval (mean, p99, fps; window only), CPU time to update meshes and record the last frame, its GPU time, draw calls and quads drawn, and the model's meshes (bricks, quads, bricks meshed last frame, pending, mesh time, GPU arena use). |
 | [`profiler.tick_stats`](#profilertick_stats) | query | engine | Wall-clock tick durations since the last reset (the last 4096 ticks at most): mean, p50, p99 and max in ms. reset=true starts a new window after reading. Profiling only: logic never sees wall time. |
@@ -74,12 +114,33 @@
 | [`sim.status`](#simstatus) | query | engine | Simulation state: tick, paused, speed, tick rate. |
 | [`sim.step`](#simstep) | control | engine | Pauses the simulation and runs exactly `ticks` ticks now; returns when they are done. |
 | [`systems.list`](#systemslist) | query | engine | Registered systems in execution order: phase, order, period, owner, component terms and declared resources. |
+| [`view.ascii_slice`](#viewascii_slice) | query | engine | One layer of the world as text, a character per voxel: '.' air, ' ' not loaded, the legend explains the rest. Axis y (default) is the top view, z the front view, x the right view. Another channel shows its values. Default region: all loaded chunks. |
 | [`view.camera`](#viewcamera) | control | engine | Reads or moves the viewport camera (orbit camera, Blender-style; units are model voxels, Y up, the model faces +Z). view: front\|back\|right\|left\|top\|bottom\|three_quarter\|three_quarter_back sets the direction; frame=true fits the active model; target, yaw and pitch (degrees; yaw 0 looks at the front, pitch > 0 from above), distance and ortho set the rest. Returns the camera. The viewport fits each model once when it is first shown. |
 | [`view.clip`](#viewclip) | control | engine | Section view: shows only voxels inside a box (min, max: model voxels, inclusive) or one layer (axis x\|y\|z, default y, and layer), so the inside of a model can be seen and picked; off=true shows everything. Only the view changes, never the model. Without params returns the current clip. |
-| [`view.options`](#viewoptions) | control | engine | Viewport overlays: grid (floor grid and axes, X red, Z blue) and ao (voxel ambient occlusion). Without params returns the current values. |
+| [`view.cursor`](#viewcursor) | control | engine | Reads or moves the 3D cursor: where new bones appear, a centre for model.part.transform. position (model voxels) or to: origin, part (centre of the active part), selection. |
+| [`view.options`](#viewoptions) | control | engine | Shading and overlays of the viewport. shading: solid (flat palette colours, for editing), studio (materials under a soft key light that follows the camera) or sun (materials under a sun fixed at sun [yaw, pitch]); shadows and glow of emissive voxels belong to the last two. Overlays: grid (floor grid and axes, X red, Z blue), ao (voxel ambient occlusion), xray (the model see-through, selections visible behind it), selection (tint the selected voxels) and local (Local view: show only these parts; [] shows all; the model itself does not change). Without params returns the current values. |
 | [`view.pick`](#viewpick) | query | engine | The voxel under a pixel of the viewport (x, y from the top-left; the viewport is the window, or 1280x720 headless, or width x height) or along a ray (origin, direction in model voxels): voxel, the face normal it was hit through, place (the empty cell in front of that face, where a new voxel would go), part and colour. Hidden parts and voxels outside view.clip are skipped. |
+| [`view.render`](#viewrender) | query | engine | Renders a model to a file with materials and light (shading default studio), fitted to the picture. .png: one picture; `views` directions around the model and `frames` moments of `clip` make a sprite sheet (a row per direction, a column per frame, one scale). .gif: plays `clip` (at its speed, or `frames` in total) and/or turns the model (turntable; the default without a clip). `yaw` and `pitch` (degrees) replace those of `view`. The viewport does not change; view.screenshot shows the viewport itself. |
 | [`view.screenshot`](#viewscreenshot) | query | engine | Renders the active model offscreen (works headless) to a PNG file: view=current (the viewport camera; default), a named view fitted to the model (front, back, right, left, top, bottom, three_quarter, three_quarter_back) or turntable4 (front, right, back, left from 30 degrees above, tiled 2x2). width/height per view (default 512); grid overrides the overlay. The viewport camera is not moved. window=true instead captures the editor window as it looks (viewport and interface panels; windowed engine only). |
-| [`world.hash`](#worldhash) | query | engine | Deterministic hash of the world state (saved components of all entities and game resources). Equal seeds and command journals must give equal hashes. |
+| [`view.timeline`](#viewtimeline) | control | engine | What the viewport shows of the animation: clip (id or name; 0: none) at frame (fractions between frames), play (runs in real time), pose (false: the parts at rest), onion [before, after, step]: ghosts of nearby frames. Giving a clip or a frame turns pose on. view.screenshot and view.pick see the same. Without params returns the current state. |
+| [`world.create`](#worldcreate) | command | engine | Replaces the voxel world by a new one: empty, filled on demand by a terrain (world.generate, world.interest.set). Without 'terrain' nothing is generated. Unsaved voxels are lost. |
+| [`world.create_chunks`](#worldcreate_chunks) | command | engine | Loads the chunks (32^3) that a box touches, filled with air; loaded chunks stay as they are. Voxels can be edited only in loaded chunks. At most 131072 chunks per call. |
+| [`world.fill_box`](#worldfill_box) | command | engine | Fills a box with one voxel state (or a value of another channel). Returns how many voxels changed. Fails without changes if a part of the box is not loaded. |
+| [`world.find_voxels`](#worldfind_voxels) | query | engine | Counts voxels of a type (any state) or of one exact state in a box or in the whole loaded world. Returns `count`, their `bounds` and the first `limit` positions. |
+| [`world.generate`](#worldgenerate) | command | engine | Loads the chunks (32^3) that a box touches now, from the terrain of the world; loaded chunks stay as they are. At most 131072 chunks per call. |
+| [`world.get_voxels`](#worldget_voxels) | query | engine | Voxels of a box (up to 2^18) that differ from the channel default (air), ordered by y, z, x. `loaded` is false if a part of the box is not loaded. |
+| [`world.hash`](#worldhash) | query | engine | Deterministic hash of the world state (saved components of all entities, game resources and saved voxel channels). Equal seeds and command journals must give equal hashes. |
+| [`world.interest.remove`](#worldinterestremove) | command | engine | Removes a source of interest. |
+| [`world.interest.set`](#worldinterestset) | command | engine | Adds or moves a source of interest: chunks around it are loaded while the simulation ticks, nearest first, and chunks that no source wants are unloaded (edited ones are kept aside with their contents). Without sources nothing is loaded or unloaded by itself. |
+| [`world.load`](#worldload) | command | engine | Replaces the voxels of the world by a save; on any error the running world stays. Entities, resources, tick and seed of the engine do not change. Voxel subscribers get no changes for it. |
+| [`world.raycast`](#worldraycast) | query | engine | First voxel on a ray that is neither air nor fluid, with the face the ray enters. Chunks that are not loaded count as air. |
+| [`world.save`](#worldsave) | command | engine | Saves the voxels of the world into a folder; after the first time only changed chunks are written. Without 'path' saves where the world was saved or loaded last. An interrupted save leaves the previous one intact. background: true returns at once, see world.save_status. Entities and game resources are not saved yet. |
+| [`world.save_status`](#worldsave_status) | query | engine | The folder of the world, the number of unsaved chunks, whether a background save runs and how the last save ended. |
+| [`world.set_voxels`](#worldset_voxels) | command | engine | Writes single voxels, up to 65536 per call; the last write of a voxel wins. Returns how many writes changed a voxel. Fails without changes if a voxel is not loaded. |
+| [`world.stats`](#worldstats) | query | engine | Loaded chunks and their bounds, memory, non-air voxels, edit counters and the voxel channels. |
+| [`world.stream_status`](#worldstream_status) | query | engine | Terrain and seed of the world, sources of interest, loaded, parked (edited, out of interest) and requested chunks. idle: every wanted chunk is loaded. |
+| [`world.terrains`](#worldterrains) | query | engine | Terrains of the loaded content packs (<pack>/worldgen/*.toml). |
+| [`world.voxel_types`](#worldvoxel_types) | query | engine | Voxel types of the loaded content packs with their properties, flags and slice symbols. |
 
 ## `cmd.describe`
 
@@ -290,6 +351,58 @@ One layer of the model as text: a character per voxel ('.' empty, legend maps ch
 | `model` | integer ≥ 1 | — | model id (default: the active model) |
 | `part` | any | — | part id or name; default or "*": all visible parts |
 
+## `model.bone.add`
+
+Adds a bone: `head` is the joint, `tail` only shows where the bone points (model coordinates, voxels; fractions allowed). `parts` follow the bone; a part without a bone follows its parent part. At rest a bone has the axes of the model.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `head` | array of number | **обязателен** |  |
+| `model` | integer ≥ 1 | — | model id (default: the active model) |
+| `name` | string | **обязателен** |  |
+| `parent` | any | — |  |
+| `parts` | array of any | — |  |
+| `tail` | array of number | — |  |
+
+## `model.bone.list`
+
+Bones of the skeleton with the parts that follow each.
+
+Вид: query · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `model` | integer ≥ 1 | — | model id (default: the active model) |
+
+## `model.bone.remove`
+
+Removes a bone and its keys; its children and parts go to its parent.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `bone` | any | **обязателен** |  |
+| `model` | integer ≥ 1 | — | model id (default: the active model) |
+
+## `model.bone.set`
+
+Changes a bone; a new `head` moves the whole bone unless `tail` is given. `parts` replaces the list of parts that follow it. The parts stay in place: only the joint moves.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `bone` | any | **обязателен** |  |
+| `head` | array of number | — |  |
+| `model` | integer ≥ 1 | — | model id (default: the active model) |
+| `name` | string | — |  |
+| `parent` | any | — |  |
+| `parts` | array of any | — |  |
+| `tail` | array of number | — |  |
+
 ## `model.brush`
 
 Brush stroke through points (pencil, eraser, paint brush): a sphere swept along the segments, or a cube of half-size floor(radius) stamped at every voxel step. One point = one stamp.
@@ -306,6 +419,94 @@ Brush stroke through points (pencil, eraser, paint brush): a sphere swept along 
 | `radius` | number 0..64 | `1` |  |
 | `shape` | "sphere" / "cube" | `"sphere"` |  |
 
+## `model.check`
+
+Looks for mistakes that are hard to see: `overlaps` are parts showing different colours on the same visible face, which flickers (move the voxels into one part, or carve one of them). Hidden overlaps (joints) and parts never shown together are fine.
+
+Вид: query · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `model` | integer ≥ 1 | — | model id (default: the active model) |
+
+## `model.clip.add`
+
+Adds an animation clip and shows it. `from`: a copy of another clip. In a loop frame `length` is frame 0 again: put the same key on both.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `events` | array of object | — | [{frame, name}]: replaces the whole list |
+| `fps` | number 1..240 | `24` |  |
+| `from` | any | — |  |
+| `length` | integer 1..1000000 | `24` | frames |
+| `loop` | "once" / "loop" / "pingpong" | `"loop"` |  |
+| `model` | integer ≥ 1 | — | model id (default: the active model) |
+| `name` | string | **обязателен** |  |
+
+## `model.clip.get`
+
+One clip with all its keys (default: the shown one).
+
+Вид: query · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `clip` | any | — |  |
+| `model` | integer ≥ 1 | — | model id (default: the active model) |
+
+## `model.clip.list`
+
+Animation clips of the model.
+
+Вид: query · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `model` | integer ≥ 1 | — | model id (default: the active model) |
+
+## `model.clip.mirror`
+
+Replaces the keys of `bones` (default: all, a flipped clip) by the mirrored keys of their counterparts (see model.pose.mirror), `offset` frames later; loops wrap around. Animate one leg, then {bones: ["leg_r"], offset: half the length} makes the other. `name`: into a new clip.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `bones` | array of any | — |  |
+| `clip` | any | — |  |
+| `model` | integer ≥ 1 | — | model id (default: the active model) |
+| `name` | string | — |  |
+| `offset` | integer | `0` |  |
+
+## `model.clip.remove`
+
+Removes a clip.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `clip` | any | — |  |
+| `model` | integer ≥ 1 | — | model id (default: the active model) |
+
+## `model.clip.set`
+
+Changes a clip: name, fps, length, loop, events for the game ("step", "hit"). Keys stay where they are: see model.key.move.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `clip` | any | — |  |
+| `events` | array of object | — | [{frame, name}]: replaces the whole list |
+| `fps` | number 1..240 | `24` |  |
+| `length` | integer 1..1000000 | `24` | frames |
+| `loop` | "once" / "loop" / "pingpong" | `"loop"` |  |
+| `model` | integer ≥ 1 | — | model id (default: the active model) |
+| `name` | string | — |  |
+
 ## `model.close`
 
 Closes a model (unsaved changes are lost; the result says if there were any).
@@ -315,6 +516,27 @@ Closes a model (unsaved changes are lost; the result says if there were any).
 | Параметр | Тип | По умолчанию | Описание |
 |---|---|---|---|
 | `model` | integer ≥ 1 | — | model id (default: the active model) |
+
+## `model.color_noise`
+
+Breaks up flat colours: spots of the given `colors`, or without them shades of each voxel's own colour (natural stone, wood, grass).
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `amount` | number 0..1 | `1` | share of voxels that change |
+| `colors` | array of any | — |  |
+| `max` | array of integer | — | opposite corner, inclusive |
+| `min` | array of integer | — | corner of the box to colour (default: the whole part) |
+| `model` | integer ≥ 1 | — | model id (default: the active model) |
+| `only` | any | — | palette index, palette name, "empty" or "#rrggbb[aa]" (added to the palette if new) |
+| `part` | any | — | part id or name (default: the active part) |
+| `scale` | integer 1..256 | `1` | size of the spots in voxels; 1: every voxel by itself |
+| `seed` | integer ≥ 0 | `0` |  |
+| `selection` | boolean | `false` | only selected voxels |
+| `shades` | integer 2..32 | `5` |  |
+| `variation` | number 0..1 | `0.1` | how much darker and lighter the shades get |
 
 ## `model.copy`
 
@@ -328,14 +550,14 @@ Copies the selected voxels with their colours to the clipboard (shared by all op
 
 ## `model.export`
 
-Exports a model to MagicaVoxel .vox: one shape per non-empty part at its place. Fails if the model uses more than 255 colours or a part exceeds 256 voxels along an axis. Lost: palette names, part parents and locks.
+Exports a model with its modifiers applied. .glb or .gltf: glTF 2.0 for Blender and other tools (visible parts as nodes, palette texture, materials, metres). .obj: with an .mtl next to it. .vox: MagicaVoxel, one shape per part; fails above 255 colours or 256 voxels along an axis; loses palette names, part parents and locks.
 
 Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
 
 | Параметр | Тип | По умолчанию | Описание |
 |---|---|---|---|
 | `model` | integer ≥ 1 | — | model id (default: the active model) |
-| `path` | string | **обязателен** | ends with .vox |
+| `path` | string | **обязателен** | ends with .glb, .gltf, .obj or .vox |
 
 ## `model.fill_box`
 
@@ -383,6 +605,29 @@ Voxels of the box min..max (up to 2^20): list of non-empty [x, y, z, color] or d
 | `model` | integer ≥ 1 | — | model id (default: the active model) |
 | `part` | any | — | part id or name; default or "*": all visible parts |
 
+## `model.gradient`
+
+Recolours voxels with a gradient through `colors`: along an axis, between two points or outwards from a centre. New in-between colours are added to the palette.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `axis` | "x" / "y" / "z" | `"y"` |  |
+| `colors` | array of any | **обязателен** | from the start to the end |
+| `dither` | number 0..1 | `0` | mixes neighbouring bands |
+| `from` | array of number | — | start (radial: centre); default: the ends of the coloured box |
+| `max` | array of integer | — | opposite corner, inclusive |
+| `min` | array of integer | — | corner of the box to colour (default: the whole part) |
+| `model` | integer ≥ 1 | — | model id (default: the active model) |
+| `only` | any | — | palette index, palette name, "empty" or "#rrggbb[aa]" (added to the palette if new) |
+| `part` | any | — | part id or name (default: the active part) |
+| `seed` | integer ≥ 0 | `0` |  |
+| `selection` | boolean | `false` | only selected voxels |
+| `shape` | "linear" / "radial" | `"linear"` |  |
+| `steps` | integer 2..256 | `8` | different colours in the gradient, not fewer than `colors` |
+| `to` | array of number | — |  |
+
 ## `model.hash`
 
 Deterministic hash of the model (palette, parts, voxels). Equal commands on equal files give equal hashes.
@@ -425,16 +670,125 @@ Closes the open group into one undo step. `step` = false if the group changed no
 |---|---|---|---|
 | `model` | integer ≥ 1 | — | model id (default: the active model) |
 
-## `model.import`
+## `model.icons`
 
-Imports a MagicaVoxel .vox as a new model: every shape of the scene becomes a part (name from the scene, translations and rotations applied), palette indices 1..255 and materials kept. .vox is Z-up: engine (x, y, z) = vox (x, z, -y).
+Icons of every model file (.vfmodel.toml) of a folder, <out>/<name>.png (out default: <folder>/icons), each model at rest, fitted, by default in studio light without a background. Broken files are listed in `failed`, the others are still drawn.
+
+Вид: query · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `ao` | boolean | `true` |  |
+| `background` | string | — | #rrggbb |
+| `folder` | string | **обязателен** |  |
+| `glow` | boolean | — |  |
+| `ortho` | boolean | `false` |  |
+| `out` | string | — |  |
+| `pitch` | number | — |  |
+| `samples` | integer 1..4 | — | smooth edges: samples per pixel side |
+| `shading` | "solid" / "studio" / "sun" | — |  |
+| `shadows` | boolean | — |  |
+| `size` | integer 16..1024 | `128` |  |
+| `sun` | array of number | — | [yaw, pitch] in degrees: where the sun stands (yaw 0: in front of the model); turns shading to sun |
+| `transparent` | boolean | — |  |
+| `view` | "front" / "back" / "right" / "left" / "top" / "bottom" / "three_quarter" / "three_quarter_back" | `"three_quarter"` |  |
+| `yaw` | number | — |  |
+
+## `model.image`
+
+Turns a PNG or JPEG into voxels. flat: a slab (pixel art, signs); height: columns as high as the pixel is bright; layers: the picture is a column of equal frames, top layer first. Transparent pixels are empty. An ascii_slice along `axis` shows the picture upright.
 
 Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
 
 | Параметр | Тип | По умолчанию | Описание |
 |---|---|---|---|
+| `as` | "flat" / "height" / "layers" | `"flat"` |  |
+| `at` | array of integer | — | min corner of the result (default [0, 0, 0]) |
+| `axis` | "x" / "y" / "z" | — | direction the picture faces (default: z for flat, y for height and layers) |
+| `color` | any | — | palette index, palette name, "empty" or "#rrggbb[aa]" (added to the palette if new) |
+| `colors` | integer 0..1024 | `32` | at most this many colours are kept; 0: only colours already in the palette |
+| `depth` | integer 1..1024 | — | flat: thickness (default 1); height: the highest column (default 16) |
+| `layers` | integer 1..1024 | `1` |  |
+| `mode` | "add" / "remove" / "paint" | `"add"` | add: write colour; remove: erase; paint: recolour non-empty voxels |
+| `model` | integer ≥ 1 | — | model id (default: the active model) |
+| `part` | any | — | part id or name (default: the active part) |
+| `path` | string | **обязателен** | .png or .jpg file |
+| `width` | integer 0..2048 | `0` | scale the picture to this width in voxels; 0: one pixel is one voxel |
+
+## `model.import`
+
+Imports a foreign file as a new model. .vox (MagicaVoxel): every shape of the scene becomes a part, palette and materials kept; .vox is Z-up: engine (x, y, z) = vox (x, z, -y). .gltf, .glb, .obj: the triangles are turned into voxels with their colours and textures, a part per object; skeletons and animations are ignored.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `colors` | integer 1..1024 | `64` | meshes: at most this many colours |
+| `fill` | "auto" / "solid" / "surface" | `"auto"` | meshes: solid inside or only the surface; auto: solid if the surface has no holes |
 | `name` | string | — | model name (default: the file name) |
-| `path` | string | **обязателен** | ends with .vox |
+| `path` | string | **обязателен** | .vox, .gltf, .glb or .obj |
+| `resolution` | integer 1..1024 | `64` | meshes: voxels along the longest side |
+| `split` | boolean | `true` | meshes: a part per object of the file |
+| `voxel_size` | number | — | meshes, instead of resolution: size of a voxel in units of the file (metres in glTF); keeps the model's place on the grid |
+
+## `model.key.move`
+
+Moves keys in time (all keys of the clip by default): frame = (frame - around) * scale + around + shift, rounded. Keys already on the new frames are replaced. copy: the old keys stay.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `around` | number | `0` |  |
+| `clip` | any | — |  |
+| `copy` | boolean | `false` |  |
+| `keys` | array of object | — | [{bone, channel, frame}] or [{part, frame}] |
+| `model` | integer ≥ 1 | — | model id (default: the active model) |
+| `scale` | number | `1` |  |
+| `shift` | number | `0` |  |
+
+## `model.key.remove`
+
+Removes keys of a clip, all or none.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `clip` | any | — |  |
+| `keys` | array of object | **обязателен** | [{bone, channel, frame}] or [{part, frame}] |
+| `model` | integer ≥ 1 | — | model id (default: the active model) |
+
+## `model.key.set`
+
+Adds or changes keys of a clip, all or none. A key of a bone: {bone, channel: location|rotation|scale, frame, value: [x, y, z], interp: constant|linear|smooth|bezier (to the next key; default smooth), in, out: slopes per frame for bezier}; an existing key keeps what is not given. A key of a part: {part, frame, visible} (frame-by-frame animation out of parts).
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `clip` | any | — |  |
+| `keys` | array of object | **обязателен** | [{bone, channel, frame, value, interp}] or [{part, frame, visible}] |
+| `model` | integer ≥ 1 | — | model id (default: the active model) |
+
+## `model.lathe`
+
+Body of revolution: turns a profile of [radius, height] points around an axis (vase, column, wheel). The profile is filled to the axis; with `closed` it is an outline of its own (ring, wall with a hole).
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `at` | array of integer | — | voxel on the axis at height 0 (default [0, 0, 0]) |
+| `axis` | "x" / "y" / "z" | `"y"` |  |
+| `closed` | boolean | `false` |  |
+| `color` | any | — | palette index, palette name, "empty" or "#rrggbb[aa]" (added to the palette if new) |
+| `curve` | "line" / "smooth" | `"line"` | straight lines between the points or a smooth curve through them |
+| `even` | boolean | `false` | axis at the low corner of `at` (even widths) instead of its centre (odd widths) |
+| `mode` | "add" / "remove" / "paint" | `"add"` | add: write colour; remove: erase; paint: recolour non-empty voxels |
+| `model` | integer ≥ 1 | — | model id (default: the active model) |
+| `part` | any | — | part id or name (default: the active part) |
+| `profile` | array of array of number | **обязателен** | [radius, height] in voxels; height 0 is the bottom face of the voxel `at` |
 
 ## `model.line`
 
@@ -455,6 +809,79 @@ Draws a line from..to: radius 0 is a connected one-voxel line, radius > 0 a caps
 ## `model.list`
 
 Open models with parts, voxel counts, path and dirty flag.
+
+Вид: query · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+Без параметров.
+
+## `model.modifier.add`
+
+Adds a modifier to a part: mirror, array, radial, boolean, hollow, thicken, smooth, noise, twist, bend, taper, recolor. The source voxels stay as they are: editing commands change them, views, stats and export show the result.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `enabled` | boolean | — |  |
+| `index` | integer ≥ 0 | — | place in the stack, 0 is applied first |
+| `model` | integer ≥ 1 | — | model id (default: the active model) |
+| `params` | object | — | parameters of the type: see model.modifier.types |
+| `part` | any | — | part id or name (default: the active part) |
+| `type` | "mirror" / "array" / "radial" / "boolean" / "hollow" / "thicken" / "smooth" / "noise" / "twist" / "bend" / "taper" / "recolor" | **обязателен** |  |
+
+## `model.modifier.apply`
+
+Bakes modifiers into the source voxels and removes them: the whole stack, or everything up to and including `modifier`. Disabled modifiers stay in the stack.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `model` | integer ≥ 1 | — | model id (default: the active model) |
+| `modifier` | integer ≥ 1 | — | modifier id |
+| `part` | any | — | part id or name (default: the active part) |
+
+## `model.modifier.list`
+
+Modifier stack of a part in the order of application, with the size of the source and of the result. `error`: why a modifier is skipped now.
+
+Вид: query · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `model` | integer ≥ 1 | — | model id (default: the active model) |
+| `part` | any | — | part id or name (default: the active part) |
+
+## `model.modifier.remove`
+
+Removes a modifier; the source voxels stay.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `model` | integer ≥ 1 | — | model id (default: the active model) |
+| `modifier` | integer ≥ 1 | **обязателен** | modifier id |
+| `part` | any | — | part id or name (default: the active part) |
+
+## `model.modifier.set`
+
+Changes a modifier: the given parameters, enabled, place in the stack.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `enabled` | boolean | — |  |
+| `index` | integer ≥ 0 | — | place in the stack, 0 is applied first |
+| `model` | integer ≥ 1 | — | model id (default: the active model) |
+| `modifier` | integer ≥ 1 | **обязателен** | modifier id |
+| `params` | object | — | parameters of the type: see model.modifier.types |
+| `part` | any | — | part id or name (default: the active part) |
+
+## `model.modifier.types`
+
+Types of modifiers with their parameters, defaults and limits.
 
 Вид: query · владелец: engine · стоимость: cheap · флаги: ai_exposed
 
@@ -534,6 +961,31 @@ Adds an empty part (like a Blender object) and by default makes it the active pa
 | `offset` | array of integer | — | translation in voxels |
 | `parent` | any | — |  |
 
+## `model.part.duplicate`
+
+Copies a part (default: the active part) with its voxels into a new part, moved by `offset`; the copy becomes active. Name defaults to the next free "<name>.001".
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `model` | integer ≥ 1 | — | model id (default: the active model) |
+| `name` | string | — |  |
+| `offset` | array of integer | — | move the copy by [x, y, z] voxels |
+| `part` | any | — |  |
+
+## `model.part.join`
+
+Merges `parts` into `into` (default: the active part) keeping every voxel where it is in the model, then removes them (Blender Ctrl+J); voxels of later parts win where they overlap.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `into` | any | — |  |
+| `model` | integer ≥ 1 | — | model id (default: the active model) |
+| `parts` | array of any | **обязателен** |  |
+
 ## `model.part.list`
 
 Parts with flags, offsets, voxel counts and bounds.
@@ -555,22 +1007,51 @@ Removes a part with its voxels; its children move to its parent. The last part c
 | `model` | integer ≥ 1 | — | model id (default: the active model) |
 | `part` | any | **обязателен** |  |
 
+## `model.part.separate`
+
+Moves the selected voxels out of their part into a new part at the same place (Blender P); the new part becomes active and keeps the selection.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `model` | integer ≥ 1 | — | model id (default: the active model) |
+| `name` | string | — |  |
+
 ## `model.part.set`
 
-Changes a part: name, parent (0 = root), offset, visible, locked (locked parts refuse edits), active.
+Changes a part: name, parent (0 = root), offset, visible, locked (locked parts refuse edits), active, bone (it follows this bone; 0: its parent's), pivot (the point it turns and scales about, part coordinates; null: none).
 
 Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
 
 | Параметр | Тип | По умолчанию | Описание |
 |---|---|---|---|
 | `active` | boolean | — |  |
+| `bone` | any | — |  |
 | `locked` | boolean | — |  |
 | `model` | integer ≥ 1 | — | model id (default: the active model) |
 | `name` | string | — |  |
 | `offset` | array of integer | — | translation in voxels |
 | `parent` | any | — |  |
 | `part` | any | **обязателен** |  |
+| `pivot` | any | — |  |
 | `visible` | boolean | — |  |
+
+## `model.part.transform`
+
+Bakes a transform into a part's voxels: mirror, then scale, then rotate by `degrees` around `axis` (right-hand rule). Quarter turns and mirrors at scale 1 are exact; other angles and scales resample with the nearest voxel (`exact` in the result). center: auto (the part's pivot, else the joint of its bone, else the centre of its bounds), bounds, cursor (view.cursor) or a point.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `axis` | "x" / "y" / "z" | `"y"` |  |
+| `center` | any | `"auto"` |  |
+| `degrees` | number | `0` |  |
+| `mirror` | "x" / "y" / "z" | — |  |
+| `model` | integer ≥ 1 | — | model id (default: the active model) |
+| `part` | any | — | part id or name (default: the active part) |
+| `scale` | any | — | factor or [sx, sy, sz], 1/64..64 |
 
 ## `model.paste`
 
@@ -583,6 +1064,49 @@ Pastes the clipboard into a part at `at` (default: where it was copied from), ma
 | `at` | array of integer | — | position of the clipboard's min corner, part-local |
 | `model` | integer ≥ 1 | — | model id (default: the active model) |
 | `part` | any | — | part id or name (default: the active part) |
+
+## `model.pose.get`
+
+The pose the viewport shows: bones out of rest, and where every joint is.
+
+Вид: query · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `model` | integer ≥ 1 | — | model id (default: the active model) |
+
+## `model.pose.mirror`
+
+Reflects the shown pose left to right: each bone of `bones` (default: all, a flipped pose) takes the mirrored pose of its counterpart by name (left/right, or L/R as in arm.L, R_leg); a bone without one mirrors itself. Key it with model.key.set.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `bones` | array of any | — |  |
+| `model` | integer ≥ 1 | — | model id (default: the active model) |
+
+## `model.pose.reset`
+
+Puts bones (all by default) back to rest.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `bones` | array of any | — |  |
+| `model` | integer ≥ 1 | — | model id (default: the active model) |
+
+## `model.pose.set`
+
+Poses bones and turns Pose view on: location (voxels), rotation (degrees, about X, then Y, then Z of the parent), scale; channels not given stay. A pose is not saved with the model: write it into a clip with model.key.set.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `bones` | array of object | **обязателен** |  |
+| `model` | integer ≥ 1 | — | model id (default: the active model) |
 
 ## `model.primitive`
 
@@ -642,6 +1166,17 @@ Builds a new model from a recipe: TOML with [model] (name, voxel_size, palette),
 | `params` | object | — | overrides of [params] |
 | `text` | string | — | the recipe itself instead of a file |
 
+## `model.recover`
+
+Opens a copy of a model (for example an editor autosave after a crash) as a new unsaved model that refers to the original path, so model.save writes over the original. 'path' empty or absent: the model had never been saved.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `file` | string | **обязателен** | the copy, ends with .vfmodel.toml |
+| `path` | string | — | original .vfmodel.toml path; empty for a never-saved model |
+
 ## `model.redo`
 
 Redoes `steps` undone changes (a new edit drops them).
@@ -653,16 +1188,93 @@ Redoes `steps` undone changes (a new edit drops them).
 | `model` | integer ≥ 1 | — | model id (default: the active model) |
 | `steps` | integer ≥ 1 | `1` |  |
 
-## `model.save`
+## `model.reference.add`
 
-Saves a model as <name>.vfmodel.toml (meta, palette, parts: readable text) plus <name>.vfmodel.bin (voxels, zstd) next to it. Without 'path' saves where it was opened or last saved. Equal models give byte-identical files. Paths are relative to the engine's working directory or absolute.
+Hangs a picture (PNG, JPEG) in the viewport to model after. It is not part of the model: export leaves it out. The file is read from `path` every time the model is opened.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `axis` | "x" / "y" / "z" | `"z"` | normal of its plane |
+| `center` | array of number | — |  |
+| `flip` | boolean | — |  |
+| `model` | integer ≥ 1 | — | model id (default: the active model) |
+| `name` | string | — |  |
+| `opacity` | number 0..1 | `0.5` |  |
+| `path` | string | **обязателен** |  |
+| `visible` | boolean | — |  |
+| `width` | number | `32` | voxels |
+
+## `model.reference.list`
+
+Reference pictures of the model.
+
+Вид: query · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `model` | integer ≥ 1 | — | model id (default: the active model) |
+
+## `model.reference.remove`
+
+Removes a reference picture (the file stays).
 
 Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
 
 | Параметр | Тип | По умолчанию | Описание |
 |---|---|---|---|
 | `model` | integer ≥ 1 | — | model id (default: the active model) |
+| `reference` | any | **обязателен** |  |
+
+## `model.reference.set`
+
+Moves or changes a reference picture.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `axis` | "x" / "y" / "z" | `"z"` | normal of its plane |
+| `center` | array of number | — |  |
+| `flip` | boolean | — |  |
+| `model` | integer ≥ 1 | — | model id (default: the active model) |
+| `name` | string | — |  |
+| `opacity` | number 0..1 | `0.5` |  |
+| `path` | string | — |  |
+| `reference` | any | **обязателен** |  |
+| `visible` | boolean | — |  |
+| `width` | number | `32` | voxels |
+
+## `model.save`
+
+Saves a model as <name>.vfmodel.toml (meta, palette, parts: readable text) plus <name>.vfmodel.bin (voxels, zstd) next to it. Without 'path' saves where it was opened or last saved. Equal models give byte-identical files. Paths are relative to the engine's working directory or absolute. incremental: true saves the next free version instead (robot_001, robot_002, ...).
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `incremental` | boolean | `false` | save as the next free version next to the path; the model then refers to it |
+| `model` | integer ≥ 1 | — | model id (default: the active model) |
 | `path` | string | — | ends with .vfmodel.toml |
+
+## `model.sculpt`
+
+Sculpts the surface with a soft brush along a stroke. draw: raise along the surface normal; clay: add a flat layer and fill dents; smooth: round off; flatten: level to the mean height; inflate: grow in all directions; grab: pull the voxels at the first point to the last one; pinch: draw towards the brush axis; crease: cut a sharp groove. Points are voxels of the surface.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `brush` | "draw" / "clay" / "smooth" / "flatten" / "inflate" / "grab" / "pinch" / "crease" | `"draw"` |  |
+| `color` | any | — | palette index, palette name, "empty" or "#rrggbb[aa]" (added to the palette if new) |
+| `first_dab` | integer ≥ 0 | `0` | number of the first dab when a stroke is sent in several commands: weak dabs then add up smoothly |
+| `model` | integer ≥ 1 | — | model id (default: the active model) |
+| `normal` | array of number | — | direction of the brush (default: estimated from the surface under each dab) |
+| `part` | any | — | part id or name (default: the active part) |
+| `points` | array of array of integer | **обязателен** | stroke points [x, y, z]; long gaps are filled with dabs every half radius |
+| `radius` | number 1..48 | `6` |  |
+| `strength` | number -8..8 | `1` | voxels per dab in the centre, negative reverses the brush; smooth: number of passes; grab: not used |
 
 ## `model.select`
 
@@ -754,6 +1366,23 @@ Moves the selected voxels: mirror along an axis, rotate by quarter turns (right-
 | `move` | array of integer | — | offset in voxels |
 | `rotate` | "x" / "y" / "z" | — |  |
 | `turns` | integer -3..3 | `1` |  |
+
+## `model.tube`
+
+A round tube through points: pipes, ropes, horns, branches. Each point may have its own radius.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `closed` | boolean | `false` | join the last point to the first |
+| `color` | any | — | palette index, palette name, "empty" or "#rrggbb[aa]" (added to the palette if new) |
+| `curve` | "line" / "smooth" | `"line"` | straight lines between the points or a smooth curve through them |
+| `mode` | "add" / "remove" / "paint" | `"add"` | add: write colour; remove: erase; paint: recolour non-empty voxels |
+| `model` | integer ≥ 1 | — | model id (default: the active model) |
+| `part` | any | — | part id or name (default: the active part) |
+| `points` | array of array of number | **обязателен** | [x, y, z] or [x, y, z, radius]; whole numbers are voxel centres |
+| `radius` | number 0..256 | `1` | of points without their own radius; 0: a thin line |
 
 ## `model.undo`
 
@@ -866,6 +1495,19 @@ Registered systems in execution order: phase, order, period, owner, component te
 
 Без параметров.
 
+## `view.ascii_slice`
+
+One layer of the world as text, a character per voxel: '.' air, ' ' not loaded, the legend explains the rest. Axis y (default) is the top view, z the front view, x the right view. Another channel shows its values. Default region: all loaded chunks.
+
+Вид: query · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `axis` | "x" / "y" / "z" | `"y"` |  |
+| `box` | array of array of integer | — | [[min x, y, z], [max x, y, z]], max exclusive |
+| `channel` | string | `"core:blocks"` | voxel channel, see world.stats |
+| `layer` | integer | **обязателен** | coordinate of the slice along the axis |
+
 ## `view.camera`
 
 Reads or moves the viewport camera (orbit camera, Blender-style; units are model voxels, Y up, the model faces +Z). view: front|back|right|left|top|bottom|three_quarter|three_quarter_back sets the direction; frame=true fits the active model; target, yaw and pitch (degrees; yaw 0 looks at the front, pitch > 0 from above), distance and ortho set the rest. Returns the camera. The viewport fits each model once when it is first shown.
@@ -896,16 +1538,34 @@ Section view: shows only voxels inside a box (min, max: model voxels, inclusive)
 | `min` | array of integer | — |  |
 | `off` | boolean | — |  |
 
+## `view.cursor`
+
+Reads or moves the 3D cursor: where new bones appear, a centre for model.part.transform. position (model voxels) or to: origin, part (centre of the active part), selection.
+
+Вид: control · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `position` | array of number | — |  |
+| `to` | "origin" / "part" / "selection" | — |  |
+
 ## `view.options`
 
-Viewport overlays: grid (floor grid and axes, X red, Z blue) and ao (voxel ambient occlusion). Without params returns the current values.
+Shading and overlays of the viewport. shading: solid (flat palette colours, for editing), studio (materials under a soft key light that follows the camera) or sun (materials under a sun fixed at sun [yaw, pitch]); shadows and glow of emissive voxels belong to the last two. Overlays: grid (floor grid and axes, X red, Z blue), ao (voxel ambient occlusion), xray (the model see-through, selections visible behind it), selection (tint the selected voxels) and local (Local view: show only these parts; [] shows all; the model itself does not change). Without params returns the current values.
 
 Вид: control · владелец: engine · стоимость: cheap · флаги: ai_exposed
 
 | Параметр | Тип | По умолчанию | Описание |
 |---|---|---|---|
 | `ao` | boolean | — |  |
+| `glow` | boolean | — |  |
 | `grid` | boolean | — |  |
+| `local` | array of any | — |  |
+| `selection` | boolean | — |  |
+| `shading` | "solid" / "studio" / "sun" | — |  |
+| `shadows` | boolean | — |  |
+| `sun` | array of number | — | [yaw, pitch] in degrees: where the sun stands (yaw 0: in front of the model); turns shading to sun |
+| `xray` | boolean | — |  |
 
 ## `view.pick`
 
@@ -922,6 +1582,37 @@ The voxel under a pixel of the viewport (x, y from the top-left; the viewport is
 | `x` | number | — |  |
 | `y` | number | — |  |
 
+## `view.render`
+
+Renders a model to a file with materials and light (shading default studio), fitted to the picture. .png: one picture; `views` directions around the model and `frames` moments of `clip` make a sprite sheet (a row per direction, a column per frame, one scale). .gif: plays `clip` (at its speed, or `frames` in total) and/or turns the model (turntable; the default without a clip). `yaw` and `pitch` (degrees) replace those of `view`. The viewport does not change; view.screenshot shows the viewport itself.
+
+Вид: query · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `ao` | boolean | `true` |  |
+| `background` | string | — | #rrggbb |
+| `clip` | any | — |  |
+| `fps` | number 1..50 | — |  |
+| `frame` | number ≥ 0 | — |  |
+| `frames` | integer 1..1024 | — |  |
+| `glow` | boolean | — |  |
+| `height` | integer 16..4096 | — | default: width |
+| `model` | integer ≥ 1 | — | model id (default: the active model) |
+| `ortho` | boolean | `false` |  |
+| `path` | string | **обязателен** |  |
+| `pitch` | number | — |  |
+| `samples` | integer 1..4 | — | smooth edges: samples per pixel side |
+| `shading` | "solid" / "studio" / "sun" | — |  |
+| `shadows` | boolean | — |  |
+| `sun` | array of number | — | [yaw, pitch] in degrees: where the sun stands (yaw 0: in front of the model); turns shading to sun |
+| `transparent` | boolean | — |  |
+| `turntable` | boolean | — |  |
+| `view` | "front" / "back" / "right" / "left" / "top" / "bottom" / "three_quarter" / "three_quarter_back" | `"three_quarter"` |  |
+| `views` | integer 1..64 | `1` |  |
+| `width` | integer 16..4096 | `512` |  |
+| `yaw` | number | — |  |
+
 ## `view.screenshot`
 
 Renders the active model offscreen (works headless) to a PNG file: view=current (the viewport camera; default), a named view fitted to the model (front, back, right, left, top, bottom, three_quarter, three_quarter_back) or turntable4 (front, right, back, left from 30 degrees above, tiled 2x2). width/height per view (default 512); grid overrides the overlay. The viewport camera is not moved. window=true instead captures the editor window as it looks (viewport and interface panels; windowed engine only).
@@ -937,10 +1628,204 @@ Renders the active model offscreen (works headless) to a PNG file: view=current 
 | `width` | integer 16..4096 | `512` |  |
 | `window` | boolean | `false` |  |
 
+## `view.timeline`
+
+What the viewport shows of the animation: clip (id or name; 0: none) at frame (fractions between frames), play (runs in real time), pose (false: the parts at rest), onion [before, after, step]: ghosts of nearby frames. Giving a clip or a frame turns pose on. view.screenshot and view.pick see the same. Without params returns the current state.
+
+Вид: control · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `clip` | any | — |  |
+| `frame` | number ≥ 0 | — |  |
+| `onion` | array of integer | — |  |
+| `play` | boolean | — |  |
+| `pose` | boolean | — |  |
+
+## `world.create`
+
+Replaces the voxel world by a new one: empty, filled on demand by a terrain (world.generate, world.interest.set). Without 'terrain' nothing is generated. Unsaved voxels are lost.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed, dev_only, cheat
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `seed` | integer ≥ 0 | — | default: the seed of the engine |
+| `terrain` | string | — | terrain of a content pack, e.g. "core:hills", see world.terrains |
+
+## `world.create_chunks`
+
+Loads the chunks (32^3) that a box touches, filled with air; loaded chunks stay as they are. Voxels can be edited only in loaded chunks. At most 131072 chunks per call.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed, dev_only, cheat
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `box` | array of array of integer | **обязателен** | [[min x, y, z], [max x, y, z]], max exclusive |
+
+## `world.fill_box`
+
+Fills a box with one voxel state (or a value of another channel). Returns how many voxels changed. Fails without changes if a part of the box is not loaded.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed, dev_only, cheat
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `box` | array of array of integer | **обязателен** | [[min x, y, z], [max x, y, z]], max exclusive |
+| `channel` | string | `"core:blocks"` | voxel channel, see world.stats |
+| `state` | string | — | core:blocks: voxel state, e.g. "core:granite" or "core:log[axis=x]" |
+| `value` | integer ≥ 0 | — | other channels: the value |
+
+## `world.find_voxels`
+
+Counts voxels of a type (any state) or of one exact state in a box or in the whole loaded world. Returns `count`, their `bounds` and the first `limit` positions.
+
+Вид: query · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `box` | array of array of integer | — | [[min x, y, z], [max x, y, z]], max exclusive |
+| `limit` | integer 0..65536 | `100` |  |
+| `state` | string | — | exact state; omitted properties take their defaults |
+| `type` | string | — | voxel type, e.g. "core:log" |
+
+## `world.generate`
+
+Loads the chunks (32^3) that a box touches now, from the terrain of the world; loaded chunks stay as they are. At most 131072 chunks per call.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed, dev_only, cheat
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `box` | array of array of integer | **обязателен** | [[min x, y, z], [max x, y, z]], max exclusive |
+
+## `world.get_voxels`
+
+Voxels of a box (up to 2^18) that differ from the channel default (air), ordered by y, z, x. `loaded` is false if a part of the box is not loaded.
+
+Вид: query · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `box` | array of array of integer | **обязателен** | [[min x, y, z], [max x, y, z]], max exclusive |
+| `channel` | string | `"core:blocks"` | voxel channel, see world.stats |
+| `limit` | integer 1..65536 | `1000` |  |
+
 ## `world.hash`
 
-Deterministic hash of the world state (saved components of all entities and game resources). Equal seeds and command journals must give equal hashes.
+Deterministic hash of the world state (saved components of all entities, game resources and saved voxel channels). Equal seeds and command journals must give equal hashes.
 
 Вид: query · владелец: engine · стоимость: cheap · флаги: ai_exposed
 
 Без параметров.
+
+## `world.interest.remove`
+
+Removes a source of interest.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed, dev_only, cheat
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `name` | string | **обязателен** |  |
+
+## `world.interest.set`
+
+Adds or moves a source of interest: chunks around it are loaded while the simulation ticks, nearest first, and chunks that no source wants are unloaded (edited ones are kept aside with their contents). Without sources nothing is loaded or unloaded by itself.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed, dev_only, cheat
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `height` | integer 0..64 | `4` | up and down, in chunks |
+| `name` | string | **обязателен** |  |
+| `pos` | array of integer | **обязателен** | voxel |
+| `radius` | integer 0..64 | `8` | horizontal, in chunks |
+
+## `world.load`
+
+Replaces the voxels of the world by a save; on any error the running world stays. Entities, resources, tick and seed of the engine do not change. Voxel subscribers get no changes for it.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed, dev_only, cheat
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `allow_missing` | boolean | `false` | read voxel states that are not in the loaded content as air and drop unknown channels instead of failing |
+| `path` | string | **обязателен** | folder of the save |
+
+## `world.raycast`
+
+First voxel on a ray that is neither air nor fluid, with the face the ray enters. Chunks that are not loaded count as air.
+
+Вид: query · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `dir` | array of number | **обязателен** | direction, any length |
+| `max_distance` | number | `256` |  |
+| `origin` | array of number | **обязателен** |  |
+
+## `world.save`
+
+Saves the voxels of the world into a folder; after the first time only changed chunks are written. Without 'path' saves where the world was saved or loaded last. An interrupted save leaves the previous one intact. background: true returns at once, see world.save_status. Entities and game resources are not saved yet.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed, dev_only, cheat
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `background` | boolean | `false` |  |
+| `overwrite` | boolean | `false` | replace another save in this folder |
+| `path` | string | — | folder of the save, e.g. "saves/my_world" |
+
+## `world.save_status`
+
+The folder of the world, the number of unsaved chunks, whether a background save runs and how the last save ended.
+
+Вид: query · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+Без параметров.
+
+## `world.set_voxels`
+
+Writes single voxels, up to 65536 per call; the last write of a voxel wins. Returns how many writes changed a voxel. Fails without changes if a voxel is not loaded.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed, dev_only, cheat
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `channel` | string | `"core:blocks"` | voxel channel, see world.stats |
+| `voxels` | array of object | **обязателен** |  |
+
+## `world.stats`
+
+Loaded chunks and their bounds, memory, non-air voxels, edit counters and the voxel channels.
+
+Вид: query · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+Без параметров.
+
+## `world.stream_status`
+
+Terrain and seed of the world, sources of interest, loaded, parked (edited, out of interest) and requested chunks. idle: every wanted chunk is loaded.
+
+Вид: query · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+Без параметров.
+
+## `world.terrains`
+
+Terrains of the loaded content packs (<pack>/worldgen/*.toml).
+
+Вид: query · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+Без параметров.
+
+## `world.voxel_types`
+
+Voxel types of the loaded content packs with their properties, flags and slice symbols.
+
+Вид: query · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `prefix` | string | — | only names starting with this, e.g. "core:" |

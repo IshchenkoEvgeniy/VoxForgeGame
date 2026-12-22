@@ -61,7 +61,7 @@
   поля `vf::Entity`.
 - **Команда** — схема аргументов + `impl vf::Command` (`NAME = "ns.verb_object"`, `KIND`,
   `validate`, `apply`). Ошибки валидации — `vf::Error::validation("что не так и как
-  исправить")`. Регистрация `app.command::<T>()`; из системы — `ctx.submit(&cmd)`
+  исправить")`. Регистрация `app.command::<T>()`; из системы — `ctx.submit(&cmd)`, команда движка — `ctx.submit_json(имя, json)`
   (применится в начале следующего тика).
 
 ## Крейт vf (безопасная обёртка)

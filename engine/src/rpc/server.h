@@ -9,6 +9,7 @@
 #include <string>
 #include <string_view>
 #include <thread>
+#include <utility>
 #include <vector>
 
 struct VfEngine;
@@ -21,8 +22,13 @@ namespace vf::rpc {
 struct Request {
     u32 conn = 0;
     std::string line;
-    bool eof = false; // stdio transport closed: the controlling process is gone
+    bool eof = false;    // stdio transport closed: the controlling process is gone
+    bool silent = false; // rpc.auth already answered by the network thread: only apply its "client"
 };
+
+// A client name given in rpc.auth {"client": ...}: 1..32 of [A-Za-z0-9_.-]. Commands of a named
+// client run with source "ai:<name>" (journal, model history); without a name the source is "rpc".
+bool valid_client_name(std::string_view name);
 
 class Server {
   public:
@@ -40,6 +46,12 @@ class Server {
 
     bool pop(Request* out);                      // main thread
     void reply(u32 conn, std::string_view line); // main thread; appends '\n'
+
+    // Client names per connection (main thread). Connection ids are never reused; the list keeps the
+    // last kMaxClients names.
+    void set_client(u32 conn, std::string_view name);
+    std::string_view client(u32 conn) const;
+    static constexpr usize kMaxClients = 64;
 
   private:
     struct Conn {
@@ -71,6 +83,8 @@ class Server {
     std::vector<Conn> m_conns;
     u32 m_next_conn = 1;
     std::mutex m_stdout_mutex;
+
+    std::vector<std::pair<u32, std::string>> m_clients; // main thread only
 };
 
 // Executes all pending requests (main thread, between ticks).

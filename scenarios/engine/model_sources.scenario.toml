@@ -1,0 +1,35 @@
+description = "history sources (E2.5): a named RPC client's edits get source ai:<name> in the model history; rpc.auth can rename the client and rejects bad names"
+
+[setup]
+game = "none"
+seed = 1
+client = "tester"
+
+[[step]]
+cmd = "model.new"
+args = { name = "crate" }
+
+[[step]]
+cmd = "model.fill_box"
+args = { min = [0, 0, 0], max = [3, 3, 3], color = "wood" }
+
+[[step]]
+cmd = "model.history"
+expect = { steps = [{ label = "model.fill_box", source = "ai:tester" }] }
+
+[[step]]
+cmd = "rpc.auth"
+args = { client = "bad name!" }
+expect_error = "'client' must be"
+
+[[step]]
+cmd = "rpc.auth"
+args = { client = "claude-code" }
+
+[[step]]
+cmd = "model.set_voxels"
+args = { voxels = [[5, 0, 0, "red"]] }
+
+[[step]]
+cmd = "model.history"
+expect = { steps = [{ label = "model.fill_box", source = "ai:tester" }, { label = "model.set_voxels", source = "ai:claude-code" }] }

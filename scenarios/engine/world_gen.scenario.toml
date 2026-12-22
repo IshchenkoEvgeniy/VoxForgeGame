@@ -1,0 +1,73 @@
+description = "Terrain generation and streaming: interest loads and unloads, edits survive, a save keeps only edits"
+
+[setup]
+game = "none"
+args = ["--content", "engine/tests/content/core", "--seed", "11"]
+
+[[step]]
+cmd = "world.generate"
+args = { box = [[0, 0, 0], [1, 1, 1]] }
+expect_error = "has no terrain"
+
+[[step]]
+cmd = "world.create"
+args = { terrain = "core:nowhere" }
+expect_error = "unknown terrain"
+
+[[step]]
+cmd = "world.create"
+args = { terrain = "core:hills" }
+expect = { terrain = "core:hills", seed = "11" }
+
+[[step]]
+cmd = "world.interest.set"
+args = { name = "camp", pos = [0, 40, 0], radius = 4, height = 2 }
+expect = { sources = 1 }
+
+[[step]]
+run_until = { query = "world.stream_status", expect = { idle = true, chunks = 245, in_flight = 0 }, max_ticks = 200 }
+
+# A floor, then the interest goes away and comes back.
+[[step]]
+cmd = "world.fill_box"
+args = { box = [[0, 90, 0], [8, 91, 8]], state = "core:lamp[lit=true,level=3]" }
+expect = { changed = 64 }
+
+[[step]]
+cmd = "world.interest.set"
+args = { name = "camp", pos = [4000, 40, 0], radius = 4, height = 2 }
+
+[[step]]
+run_until = { query = "world.stream_status", expect = { idle = true, chunks = 245, parked_chunks = 1 }, max_ticks = 200 }
+
+[[step]]
+cmd = "world.save"
+args = { path = "target/scenario-files/world_gen", overwrite = true }
+expect = { chunks = 1, regions = 1 }
+
+# Another world, then the save: terrain, seed and edits are back.
+[[step]]
+cmd = "world.create"
+args = { terrain = "core:flat", seed = 3 }
+
+[[step]]
+cmd = "world.load"
+args = { path = "target/scenario-files/world_gen" }
+expect = { chunks = 1, missing = { count = 0 } }
+
+[[step]]
+cmd = "world.interest.set"
+args = { name = "camp", pos = [0, 40, 0], radius = 4, height = 2 }
+
+[[step]]
+run_until = { query = "world.stream_status", expect = { idle = true, chunks = 245, terrain = "core:hills", seed = "11" }, max_ticks = 200 }
+
+[[step]]
+cmd = "world.interest.remove"
+args = { name = "nobody" }
+expect_error = "no source of interest"
+
+[[assert]]
+query = "world.find_voxels"
+args = { state = "core:lamp[lit=true,level=3]", box = [[0, 90, 0], [8, 91, 8]], limit = 0 }
+expect = { count = 64 }

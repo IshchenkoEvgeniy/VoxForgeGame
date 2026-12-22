@@ -38,4 +38,8 @@
 10. `[options] requires = ["gpu"]` — сценарию нужна видеокарта с Vulkan 1.3 (`view.screenshot`,
     `profiler.frame_stats`). Без неё сценарий пропускается (SKIP) и не падает. `view.pick`,
     `view.camera` и `view.clip` GPU не требуют.
-11. Пока не поддерживается: мир (фаза 4).
+11. Мир: `[setup] args = ["--content", "<папка пака>"]`, затем `world.create_chunks` и `world.fill_box`.
+    Рельеф: `world.create {terrain}`, затем `world.generate {box}` (сразу) или `world.interest.set` и
+    `run_until` по `world.stream_status` с `idle = true`. Сохранения пишите в `target/scenario-files/`. Примеры:
+    `scenarios/engine/world_edit.scenario.toml`, `world_save.scenario.toml`,
+    `world_gen.scenario.toml`.

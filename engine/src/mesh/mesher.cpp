@@ -128,13 +128,14 @@ void gather(const voxel::Volume& volume, IVec3 brick, Scratch* s) {
     }
 }
 
-void mesh_brick(Scratch* s, BrickMesh* out) {
+void mesh_brick(Scratch* s, BrickMesh* out, const u64* glass) {
     out->quads.clear();
     std::memset(out->occupancy, 0, sizeof(out->occupancy));
 
     // Opacity rows along X (34 bits each, [y][z]) and the occupancy bits for AO.
     const u16* vox = s->voxels;
     u64* rows = s->rows;
+    bool any_glass = false;
     for (u32 yz = 0, i = 0; yz < kPadded * kPadded; ++yz, i += kPadded) {
         u64 row = 0;
         const u16* p = vox + i;
@@ -142,6 +143,22 @@ void mesh_brick(Scratch* s, BrickMesh* out) {
             row |= static_cast<u64>(p[x] != 0) << x;
         }
         rows[yz] = row;
+        if (glass) {
+            for (u64 bits = row; bits != 0;) { // runs of one colour are looked up once
+                const u32 x = static_cast<u32>(std::countr_zero(bits));
+                u32 end = x + 1;
+                while (end < kPadded && p[end] == p[x]) {
+                    ++end;
+                }
+                const u64 run = (u64{1} << end) - (u64{1} << x);
+                if ((glass[p[x] >> 6] >> (p[x] & 63) & 1) != 0) {
+                    row &= ~run;
+                    any_glass = true;
+                }
+                bits &= ~run;
+            }
+            s->solid[yz] = row;
+        }
         if (row != 0) { // 34 bits at bit offset i: spans up to 3 words
             const u32 word = i >> 5, shift = i & 31;
             const u64 lo = row << shift;
@@ -152,7 +169,11 @@ void mesh_brick(Scratch* s, BrickMesh* out) {
             }
         }
     }
+    const u64* solid = any_glass ? s->solid : rows;
     auto row_at = [&](u32 py, u32 pz) { return rows[py * kPadded + pz]; };
+    auto solid_at = [&](u32 py, u32 pz) { return solid[py * kPadded + pz]; };
+    // Faces of the row c (its opaque voxels o) against the neighbour row n (opaque: no).
+    auto exposed = [](u64 c, u64 o, u64 n, u64 no) { return (o & ~no) | (c & ~o & ~n); };
 
     for (u32 face = 0; face < 6; ++face) {
         const bool positive = (face & 1u) == 0;
@@ -165,20 +186,23 @@ void mesh_brick(Scratch* s, BrickMesh* out) {
                 if (c == 0) {
                     continue;
                 }
+                const u64 o = solid_at(py, pz);
                 if (axis == 0) {
                     // Faces along the row: bits = layer x; scattered to plane x, row v = z, bit u = y.
-                    const u64 f = positive ? c & ~(c >> 1) : c & ~(c << 1);
+                    const u64 f = positive ? exposed(c, o, c >> 1, o >> 1) : exposed(c, o, c << 1, o << 1);
                     for (u64 bits = (f >> 1) & kInterior; bits != 0; bits &= bits - 1) {
                         const u32 x = static_cast<u32>(std::countr_zero(bits));
                         planes[x * 32 + (pz - 1)] |= 1u << (py - 1);
                     }
                 } else if (axis == 1) {
                     // Compared with the row above/below: plane y, row v = z, bits u = x.
-                    const u64 f = c & ~row_at(positive ? py + 1 : py - 1, pz);
+                    const u32 ny = positive ? py + 1 : py - 1;
+                    const u64 f = exposed(c, o, row_at(ny, pz), solid_at(ny, pz));
                     planes[(py - 1) * 32 + (pz - 1)] = static_cast<u32>((f >> 1) & kInterior);
                 } else {
                     // Compared with the row in front/behind: plane z, row v = y, bits u = x.
-                    const u64 f = c & ~row_at(py, positive ? pz + 1 : pz - 1);
+                    const u32 nz = positive ? pz + 1 : pz - 1;
+                    const u64 f = exposed(c, o, row_at(py, nz), solid_at(py, nz));
                     planes[(pz - 1) * 32 + (py - 1)] = static_cast<u32>((f >> 1) & kInterior);
                 }
             }

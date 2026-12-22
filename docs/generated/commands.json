@@ -548,6 +548,181 @@
     },
     {
       "cost": "cheap",
+      "doc": "Adds a bone: `head` is the joint, `tail` only shows where the bone points (model coordinates, voxels; fractions allowed). `parts` follow the bone; a part without a bone follows its parent part. At rest a bone has the axes of the model.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "command",
+      "name": "model.bone.add",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "head": {
+            "items": {
+              "type": "number"
+            },
+            "maxItems": 3,
+            "minItems": 3,
+            "type": "array"
+          },
+          "model": {
+            "description": "model id (default: the active model)",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "parent": {
+            "type": [
+              "integer",
+              "string"
+            ]
+          },
+          "parts": {
+            "items": {
+              "type": [
+                "integer",
+                "string"
+              ]
+            },
+            "type": "array"
+          },
+          "tail": {
+            "items": {
+              "type": "number"
+            },
+            "maxItems": 3,
+            "minItems": 3,
+            "type": "array"
+          }
+        },
+        "required": [
+          "name",
+          "head"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Bones of the skeleton with the parts that follow each.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "query",
+      "name": "model.bone.list",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "model": {
+            "description": "model id (default: the active model)",
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [],
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Removes a bone and its keys; its children and parts go to its parent.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "command",
+      "name": "model.bone.remove",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "bone": {
+            "type": [
+              "integer",
+              "string"
+            ]
+          },
+          "model": {
+            "description": "model id (default: the active model)",
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "bone"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Changes a bone; a new `head` moves the whole bone unless `tail` is given. `parts` replaces the list of parts that follow it. The parts stay in place: only the joint moves.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "command",
+      "name": "model.bone.set",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "bone": {
+            "type": [
+              "integer",
+              "string"
+            ]
+          },
+          "head": {
+            "items": {
+              "type": "number"
+            },
+            "maxItems": 3,
+            "minItems": 3,
+            "type": "array"
+          },
+          "model": {
+            "description": "model id (default: the active model)",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "parent": {
+            "type": [
+              "integer",
+              "string"
+            ]
+          },
+          "parts": {
+            "items": {
+              "type": [
+                "integer",
+                "string"
+              ]
+            },
+            "type": "array"
+          },
+          "tail": {
+            "items": {
+              "type": "number"
+            },
+            "maxItems": 3,
+            "minItems": 3,
+            "type": "array"
+          }
+        },
+        "required": [
+          "bone"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
       "doc": "Brush stroke through points (pencil, eraser, paint brush): a sphere swept along the segments, or a cube of half-size floor(radius) stamped at every voxel step. One point = one stamp.",
       "flags": [
         "ai_exposed"
@@ -624,6 +799,271 @@
     },
     {
       "cost": "cheap",
+      "doc": "Looks for mistakes that are hard to see: `overlaps` are parts showing different colours on the same visible face, which flickers (move the voxels into one part, or carve one of them). Hidden overlaps (joints) and parts never shown together are fine.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "query",
+      "name": "model.check",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "model": {
+            "description": "model id (default: the active model)",
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Adds an animation clip and shows it. `from`: a copy of another clip. In a loop frame `length` is frame 0 again: put the same key on both.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "command",
+      "name": "model.clip.add",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "events": {
+            "description": "[{frame, name}]: replaces the whole list",
+            "items": {
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "fps": {
+            "default": 24,
+            "maximum": 240,
+            "minimum": 1,
+            "type": "number"
+          },
+          "from": {
+            "type": [
+              "integer",
+              "string"
+            ]
+          },
+          "length": {
+            "default": 24,
+            "description": "frames",
+            "maximum": 1000000,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "loop": {
+            "default": "loop",
+            "enum": [
+              "once",
+              "loop",
+              "pingpong"
+            ],
+            "type": "string"
+          },
+          "model": {
+            "description": "model id (default: the active model)",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "One clip with all its keys (default: the shown one).",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "query",
+      "name": "model.clip.get",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "clip": {
+            "type": [
+              "integer",
+              "string"
+            ]
+          },
+          "model": {
+            "description": "model id (default: the active model)",
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [],
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Animation clips of the model.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "query",
+      "name": "model.clip.list",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "model": {
+            "description": "model id (default: the active model)",
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [],
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Replaces the keys of `bones` (default: all, a flipped clip) by the mirrored keys of their counterparts (see model.pose.mirror), `offset` frames later; loops wrap around. Animate one leg, then {bones: [\"leg_r\"], offset: half the length} makes the other. `name`: into a new clip.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "command",
+      "name": "model.clip.mirror",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "bones": {
+            "items": {
+              "type": [
+                "integer",
+                "string"
+              ]
+            },
+            "type": "array"
+          },
+          "clip": {
+            "type": [
+              "integer",
+              "string"
+            ]
+          },
+          "model": {
+            "description": "model id (default: the active model)",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "offset": {
+            "default": 0,
+            "type": "integer"
+          }
+        },
+        "required": [],
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Removes a clip.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "command",
+      "name": "model.clip.remove",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "clip": {
+            "type": [
+              "integer",
+              "string"
+            ]
+          },
+          "model": {
+            "description": "model id (default: the active model)",
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [],
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Changes a clip: name, fps, length, loop, events for the game (\"step\", \"hit\"). Keys stay where they are: see model.key.move.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "command",
+      "name": "model.clip.set",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "clip": {
+            "type": [
+              "integer",
+              "string"
+            ]
+          },
+          "events": {
+            "description": "[{frame, name}]: replaces the whole list",
+            "items": {
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "fps": {
+            "default": 24,
+            "maximum": 240,
+            "minimum": 1,
+            "type": "number"
+          },
+          "length": {
+            "default": 24,
+            "description": "frames",
+            "maximum": 1000000,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "loop": {
+            "default": "loop",
+            "enum": [
+              "once",
+              "loop",
+              "pingpong"
+            ],
+            "type": "string"
+          },
+          "model": {
+            "description": "model id (default: the active model)",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [],
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
       "doc": "Closes a model (unsaved changes are lost; the result says if there were any).",
       "flags": [
         "ai_exposed"
@@ -638,6 +1078,107 @@
             "description": "model id (default: the active model)",
             "minimum": 1,
             "type": "integer"
+          }
+        },
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Breaks up flat colours: spots of the given `colors`, or without them shades of each voxel's own colour (natural stone, wood, grass).",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "command",
+      "name": "model.color_noise",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "amount": {
+            "default": 1,
+            "description": "share of voxels that change",
+            "maximum": 1,
+            "minimum": 0,
+            "type": "number"
+          },
+          "colors": {
+            "items": {
+              "type": [
+                "integer",
+                "string"
+              ]
+            },
+            "maxItems": 256,
+            "minItems": 1,
+            "type": "array"
+          },
+          "max": {
+            "description": "opposite corner, inclusive",
+            "items": {
+              "type": "integer"
+            },
+            "maxItems": 3,
+            "minItems": 3,
+            "type": "array"
+          },
+          "min": {
+            "description": "corner of the box to colour (default: the whole part)",
+            "items": {
+              "type": "integer"
+            },
+            "maxItems": 3,
+            "minItems": 3,
+            "type": "array"
+          },
+          "model": {
+            "description": "model id (default: the active model)",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "only": {
+            "description": "palette index, palette name, \"empty\" or \"#rrggbb[aa]\" (added to the palette if new)",
+            "type": [
+              "integer",
+              "string"
+            ]
+          },
+          "part": {
+            "description": "part id or name (default: the active part)",
+            "type": [
+              "integer",
+              "string"
+            ]
+          },
+          "scale": {
+            "default": 1,
+            "description": "size of the spots in voxels; 1: every voxel by itself",
+            "maximum": 256,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "seed": {
+            "default": 0,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "selection": {
+            "default": false,
+            "description": "only selected voxels",
+            "type": "boolean"
+          },
+          "shades": {
+            "default": 5,
+            "maximum": 32,
+            "minimum": 2,
+            "type": "integer"
+          },
+          "variation": {
+            "default": 0.1,
+            "description": "how much darker and lighter the shades get",
+            "maximum": 1,
+            "minimum": 0,
+            "type": "number"
           }
         },
         "type": "object"
@@ -666,7 +1207,7 @@
     },
     {
       "cost": "cheap",
-      "doc": "Exports a model to MagicaVoxel .vox: one shape per non-empty part at its place. Fails if the model uses more than 255 colours or a part exceeds 256 voxels along an axis. Lost: palette names, part parents and locks.",
+      "doc": "Exports a model with its modifiers applied. .glb or .gltf: glTF 2.0 for Blender and other tools (visible parts as nodes, palette texture, materials, metres). .obj: with an .mtl next to it. .vox: MagicaVoxel, one shape per part; fails above 255 colours or 256 voxels along an axis; loses palette names, part parents and locks.",
       "flags": [
         "ai_exposed"
       ],
@@ -682,7 +1223,7 @@
             "type": "integer"
           },
           "path": {
-            "description": "ends with .vox",
+            "description": "ends with .glb, .gltf, .obj or .vox",
             "type": "string"
           }
         },
@@ -900,6 +1441,132 @@
     },
     {
       "cost": "cheap",
+      "doc": "Recolours voxels with a gradient through `colors`: along an axis, between two points or outwards from a centre. New in-between colours are added to the palette.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "command",
+      "name": "model.gradient",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "axis": {
+            "default": "y",
+            "enum": [
+              "x",
+              "y",
+              "z"
+            ],
+            "type": "string"
+          },
+          "colors": {
+            "description": "from the start to the end",
+            "items": {
+              "type": [
+                "integer",
+                "string"
+              ]
+            },
+            "maxItems": 256,
+            "minItems": 2,
+            "type": "array"
+          },
+          "dither": {
+            "default": 0,
+            "description": "mixes neighbouring bands",
+            "maximum": 1,
+            "minimum": 0,
+            "type": "number"
+          },
+          "from": {
+            "description": "start (radial: centre); default: the ends of the coloured box",
+            "items": {
+              "type": "number"
+            },
+            "maxItems": 3,
+            "minItems": 3,
+            "type": "array"
+          },
+          "max": {
+            "description": "opposite corner, inclusive",
+            "items": {
+              "type": "integer"
+            },
+            "maxItems": 3,
+            "minItems": 3,
+            "type": "array"
+          },
+          "min": {
+            "description": "corner of the box to colour (default: the whole part)",
+            "items": {
+              "type": "integer"
+            },
+            "maxItems": 3,
+            "minItems": 3,
+            "type": "array"
+          },
+          "model": {
+            "description": "model id (default: the active model)",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "only": {
+            "description": "palette index, palette name, \"empty\" or \"#rrggbb[aa]\" (added to the palette if new)",
+            "type": [
+              "integer",
+              "string"
+            ]
+          },
+          "part": {
+            "description": "part id or name (default: the active part)",
+            "type": [
+              "integer",
+              "string"
+            ]
+          },
+          "seed": {
+            "default": 0,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "selection": {
+            "default": false,
+            "description": "only selected voxels",
+            "type": "boolean"
+          },
+          "shape": {
+            "default": "linear",
+            "enum": [
+              "linear",
+              "radial"
+            ],
+            "type": "string"
+          },
+          "steps": {
+            "default": 8,
+            "description": "different colours in the gradient, not fewer than `colors`",
+            "maximum": 256,
+            "minimum": 2,
+            "type": "integer"
+          },
+          "to": {
+            "items": {
+              "type": "number"
+            },
+            "maxItems": 3,
+            "minItems": 3,
+            "type": "array"
+          }
+        },
+        "required": [
+          "colors"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
       "doc": "Deterministic hash of the model (palette, parts, voxels). Equal commands on equal files give equal hashes.",
       "flags": [
         "ai_exposed"
@@ -995,7 +1662,207 @@
     },
     {
       "cost": "cheap",
-      "doc": "Imports a MagicaVoxel .vox as a new model: every shape of the scene becomes a part (name from the scene, translations and rotations applied), palette indices 1..255 and materials kept. .vox is Z-up: engine (x, y, z) = vox (x, z, -y).",
+      "doc": "Icons of every model file (.vfmodel.toml) of a folder, <out>/<name>.png (out default: <folder>/icons), each model at rest, fitted, by default in studio light without a background. Broken files are listed in `failed`, the others are still drawn.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "query",
+      "name": "model.icons",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "ao": {
+            "default": true,
+            "type": "boolean"
+          },
+          "background": {
+            "description": "#rrggbb",
+            "type": "string"
+          },
+          "folder": {
+            "type": "string"
+          },
+          "glow": {
+            "type": "boolean"
+          },
+          "ortho": {
+            "default": false,
+            "type": "boolean"
+          },
+          "out": {
+            "type": "string"
+          },
+          "pitch": {
+            "type": "number"
+          },
+          "samples": {
+            "description": "smooth edges: samples per pixel side",
+            "maximum": 4,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "shading": {
+            "enum": [
+              "solid",
+              "studio",
+              "sun"
+            ],
+            "type": "string"
+          },
+          "shadows": {
+            "type": "boolean"
+          },
+          "size": {
+            "default": 128,
+            "maximum": 1024,
+            "minimum": 16,
+            "type": "integer"
+          },
+          "sun": {
+            "description": "[yaw, pitch] in degrees: where the sun stands (yaw 0: in front of the model); turns shading to sun",
+            "items": {
+              "type": "number"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "type": "array"
+          },
+          "transparent": {
+            "type": "boolean"
+          },
+          "view": {
+            "default": "three_quarter",
+            "enum": [
+              "front",
+              "back",
+              "right",
+              "left",
+              "top",
+              "bottom",
+              "three_quarter",
+              "three_quarter_back"
+            ],
+            "type": "string"
+          },
+          "yaw": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "folder"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Turns a PNG or JPEG into voxels. flat: a slab (pixel art, signs); height: columns as high as the pixel is bright; layers: the picture is a column of equal frames, top layer first. Transparent pixels are empty. An ascii_slice along `axis` shows the picture upright.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "command",
+      "name": "model.image",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "as": {
+            "default": "flat",
+            "enum": [
+              "flat",
+              "height",
+              "layers"
+            ],
+            "type": "string"
+          },
+          "at": {
+            "description": "min corner of the result (default [0, 0, 0])",
+            "items": {
+              "type": "integer"
+            },
+            "maxItems": 3,
+            "minItems": 3,
+            "type": "array"
+          },
+          "axis": {
+            "description": "direction the picture faces (default: z for flat, y for height and layers)",
+            "enum": [
+              "x",
+              "y",
+              "z"
+            ],
+            "type": "string"
+          },
+          "color": {
+            "description": "palette index, palette name, \"empty\" or \"#rrggbb[aa]\" (added to the palette if new)",
+            "type": [
+              "integer",
+              "string"
+            ]
+          },
+          "colors": {
+            "default": 32,
+            "description": "at most this many colours are kept; 0: only colours already in the palette",
+            "maximum": 1024,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "depth": {
+            "description": "flat: thickness (default 1); height: the highest column (default 16)",
+            "maximum": 1024,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "layers": {
+            "default": 1,
+            "maximum": 1024,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "mode": {
+            "default": "add",
+            "description": "add: write colour; remove: erase; paint: recolour non-empty voxels",
+            "enum": [
+              "add",
+              "remove",
+              "paint"
+            ],
+            "type": "string"
+          },
+          "model": {
+            "description": "model id (default: the active model)",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "part": {
+            "description": "part id or name (default: the active part)",
+            "type": [
+              "integer",
+              "string"
+            ]
+          },
+          "path": {
+            "description": ".png or .jpg file",
+            "type": "string"
+          },
+          "width": {
+            "default": 0,
+            "description": "scale the picture to this width in voxels; 0: one pixel is one voxel",
+            "maximum": 2048,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Imports a foreign file as a new model. .vox (MagicaVoxel): every shape of the scene becomes a part, palette and materials kept; .vox is Z-up: engine (x, y, z) = vox (x, z, -y). .gltf, .glb, .obj: the triangles are turned into voxels with their colours and textures, a part per object; skeletons and animations are ignored.",
       "flags": [
         "ai_exposed"
       ],
@@ -1005,17 +1872,273 @@
       "params": {
         "additionalProperties": false,
         "properties": {
+          "colors": {
+            "default": 64,
+            "description": "meshes: at most this many colours",
+            "maximum": 1024,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "fill": {
+            "default": "auto",
+            "description": "meshes: solid inside or only the surface; auto: solid if the surface has no holes",
+            "enum": [
+              "auto",
+              "solid",
+              "surface"
+            ],
+            "type": "string"
+          },
           "name": {
             "description": "model name (default: the file name)",
             "type": "string"
           },
           "path": {
-            "description": "ends with .vox",
+            "description": ".vox, .gltf, .glb or .obj",
             "type": "string"
+          },
+          "resolution": {
+            "default": 64,
+            "description": "meshes: voxels along the longest side",
+            "maximum": 1024,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "split": {
+            "default": true,
+            "description": "meshes: a part per object of the file",
+            "type": "boolean"
+          },
+          "voxel_size": {
+            "description": "meshes, instead of resolution: size of a voxel in units of the file (metres in glTF); keeps the model's place on the grid",
+            "type": "number"
           }
         },
         "required": [
           "path"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Moves keys in time (all keys of the clip by default): frame = (frame - around) * scale + around + shift, rounded. Keys already on the new frames are replaced. copy: the old keys stay.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "command",
+      "name": "model.key.move",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "around": {
+            "default": 0,
+            "type": "number"
+          },
+          "clip": {
+            "type": [
+              "integer",
+              "string"
+            ]
+          },
+          "copy": {
+            "default": false,
+            "type": "boolean"
+          },
+          "keys": {
+            "description": "[{bone, channel, frame}] or [{part, frame}]",
+            "items": {
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "model": {
+            "description": "model id (default: the active model)",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "scale": {
+            "default": 1,
+            "type": "number"
+          },
+          "shift": {
+            "default": 0,
+            "type": "number"
+          }
+        },
+        "required": [],
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Removes keys of a clip, all or none.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "command",
+      "name": "model.key.remove",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "clip": {
+            "type": [
+              "integer",
+              "string"
+            ]
+          },
+          "keys": {
+            "description": "[{bone, channel, frame}] or [{part, frame}]",
+            "items": {
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "model": {
+            "description": "model id (default: the active model)",
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "keys"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Adds or changes keys of a clip, all or none. A key of a bone: {bone, channel: location|rotation|scale, frame, value: [x, y, z], interp: constant|linear|smooth|bezier (to the next key; default smooth), in, out: slopes per frame for bezier}; an existing key keeps what is not given. A key of a part: {part, frame, visible} (frame-by-frame animation out of parts).",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "command",
+      "name": "model.key.set",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "clip": {
+            "type": [
+              "integer",
+              "string"
+            ]
+          },
+          "keys": {
+            "description": "[{bone, channel, frame, value, interp}] or [{part, frame, visible}]",
+            "items": {
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "model": {
+            "description": "model id (default: the active model)",
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "keys"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Body of revolution: turns a profile of [radius, height] points around an axis (vase, column, wheel). The profile is filled to the axis; with `closed` it is an outline of its own (ring, wall with a hole).",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "command",
+      "name": "model.lathe",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "at": {
+            "description": "voxel on the axis at height 0 (default [0, 0, 0])",
+            "items": {
+              "type": "integer"
+            },
+            "maxItems": 3,
+            "minItems": 3,
+            "type": "array"
+          },
+          "axis": {
+            "default": "y",
+            "enum": [
+              "x",
+              "y",
+              "z"
+            ],
+            "type": "string"
+          },
+          "closed": {
+            "default": false,
+            "type": "boolean"
+          },
+          "color": {
+            "description": "palette index, palette name, \"empty\" or \"#rrggbb[aa]\" (added to the palette if new)",
+            "type": [
+              "integer",
+              "string"
+            ]
+          },
+          "curve": {
+            "default": "line",
+            "description": "straight lines between the points or a smooth curve through them",
+            "enum": [
+              "line",
+              "smooth"
+            ],
+            "type": "string"
+          },
+          "even": {
+            "default": false,
+            "description": "axis at the low corner of `at` (even widths) instead of its centre (odd widths)",
+            "type": "boolean"
+          },
+          "mode": {
+            "default": "add",
+            "description": "add: write colour; remove: erase; paint: recolour non-empty voxels",
+            "enum": [
+              "add",
+              "remove",
+              "paint"
+            ],
+            "type": "string"
+          },
+          "model": {
+            "description": "model id (default: the active model)",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "part": {
+            "description": "part id or name (default: the active part)",
+            "type": [
+              "integer",
+              "string"
+            ]
+          },
+          "profile": {
+            "description": "[radius, height] in voxels; height 0 is the bottom face of the voxel `at`",
+            "items": {
+              "items": {
+                "type": "number"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": "array"
+            },
+            "maxItems": 4096,
+            "minItems": 2,
+            "type": "array"
+          }
+        },
+        "required": [
+          "profile"
         ],
         "type": "object"
       }
@@ -1100,6 +2223,226 @@
       ],
       "kind": "query",
       "name": "model.list",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Adds a modifier to a part: mirror, array, radial, boolean, hollow, thicken, smooth, noise, twist, bend, taper, recolor. The source voxels stay as they are: editing commands change them, views, stats and export show the result.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "command",
+      "name": "model.modifier.add",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "index": {
+            "description": "place in the stack, 0 is applied first",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "model": {
+            "description": "model id (default: the active model)",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "params": {
+            "description": "parameters of the type: see model.modifier.types",
+            "type": "object"
+          },
+          "part": {
+            "description": "part id or name (default: the active part)",
+            "type": [
+              "integer",
+              "string"
+            ]
+          },
+          "type": {
+            "enum": [
+              "mirror",
+              "array",
+              "radial",
+              "boolean",
+              "hollow",
+              "thicken",
+              "smooth",
+              "noise",
+              "twist",
+              "bend",
+              "taper",
+              "recolor"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "type"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Bakes modifiers into the source voxels and removes them: the whole stack, or everything up to and including `modifier`. Disabled modifiers stay in the stack.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "command",
+      "name": "model.modifier.apply",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "model": {
+            "description": "model id (default: the active model)",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "modifier": {
+            "description": "modifier id",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "part": {
+            "description": "part id or name (default: the active part)",
+            "type": [
+              "integer",
+              "string"
+            ]
+          }
+        },
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Modifier stack of a part in the order of application, with the size of the source and of the result. `error`: why a modifier is skipped now.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "query",
+      "name": "model.modifier.list",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "model": {
+            "description": "model id (default: the active model)",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "part": {
+            "description": "part id or name (default: the active part)",
+            "type": [
+              "integer",
+              "string"
+            ]
+          }
+        },
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Removes a modifier; the source voxels stay.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "command",
+      "name": "model.modifier.remove",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "model": {
+            "description": "model id (default: the active model)",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "modifier": {
+            "description": "modifier id",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "part": {
+            "description": "part id or name (default: the active part)",
+            "type": [
+              "integer",
+              "string"
+            ]
+          }
+        },
+        "required": [
+          "modifier"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Changes a modifier: the given parameters, enabled, place in the stack.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "command",
+      "name": "model.modifier.set",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "index": {
+            "description": "place in the stack, 0 is applied first",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "model": {
+            "description": "model id (default: the active model)",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "modifier": {
+            "description": "modifier id",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "params": {
+            "description": "parameters of the type: see model.modifier.types",
+            "type": "object"
+          },
+          "part": {
+            "description": "part id or name (default: the active part)",
+            "type": [
+              "integer",
+              "string"
+            ]
+          }
+        },
+        "required": [
+          "modifier"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Types of modifiers with their parameters, defaults and limits.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "query",
+      "name": "model.modifier.types",
       "owner": "engine",
       "params": {
         "additionalProperties": false,
@@ -1369,6 +2712,85 @@
     },
     {
       "cost": "cheap",
+      "doc": "Copies a part (default: the active part) with its voxels into a new part, moved by `offset`; the copy becomes active. Name defaults to the next free \"<name>.001\".",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "command",
+      "name": "model.part.duplicate",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "model": {
+            "description": "model id (default: the active model)",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "offset": {
+            "description": "move the copy by [x, y, z] voxels",
+            "items": {
+              "type": "integer"
+            },
+            "maxItems": 3,
+            "minItems": 3,
+            "type": "array"
+          },
+          "part": {
+            "type": [
+              "integer",
+              "string"
+            ]
+          }
+        },
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Merges `parts` into `into` (default: the active part) keeping every voxel where it is in the model, then removes them (Blender Ctrl+J); voxels of later parts win where they overlap.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "command",
+      "name": "model.part.join",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "into": {
+            "type": [
+              "integer",
+              "string"
+            ]
+          },
+          "model": {
+            "description": "model id (default: the active model)",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "parts": {
+            "items": {
+              "type": [
+                "integer",
+                "string"
+              ]
+            },
+            "minItems": 1,
+            "type": "array"
+          }
+        },
+        "required": [
+          "parts"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
       "doc": "Parts with flags, offsets, voxel counts and bounds.",
       "flags": [
         "ai_exposed"
@@ -1420,7 +2842,31 @@
     },
     {
       "cost": "cheap",
-      "doc": "Changes a part: name, parent (0 = root), offset, visible, locked (locked parts refuse edits), active.",
+      "doc": "Moves the selected voxels out of their part into a new part at the same place (Blender P); the new part becomes active and keeps the selection.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "command",
+      "name": "model.part.separate",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "model": {
+            "description": "model id (default: the active model)",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Changes a part: name, parent (0 = root), offset, visible, locked (locked parts refuse edits), active, bone (it follows this bone; 0: its parent's), pivot (the point it turns and scales about, part coordinates; null: none).",
       "flags": [
         "ai_exposed"
       ],
@@ -1432,6 +2878,12 @@
         "properties": {
           "active": {
             "type": "boolean"
+          },
+          "bone": {
+            "type": [
+              "integer",
+              "string"
+            ]
           },
           "locked": {
             "type": "boolean"
@@ -1465,6 +2917,12 @@
               "string"
             ]
           },
+          "pivot": {
+            "type": [
+              "array",
+              "null"
+            ]
+          },
           "visible": {
             "type": "boolean"
           }
@@ -1472,6 +2930,72 @@
         "required": [
           "part"
         ],
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Bakes a transform into a part's voxels: mirror, then scale, then rotate by `degrees` around `axis` (right-hand rule). Quarter turns and mirrors at scale 1 are exact; other angles and scales resample with the nearest voxel (`exact` in the result). center: auto (the part's pivot, else the joint of its bone, else the centre of its bounds), bounds, cursor (view.cursor) or a point.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "command",
+      "name": "model.part.transform",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "axis": {
+            "default": "y",
+            "enum": [
+              "x",
+              "y",
+              "z"
+            ],
+            "type": "string"
+          },
+          "center": {
+            "default": "auto",
+            "type": [
+              "string",
+              "array"
+            ]
+          },
+          "degrees": {
+            "default": 0,
+            "type": "number"
+          },
+          "mirror": {
+            "enum": [
+              "x",
+              "y",
+              "z"
+            ],
+            "type": "string"
+          },
+          "model": {
+            "description": "model id (default: the active model)",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "part": {
+            "description": "part id or name (default: the active part)",
+            "type": [
+              "integer",
+              "string"
+            ]
+          },
+          "scale": {
+            "description": "factor or [sx, sy, sz], 1/64..64",
+            "items": {
+              "type": "number"
+            },
+            "type": [
+              "number",
+              "array"
+            ]
+          }
+        },
         "type": "object"
       }
     },
@@ -1509,6 +3033,155 @@
             ]
           }
         },
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "The pose the viewport shows: bones out of rest, and where every joint is.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "query",
+      "name": "model.pose.get",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "model": {
+            "description": "model id (default: the active model)",
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [],
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Reflects the shown pose left to right: each bone of `bones` (default: all, a flipped pose) takes the mirrored pose of its counterpart by name (left/right, or L/R as in arm.L, R_leg); a bone without one mirrors itself. Key it with model.key.set.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "command",
+      "name": "model.pose.mirror",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "bones": {
+            "items": {
+              "type": [
+                "integer",
+                "string"
+              ]
+            },
+            "type": "array"
+          },
+          "model": {
+            "description": "model id (default: the active model)",
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [],
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Puts bones (all by default) back to rest.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "command",
+      "name": "model.pose.reset",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "bones": {
+            "items": {
+              "type": [
+                "integer",
+                "string"
+              ]
+            },
+            "type": "array"
+          },
+          "model": {
+            "description": "model id (default: the active model)",
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [],
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Poses bones and turns Pose view on: location (voxels), rotation (degrees, about X, then Y, then Z of the parent), scale; channels not given stay. A pose is not saved with the model: write it into a clip with model.key.set.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "command",
+      "name": "model.pose.set",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "bones": {
+            "items": {
+              "properties": {
+                "bone": {
+                  "type": [
+                    "integer",
+                    "string"
+                  ]
+                },
+                "location": {
+                  "items": {
+                    "type": "number"
+                  },
+                  "maxItems": 3,
+                  "minItems": 3,
+                  "type": "array"
+                },
+                "rotation": {
+                  "items": {
+                    "type": "number"
+                  },
+                  "maxItems": 3,
+                  "minItems": 3,
+                  "type": "array"
+                },
+                "scale": {
+                  "items": {
+                    "type": "number"
+                  },
+                  "maxItems": 3,
+                  "minItems": 3,
+                  "type": "array"
+                }
+              },
+              "required": [
+                "bone"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "model": {
+            "description": "model id (default: the active model)",
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "bones"
+        ],
         "type": "object"
       }
     },
@@ -1729,6 +3402,33 @@
     },
     {
       "cost": "cheap",
+      "doc": "Opens a copy of a model (for example an editor autosave after a crash) as a new unsaved model that refers to the original path, so model.save writes over the original. 'path' empty or absent: the model had never been saved.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "command",
+      "name": "model.recover",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "file": {
+            "description": "the copy, ends with .vfmodel.toml",
+            "type": "string"
+          },
+          "path": {
+            "description": "original .vfmodel.toml path; empty for a never-saved model",
+            "type": "string"
+          }
+        },
+        "required": [
+          "file"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
       "doc": "Redoes `steps` undone changes (a new edit drops them).",
       "flags": [
         "ai_exposed"
@@ -1755,7 +3455,195 @@
     },
     {
       "cost": "cheap",
-      "doc": "Saves a model as <name>.vfmodel.toml (meta, palette, parts: readable text) plus <name>.vfmodel.bin (voxels, zstd) next to it. Without 'path' saves where it was opened or last saved. Equal models give byte-identical files. Paths are relative to the engine's working directory or absolute.",
+      "doc": "Hangs a picture (PNG, JPEG) in the viewport to model after. It is not part of the model: export leaves it out. The file is read from `path` every time the model is opened.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "command",
+      "name": "model.reference.add",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "axis": {
+            "default": "z",
+            "description": "normal of its plane",
+            "enum": [
+              "x",
+              "y",
+              "z"
+            ],
+            "type": "string"
+          },
+          "center": {
+            "items": {
+              "type": "number"
+            },
+            "maxItems": 3,
+            "minItems": 3,
+            "type": "array"
+          },
+          "flip": {
+            "type": "boolean"
+          },
+          "model": {
+            "description": "model id (default: the active model)",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "opacity": {
+            "default": 0.5,
+            "maximum": 1,
+            "minimum": 0,
+            "type": "number"
+          },
+          "path": {
+            "type": "string"
+          },
+          "visible": {
+            "type": "boolean"
+          },
+          "width": {
+            "default": 32,
+            "description": "voxels",
+            "type": "number"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Reference pictures of the model.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "query",
+      "name": "model.reference.list",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "model": {
+            "description": "model id (default: the active model)",
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [],
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Removes a reference picture (the file stays).",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "command",
+      "name": "model.reference.remove",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "model": {
+            "description": "model id (default: the active model)",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "reference": {
+            "type": [
+              "integer",
+              "string"
+            ]
+          }
+        },
+        "required": [
+          "reference"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Moves or changes a reference picture.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "command",
+      "name": "model.reference.set",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "axis": {
+            "default": "z",
+            "description": "normal of its plane",
+            "enum": [
+              "x",
+              "y",
+              "z"
+            ],
+            "type": "string"
+          },
+          "center": {
+            "items": {
+              "type": "number"
+            },
+            "maxItems": 3,
+            "minItems": 3,
+            "type": "array"
+          },
+          "flip": {
+            "type": "boolean"
+          },
+          "model": {
+            "description": "model id (default: the active model)",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "opacity": {
+            "default": 0.5,
+            "maximum": 1,
+            "minimum": 0,
+            "type": "number"
+          },
+          "path": {
+            "type": "string"
+          },
+          "reference": {
+            "type": [
+              "integer",
+              "string"
+            ]
+          },
+          "visible": {
+            "type": "boolean"
+          },
+          "width": {
+            "default": 32,
+            "description": "voxels",
+            "type": "number"
+          }
+        },
+        "required": [
+          "reference"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Saves a model as <name>.vfmodel.toml (meta, palette, parts: readable text) plus <name>.vfmodel.bin (voxels, zstd) next to it. Without 'path' saves where it was opened or last saved. Equal models give byte-identical files. Paths are relative to the engine's working directory or absolute. incremental: true saves the next free version instead (robot_001, robot_002, ...).",
       "flags": [
         "ai_exposed"
       ],
@@ -1765,6 +3653,11 @@
       "params": {
         "additionalProperties": false,
         "properties": {
+          "incremental": {
+            "default": false,
+            "description": "save as the next free version next to the path; the model then refers to it",
+            "type": "boolean"
+          },
           "model": {
             "description": "model id (default: the active model)",
             "minimum": 1,
@@ -1775,6 +3668,100 @@
             "type": "string"
           }
         },
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Sculpts the surface with a soft brush along a stroke. draw: raise along the surface normal; clay: add a flat layer and fill dents; smooth: round off; flatten: level to the mean height; inflate: grow in all directions; grab: pull the voxels at the first point to the last one; pinch: draw towards the brush axis; crease: cut a sharp groove. Points are voxels of the surface.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "command",
+      "name": "model.sculpt",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "brush": {
+            "default": "draw",
+            "enum": [
+              "draw",
+              "clay",
+              "smooth",
+              "flatten",
+              "inflate",
+              "grab",
+              "pinch",
+              "crease"
+            ],
+            "type": "string"
+          },
+          "color": {
+            "description": "palette index, palette name, \"empty\" or \"#rrggbb[aa]\" (added to the palette if new)",
+            "type": [
+              "integer",
+              "string"
+            ]
+          },
+          "first_dab": {
+            "default": 0,
+            "description": "number of the first dab when a stroke is sent in several commands: weak dabs then add up smoothly",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "model": {
+            "description": "model id (default: the active model)",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "normal": {
+            "description": "direction of the brush (default: estimated from the surface under each dab)",
+            "items": {
+              "type": "number"
+            },
+            "maxItems": 3,
+            "minItems": 3,
+            "type": "array"
+          },
+          "part": {
+            "description": "part id or name (default: the active part)",
+            "type": [
+              "integer",
+              "string"
+            ]
+          },
+          "points": {
+            "description": "stroke points [x, y, z]; long gaps are filled with dabs every half radius",
+            "items": {
+              "items": {
+                "type": "integer"
+              },
+              "maxItems": 3,
+              "minItems": 3,
+              "type": "array"
+            },
+            "maxItems": 4096,
+            "minItems": 1,
+            "type": "array"
+          },
+          "radius": {
+            "default": 6,
+            "maximum": 48,
+            "minimum": 1,
+            "type": "number"
+          },
+          "strength": {
+            "default": 1,
+            "description": "voxels per dab in the centre, negative reverses the brush; smooth: number of passes; grab: not used",
+            "maximum": 8,
+            "minimum": -8,
+            "type": "number"
+          }
+        },
+        "required": [
+          "points"
+        ],
         "type": "object"
       }
     },
@@ -2109,6 +4096,89 @@
     },
     {
       "cost": "cheap",
+      "doc": "A round tube through points: pipes, ropes, horns, branches. Each point may have its own radius.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "command",
+      "name": "model.tube",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "closed": {
+            "default": false,
+            "description": "join the last point to the first",
+            "type": "boolean"
+          },
+          "color": {
+            "description": "palette index, palette name, \"empty\" or \"#rrggbb[aa]\" (added to the palette if new)",
+            "type": [
+              "integer",
+              "string"
+            ]
+          },
+          "curve": {
+            "default": "line",
+            "description": "straight lines between the points or a smooth curve through them",
+            "enum": [
+              "line",
+              "smooth"
+            ],
+            "type": "string"
+          },
+          "mode": {
+            "default": "add",
+            "description": "add: write colour; remove: erase; paint: recolour non-empty voxels",
+            "enum": [
+              "add",
+              "remove",
+              "paint"
+            ],
+            "type": "string"
+          },
+          "model": {
+            "description": "model id (default: the active model)",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "part": {
+            "description": "part id or name (default: the active part)",
+            "type": [
+              "integer",
+              "string"
+            ]
+          },
+          "points": {
+            "description": "[x, y, z] or [x, y, z, radius]; whole numbers are voxel centres",
+            "items": {
+              "items": {
+                "type": "number"
+              },
+              "maxItems": 4,
+              "minItems": 3,
+              "type": "array"
+            },
+            "maxItems": 4096,
+            "minItems": 2,
+            "type": "array"
+          },
+          "radius": {
+            "default": 1,
+            "description": "of points without their own radius; 0: a thin line",
+            "maximum": 256,
+            "minimum": 0,
+            "type": "number"
+          }
+        },
+        "required": [
+          "points"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
       "doc": "Undoes the last `steps` changes of the model (each editing command is one step).",
       "flags": [
         "ai_exposed"
@@ -2347,6 +4417,57 @@
     },
     {
       "cost": "cheap",
+      "doc": "One layer of the world as text, a character per voxel: '.' air, ' ' not loaded, the legend explains the rest. Axis y (default) is the top view, z the front view, x the right view. Another channel shows its values. Default region: all loaded chunks.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "query",
+      "name": "view.ascii_slice",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "axis": {
+            "default": "y",
+            "enum": [
+              "x",
+              "y",
+              "z"
+            ],
+            "type": "string"
+          },
+          "box": {
+            "description": "[[min x, y, z], [max x, y, z]], max exclusive",
+            "items": {
+              "items": {
+                "type": "integer"
+              },
+              "maxItems": 3,
+              "minItems": 3,
+              "type": "array"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "type": "array"
+          },
+          "channel": {
+            "default": "core:blocks",
+            "description": "voxel channel, see world.stats",
+            "type": "string"
+          },
+          "layer": {
+            "description": "coordinate of the slice along the axis",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "layer"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
       "doc": "Reads or moves the viewport camera (orbit camera, Blender-style; units are model voxels, Y up, the model faces +Z). view: front|back|right|left|top|bottom|three_quarter|three_quarter_back sets the direction; frame=true fits the active model; target, yaw and pitch (degrees; yaw 0 looks at the front, pitch > 0 from above), distance and ortho set the rest. Returns the camera. The viewport fits each model once when it is first shown.",
       "flags": [
         "ai_exposed"
@@ -2448,7 +4569,39 @@
     },
     {
       "cost": "cheap",
-      "doc": "Viewport overlays: grid (floor grid and axes, X red, Z blue) and ao (voxel ambient occlusion). Without params returns the current values.",
+      "doc": "Reads or moves the 3D cursor: where new bones appear, a centre for model.part.transform. position (model voxels) or to: origin, part (centre of the active part), selection.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "control",
+      "name": "view.cursor",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "position": {
+            "items": {
+              "type": "number"
+            },
+            "maxItems": 3,
+            "minItems": 3,
+            "type": "array"
+          },
+          "to": {
+            "enum": [
+              "origin",
+              "part",
+              "selection"
+            ],
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Shading and overlays of the viewport. shading: solid (flat palette colours, for editing), studio (materials under a soft key light that follows the camera) or sun (materials under a sun fixed at sun [yaw, pitch]); shadows and glow of emissive voxels belong to the last two. Overlays: grid (floor grid and axes, X red, Z blue), ao (voxel ambient occlusion), xray (the model see-through, selections visible behind it), selection (tint the selected voxels) and local (Local view: show only these parts; [] shows all; the model itself does not change). Without params returns the current values.",
       "flags": [
         "ai_exposed"
       ],
@@ -2461,7 +4614,45 @@
           "ao": {
             "type": "boolean"
           },
+          "glow": {
+            "type": "boolean"
+          },
           "grid": {
+            "type": "boolean"
+          },
+          "local": {
+            "items": {
+              "type": [
+                "integer",
+                "string"
+              ]
+            },
+            "type": "array"
+          },
+          "selection": {
+            "type": "boolean"
+          },
+          "shading": {
+            "enum": [
+              "solid",
+              "studio",
+              "sun"
+            ],
+            "type": "string"
+          },
+          "shadows": {
+            "type": "boolean"
+          },
+          "sun": {
+            "description": "[yaw, pitch] in degrees: where the sun stands (yaw 0: in front of the model); turns shading to sun",
+            "items": {
+              "type": "number"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "type": "array"
+          },
+          "xray": {
             "type": "boolean"
           }
         },
@@ -2511,6 +4702,138 @@
             "type": "number"
           }
         },
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Renders a model to a file with materials and light (shading default studio), fitted to the picture. .png: one picture; `views` directions around the model and `frames` moments of `clip` make a sprite sheet (a row per direction, a column per frame, one scale). .gif: plays `clip` (at its speed, or `frames` in total) and/or turns the model (turntable; the default without a clip). `yaw` and `pitch` (degrees) replace those of `view`. The viewport does not change; view.screenshot shows the viewport itself.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "query",
+      "name": "view.render",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "ao": {
+            "default": true,
+            "type": "boolean"
+          },
+          "background": {
+            "description": "#rrggbb",
+            "type": "string"
+          },
+          "clip": {
+            "type": [
+              "integer",
+              "string"
+            ]
+          },
+          "fps": {
+            "maximum": 50,
+            "minimum": 1,
+            "type": "number"
+          },
+          "frame": {
+            "minimum": 0,
+            "type": "number"
+          },
+          "frames": {
+            "maximum": 1024,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "glow": {
+            "type": "boolean"
+          },
+          "height": {
+            "description": "default: width",
+            "maximum": 4096,
+            "minimum": 16,
+            "type": "integer"
+          },
+          "model": {
+            "description": "model id (default: the active model)",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "ortho": {
+            "default": false,
+            "type": "boolean"
+          },
+          "path": {
+            "type": "string"
+          },
+          "pitch": {
+            "type": "number"
+          },
+          "samples": {
+            "description": "smooth edges: samples per pixel side",
+            "maximum": 4,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "shading": {
+            "enum": [
+              "solid",
+              "studio",
+              "sun"
+            ],
+            "type": "string"
+          },
+          "shadows": {
+            "type": "boolean"
+          },
+          "sun": {
+            "description": "[yaw, pitch] in degrees: where the sun stands (yaw 0: in front of the model); turns shading to sun",
+            "items": {
+              "type": "number"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "type": "array"
+          },
+          "transparent": {
+            "type": "boolean"
+          },
+          "turntable": {
+            "type": "boolean"
+          },
+          "view": {
+            "default": "three_quarter",
+            "enum": [
+              "front",
+              "back",
+              "right",
+              "left",
+              "top",
+              "bottom",
+              "three_quarter",
+              "three_quarter_back"
+            ],
+            "type": "string"
+          },
+          "views": {
+            "default": 1,
+            "maximum": 64,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "width": {
+            "default": 512,
+            "maximum": 4096,
+            "minimum": 16,
+            "type": "integer"
+          },
+          "yaw": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "path"
+        ],
         "type": "object"
       }
     },
@@ -2572,7 +4895,281 @@
     },
     {
       "cost": "cheap",
-      "doc": "Deterministic hash of the world state (saved components of all entities and game resources). Equal seeds and command journals must give equal hashes.",
+      "doc": "What the viewport shows of the animation: clip (id or name; 0: none) at frame (fractions between frames), play (runs in real time), pose (false: the parts at rest), onion [before, after, step]: ghosts of nearby frames. Giving a clip or a frame turns pose on. view.screenshot and view.pick see the same. Without params returns the current state.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "control",
+      "name": "view.timeline",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "clip": {
+            "type": [
+              "integer",
+              "string"
+            ]
+          },
+          "frame": {
+            "minimum": 0,
+            "type": "number"
+          },
+          "onion": {
+            "items": {
+              "type": "integer"
+            },
+            "maxItems": 3,
+            "minItems": 2,
+            "type": "array"
+          },
+          "play": {
+            "type": "boolean"
+          },
+          "pose": {
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Replaces the voxel world by a new one: empty, filled on demand by a terrain (world.generate, world.interest.set). Without 'terrain' nothing is generated. Unsaved voxels are lost.",
+      "flags": [
+        "ai_exposed",
+        "dev_only",
+        "cheat"
+      ],
+      "kind": "command",
+      "name": "world.create",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "seed": {
+            "description": "default: the seed of the engine",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "terrain": {
+            "description": "terrain of a content pack, e.g. \"core:hills\", see world.terrains",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Loads the chunks (32^3) that a box touches, filled with air; loaded chunks stay as they are. Voxels can be edited only in loaded chunks. At most 131072 chunks per call.",
+      "flags": [
+        "ai_exposed",
+        "dev_only",
+        "cheat"
+      ],
+      "kind": "command",
+      "name": "world.create_chunks",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "box": {
+            "description": "[[min x, y, z], [max x, y, z]], max exclusive",
+            "items": {
+              "items": {
+                "type": "integer"
+              },
+              "maxItems": 3,
+              "minItems": 3,
+              "type": "array"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "type": "array"
+          }
+        },
+        "required": [
+          "box"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Fills a box with one voxel state (or a value of another channel). Returns how many voxels changed. Fails without changes if a part of the box is not loaded.",
+      "flags": [
+        "ai_exposed",
+        "dev_only",
+        "cheat"
+      ],
+      "kind": "command",
+      "name": "world.fill_box",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "box": {
+            "description": "[[min x, y, z], [max x, y, z]], max exclusive",
+            "items": {
+              "items": {
+                "type": "integer"
+              },
+              "maxItems": 3,
+              "minItems": 3,
+              "type": "array"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "type": "array"
+          },
+          "channel": {
+            "default": "core:blocks",
+            "description": "voxel channel, see world.stats",
+            "type": "string"
+          },
+          "state": {
+            "description": "core:blocks: voxel state, e.g. \"core:granite\" or \"core:log[axis=x]\"",
+            "type": "string"
+          },
+          "value": {
+            "description": "other channels: the value",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "box"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Counts voxels of a type (any state) or of one exact state in a box or in the whole loaded world. Returns `count`, their `bounds` and the first `limit` positions.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "query",
+      "name": "world.find_voxels",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "box": {
+            "description": "[[min x, y, z], [max x, y, z]], max exclusive",
+            "items": {
+              "items": {
+                "type": "integer"
+              },
+              "maxItems": 3,
+              "minItems": 3,
+              "type": "array"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "type": "array"
+          },
+          "limit": {
+            "default": 100,
+            "maximum": 65536,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "state": {
+            "description": "exact state; omitted properties take their defaults",
+            "type": "string"
+          },
+          "type": {
+            "description": "voxel type, e.g. \"core:log\"",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Loads the chunks (32^3) that a box touches now, from the terrain of the world; loaded chunks stay as they are. At most 131072 chunks per call.",
+      "flags": [
+        "ai_exposed",
+        "dev_only",
+        "cheat"
+      ],
+      "kind": "command",
+      "name": "world.generate",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "box": {
+            "description": "[[min x, y, z], [max x, y, z]], max exclusive",
+            "items": {
+              "items": {
+                "type": "integer"
+              },
+              "maxItems": 3,
+              "minItems": 3,
+              "type": "array"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "type": "array"
+          }
+        },
+        "required": [
+          "box"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Voxels of a box (up to 2^18) that differ from the channel default (air), ordered by y, z, x. `loaded` is false if a part of the box is not loaded.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "query",
+      "name": "world.get_voxels",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "box": {
+            "description": "[[min x, y, z], [max x, y, z]], max exclusive",
+            "items": {
+              "items": {
+                "type": "integer"
+              },
+              "maxItems": 3,
+              "minItems": 3,
+              "type": "array"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "type": "array"
+          },
+          "channel": {
+            "default": "core:blocks",
+            "description": "voxel channel, see world.stats",
+            "type": "string"
+          },
+          "limit": {
+            "default": 1000,
+            "maximum": 65536,
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "box"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Deterministic hash of the world state (saved components of all entities, game resources and saved voxel channels). Equal seeds and command journals must give equal hashes.",
       "flags": [
         "ai_exposed"
       ],
@@ -2582,6 +5179,321 @@
       "params": {
         "additionalProperties": false,
         "properties": {},
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Removes a source of interest.",
+      "flags": [
+        "ai_exposed",
+        "dev_only",
+        "cheat"
+      ],
+      "kind": "command",
+      "name": "world.interest.remove",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Adds or moves a source of interest: chunks around it are loaded while the simulation ticks, nearest first, and chunks that no source wants are unloaded (edited ones are kept aside with their contents). Without sources nothing is loaded or unloaded by itself.",
+      "flags": [
+        "ai_exposed",
+        "dev_only",
+        "cheat"
+      ],
+      "kind": "command",
+      "name": "world.interest.set",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "height": {
+            "default": 4,
+            "description": "up and down, in chunks",
+            "maximum": 64,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "name": {
+            "maxLength": 64,
+            "minLength": 1,
+            "type": "string"
+          },
+          "pos": {
+            "description": "voxel",
+            "items": {
+              "type": "integer"
+            },
+            "maxItems": 3,
+            "minItems": 3,
+            "type": "array"
+          },
+          "radius": {
+            "default": 8,
+            "description": "horizontal, in chunks",
+            "maximum": 64,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "name",
+          "pos"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Replaces the voxels of the world by a save; on any error the running world stays. Entities, resources, tick and seed of the engine do not change. Voxel subscribers get no changes for it.",
+      "flags": [
+        "ai_exposed",
+        "dev_only",
+        "cheat"
+      ],
+      "kind": "command",
+      "name": "world.load",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "allow_missing": {
+            "default": false,
+            "description": "read voxel states that are not in the loaded content as air and drop unknown channels instead of failing",
+            "type": "boolean"
+          },
+          "path": {
+            "description": "folder of the save",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "First voxel on a ray that is neither air nor fluid, with the face the ray enters. Chunks that are not loaded count as air.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "query",
+      "name": "world.raycast",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "dir": {
+            "description": "direction, any length",
+            "items": {
+              "type": "number"
+            },
+            "maxItems": 3,
+            "minItems": 3,
+            "type": "array"
+          },
+          "max_distance": {
+            "default": 256,
+            "exclusiveMinimum": 0,
+            "maximum": 4096,
+            "type": "number"
+          },
+          "origin": {
+            "items": {
+              "type": "number"
+            },
+            "maxItems": 3,
+            "minItems": 3,
+            "type": "array"
+          }
+        },
+        "required": [
+          "origin",
+          "dir"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Saves the voxels of the world into a folder; after the first time only changed chunks are written. Without 'path' saves where the world was saved or loaded last. An interrupted save leaves the previous one intact. background: true returns at once, see world.save_status. Entities and game resources are not saved yet.",
+      "flags": [
+        "ai_exposed",
+        "dev_only",
+        "cheat"
+      ],
+      "kind": "command",
+      "name": "world.save",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "background": {
+            "default": false,
+            "type": "boolean"
+          },
+          "overwrite": {
+            "default": false,
+            "description": "replace another save in this folder",
+            "type": "boolean"
+          },
+          "path": {
+            "description": "folder of the save, e.g. \"saves/my_world\"",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "The folder of the world, the number of unsaved chunks, whether a background save runs and how the last save ended.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "query",
+      "name": "world.save_status",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Writes single voxels, up to 65536 per call; the last write of a voxel wins. Returns how many writes changed a voxel. Fails without changes if a voxel is not loaded.",
+      "flags": [
+        "ai_exposed",
+        "dev_only",
+        "cheat"
+      ],
+      "kind": "command",
+      "name": "world.set_voxels",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "channel": {
+            "default": "core:blocks",
+            "description": "voxel channel, see world.stats",
+            "type": "string"
+          },
+          "voxels": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "pos": {
+                  "items": {
+                    "type": "integer"
+                  },
+                  "maxItems": 3,
+                  "minItems": 3,
+                  "type": "array"
+                },
+                "state": {
+                  "description": "core:blocks: voxel state, e.g. \"core:granite\" or \"core:log[axis=x]\"",
+                  "type": "string"
+                },
+                "value": {
+                  "description": "other channels: the value",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "pos"
+              ],
+              "type": "object"
+            },
+            "maxItems": 65536,
+            "minItems": 1,
+            "type": "array"
+          }
+        },
+        "required": [
+          "voxels"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Loaded chunks and their bounds, memory, non-air voxels, edit counters and the voxel channels.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "query",
+      "name": "world.stats",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Terrain and seed of the world, sources of interest, loaded, parked (edited, out of interest) and requested chunks. idle: every wanted chunk is loaded.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "query",
+      "name": "world.stream_status",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Terrains of the loaded content packs (<pack>/worldgen/*.toml).",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "query",
+      "name": "world.terrains",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Voxel types of the loaded content packs with their properties, flags and slice symbols.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "query",
+      "name": "world.voxel_types",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "prefix": {
+            "description": "only names starting with this, e.g. \"core:\"",
+            "type": "string"
+          }
+        },
         "type": "object"
       }
     }

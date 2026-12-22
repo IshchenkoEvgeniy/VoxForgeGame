@@ -13,14 +13,20 @@
 #include "command/commands.h"
 #include "core/json.h"
 #include "mesh/mesher.h"
+#include "model/evaluate.h"
 #include "model/file.h"
+#include "model/mesh_export.h"
 #include "model/ops.h"
+#include "model/rig.h"
+#include "model/tri_mesh.h"
+#include "model/voxelize.h"
 #include "platform/platform.h"
 
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <format>
 #include <fstream>
 #include <functional>
 #include <memory>
@@ -94,7 +100,13 @@ struct Bench {
     std::vector<vf::IVec3> bricks;
     std::unique_ptr<vf::mesh::Scratch> scratch;
     std::unique_ptr<vf::mesh::BrickMesh> mesh;
+    std::vector<u64> glass;
     u64 quads = 0;
+    // world cases
+    std::vector<VfVoxelEdit> edits;
+    std::vector<u32> values;
+    u64 changes = 0;
+    vf::world::WorldSnapshot snapshot;
 
     explicit Bench(u32 threads) {
         e.jobs.start(threads);
@@ -269,6 +281,7 @@ vf::model::Document& model_256(Bench& b) {
     using namespace vf::model;
     if (!b.e.commands.find("model.brush")) {
         vf::register_model_commands(b.e);
+        vf::register_generate_commands(b.e);
     }
     Model m = Model::make_default("bench");
     voxel_volume_256(m.parts[0].volume);
@@ -276,6 +289,73 @@ vf::model::Document& model_256(Bench& b) {
         p.volume.compact();
     }
     return b.e.models.create(std::move(m));
+}
+
+void bench_modifier(Bench& b, vf::model::ModifierType type,
+                    std::initializer_list<vf::model::ParamValue> values) {
+    vf::model::Part& p = model_256(b).model.parts[0];
+    vf::model::Modifier m = vf::model::make_modifier(type);
+    std::copy(values.begin(), values.end(), m.values.begin());
+    m.id = p.next_modifier_id++;
+    p.modifiers.push_back(m);
+}
+
+void run_modifier(Bench& b) { // forget the key: the whole stack is computed again
+    vf::model::Model& m = b.e.models.active()->model;
+    m.parts[0].result.key = 0;
+    vf::model::evaluate(m, &b.e.jobs);
+}
+
+// A ball of 131k triangles, 1 unit in radius: the usual size of a downloaded model.
+const vf::model::Rig& bench_rig() {
+    using namespace vf::model;
+    static const Rig rig = [] {
+        Rig r;
+        Clip c;
+        c.id = 1;
+        c.length = 310;
+        for (u32 i = 0; i < 64; ++i) {
+            const vf::f32 y = static_cast<vf::f32>(i);
+            r.bones.push_back({i + 1, std::format("bone{}", i), i / 2, {0, y, 0}, {0, y + 1, 0}});
+            for (const Channel ch : {Channel::Location, Channel::Rotation, Channel::Scale}) {
+                for (vf::i32 k = 0; k < 32; ++k) {
+                    Key key;
+                    key.frame = k * 10;
+                    key.value = {1.0f + 0.1f * static_cast<vf::f32>(k % 5), 1.5f, 1.0f};
+                    c.set_key(i + 1, ch, key);
+                }
+            }
+        }
+        r.clips.push_back(std::move(c));
+        return r;
+    }();
+    return rig;
+}
+
+const vf::model::TriMesh& bench_mesh() {
+    static const vf::model::TriMesh mesh = [] {
+        vf::model::TriMesh m;
+        m.materials.push_back({{0.8f, 0.3f, 0.1f, 1.0f}, -1, true, 0.0f});
+        m.objects.push_back({"ball", {}});
+        constexpr int n = 256;
+        auto at = [](int i, int j) {
+            const double a = 3.14159265358979 * i / n, c = 3.14159265358979 * (j % (2 * n)) / n;
+            return vf::model::MeshVertex{
+                {std::sin(a) * std::cos(c), std::cos(a), std::sin(a) * std::sin(c)}, {0, 0}, {1, 1, 1}};
+        };
+        for (int i = 0; i < n; ++i) {
+            for (int j = 0; j < 2 * n; ++j) {
+                if (i + 1 < n) {
+                    m.objects[0].triangles.push_back({{at(i, j), at(i + 1, j + 1), at(i + 1, j)}, 0});
+                }
+                if (i > 0) {
+                    m.objects[0].triangles.push_back({{at(i, j), at(i, j + 1), at(i + 1, j + 1)}, 0});
+                }
+            }
+        }
+        return m;
+    }();
+    return mesh;
 }
 
 void run_model_command(Bench& b, const char* name, const std::string& json) {
@@ -287,6 +367,66 @@ void run_model_command(Bench& b, const char* name, const std::string& json) {
     if (r != VF_OK) {
         std::fprintf(stderr, "vf_bench: %s failed: %s\n", name, error.c_str());
     }
+}
+
+// ---- world cases (docs/rules/performance.md) ----
+
+// 8 x 4 x 8 loaded chunks: stone with veins below, air above.
+void bench_world(Bench& b) {
+    const std::string packs[] = {"engine/tests/content/core"};
+    if (!vf::load_voxel_content(b.e, packs)) {
+        std::fprintf(stderr, "vf_bench: run it from the engine root (content packs)\n");
+        return;
+    }
+    vf::world::VoxelWorld& w = b.e.voxels.world;
+    vf::world::EditBuffer edits;
+    for (int i = 0; i < 256; ++i) {
+        (void)w.create_chunk({i % 8, i / 64, i / 8 % 8});
+    }
+    edits.fill({{{0, 0, 0}, {255, 63, 255}}, vf::world::kBlocks, 1});
+    for (int i = 0; i < 4000; ++i) {
+        const vf::IVec3 p{i * 37 % 252, i * 11 % 60, i * 101 % 252};
+        edits.fill({{p, p + vf::IVec3{3, 3, 3}}, vf::world::kBlocks, 2 + static_cast<u32>(i % 4)});
+    }
+    const vf::world::EditBuffer* list[] = {&edits};
+    (void)vf::apply_voxel_edits(b.e, list);
+}
+
+// 16 x 8 x 16 chunks, all of them with several states.
+void bench_big_world(Bench& b) {
+    bench_world(b);
+    vf::world::VoxelWorld& w = b.e.voxels.world;
+    for (int i = 0; i < 2048; ++i) {
+        (void)w.create_chunk({i % 16, i / 256, i / 16 % 16});
+    }
+    vf::world::EditBuffer edits;
+    for (int i = 0; i < 2048 * 16; ++i) {
+        const u32 at = (static_cast<u32>(i) * 2654435761u) >> 6; // 26 bits: 512 x 256 x 512 voxels
+        const vf::IVec3 p{static_cast<int>(at & 511), static_cast<int>(at >> 18),
+                          static_cast<int>(at >> 9 & 511)};
+        edits.fill({{p, p + vf::IVec3{5, 5, 5}}, vf::world::kBlocks, 1 + static_cast<u32>(i % 9)});
+    }
+    const vf::world::EditBuffer* list[] = {&edits};
+    (void)vf::apply_voxel_edits(b.e, list);
+}
+
+// 10k scattered edits per tick: every edit changes its voxel (the value depends on the tick).
+VfResult sys_edit_voxels(VfSystemCtx* ctx, const VfIter* it, void* user) {
+    Bench& b = bench(user);
+    b.edits.resize(10000);
+    for (u32 i = 0; i < 10000; ++i) {
+        const u32 at = (i * 2654435761u) >> 9; // 23 bits: distinct positions all over the world
+        b.edits[i] = {
+            {static_cast<int>(at & 255), static_cast<int>(at >> 16), static_cast<int>(at >> 8 & 255)},
+            VF_CHANNEL_BLOCKS,
+            1 + static_cast<u32>(it->tick % 2)};
+    }
+    return api().voxels_edit(ctx, b.edits.data(), 10000);
+}
+
+VfResult on_voxels(VfSystemCtx*, const VfVoxelChange*, uint32_t n, void* user) {
+    bench(user).changes += n;
+    return VF_OK;
 }
 
 // ---- cases ----
@@ -302,6 +442,7 @@ struct Case {
     std::function<void(Bench&)> step = nullptr;
     u32 iterations = 0; // 0: --ticks
     u32 warmup = 50;
+    std::function<void(Bench&)> settle = nullptr; // after every step, not measured
 };
 
 struct Result {
@@ -350,6 +491,174 @@ std::vector<Case> cases() {
                    sys_churn_collect, VF_SYSTEM_FLAG_MAIN_THREAD); // one task at a time
          },
          [](Bench& b, u64) { return b.e.world.entity_count() == 10000 && b.spawned.size() == 10000; }},
+        {"world.edit_10k", "10k scattered voxel edits from a system, with a change subscription", 2.0,
+         [](Bench& b) {
+             bench_world(b);
+             b.add("b:edit", VF_PHASE_TICK, {}, sys_edit_voxels, VF_SYSTEM_FLAG_VOXEL_EDIT);
+             VfVoxelSubscriptionDesc d{};
+             d.struct_size = sizeof(d);
+             d.name = lit("b:watch");
+             d.fn = on_voxels;
+             d.user = &b;
+             b.e.registration_open = true;
+             api().voxel_subscribe(&b.e, &d);
+             b.e.registration_open = false;
+         },
+         [](Bench& b, u64 ticks) {
+             return b.changes >= ticks * 9900 && b.e.voxels.changed_total >= b.changes &&
+                    b.e.voxels.not_loaded_total == 0;
+         }},
+        {"world.fill_128", "fill a 128^3 box (2M voxels, not aligned to chunks) with alternating states", 1.0,
+         [](Bench& b) { bench_world(b); },
+         [](Bench& b, u64) {
+             u32 v = 0;
+             return b.e.voxels.world.get({130, 100, 130}, vf::world::kBlocks, &v) &&
+                    v == 1 + (b.iteration - 1) % 2;
+         },
+         [](Bench& b) {
+             vf::world::EditBuffer edits;
+             edits.fill(
+                 {{{10, 0, 10}, {137, 127, 137}}, vf::world::kBlocks, 1 + static_cast<u32>(b.iteration % 2)});
+             const vf::world::EditBuffer* list[] = {&edits};
+             (void)vf::apply_voxel_edits(b.e, list);
+         }},
+        {"world.read_box_64", "voxels_read_box of 64^3 across 27 chunks", 1.0,
+         [](Bench& b) {
+             bench_world(b);
+             b.values.resize(64 * 64 * 64);
+         },
+         [](Bench& b, u64) { return b.values.front() != 0 && b.values.back() == 0; },
+         [](Bench& b) {
+             VfSystemCtx ctx{};
+             ctx.engine = &b.e;
+             (void)api().voxels_read_box(&ctx, {{10, 10, 10}, {74, 74, 74}}, VF_CHANNEL_BLOCKS,
+                                         b.values.data(), b.values.size());
+         }},
+        {"world.snapshot_2k", "main-thread part of a save: snapshot of 2048 changed chunks", 1.0,
+         [](Bench& b) { bench_big_world(b); },
+         [](Bench& b, u64) { return b.changes == 2048 && b.e.voxels.world.chunk_count() == 2048; },
+         [](Bench& b) { b.changes = vf::world::take_snapshot(b.e.voxels.world, true).chunks.size(); }},
+        {"world.snapshot_64k", "snapshot of a world with 65536 loaded chunks, nothing changed", 1.0,
+         [](Bench& b) {
+             for (int i = 0; i < 65536; ++i) {
+                 (void)b.e.voxels.world.create_chunk({i % 64, i / 4096, i / 64 % 64});
+             }
+             (void)vf::world::take_snapshot(b.e.voxels.world, true);
+         },
+         [](Bench& b, u64) { return b.changes == 0; },
+         [](Bench& b) { b.changes = vf::world::take_snapshot(b.e.voxels.world, false).chunks.size(); }},
+        {"world.encode_region", "one region file of 512 chunks (background thread): palettes, zstd level 3",
+         0,
+         [](Bench& b) {
+             bench_big_world(b);
+             b.snapshot = vf::world::take_snapshot(b.e.voxels.world, true);
+         },
+         [](Bench& b, u64) { return b.text.size() > 100000 && b.changes == 512; },
+         [](Bench& b) {
+             std::vector<const vf::world::ChunkSnapshot*> chunks;
+             for (const vf::world::ChunkSnapshot& c : b.snapshot.chunks) {
+                 if (vf::world::region_of(c.coord) == vf::IVec3{0, 0, 0}) {
+                     chunks.push_back(&c);
+                 }
+             }
+             u32 total = 0;
+             std::string error;
+             (void)vf::world::encode_region({&b.e.voxels.registry, b.snapshot.channels}, {0, 0, 0}, chunks,
+                                            "", &b.text, &total, &error);
+             b.changes = total;
+         },
+         20, 2},
+        {"world.generate_chunk", "one chunk with surface, veins, caves and fluid; one thread", 2.0,
+         [](Bench& b) { bench_world(b); }, [](Bench& b, u64) { return b.changes > 0; },
+         [](Bench& b) {
+             // Chunks around the surface of core:hills: none of them is trivially air.
+             const int i = static_cast<int>(b.iteration % 256);
+             const vf::worldgen::Terrain* t = b.e.voxels.find_terrain("core:hills");
+             const auto c =
+                 vf::worldgen::generate_chunk(*t, 1, b.e.voxels.channels, {i % 16, i / 128, i / 16 % 8});
+             b.changes += c->channel(vf::world::kBlocks) != nullptr;
+         }},
+        {"world.stream_move",
+         "streaming at full speed: ticks without a pause wait for the chunk jobs (radius 12, height 3, "
+         "8 voxels per tick)",
+         0,
+         [](Bench& b) {
+             bench_world(b);
+             vf::create_world(b.e, b.e.voxels.find_terrain("core:hills"), 1);
+             std::string error;
+             (void)b.e.voxels.streamer.set_source({"cam", {0, 40, 0}, 12, 3}, &error);
+             while (!b.e.voxels.streamer.idle()) {
+                 b.e.voxels.streamer.tick(b.e.voxels.world, b.e.jobs);
+             }
+         },
+         [](Bench& b, u64) {
+             return b.e.voxels.streamer.stats().unloaded > 0 && b.e.voxels.world.chunk_count() < 6000;
+         },
+         [](Bench& b) {
+             std::string error;
+             (void)b.e.voxels.streamer.set_source({"cam", {static_cast<int>(b.iteration) * 8, 40, 0}, 12, 3},
+                                                  &error);
+             b.e.voxels.streamer.tick(b.e.voxels.world, b.e.jobs);
+         }},
+        {"world.stream_idle", "tick of streaming when all 3087 wanted chunks are loaded", 0.2,
+         [](Bench& b) {
+             bench_world(b);
+             vf::create_world(b.e, b.e.voxels.find_terrain("core:hills"), 1);
+             std::string error;
+             (void)b.e.voxels.streamer.set_source({"cam", {0, 40, 0}, 12, 3}, &error);
+             while (!b.e.voxels.streamer.idle()) {
+                 b.e.voxels.streamer.tick(b.e.voxels.world, b.e.jobs);
+             }
+         },
+         [](Bench& b, u64) { return b.e.voxels.world.chunk_count() == 3087; },
+         [](Bench& b) { b.e.voxels.streamer.tick(b.e.voxels.world, b.e.jobs); }},
+        {"model.sculpt_r16_256",
+         "model.sculpt draw, radius 16, one dab on the surface of a 256^3 model through the command", 2.0,
+         [](Bench& b) { model_256(b); },
+         [](Bench& b, u64) { return b.e.models.active()->history.steps().size() > 0; },
+         [](Bench& b) {
+             const vf::i32 i = static_cast<vf::i32>(b.e.models.active()->history.steps().size() % 16);
+             run_model_command(b, "model.sculpt",
+                               std::format("{{\"points\":[[{},{},{}]],\"radius\":16,\"strength\":{}}}",
+                                           128 + 4 * i, 250, 100 + 3 * i, i % 2 == 0 ? 2 : -2));
+         },
+         100},
+        {"mesh.voxelize_128", "a 131k-triangle ball -> 128^3 voxels with colours", 400.0,
+         [](Bench&) { bench_mesh(); }, [](Bench& b, u64) { return b.e.models.documents().empty(); },
+         [](Bench&) {
+             vf::model::Model m;
+             vf::model::VoxelizeStats stats;
+             std::string error;
+             vf::model::VoxelizeDesc d;
+             d.resolution = 128;
+             if (!vf::model::voxelize(bench_mesh(), d, &m, &stats, &error) || stats.voxels < 1'000'000) {
+                 std::fprintf(stderr, "vf_bench: voxelize failed: %s\n", error.c_str());
+             }
+         },
+         20},
+        {"mesh.export_glb_256", "a 256^3 model -> .glb in memory", 150.0, [](Bench& b) { model_256(b); },
+         [](Bench& b, u64) { return b.e.models.active() != nullptr; },
+         [](Bench& b) {
+             std::string data, error;
+             vf::model::MeshStats stats;
+             if (!vf::model::export_gltf(b.e.models.active()->model, true, &data, &stats, &error)) {
+                 std::fprintf(stderr, "vf_bench: export failed: %s\n", error.c_str());
+             }
+         },
+         20},
+        {"model.pose_64", "a clip of 64 bones, 3 channels x 32 keys each: curves -> pose -> bone matrices",
+         0.1, [](Bench&) { bench_rig(); }, [](Bench& b, u64) { return b.e.models.documents().empty(); },
+         [](Bench&) {
+             static vf::f32 frame = 0;
+             static vf::model::Pose pose;
+             static std::vector<vf::model::Affine> matrices;
+             frame = frame > 300 ? 0.0f : frame + 0.37f;
+             vf::model::apply_clip(bench_rig().clips[0], frame, &pose);
+             vf::model::bone_matrices(bench_rig(), pose, &matrices);
+             if (matrices.size() != 64 || matrices[63].identity()) {
+                 std::fprintf(stderr, "vf_bench: the pose was not evaluated\n");
+             }
+         }},
         {"model.brush_r8_256",
          "model.brush, sphere radius 8, one stamp on the surface of a 256^3 model through the "
          "command (params, undo step with zstd delta)",
@@ -383,6 +692,42 @@ std::vector<Case> cases() {
              run_model_command(b, "model.brush", b.calls[k * 2 + (round & 1)]);
          },
          1000, 20},
+        {"modifier.hollow_256", "hollow with 2-voxel walls, whole 256^3 part, all threads", 30.0,
+         [](Bench& b) { bench_modifier(b, vf::model::ModifierType::Hollow, {{{2}}}); },
+         [](Bench& b, u64) { return b.e.models.active()->model.parts[0].result.volume.count() > 0; },
+         [](Bench& b) { run_modifier(b); }, 20, 2},
+        {"modifier.thicken_256", "thicken by 3 voxels (sphere), whole 256^3 part, all threads", 100.0,
+         [](Bench& b) { bench_modifier(b, vf::model::ModifierType::Thicken, {{{3}}}); },
+         [](Bench& b, u64) { return b.e.models.active()->model.parts[0].result.volume.count() > 0; },
+         [](Bench& b) { run_modifier(b); }, 20, 2},
+        {"modifier.smooth_256", "smooth, radius 1, whole 256^3 part, all threads", 40.0,
+         [](Bench& b) { bench_modifier(b, vf::model::ModifierType::Smooth, {}); },
+         [](Bench& b, u64) { return b.e.models.active()->model.parts[0].result.volume.count() > 0; },
+         [](Bench& b) { run_modifier(b); }, 20, 2},
+        {"modifier.noise_256", "noise displacement by 3 voxels, whole 256^3 part, all threads", 200.0,
+         [](Bench& b) { bench_modifier(b, vf::model::ModifierType::Noise, {{{3}}}); },
+         [](Bench& b, u64) { return b.e.models.active()->model.parts[0].result.volume.count() > 0; },
+         [](Bench& b) { run_modifier(b); }, 20, 2},
+        {"modifier.mirror_256", "mirror across the middle, whole 256^3 part, all threads", 40.0,
+         [](Bench& b) { bench_modifier(b, vf::model::ModifierType::Mirror, {{{0}}, {{128}}, {{1}}}); },
+         [](Bench& b, u64) { return b.e.models.active()->model.parts[0].result.volume.count() > 0; },
+         [](Bench& b) { run_modifier(b); }, 20, 2},
+        {"modifier.twist_256", "twist by 90 degrees (resampling), whole 256^3 part, all threads", 100.0,
+         [](Bench& b) { bench_modifier(b, vf::model::ModifierType::Twist, {}); },
+         [](Bench& b, u64) { return b.e.models.active()->model.parts[0].result.volume.count() > 0; },
+         [](Bench& b) { run_modifier(b); }, 20, 2},
+        {"modifier.window_frame_256",
+         "main thread of the editor window for one voxel edited in a 256^3 part with a modifier: snapshot "
+         "for the background job and installing its result (the job itself is not counted)",
+         5.0, [](Bench& b) { bench_modifier(b, vf::model::ModifierType::Hollow, {{{2}}}); },
+         [](Bench& b, u64) { return b.e.models.active()->model.parts[0].result.volume.count() > 0; },
+         [](Bench& b) {
+             vf::model::Document& d = *b.e.models.active();
+             ++b.iteration;
+             d.model.parts[0].volume.set({128, 200, 128}, static_cast<vf::u16>(1 + b.iteration % 8));
+             b.e.modifiers.update(&d.model, d.id, b.e.jobs);
+         },
+         20, 2, [](Bench& b) { b.e.jobs.wait_idle(); }},
         {"model.open_256", "parse and decode a saved 256^3 model (.vfmodel.toml + .vfmodel.bin) from memory",
          100.0,
          [](Bench& b) {
@@ -431,6 +776,22 @@ std::vector<Case> cases() {
              b.quads += b.mesh->quads.size();
          },
          2000, 50},
+        {"mesh.brick_glass_256", "the same with half of the colours see-through", 0.3,
+         [](Bench& b) {
+             voxel_volume_256(b.volume);
+             b.scratch = std::make_unique<vf::mesh::Scratch>();
+             b.mesh = std::make_unique<vf::mesh::BrickMesh>();
+             b.glass.assign(1024, 0xAAAAAAAAAAAAAAAAull);
+             b.bricks = b.volume.sorted_bricks();
+         },
+         [](Bench& b, u64 runs) { return !b.bricks.empty() && b.quads >= runs; },
+         [](Bench& b) {
+             const vf::IVec3 br = b.bricks[b.iteration % b.bricks.size()];
+             vf::mesh::gather(b.volume, br, b.scratch.get());
+             vf::mesh::mesh_brick(b.scratch.get(), b.mesh.get(), b.glass.data());
+             b.quads += b.mesh->quads.size();
+         },
+         2000, 50},
         {"model.save_256", "encode a 256^3 model to .vfmodel.toml + .vfmodel.bin in memory (zstd level 3)",
          0.0,
          [](Bench& b) {
@@ -474,6 +835,9 @@ Result run_case(const Case& c, u32 threads, u32 ticks) {
         const u64 t0 = vf::platform::now_ns();
         once();
         ms.push_back(static_cast<double>(vf::platform::now_ns() - t0) / 1e6);
+        if (c.settle) {
+            c.settle(b);
+        }
     }
     std::vector<double> sorted = ms;
     std::sort(sorted.begin(), sorted.end());

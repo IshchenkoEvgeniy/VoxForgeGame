@@ -28,6 +28,24 @@ bool HostBuffer::create(const Gpu& gpu, usize bytes, VkBufferUsageFlags usage, s
     return true;
 }
 
+bool HostBuffer::create_device(const Gpu& gpu, usize bytes, VkBufferUsageFlags usage, std::string* error) {
+    VkBufferCreateInfo bi{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+    bi.size = bytes;
+    bi.usage = usage | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
+    VmaAllocationCreateInfo ai{};
+    ai.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
+    const VkResult r = vmaCreateBuffer(gpu.allocator(), &bi, &ai, &buffer, &allocation, nullptr);
+    if (r != VK_SUCCESS) {
+        *error = std::format("cannot allocate a {} KB GPU buffer: {}", bytes / 1024, vk_result_name(r));
+        return false;
+    }
+    size = bytes;
+    VkBufferDeviceAddressInfo ad{VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO};
+    ad.buffer = buffer;
+    address = vkGetBufferDeviceAddress(gpu.device(), &ad);
+    return true;
+}
+
 void HostBuffer::destroy(const Gpu& gpu) {
     if (buffer != VK_NULL_HANDLE) {
         vmaDestroyBuffer(gpu.allocator(), buffer, allocation);

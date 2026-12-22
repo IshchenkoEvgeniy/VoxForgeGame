@@ -1,0 +1,228 @@
+# VoxForge voxel model (docs/architecture/11-voxel-editor.md). The voxels are in voxels_file.
+format = "vfmodel"
+version = 3
+name = "slime"
+voxel_size = 0.0625
+next_part_id = 5
+active_part = 4
+next_bone_id = 4
+next_clip_id = 3
+voxels_file = "slime.vfmodel.bin"
+
+# index 0 is the empty voxel. Defaults: material = "diffuse", roughness = 0.8, emission = 0.0
+palette = [
+  { index = 1, color = "#f2f2f2", name = "white" },
+  { index = 2, color = "#bfbfbf", name = "light_gray" },
+  { index = 3, color = "#8c8c8c", name = "gray" },
+  { index = 4, color = "#595959", name = "dark_gray" },
+  { index = 5, color = "#333333", name = "charcoal" },
+  { index = 6, color = "#141414", name = "black" },
+  { index = 7, color = "#d63a2f", name = "red" },
+  { index = 8, color = "#8a1f1a", name = "dark_red" },
+  { index = 9, color = "#e8822a", name = "orange" },
+  { index = 10, color = "#f2d13d", name = "yellow" },
+  { index = 11, color = "#c9a227", name = "gold" },
+  { index = 12, color = "#8ccf3f", name = "lime" },
+  { index = 13, color = "#3e9c3a", name = "green" },
+  { index = 14, color = "#24592a", name = "dark_green" },
+  { index = 15, color = "#2a9d8f", name = "teal" },
+  { index = 16, color = "#4cc9e0", name = "cyan" },
+  { index = 17, color = "#7fb8f0", name = "sky" },
+  { index = 18, color = "#2f5fd0", name = "blue" },
+  { index = 19, color = "#1d2f73", name = "dark_blue" },
+  { index = 20, color = "#4b3ba8", name = "indigo" },
+  { index = 21, color = "#8044b8", name = "purple" },
+  { index = 22, color = "#c23fa6", name = "magenta" },
+  { index = 23, color = "#f09ab8", name = "pink" },
+  { index = 24, color = "#e8b48f", name = "skin" },
+  { index = 25, color = "#9c6b4a", name = "skin_dark" },
+  { index = 26, color = "#c9a878", name = "tan" },
+  { index = 27, color = "#7a4e2d", name = "brown" },
+  { index = 28, color = "#4a2e1a", name = "dark_brown" },
+  { index = 29, color = "#9e7044", name = "wood" },
+  { index = 30, color = "#7d7a73", name = "stone" },
+  { index = 31, color = "#dcc896", name = "sand" },
+  { index = 32, color = "#5e9b3a", name = "grass" },
+  { index = 33, color = "#5cc46a" },
+  { index = 34, color = "#1c6b57" },
+  { index = 35, color = "#35a862" },
+  { index = 36, color = "#7fdc6a" },
+  { index = 37, color = "#c9f58c" },
+  { index = 38, color = "#2b905e" },
+  { index = 39, color = "#44b264" },
+  { index = 40, color = "#70d268" },
+  { index = 41, color = "#9de678" },
+  { index = 42, color = "#ffffff" },
+  { index = 43, color = "#14211f" },
+  { index = 44, color = "#e2606f" },
+  { index = 45, color = "#ff9aa8" },
+  { index = 46, color = "#6b4423" },
+  { index = 47, color = "#1f7a3d" },
+  { index = 48, color = "#ff7fb0" },
+  { index = 49, color = "#e0558f" },
+  { index = 50, color = "#ffd84a" },
+]
+
+[[parts]]
+id = 1
+name = "body"
+parent = 0
+offset = [0, 0, 0]
+visible = true
+locked = false
+voxels = 3392 # informative
+bone = 2
+
+[[parts]]
+id = 2
+name = "face"
+parent = 1
+offset = [0, 0, 0]
+visible = true
+locked = false
+voxels = 64 # informative
+bone = 2
+
+[[parts]]
+id = 3
+name = "blink"
+parent = 1
+offset = [0, 0, 0]
+visible = false
+locked = false
+voxels = 64 # informative
+bone = 2
+
+[[parts]]
+id = 4
+name = "sprout"
+parent = 1
+offset = [0, 0, 0]
+visible = true
+locked = false
+voxels = 25 # informative
+bone = 3
+
+[[bones]]
+id = 1
+name = "root"
+parent = 0
+head = [0.0, 0.0, 0.0]
+tail = [0.0, 6.0, 0.0]
+
+[[bones]]
+id = 2
+name = "jelly"
+parent = 1
+head = [0.0, 0.0, 0.0]
+tail = [0.0, 14.0, 0.0]
+
+[[bones]]
+id = 3
+name = "sprout"
+parent = 2
+head = [-0.5, 15.0, -0.5]
+tail = [-0.5, 20.0, -0.5]
+
+[[clips]]
+id = 1
+name = "idle"
+fps = 24.0
+length = 48
+loop = "loop"
+
+[[clips.tracks]]
+bone = 2
+channel = "scale"
+keys = [
+  { frame = 0, value = [1.0, 1.0, 1.0] },
+  { frame = 24, value = [1.06, 0.92, 1.06] },
+  { frame = 48, value = [1.0, 1.0, 1.0] },
+]
+
+[[clips.tracks]]
+bone = 3
+channel = "rotation"
+keys = [
+  { frame = 0, value = [0.0, 0.0, 6.0] },
+  { frame = 24, value = [4.0, 0.0, -8.0] },
+  { frame = 48, value = [0.0, 0.0, 6.0] },
+]
+
+[[clips.visibility]]
+part = 2
+keys = [{ frame = 0, visible = true }, { frame = 30, visible = false }, { frame = 34, visible = true }]
+
+[[clips.visibility]]
+part = 3
+keys = [{ frame = 0, visible = false }, { frame = 30, visible = true }, { frame = 34, visible = false }]
+
+[[clips]]
+id = 2
+name = "hop"
+fps = 24.0
+length = 30
+loop = "loop"
+events = [
+  { frame = 8, name = "jump" },
+  { frame = 20, name = "land" },
+]
+
+[[clips.tracks]]
+bone = 1
+channel = "location"
+keys = [
+  { frame = 0, value = [0.0, 0.0, 0.0], interp = "linear" },
+  { frame = 8, value = [0.0, 0.0, 0.0], interp = "bezier", in = [0.0, 0.0, 0.0], out = [0.0, 4.6, 0.0] },
+  { frame = 14, value = [0.0, 14.0, 0.0], interp = "bezier" },
+  { frame = 20, value = [0.0, 0.0, 0.0], interp = "linear", in = [0.0, -4.6, 0.0], out = [0.0, 0.0, 0.0] },
+  { frame = 30, value = [0.0, 0.0, 0.0] },
+]
+
+[[clips.tracks]]
+bone = 1
+channel = "rotation"
+keys = [
+  { frame = 0, value = [0.0, 0.0, 0.0] },
+  { frame = 8, value = [-6.0, 0.0, 0.0] },
+  { frame = 14, value = [4.0, 0.0, 0.0] },
+  { frame = 20, value = [8.0, 0.0, 0.0] },
+  { frame = 25, value = [0.0, 0.0, 0.0] },
+  { frame = 30, value = [0.0, 0.0, 0.0] },
+]
+
+[[clips.tracks]]
+bone = 2
+channel = "scale"
+keys = [
+  { frame = 0, value = [1.0, 1.0, 1.0] },
+  { frame = 5, value = [1.22, 0.68, 1.22] },
+  { frame = 8, value = [0.84, 1.28, 0.84] },
+  { frame = 14, value = [1.0, 1.0, 1.0] },
+  { frame = 19, value = [0.88, 1.2, 0.88] },
+  { frame = 22, value = [1.32, 0.58, 1.32] },
+  { frame = 26, value = [0.93, 1.1, 0.93] },
+  { frame = 30, value = [1.0, 1.0, 1.0] },
+]
+
+[[clips.tracks]]
+bone = 3
+channel = "rotation"
+keys = [
+  { frame = 0, value = [0.0, 0.0, 0.0] },
+  { frame = 5, value = [12.0, 0.0, 4.0] },
+  { frame = 9, value = [-34.0, 0.0, -6.0] },
+  { frame = 14, value = [8.0, 0.0, 0.0] },
+  { frame = 19, value = [34.0, 0.0, 6.0] },
+  { frame = 22, value = [-26.0, 0.0, -8.0] },
+  { frame = 26, value = [14.0, 0.0, 4.0] },
+  { frame = 30, value = [0.0, 0.0, 0.0] },
+]
+
+[[clips.visibility]]
+part = 2
+keys = [{ frame = 0, visible = true }, { frame = 21, visible = false }, { frame = 25, visible = true }]
+
+[[clips.visibility]]
+part = 3
+keys = [{ frame = 0, visible = false }, { frame = 21, visible = true }, { frame = 25, visible = false }]

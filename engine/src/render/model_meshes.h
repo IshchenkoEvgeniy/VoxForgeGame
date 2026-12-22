@@ -29,6 +29,7 @@ namespace vf::render {
 
 // Arena words of one brick: occupancy (mesh::kOccupancyWords), then 2 words per quad.
 struct BrickDraw {
+    u32 part = 0; // MeshSource::id
     IVec3 origin; // model voxel coordinates of the brick's corner, part offset applied
     u32 base = 0; // arena word offset
     u32 face_start[6] = {};
@@ -40,7 +41,8 @@ struct MeshSource {
     u32 id = 0;                      // stable key of the volume (part id)
     voxel::Volume* volume = nullptr; // change tracking is turned on and consumed
     IVec3 offset{};                  // added to the brick origins (model coordinates)
-    bool visible = true;             // meshed but not drawn when false
+    bool visible = true;             // counted in the statistics (what to draw is up to the caller)
+    u32 variant = 0;                 // another value: another volume under the same id, mesh it all
 };
 
 struct MeshStats {
@@ -65,9 +67,9 @@ class ModelMeshes {
     void update(const Gpu& gpu, model::Model* model, u32 doc, jobs::Pool& pool, u64 frame, u64 completed);
     // The same for any volumes; `doc` = 0 drops everything, a different key drops the cache.
     void update_sources(const Gpu& gpu, std::span<const MeshSource> sources, u32 doc, jobs::Pool& pool,
-                        u64 frame, u64 completed);
+                        u64 frame, u64 completed, const u64* glass = nullptr);
 
-    // Visible bricks, sorted (deterministic order).
+    // All bricks in a fixed order: by source, then by position.
     const std::vector<BrickDraw>& draws() const { return m_draws; }
     VkDeviceAddress arena_address() const { return m_arena.address; }
     const MeshStats& stats() const { return m_stats; }
@@ -80,6 +82,7 @@ class ModelMeshes {
     struct PartCache {
         std::unordered_map<u64, Entry> bricks; // brick key -> arena range
         std::vector<u64> pending;              // sorted keys still to mesh
+        u32 variant = 0;
     };
     void clear_all(u64 frame);
     void free_part(PartCache& pc, u64 frame);
@@ -106,6 +109,8 @@ class ModelMeshes {
     };
     std::vector<Job> m_jobs;
     std::vector<MeshSource> m_sources; // update(model): the parts as sources
+    std::vector<u64> m_glass;          // see-through colours (model::glass_mask)
+    u32 m_glass_version = 0;           // another set of them: every brick is meshed again
     std::vector<std::unique_ptr<mesh::BrickMesh>> m_results;
     std::vector<std::unique_ptr<mesh::Scratch>> m_scratch;
 };

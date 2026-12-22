@@ -5,8 +5,11 @@
 #include "platform/platform.h"
 #include "platform/window.h"
 #include "shaders/background.spv.h"
+#include "shaders/blur.spv.h"
+#include "shaders/glow.spv.h"
 #include "shaders/grid.spv.h"
 #include "shaders/model.spv.h"
+#include "shaders/reference.spv.h"
 
 #include <VkBootstrap.h>
 #include <cmath>
@@ -29,17 +32,60 @@ struct FrameData {
     i32 clip_max[4];
     f32 viewport[4];
     u32 options[4];
+    f32 light_view_proj[16];
+    f32 camera_forward[4];
+    f32 lighting[4];
+    u64 shadow_map;
+    u32 shadow[2];
 };
+static_assert(sizeof(FrameData) % 16 == 0);
+// A frame slot keeps two of them: the camera's and, for the shadow map, the light's.
+constexpr usize kLightFrame = (sizeof(FrameData) + 255) & ~usize{255};
 // engine/shaders/model.slang (Push).
 struct ModelPush {
     i32 origin_base[4];
-    u64 frame, arena, palette;
+    u64 frame, arena, palette, instance;
 };
-static_assert(sizeof(ModelPush) == 40);
+static_assert(sizeof(ModelPush) == 48);
+struct InstanceData {
+    f32 rows[3][4];
+    f32 tint[4];
+};
+// engine/shaders/reference.slang.
+struct PictureData {
+    f32 corner[4], right[4], down[4];
+    i32 size[2];
+    f32 opacity, pad;
+};
+static_assert(sizeof(InstanceData) == 64 && sizeof(PictureData) == 64);
+struct PicturePush {
+    u64 frame, pixels, picture;
+};
+struct BlurPush { // blur.slang
+    u64 source, target;
+    u32 size[2];
+    i32 axis[2];
+    f32 sigma;
+};
+struct GlowPush { // glow.slang
+    u64 source;
+    u32 size[2];
+    f32 origin[2], extent[2];
+};
+static_assert(sizeof(BlurPush) <= 48 && sizeof(GlowPush) == 32);
 constexpr u32 kPushBytes = 48;
+constexpr VkShaderStageFlags kStages =
+    VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT | VK_SHADER_STAGE_COMPUTE_BIT;
+constexpr u32 kShadowSize = 2048;
+constexpr u32 kGlowScale = 4;
+constexpr VkFormat kGlowFormat = VK_FORMAT_R32G32B32A32_SFLOAT;
 
 f32 srgb_to_linear(f32 c) {
     return c <= 0.04045f ? c / 12.92f : std::pow((c + 0.055f) / 1.055f, 2.4f);
+}
+
+f32 linear_to_srgb(f32 c) {
+    return c <= 0.0031308f ? c * 12.92f : 1.055f * std::pow(c, 1.0f / 2.4f) - 0.055f;
 }
 
 VkShaderModule make_module(VkDevice dev, const unsigned char* code, usize size) {
@@ -74,12 +120,24 @@ struct PipelineDesc {
     bool depth_test = false, depth_write = false, blend = false, cull = false;
     const char* fragment = "fs_main";
     bool depth_equal = false; // equal or nearer, pulled towards the camera (overlays on the model)
+    VkFormat color = VK_FORMAT_UNDEFINED; // undefined: the target's format
+    bool no_color = false;                // depth only
+    bool add = false;                     // with blend: added, not mixed
 };
+
+// model.slang, surface().
+u32 pack_material(const model::PaletteEntry& e) {
+    const f32 emission = std::clamp(e.emission, 0.0f, 255.0f) * 256.0f;
+    const f32 roughness = std::clamp(e.roughness, 0.0f, 1.0f) * 255.0f;
+    return static_cast<u32>(e.material) | static_cast<u32>(roughness + 0.5f) << 8 |
+           static_cast<u32>(emission + 0.5f) << 16;
+}
 
 u64 palette_hash(const model::Model& m) {
     u64 h = 0xcbf29ce484222325ull ^ m.palette.size();
     for (const model::PaletteEntry& e : m.palette) {
         h = (h ^ (u64{e.r} | u64{e.g} << 8 | u64{e.b} << 16 | u64{e.a} << 24)) * 0x100000001b3ull;
+        h = (h ^ pack_material(e)) * 0x100000001b3ull;
     }
     return h;
 }
@@ -253,8 +311,9 @@ bool Renderer::create_frames(std::string* error) {
             *error = "cannot create frame resources (command pools, fences, semaphores)";
             return false;
         }
-        if (!f.frame_data.create(m_gpu, sizeof(FrameData), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, error) ||
-            !f.palette.create(m_gpu, kPaletteEntries * 4, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, error)) {
+        if (!f.frame_data.create(m_gpu, kLightFrame + sizeof(FrameData), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+                                 error) ||
+            !f.palette.create(m_gpu, kPaletteEntries * 8, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, error)) {
             return false;
         }
     }
@@ -264,7 +323,7 @@ bool Renderer::create_frames(std::string* error) {
 bool Renderer::create_pipelines(std::string* error) {
     const VkDevice dev = m_gpu.device();
     if (m_layout == VK_NULL_HANDLE) {
-        VkPushConstantRange push{VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, kPushBytes};
+        VkPushConstantRange push{kStages, 0, kPushBytes};
         VkPipelineLayoutCreateInfo li{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
         li.pushConstantRangeCount = 1;
         li.pPushConstantRanges = &push;
@@ -321,20 +380,25 @@ bool Renderer::create_pipelines(std::string* error) {
             att.srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
             att.dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
             att.colorBlendOp = VK_BLEND_OP_ADD;
-            att.srcAlphaBlendFactor = VK_BLEND_FACTOR_ZERO;
-            att.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+            if (d.add) {
+                att.srcColorBlendFactor = att.dstColorBlendFactor = VK_BLEND_FACTOR_ONE;
+            }
+            // Coverage: a picture without a background holds colours multiplied by it.
+            att.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+            att.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
             att.alphaBlendOp = VK_BLEND_OP_ADD;
         }
         VkPipelineColorBlendStateCreateInfo cb{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
-        cb.attachmentCount = 1;
+        cb.attachmentCount = d.no_color ? 0 : 1;
         cb.pAttachments = &att;
         const VkDynamicState dyn_states[] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
         VkPipelineDynamicStateCreateInfo dyn{VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO};
         dyn.dynamicStateCount = 2;
         dyn.pDynamicStates = dyn_states;
         VkPipelineRenderingCreateInfo rendering{VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO};
-        rendering.colorAttachmentCount = 1;
-        rendering.pColorAttachmentFormats = &m_color_format;
+        const VkFormat color = d.color == VK_FORMAT_UNDEFINED ? m_color_format : d.color;
+        rendering.colorAttachmentCount = d.no_color ? 0 : 1;
+        rendering.pColorAttachmentFormats = &color;
         rendering.depthAttachmentFormat = kDepthFormat;
         VkGraphicsPipelineCreateInfo pi{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
         pi.pNext = &rendering;
@@ -375,6 +439,65 @@ bool Renderer::create_pipelines(std::string* error) {
          {VK_NULL_HANDLE, true, false, true, false, "fs_select", true},
          &m_select_pipeline,
          "selection"},
+        {shaders::k_model,
+         shaders::k_model_size,
+         {VK_NULL_HANDLE, true, false, true, false, "fs_xray", false},
+         &m_xray_pipeline,
+         "x-ray"},
+        {shaders::k_model,
+         shaders::k_model_size,
+         {VK_NULL_HANDLE, true, false, true, true, "fs_ghost", false},
+         &m_ghost_pipeline,
+         "onion skin"},
+        {shaders::k_reference,
+         shaders::k_reference_size,
+         {VK_NULL_HANDLE, true, false, true, false},
+         &m_reference_pipeline,
+         "reference"},
+        {shaders::k_model,
+         shaders::k_model_size,
+         {.module = VK_NULL_HANDLE,
+          .depth_test = true,
+          .depth_write = true,
+          .cull = true,
+          .fragment = "fs_studio"},
+         &m_studio_pipeline,
+         "studio"},
+        {shaders::k_model,
+         shaders::k_model_size,
+         {.module = VK_NULL_HANDLE, .depth_test = true, .blend = true, .cull = true, .fragment = "fs_glass"},
+         &m_glass_pipeline,
+         "glass"},
+        {shaders::k_grid,
+         shaders::k_grid_size,
+         {.module = VK_NULL_HANDLE, .depth_test = true, .blend = true, .fragment = "fs_floor"},
+         &m_floor_pipeline,
+         "floor"},
+        {shaders::k_model,
+         shaders::k_model_size,
+         {.module = VK_NULL_HANDLE,
+          .depth_test = true,
+          .depth_write = true,
+          .cull = true,
+          .fragment = "fs_shadow",
+          .no_color = true},
+         &m_shadow_pipeline,
+         "shadow"},
+        {shaders::k_model,
+         shaders::k_model_size,
+         {.module = VK_NULL_HANDLE,
+          .depth_test = true,
+          .depth_write = true,
+          .cull = true,
+          .fragment = "fs_glow",
+          .color = kGlowFormat},
+         &m_glow_pipeline,
+         "glow"},
+        {shaders::k_glow,
+         shaders::k_glow_size,
+         {.module = VK_NULL_HANDLE, .blend = true, .add = true},
+         &m_glow_add_pipeline,
+         "glow overlay"},
     };
     for (const Item& it : items) {
         PipelineDesc d = it.desc;
@@ -390,11 +513,26 @@ bool Renderer::create_pipelines(std::string* error) {
             return false;
         }
     }
+    VkComputePipelineCreateInfo ci{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
+    ci.stage = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO};
+    ci.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
+    ci.stage.module = make_module(dev, shaders::k_blur, shaders::k_blur_size);
+    ci.stage.pName = "cs_blur";
+    ci.layout = m_layout;
+    const VkResult r = vkCreateComputePipelines(dev, VK_NULL_HANDLE, 1, &ci, nullptr, &m_blur_pipeline);
+    vkDestroyShaderModule(dev, ci.stage.module, nullptr);
+    if (r != VK_SUCCESS) {
+        *error = std::format("cannot create the blur pipeline: {}", vk_result_name(r));
+        return false;
+    }
     return true;
 }
 
 void Renderer::destroy_pipelines() {
-    for (VkPipeline* p : {&m_bg_pipeline, &m_model_pipeline, &m_grid_pipeline, &m_select_pipeline}) {
+    for (VkPipeline* p :
+         {&m_bg_pipeline, &m_model_pipeline, &m_grid_pipeline, &m_select_pipeline, &m_xray_pipeline,
+          &m_ghost_pipeline, &m_reference_pipeline, &m_studio_pipeline, &m_glass_pipeline, &m_floor_pipeline,
+          &m_shadow_pipeline, &m_glow_pipeline, &m_glow_add_pipeline, &m_blur_pipeline}) {
         if (*p != VK_NULL_HANDLE) {
             vkDestroyPipeline(m_gpu.device(), *p, nullptr);
             *p = VK_NULL_HANDLE;
@@ -420,6 +558,248 @@ Renderer::Frame& Renderer::begin_slot() {
     return f;
 }
 
+// Pixels of the pictures shown now; those unused for a while are dropped once the GPU is done.
+bool Renderer::upload_pictures(const Scene& scene, u64 frame, u64 completed) {
+    for (usize i = 0; i < m_pixels.size();) {
+        const bool shown = std::any_of(scene.pictures.begin(), scene.pictures.end(),
+                                       [&](const Picture& p) { return p.key == m_pixels[i].key; });
+        if (!shown && m_pixels[i].used <= completed) {
+            m_pixels[i].buffer.destroy(m_gpu);
+            m_pixels.erase(m_pixels.begin() + static_cast<std::ptrdiff_t>(i));
+        } else {
+            m_pixels[i].used = shown ? frame : m_pixels[i].used;
+            ++i;
+        }
+    }
+    for (const Picture& p : scene.pictures) {
+        if (std::any_of(m_pixels.begin(), m_pixels.end(), [&](const Pixels& x) { return x.key == p.key; })) {
+            continue;
+        }
+        Pixels x;
+        x.key = p.key;
+        x.used = frame;
+        std::string error;
+        const usize bytes = p.image->pixels.size() * 4;
+        if (!x.buffer.create(m_gpu, bytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, &error)) {
+            VF_WARN("render", "reference picture: {}", error);
+            return false;
+        }
+        std::memcpy(x.buffer.mapped, p.image->pixels.data(), bytes);
+        x.buffer.flush(m_gpu, 0, bytes);
+        m_pixels.push_back(x);
+    }
+    return true;
+}
+
+// ---- lit shading: shadow map and glow (E5) ----
+
+bool Renderer::ensure_shadow(std::string* error) {
+    if (m_shadow_buffer.buffer != VK_NULL_HANDLE) {
+        return true;
+    }
+    return create_image(&m_shadow, kDepthFormat, {kShadowSize, kShadowSize},
+                        VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
+                        VK_IMAGE_ASPECT_DEPTH_BIT, error) &&
+           m_shadow_buffer.create_device(
+               m_gpu, usize{kShadowSize} * kShadowSize * 4,
+               VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT, error);
+}
+
+bool Renderer::ensure_glow(VkExtent2D size, std::string* error) {
+    if (m_glow.image != VK_NULL_HANDLE && m_glow.extent.width >= size.width &&
+        m_glow.extent.height >= size.height && m_glow_buffer[1].buffer != VK_NULL_HANDLE) {
+        return true;
+    }
+    const VkExtent2D grown{std::max(size.width, m_glow.extent.width),
+                           std::max(size.height, m_glow.extent.height)};
+    vkDeviceWaitIdle(m_gpu.device());
+    destroy_image(&m_glow);
+    destroy_image(&m_glow_depth);
+    m_glow_buffer[0].destroy(m_gpu);
+    m_glow_buffer[1].destroy(m_gpu);
+    const usize bytes = usize{grown.width} * grown.height * 16;
+    constexpr VkBufferUsageFlags kUsage =
+        VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+    return create_image(&m_glow, kGlowFormat, grown,
+                        VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
+                        VK_IMAGE_ASPECT_COLOR_BIT, error) &&
+           create_image(&m_glow_depth, kDepthFormat, grown, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT,
+                        VK_IMAGE_ASPECT_DEPTH_BIT, error) &&
+           m_glow_buffer[0].create_device(m_gpu, bytes, kUsage, error) &&
+           m_glow_buffer[1].create_device(m_gpu, bytes, kUsage, error);
+}
+
+// Where the model is drawn from: the camera, or the light for the shadow map.
+struct Renderer::ModelPass {
+    VkDeviceAddress frame = 0, palette = 0, instances = 0;
+    Vec3 eye, forward;
+    bool ortho = false;
+};
+
+// Draws the bricks of one part (0: all of them) with the transform of instance `index`: one draw per
+// brick and visible face group (groups facing away are skipped).
+void Renderer::draw_part(VkCommandBuffer cmd, const ModelPass& pass, const ModelMeshes& meshes, u32 part,
+                         usize index, const model::Affine& m) {
+    const model::Affine to_part = inverse(m); // face groups are culled in the part's own space
+    const model::Vec3 e = to_part.point({pass.eye.x, pass.eye.y, pass.eye.z});
+    const model::Vec3 fw = to_part.vector({pass.forward.x, pass.forward.y, pass.forward.z});
+    ModelPush push{};
+    push.instance = pass.instances + index * sizeof(InstanceData);
+    push.frame = pass.frame;
+    push.arena = meshes.arena_address();
+    push.palette = pass.palette;
+    for (const BrickDraw& d : meshes.draws()) {
+        if (part != 0 && d.part != part) {
+            continue;
+        }
+        push.origin_base[0] = d.origin.x;
+        push.origin_base[1] = d.origin.y;
+        push.origin_base[2] = d.origin.z;
+        push.origin_base[3] = static_cast<i32>(d.base);
+        vkCmdPushConstants(cmd, m_layout, kStages, 0, sizeof(push), &push);
+        const f32 lo[3] = {static_cast<f32>(d.origin.x), static_cast<f32>(d.origin.y),
+                           static_cast<f32>(d.origin.z)};
+        for (u32 face = 0; face < 6; ++face) {
+            const u32 n = d.face_count[face];
+            if (n == 0) {
+                continue;
+            }
+            const u32 axis = face >> 1;
+            const bool positive = (face & 1u) == 0;
+            // A +X face is seen only from x > its plane, and the planes lie in [lo, lo + 32].
+            const bool visible = pass.ortho ? (positive ? fw[axis] < 1e-4f : fw[axis] > -1e-4f)
+                                            : (positive ? e[axis] > lo[axis] : e[axis] < lo[axis] + 32.0f);
+            if (!visible) {
+                continue;
+            }
+            vkCmdDraw(cmd, n * 6, 1, d.face_start[face] * 6, 0);
+            ++m_stats.draws;
+            m_stats.quads_drawn += n;
+        }
+    }
+}
+
+void Renderer::draw_model(VkCommandBuffer cmd, const ModelPass& pass, const Scene& scene, VkPipeline pipeline,
+                          bool ghosts) {
+    if (!scene.model || pass.instances == 0) {
+        return;
+    }
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
+    for (usize i = 0; i < scene.instances.size(); ++i) {
+        if (scene.instances[i].ghost == ghosts) {
+            draw_part(cmd, pass, m_meshes, scene.instances[i].part, i + 1, scene.instances[i].transform);
+        }
+    }
+}
+
+namespace {
+
+void begin_pass(VkCommandBuffer cmd, VkImageView color, VkImageView depth, bool keep_depth, VkExtent2D size) {
+    VkRenderingAttachmentInfo ca{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
+    ca.imageView = color;
+    ca.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    ca.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+    ca.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+    VkRenderingAttachmentInfo da{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
+    da.imageView = depth;
+    da.imageLayout = VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL;
+    da.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR; // to 0: far (reversed Z)
+    da.storeOp = keep_depth ? VK_ATTACHMENT_STORE_OP_STORE : VK_ATTACHMENT_STORE_OP_DONT_CARE;
+    VkRenderingInfo ri{VK_STRUCTURE_TYPE_RENDERING_INFO};
+    ri.renderArea = {{0, 0}, size};
+    ri.layerCount = 1;
+    ri.colorAttachmentCount = color != VK_NULL_HANDLE ? 1 : 0;
+    ri.pColorAttachments = &ca;
+    ri.pDepthAttachment = &da;
+    vkCmdBeginRendering(cmd, &ri);
+    const VkViewport vp{0, 0, static_cast<f32>(size.width), static_cast<f32>(size.height), 0, 1};
+    const VkRect2D sc{{0, 0}, size};
+    vkCmdSetViewport(cmd, 0, 1, &vp);
+    vkCmdSetScissor(cmd, 0, 1, &sc);
+}
+
+void depth_target_barrier(VkCommandBuffer cmd, VkImage image) {
+    constexpr VkPipelineStageFlags2 kTests =
+        VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT;
+    image_barrier(cmd, image, VK_IMAGE_ASPECT_DEPTH_BIT, VK_IMAGE_LAYOUT_UNDEFINED,
+                  VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL, kTests | VK_PIPELINE_STAGE_2_COPY_BIT,
+                  VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT, kTests,
+                  VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT |
+                      VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT);
+}
+
+// Buffer writes become visible to the shader stages (and the other way round for reuse).
+void memory_barrier(VkCommandBuffer cmd, VkPipelineStageFlags2 src, VkAccessFlags2 src_access,
+                    VkPipelineStageFlags2 dst, VkAccessFlags2 dst_access) {
+    VkMemoryBarrier2 b{VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};
+    b.srcStageMask = src;
+    b.srcAccessMask = src_access;
+    b.dstStageMask = dst;
+    b.dstAccessMask = dst_access;
+    VkDependencyInfo dep{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+    dep.memoryBarrierCount = 1;
+    dep.pMemoryBarriers = &b;
+    vkCmdPipelineBarrier2(cmd, &dep);
+}
+
+void copy_to_buffer(VkCommandBuffer cmd, VkImage image, VkImageAspectFlags aspect, VkImageLayout layout,
+                    VkPipelineStageFlags2 stage, VkAccessFlags2 access, VkBuffer buffer, VkExtent2D size,
+                    VkPipelineStageFlags2 readers) {
+    image_barrier(cmd, image, aspect, layout, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, stage, access,
+                  VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_READ_BIT);
+    // The frame before may still read the buffer.
+    memory_barrier(cmd, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                   VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT, VK_PIPELINE_STAGE_2_COPY_BIT,
+                   VK_ACCESS_2_TRANSFER_WRITE_BIT);
+    VkBufferImageCopy copy{};
+    copy.imageSubresource = {aspect, 0, 0, 1};
+    copy.imageExtent = {size.width, size.height, 1};
+    vkCmdCopyImageToBuffer(cmd, image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, buffer, 1, &copy);
+    memory_barrier(cmd, VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT, readers,
+                   VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
+}
+
+} // namespace
+
+void Renderer::record_shadow(VkCommandBuffer cmd, const ModelPass& pass, const Scene& scene) {
+    depth_target_barrier(cmd, m_shadow.image);
+    begin_pass(cmd, VK_NULL_HANDLE, m_shadow.view, true, m_shadow.extent);
+    draw_model(cmd, pass, scene, m_shadow_pipeline);
+    vkCmdEndRendering(cmd);
+    copy_to_buffer(cmd, m_shadow.image, VK_IMAGE_ASPECT_DEPTH_BIT, VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
+                   VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
+                   VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT, m_shadow_buffer.buffer, m_shadow.extent,
+                   VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT);
+}
+
+void Renderer::record_glow(VkCommandBuffer cmd, const ModelPass& pass, const Scene& scene, VkExtent2D size) {
+    depth_target_barrier(cmd, m_glow_depth.image);
+    image_barrier(cmd, m_glow.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED,
+                  VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                  VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_2_COPY_BIT, 0,
+                  VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
+    begin_pass(cmd, m_glow.view, m_glow_depth.view, false, size);
+    draw_model(cmd, pass, scene, m_glow_pipeline);
+    vkCmdEndRendering(cmd);
+    copy_to_buffer(cmd, m_glow.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                   VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
+                   m_glow_buffer[0].buffer, size, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT);
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, m_blur_pipeline);
+    for (u32 axis = 0; axis < 2; ++axis) {
+        BlurPush push{};
+        push.source = m_glow_buffer[axis].address;
+        push.target = m_glow_buffer[1 - axis].address;
+        push.size[0] = size.width, push.size[1] = size.height;
+        push.axis[axis] = 1;
+        push.sigma = std::max(0.7f, static_cast<f32>(size.height) * 0.016f);
+        vkCmdPushConstants(cmd, m_layout, kStages, 0, sizeof(push), &push);
+        vkCmdDispatch(cmd, (size.width + 7) / 8, (size.height + 7) / 8, 1);
+        memory_barrier(cmd, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
+                       VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
+                       VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
+    }
+}
+
 void Renderer::record_scene(Frame& f, Scene& scene, VkImage color, VkImageView color_view, const Image& depth,
                             VkExtent2D extent) {
     const u64 t0 = platform::now_ns();
@@ -431,7 +811,7 @@ void Renderer::record_scene(Frame& f, Scene& scene, VkImage color, VkImageView c
     const u64 completed = frame > kFramesInFlight ? frame - kFramesInFlight : 0;
     m_meshes.update(m_gpu, scene.model, scene.doc, *m_pool, frame - 1, completed);
     {
-        const MeshSource sel{1, scene.selection, scene.selection_offset, true};
+        const MeshSource sel{1, scene.selection, scene.selection_offset, true, 0};
         const bool has = scene.model && scene.selection && scene.selection_key != 0;
         m_selection_meshes.update_sources(
             m_gpu, has ? std::span<const MeshSource>(&sel, 1) : std::span<const MeshSource>{},
@@ -460,7 +840,31 @@ void Renderer::record_scene(Frame& f, Scene& scene, VkImage color, VkImageView c
     // Key light from the upper right behind the camera, so faces turned to the viewer are lit.
     const Vec3 f_dir = scene.camera.forward();
     const Vec3 right = normalize(cross(f_dir, Vec3{0, 1, 0}));
-    const Vec3 light = normalize(right * 0.45f + Vec3{0, 0.8f, 0} - f_dir * 0.6f);
+    Vec3 light = normalize(right * 0.45f + Vec3{0, 0.8f, 0} - f_dir * 0.6f);
+    const bool lit = scene.light.shading != Shading::Solid && !scene.xray;
+    if (lit &&
+        scene.light.shading == Shading::Studio) { // from the left and above, whatever the camera's pitch
+        const Vec3 level = normalize(cross(right, Vec3{0, 1, 0})); // towards the viewer, horizontal
+        light = normalize(right * -0.62f + Vec3{0, 0.95f, 0} + level * 0.62f);
+    } else if (lit) {
+        const f32 c = std::cos(scene.light.sun_pitch);
+        light = {std::sin(scene.light.sun_yaw) * c, std::sin(scene.light.sun_pitch),
+                 std::cos(scene.light.sun_yaw) * c};
+    }
+    std::string lit_error;
+    const VkExtent2D glow_size{(view_rect.extent.width + kGlowScale - 1) / kGlowScale,
+                               (view_rect.extent.height + kGlowScale - 1) / kGlowScale};
+    const bool glow = lit && scene.light.glow && scene.model &&
+                      std::any_of(scene.model->palette.begin(), scene.model->palette.end(),
+                                  [](const model::PaletteEntry& e) {
+                                      return e.material == model::Material::Emissive && e.emission > 0;
+                                  }) &&
+                      ensure_glow(glow_size, &lit_error);
+    bool shadows =
+        lit && scene.light.shadows && light.y > 0.05f && lit_error.empty() && ensure_shadow(&lit_error);
+    if (!lit_error.empty()) {
+        VF_WARN("render", "shadows and glow: {}", lit_error);
+    }
     fd.light_dir[0] = light.x, fd.light_dir[1] = light.y, fd.light_dir[2] = light.z;
     fd.clip_min[0] = scene.clip_min.x, fd.clip_min[1] = scene.clip_min.y, fd.clip_min[2] = scene.clip_min.z;
     fd.clip_min[3] = scene.clip ? 1 : 0;
@@ -469,8 +873,39 @@ void Renderer::record_scene(Frame& f, Scene& scene, VkImage color, VkImageView c
     fd.viewport[1] = static_cast<f32>(view_rect.extent.height);
     fd.options[0] = scene.ao ? 1u : 0u;
     fd.options[1] = scene.grid ? 1u : 0u;
+    fd.camera_forward[0] = f_dir.x, fd.camera_forward[1] = f_dir.y, fd.camera_forward[2] = f_dir.z;
+    fd.lighting[0] = lit ? static_cast<f32>(scene.light.shading) : 0.0f;
+    // The light sees every drawn brick: a sphere around their boxes.
+    Vec3 light_eye{};
+    if (shadows) {
+        Vec3 lo{1e9f, 1e9f, 1e9f}, hi{-1e9f, -1e9f, -1e9f};
+        for (const PartInstance& in : scene.instances) {
+            for (const BrickDraw& d : m_meshes.draws()) {
+                for (u32 c = 0; c < 8 && d.part == in.part && !in.ghost; ++c) {
+                    const model::Vec3 p =
+                        in.transform.point({static_cast<f32>(d.origin.x + ((c & 1) != 0 ? 32 : 0)),
+                                            static_cast<f32>(d.origin.y + ((c & 2) != 0 ? 32 : 0)),
+                                            static_cast<f32>(d.origin.z + ((c & 4) != 0 ? 32 : 0))});
+                    lo = {std::min(lo.x, p[0]), std::min(lo.y, p[1]), std::min(lo.z, p[2])};
+                    hi = {std::max(hi.x, p[0]), std::max(hi.y, p[1]), std::max(hi.z, p[2])};
+                }
+            }
+        }
+        shadows = lo.x < hi.x;
+        const Vec3 mid = (lo + hi) * 0.5f;
+        const f32 radius = std::max(1.0f, length(hi - lo) * 0.5f);
+        light_eye = mid + light * (radius * 2.0f);
+        const Vec3 up = std::abs(light.y) > 0.99f ? Vec3{0, 0, 1} : Vec3{0, 1, 0};
+        const Mat4 lvp = ortho_reverse_z(radius, 1.0f, 0.0f, radius * 4.0f) * look_at(light_eye, mid, up);
+        std::memcpy(fd.light_view_proj, lvp.m, sizeof(fd.light_view_proj));
+        fd.lighting[1] = radius * 2.0f / static_cast<f32>(kShadowSize);
+        fd.shadow_map = m_shadow_buffer.address;
+        fd.shadow[0] = shadows ? kShadowSize : 0;
+    }
     std::memcpy(f.frame_data.mapped, &fd, sizeof(fd));
-    f.frame_data.flush(m_gpu, 0, sizeof(fd));
+    std::memcpy(fd.view_proj, fd.light_view_proj, sizeof(fd.view_proj));
+    std::memcpy(f.frame_data.mapped + kLightFrame, &fd, sizeof(fd));
+    f.frame_data.flush(m_gpu, 0, kLightFrame + sizeof(fd));
     if (scene.model) {
         const u64 h = palette_hash(*scene.model);
         if (h != f.palette_hash) {
@@ -479,9 +914,50 @@ void Renderer::record_scene(Frame& f, Scene& scene, VkImage color, VkImageView c
             for (usize i = 0; i < n; ++i) {
                 const model::PaletteEntry& e = scene.model->palette[i];
                 dst[i] = u32{e.r} | u32{e.g} << 8 | u32{e.b} << 16 | u32{e.a} << 24;
+                dst[kPaletteEntries + i] = pack_material(e);
             }
             f.palette.flush(m_gpu, 0, n * 4);
+            f.palette.flush(m_gpu, usize{kPaletteEntries} * 4, n * 4);
             f.palette_hash = h;
+        }
+    }
+
+    // Instance 0 is the identity (the selection mask); pictures follow the instances.
+    const bool pictures = upload_pictures(scene, frame, completed) && !scene.pictures.empty();
+    bool instances = true;
+    {
+        const usize count = 1 + scene.instances.size() + (pictures ? scene.pictures.size() : 0);
+        const usize bytes = count * sizeof(InstanceData);
+        if (f.instances.size < bytes) { // this slot's previous frame is done: safe to replace
+            f.instances.destroy(m_gpu);
+            std::string error;
+            instances = f.instances.create(m_gpu, bytes * 2, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, &error);
+            if (!instances) {
+                VF_WARN("render", "part transforms: {}", error);
+            }
+        }
+        if (instances) {
+            InstanceData* dst = reinterpret_cast<InstanceData*>(f.instances.mapped);
+            const model::Affine unit;
+            std::memcpy(dst->rows, unit.m, sizeof(dst->rows));
+            ++dst;
+            for (const PartInstance& in : scene.instances) {
+                std::memcpy(dst->rows, in.transform.m, sizeof(dst->rows));
+                std::memcpy(dst->tint, in.tint, sizeof(dst->tint));
+                ++dst;
+            }
+            for (usize i = 0; pictures && i < scene.pictures.size(); ++i, ++dst) {
+                const Picture& p = scene.pictures[i];
+                PictureData pd{};
+                std::copy(p.corner.begin(), p.corner.end(), pd.corner);
+                std::copy(p.right.begin(), p.right.end(), pd.right);
+                std::copy(p.down.begin(), p.down.end(), pd.down);
+                pd.size[0] = p.image->width;
+                pd.size[1] = p.image->height;
+                pd.opacity = p.opacity;
+                std::memcpy(dst, &pd, sizeof(pd));
+            }
+            f.instances.flush(m_gpu, 0, bytes);
         }
     }
 
@@ -496,6 +972,22 @@ void Renderer::record_scene(Frame& f, Scene& scene, VkImage color, VkImageView c
         vkCmdResetQueryPool(cmd, m_timestamps, slot * 2, 2);
         vkCmdWriteTimestamp2(cmd, VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, m_timestamps, slot * 2);
     }
+    m_stats.draws = 0;
+    m_stats.quads_drawn = 0;
+    const ModelPass view_pass{
+        f.frame_data.address, f.palette.address, instances ? f.instances.address : 0, eye, f_dir,
+        scene.camera.ortho};
+    if (shadows) {
+        ModelPass p = view_pass;
+        p.frame += kLightFrame;
+        p.eye = light_eye;
+        p.forward = light * -1.0f;
+        p.ortho = true;
+        record_shadow(cmd, p, scene);
+    }
+    if (glow) {
+        record_glow(cmd, view_pass, scene, glow_size);
+    }
     image_barrier(cmd, color, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED,
                   VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
                   0, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
@@ -509,7 +1001,8 @@ void Renderer::record_scene(Frame& f, Scene& scene, VkImage color, VkImageView c
     VkRenderingAttachmentInfo ca{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
     ca.imageView = color_view;
     ca.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-    ca.loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE; // the background covers every pixel
+    // The background covers every pixel; without one the picture starts empty.
+    ca.loadOp = scene.transparent ? VK_ATTACHMENT_LOAD_OP_CLEAR : VK_ATTACHMENT_LOAD_OP_DONT_CARE;
     ca.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
     VkRenderingAttachmentInfo da{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
     da.imageView = depth.view;
@@ -528,16 +1021,17 @@ void Renderer::record_scene(Frame& f, Scene& scene, VkImage color, VkImageView c
     const VkRect2D scissor{{0, 0}, extent};
     vkCmdSetViewport(cmd, 0, 1, &viewport);
     vkCmdSetScissor(cmd, 0, 1, &scissor);
-    constexpr VkShaderStageFlags kStages = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
 
     // Background gradient.
     const f32 bg[8] = {srgb_to_linear(scene.background_top[0]),    srgb_to_linear(scene.background_top[1]),
                        srgb_to_linear(scene.background_top[2]),    1.0f,
                        srgb_to_linear(scene.background_bottom[0]), srgb_to_linear(scene.background_bottom[1]),
                        srgb_to_linear(scene.background_bottom[2]), 1.0f};
-    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_bg_pipeline);
-    vkCmdPushConstants(cmd, m_layout, kStages, 0, sizeof(bg), bg);
-    vkCmdDraw(cmd, 3, 1, 0, 0);
+    if (!scene.transparent) {
+        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_bg_pipeline);
+        vkCmdPushConstants(cmd, m_layout, kStages, 0, sizeof(bg), bg);
+        vkCmdDraw(cmd, 3, 1, 0, 0);
+    }
 
     // The model and the grid fill the view rectangle.
     const VkViewport view_vp{static_cast<f32>(view_rect.offset.x),
@@ -549,57 +1043,63 @@ void Renderer::record_scene(Frame& f, Scene& scene, VkImage color, VkImageView c
     vkCmdSetViewport(cmd, 0, 1, &view_vp);
     vkCmdSetScissor(cmd, 0, 1, &view_rect);
 
-    // Model: one draw per brick and visible face group (groups facing away are skipped). Then the
-    // selection mask the same way, tinted over the model's visible faces.
-    m_stats.draws = 0;
-    m_stats.quads_drawn = 0;
-    const bool ortho = scene.camera.ortho;
-    const f32 e[3] = {eye.x, eye.y, eye.z};
-    const f32 fw[3] = {f_dir.x, f_dir.y, f_dir.z};
-    auto draw_meshes = [&](const ModelMeshes& meshes, VkPipeline pipeline) {
-        if (!scene.model || meshes.draws().empty()) {
+    auto draw_grid = [&] {
+        if (!scene.grid) {
             return;
         }
-        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
-        ModelPush push{};
-        push.frame = f.frame_data.address;
-        push.arena = meshes.arena_address();
-        push.palette = f.palette.address;
-        for (const BrickDraw& d : meshes.draws()) {
-            push.origin_base[0] = d.origin.x;
-            push.origin_base[1] = d.origin.y;
-            push.origin_base[2] = d.origin.z;
-            push.origin_base[3] = static_cast<i32>(d.base);
-            vkCmdPushConstants(cmd, m_layout, kStages, 0, sizeof(push), &push);
-            const f32 lo[3] = {static_cast<f32>(d.origin.x), static_cast<f32>(d.origin.y),
-                               static_cast<f32>(d.origin.z)};
-            for (u32 face = 0; face < 6; ++face) {
-                const u32 n = d.face_count[face];
-                if (n == 0) {
-                    continue;
-                }
-                const u32 axis = face >> 1;
-                const bool positive = (face & 1u) == 0;
-                // A +X face is seen only from x > its plane, and the planes lie in [lo, lo + 32].
-                const bool visible = ortho ? (positive ? fw[axis] < 1e-4f : fw[axis] > -1e-4f)
-                                           : (positive ? e[axis] > lo[axis] : e[axis] < lo[axis] + 32.0f);
-                if (!visible) {
-                    continue;
-                }
-                vkCmdDraw(cmd, n * 6, 1, d.face_start[face] * 6, 0);
-                ++m_stats.draws;
-                m_stats.quads_drawn += n;
-            }
-        }
-    };
-    draw_meshes(m_meshes, m_model_pipeline);
-    draw_meshes(m_selection_meshes, m_select_pipeline);
-
-    if (scene.grid) {
         const u64 frame_address = f.frame_data.address;
         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_grid_pipeline);
         vkCmdPushConstants(cmd, m_layout, kStages, 0, sizeof(frame_address), &frame_address);
         vkCmdDraw(cmd, 3, 1, 0, 0);
+    };
+    if (scene.xray) { // the see-through model writes no depth: the grid goes under it
+        draw_grid();
+    }
+    draw_model(cmd, view_pass, scene, m_ghost_pipeline,
+               true); // under the model: its own colours stay readable
+    draw_model(cmd, view_pass, scene,
+               scene.xray ? m_xray_pipeline
+               : lit      ? m_studio_pipeline
+                          : m_model_pipeline);
+    if (shadows) {
+        const u64 frame_address = f.frame_data.address;
+        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_floor_pipeline);
+        vkCmdPushConstants(cmd, m_layout, kStages, 0, sizeof(frame_address), &frame_address);
+        vkCmdDraw(cmd, 3, 1, 0, 0);
+    }
+    if (scene.model && instances && !m_selection_meshes.draws().empty()) {
+        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_select_pipeline);
+        draw_part(cmd, view_pass, m_selection_meshes, 0, 0, model::Affine{});
+    }
+    if (!scene.xray) {
+        draw_grid();
+    }
+    if (lit && scene.model && !model::glass_mask(*scene.model).empty()) {
+        draw_model(cmd, view_pass, scene, m_glass_pipeline);
+    }
+    if (glow) {
+        GlowPush push{};
+        push.source = m_glow_buffer[0].address;
+        push.size[0] = glow_size.width, push.size[1] = glow_size.height;
+        push.origin[0] = view_vp.x, push.origin[1] = view_vp.y;
+        push.extent[0] = view_vp.width, push.extent[1] = view_vp.height;
+        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_glow_add_pipeline);
+        vkCmdPushConstants(cmd, m_layout, kStages, 0, sizeof(push), &push);
+        vkCmdDraw(cmd, 3, 1, 0, 0);
+    }
+    if (pictures && instances) {
+        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_reference_pipeline);
+        for (usize i = 0; i < scene.pictures.size(); ++i) {
+            for (const Pixels& x : m_pixels) {
+                if (x.key == scene.pictures[i].key) {
+                    const PicturePush push{f.frame_data.address, x.buffer.address,
+                                           f.instances.address +
+                                               (1 + scene.instances.size() + i) * sizeof(InstanceData)};
+                    vkCmdPushConstants(cmd, m_layout, kStages, 0, sizeof(push), &push);
+                    vkCmdDraw(cmd, 6, 1, 0, 0);
+                }
+            }
+        }
     }
     vkCmdEndRendering(cmd);
     if (m_timestamps != VK_NULL_HANDLE) {
@@ -746,7 +1246,7 @@ bool Renderer::ensure_readback(usize bytes, std::string* error) {
     return m_readback.create(m_gpu, bytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT, error, true);
 }
 
-void Renderer::read_rgba(usize bytes, std::vector<u8>* rgba) {
+void Renderer::read_rgba(usize bytes, std::vector<u8>* rgba, bool alpha) {
     m_readback.invalidate(m_gpu);
     rgba->resize(bytes);
     const u8* src = m_readback.mapped;
@@ -755,7 +1255,14 @@ void Renderer::read_rgba(usize bytes, std::vector<u8>* rgba) {
         (*rgba)[i + 0] = src[i + (bgra ? 2 : 0)];
         (*rgba)[i + 1] = src[i + 1];
         (*rgba)[i + 2] = src[i + (bgra ? 0 : 2)];
-        (*rgba)[i + 3] = 255;
+        (*rgba)[i + 3] = alpha ? src[i + 3] : u8{255};
+        if (alpha && src[i + 3] != 0 && src[i + 3] != 255) { // colours come multiplied by the coverage
+            for (usize c = 0; c < 3; ++c) {
+                const f32 v = srgb_to_linear(static_cast<f32>((*rgba)[i + c]) / 255.0f) * 255.0f /
+                              static_cast<f32>(src[i + 3]);
+                (*rgba)[i + c] = static_cast<u8>(linear_to_srgb(std::min(v, 1.0f)) * 255.0f + 0.5f);
+            }
+        }
     }
 }
 
@@ -812,7 +1319,7 @@ bool Renderer::render_offscreen(Scene& scene, u32 width, u32 height, std::vector
         *error = std::format("offscreen render failed: {}", vk_result_name(r));
         return false;
     }
-    read_rgba(bytes, rgba);
+    read_rgba(bytes, rgba, scene.transparent);
     return true;
 }
 
@@ -829,6 +1336,10 @@ void Renderer::shutdown() {
     vkDeviceWaitIdle(dev);
     m_meshes.shutdown(m_gpu);
     m_selection_meshes.shutdown(m_gpu);
+    for (Pixels& x : m_pixels) {
+        x.buffer.destroy(m_gpu);
+    }
+    m_pixels.clear();
     destroy_pipelines();
     if (m_layout != VK_NULL_HANDLE) {
         vkDestroyPipelineLayout(dev, m_layout, nullptr);
@@ -850,11 +1361,15 @@ void Renderer::shutdown() {
         }
         f.frame_data.destroy(m_gpu);
         f.palette.destroy(m_gpu);
+        f.instances.destroy(m_gpu);
         f = Frame{};
     }
-    destroy_image(&m_off_color);
-    destroy_image(&m_off_depth);
-    m_readback.destroy(m_gpu);
+    for (Image* img : {&m_off_color, &m_off_depth, &m_shadow, &m_glow, &m_glow_depth}) {
+        destroy_image(img);
+    }
+    for (HostBuffer* b : {&m_readback, &m_shadow_buffer, &m_glow_buffer[0], &m_glow_buffer[1]}) {
+        b->destroy(m_gpu);
+    }
     destroy_swapchain();
     if (m_surface != VK_NULL_HANDLE) {
         vkDestroySurfaceKHR(m_gpu.instance(), m_surface, nullptr);

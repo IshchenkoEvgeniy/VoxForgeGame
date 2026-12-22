@@ -17,6 +17,8 @@ void sleep_ns(u64 ns);
 // ---- process ----
 std::vector<std::string> command_line_args(); // argv[0] excluded
 u32 process_id();
+bool process_alive(u32 pid);   // a process with this id is running (ids can be reused: a hint, not a proof)
+std::string local_time_text(); // "2026-12-05 14:03", local time: for people (file lists), never for logic
 void install_interrupt_handler(); // Ctrl+C / console close -> interrupt_requested()
 bool interrupt_requested();
 
@@ -33,7 +35,8 @@ bool file_copy(std::string_view from, std::string_view to, std::string* error);
 bool file_delete(std::string_view path);
 bool file_is_readable_exclusive(std::string_view path); // false while a writer (linker) holds it
 bool dir_create_all(std::string_view path);
-bool dir_remove_empty(std::string_view path); // removes the directory only if it is empty
+bool dir_remove_empty(std::string_view path);            // removes the directory only if it is empty
+std::vector<std::string> dir_list(std::string_view dir); // names of the files in a folder (no subfolders)
 // Whole-file read; fails on files larger than `max_bytes`.
 bool file_read_all(std::string_view path, std::string* out, usize max_bytes, std::string* error);
 // Writes `data` to `path` atomically: a temporary file next to it, then a replace. A crash leaves

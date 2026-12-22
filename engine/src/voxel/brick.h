@@ -42,8 +42,12 @@ class Brick {
     // Writes one voxel, returns the previous value. May grow the index width (1→2→4→8→raw).
     u16 exchange(u32 idx, u16 value);
     void set(u32 idx, u16 value) { (void)exchange(idx, value); }
-    // Fills an inclusive local box. A full box makes the brick uniform without storage.
-    void fill(const LocalBox& box, u16 value);
+    // Fills an inclusive local box, returns the number of changed voxels. A full box makes the brick
+    // uniform without storage.
+    u32 fill(const LocalBox& box, u16 value);
+    // Values of `count` voxels from `idx` on, inside one row along X.
+    void read_row(u32 idx, u32 count, u32* out) const;
+    void read_row(u32 idx, u32 count, u16* out) const;
 
     // All 32768 values in local_index order.
     void decode(u16* out) const;
@@ -58,6 +62,11 @@ class Brick {
     bool uniform_value(u16* value) const;
     // Same voxels, whatever the storage of either brick.
     bool same_content(const Brick& o) const;
+    // Same storage byte for byte: a quick test that may miss equal bricks stored differently.
+    bool same_storage(const Brick& o) const {
+        return m_mode == o.m_mode && m_bits == o.m_bits && m_value == o.m_value && m_nonzero == o.m_nonzero &&
+               m_palette == o.m_palette && m_words == o.m_words && m_raw == o.m_raw;
+    }
     // Distinct values present (uniform 1, paletted live entries, raw: computed).
     u32 distinct_values() const;
 
@@ -77,6 +86,7 @@ class Brick {
     const std::vector<u16>& raw() const { return m_raw; }
 
   private:
+    template <class T> void read_row_as(u32 idx, u32 count, T* out) const;
     u32 index_at(u32 idx) const {
         const u32 bit = idx << m_shift;
         return static_cast<u32>(m_words[bit >> 6] >> (bit & 63)) & ((1u << m_bits) - 1);

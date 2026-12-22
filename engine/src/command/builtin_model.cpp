@@ -4,13 +4,17 @@
 #include "app/engine.h"
 #include "app/viewport.h"
 #include "command/commands.h"
+#include "command/model_common.h"
 #include "command/params.h"
 #include "model/file.h"
+#include "model/mesh_export.h"
 #include "model/model.h"
 #include "model/ops.h"
 #include "model/recipe.h"
 #include "model/session.h"
+#include "model/tri_mesh.h"
 #include "model/vox.h"
+#include "model/voxelize.h"
 #include "platform/platform.h"
 
 #include <algorithm>
@@ -23,11 +27,7 @@
 namespace vf {
 namespace {
 
-using model::Document;
-using model::EditMode;
-using model::Model;
-using model::Part;
-using params::check_keys;
+using namespace modelcmd;
 
 constexpr u64 kMaxSetVoxels = 1'000'000;
 constexpr u64 kMaxBoxBricks = 262'144;        // fill_box: 64³ bricks (2048³ voxels)
@@ -40,332 +40,6 @@ constexpr u64 kMaxComponentVoxels = u64{1} << 24;
 // Characters of palette indices in pictures (in ascending index order of the colours present).
 constexpr std::string_view kColorChars = "123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ";
 constexpr std::string_view kDepthChars = "0123456789abcdefghijklmnopqrstuvwxyz";
-
-const char* kNoModel = "no open model: call model.new (or model.open) first";
-
-// ---- parameter parsing ----
-
-bool parse_i32(yyjson_val* v, i32 lo, i32 hi, i32* out) {
-    if (!v || !yyjson_is_int(v)) {
-        return false;
-    }
-    const i64 x = yyjson_get_sint(v);
-    if (x < lo || x > hi) {
-        return false;
-    }
-    *out = static_cast<i32>(x);
-    return true;
-}
-
-bool vec3_from(yyjson_val* v, IVec3* out) {
-    if (!v || !yyjson_is_arr(v) || yyjson_arr_size(v) < 3) {
-        return false;
-    }
-    constexpr i32 kLo = -model::kModelCoordLimit, kHi = model::kModelCoordLimit - 1;
-    return parse_i32(yyjson_arr_get(v, 0), kLo, kHi, &out->x) &&
-           parse_i32(yyjson_arr_get(v, 1), kLo, kHi, &out->y) &&
-           parse_i32(yyjson_arr_get(v, 2), kLo, kHi, &out->z);
-}
-
-bool get_vec3(yyjson_val* p, const char* key, IVec3* out, std::string* error, bool required = true) {
-    yyjson_val* v = params::get(p, key);
-    if (!v) {
-        if (required) {
-            *error = std::format("missing required parameter '{}' ([x, y, z])", key);
-        }
-        return !required;
-    }
-    if (!vec3_from(v, out) || yyjson_arr_size(v) != 3) {
-        *error = std::format("'{}' must be [x, y, z] with integers in {}..{}", key, -model::kModelCoordLimit,
-                             model::kModelCoordLimit - 1);
-        return false;
-    }
-    return true;
-}
-
-// `min` and `max` (corners in any order, inclusive). *given = false if both are absent and optional.
-bool get_box(yyjson_val* p, IBox* out, std::string* error, bool required, bool* given = nullptr) {
-    const bool has_min = params::get(p, "min") != nullptr, has_max = params::get(p, "max") != nullptr;
-    if (given) {
-        *given = has_min || has_max;
-    }
-    if (!required && !has_min && !has_max) {
-        return true;
-    }
-    IVec3 a, b;
-    if (!get_vec3(p, "min", &a, error) || !get_vec3(p, "max", &b, error)) {
-        return false;
-    }
-    *out = IBox{min3(a, b), max3(a, b)};
-    return true;
-}
-
-bool get_axis(yyjson_val* p, const char* key, i32 def, i32* out, std::string* error) {
-    std::string_view s;
-    if (!params::get_str(p, key, &s, error, false)) {
-        return false;
-    }
-    if (s.empty()) {
-        *out = def;
-        return true;
-    }
-    if (s != "x" && s != "y" && s != "z") {
-        *error = std::format("'{}' must be \"x\", \"y\" or \"z\"", key);
-        return false;
-    }
-    *out = s[0] - 'x';
-    return true;
-}
-
-bool get_f32(yyjson_val* p, const char* key, f32 def, f32 lo, f32 hi, f32* out, std::string* error) {
-    yyjson_val* v = params::get(p, key);
-    if (!v) {
-        *out = def;
-        return true;
-    }
-    if (!yyjson_is_num(v) || yyjson_get_num(v) < lo || yyjson_get_num(v) > hi) {
-        *error = std::format("'{}' must be a number in {}..{}", key, lo, hi);
-        return false;
-    }
-    *out = static_cast<f32>(yyjson_get_num(v));
-    return true;
-}
-
-Document* get_doc(VfEngine& e, yyjson_val* p, std::string* error) {
-    yyjson_val* v = params::get(p, "model");
-    if (!v) {
-        Document* d = e.models.active();
-        if (!d) {
-            *error = kNoModel;
-        }
-        return d;
-    }
-    if (!yyjson_is_uint(v)) {
-        *error = "'model' must be a model id (see model.list)";
-        return nullptr;
-    }
-    Document* d = e.models.find(static_cast<u32>(yyjson_get_uint(v)));
-    if (!d) {
-        *error = std::format("no open model with id {} (see model.list)", yyjson_get_uint(v));
-    }
-    return d;
-}
-
-Part* part_from(Document& d, yyjson_val* v, std::string* error) {
-    Part* part = nullptr;
-    if (yyjson_is_uint(v)) {
-        part = d.model.find_part(static_cast<u32>(yyjson_get_uint(v)));
-    } else if (yyjson_is_str(v)) {
-        part = d.model.find_part(std::string_view(yyjson_get_str(v), yyjson_get_len(v)));
-    } else {
-        *error = "a part is referred to by id (integer) or name (string)";
-        return nullptr;
-    }
-    if (!part) {
-        *error = std::format("no part {} in model '{}' (see model.part.list)",
-                             yyjson_is_str(v) ? std::format("'{}'", yyjson_get_str(v))
-                                              : std::to_string(yyjson_get_uint(v)),
-                             d.model.name);
-    }
-    return part;
-}
-
-// The part an edit goes to: `part` or the active part; locked parts are refused.
-Part* get_edit_part(Document& d, yyjson_val* p, std::string* error) {
-    yyjson_val* v = params::get(p, "part");
-    Part* part = v ? part_from(d, v, error) : d.model.find_part(d.active_part);
-    if (!part) {
-        if (!v) {
-            *error = "the model has no active part: add one with model.part.add";
-        }
-        return nullptr;
-    }
-    if (part->locked) {
-        *error = std::format(
-            "part '{}' is locked: unlock it with model.part.set {{\"part\": \"{}\", \"locked\": false}}",
-            part->name, part->name);
-        return nullptr;
-    }
-    if (d.history.recording()) {
-        d.history.track(*part);
-    }
-    return part;
-}
-
-// Wraps an editing command into one undo step: brick writes of tracked parts (get_edit_part) and
-// metadata changes (palette, parts) become a history entry labelled with the command name.
-template <NativeHandler H>
-VfResult recorded(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* error) {
-    std::string ignored;
-    Document* d = get_doc(e, p, &ignored);
-    if (!d) {
-        return H(e, p, out, error); // reports the error itself
-    }
-    d->history.begin(*d, e.command_name, e.command_source, params_to_json(p));
-    const VfResult r = H(e, p, out, error);
-    if (r != VF_OK) {
-        d->history.discard_group_command(); // a failed command is not replayed by recipe.record
-    }
-    if (d->history.end(*d)) {
-        d->dirty = true;
-    }
-    return r;
-}
-
-// The part the selection belongs to, for an edit (must exist and be unlocked).
-Part* get_selection_part(Document& d, std::string* error) {
-    if (d.selection.count() == 0) {
-        *error = "nothing is selected: use model.select first";
-        return nullptr;
-    }
-    Part* part = d.model.find_part(d.selection.part);
-    if (!part) {
-        *error = "the selected part no longer exists: select again";
-        return nullptr;
-    }
-    if (part->locked) {
-        *error = std::format("part '{}' is locked", part->name);
-        return nullptr;
-    }
-    if (d.history.recording()) {
-        d.history.track(*part);
-    }
-    return part;
-}
-
-// Queries look at the whole model (visible parts) unless `part` names one; "*" = whole model.
-bool get_view_part(Document& d, yyjson_val* p, const Part** out, std::string* error) {
-    yyjson_val* v = params::get(p, "part");
-    *out = nullptr;
-    if (!v || (yyjson_is_str(v) && std::string_view(yyjson_get_str(v)) == "*")) {
-        return true;
-    }
-    *out = part_from(d, v, error);
-    return *out != nullptr;
-}
-
-// A colour: palette index, palette name, "empty" (0) or "#rrggbb[aa]" (found or appended).
-bool color_from(Document& d, yyjson_val* v, const char* what, u16* out, std::string* error) {
-    Model& m = d.model;
-    if (v && yyjson_is_uint(v)) {
-        const u64 i = yyjson_get_uint(v);
-        if (i >= m.palette.size()) {
-            *error = std::format("{}: palette index {} out of range 0..{} (see model.palette.get)", what, i,
-                                 m.palette.size() - 1);
-            return false;
-        }
-        *out = static_cast<u16>(i);
-        return true;
-    }
-    if (v && yyjson_is_str(v)) {
-        const std::string_view s(yyjson_get_str(v), yyjson_get_len(v));
-        if (s == "empty") {
-            *out = 0;
-            return true;
-        }
-        if (!s.empty() && s[0] == '#') {
-            u8 r, g, b, a;
-            if (!model::parse_hex_color(s, &r, &g, &b, &a)) {
-                *error = std::format("{}: '{}' is not a colour: use \"#rrggbb\" or \"#rrggbbaa\"", what, s);
-                return false;
-            }
-            const u32 i = m.find_or_add_rgba(r, g, b, a);
-            if (i == 0) {
-                *error = std::format("{}: the palette is full ({} entries)", what, model::kMaxPalette);
-                return false;
-            }
-            *out = static_cast<u16>(i);
-            return true;
-        }
-        const u32 i = m.find_color(s);
-        if (i == 0) {
-            *error = std::format(
-                "{}: no palette colour named '{}' (see model.palette.get, or use \"#rrggbb\")", what, s);
-            return false;
-        }
-        *out = static_cast<u16>(i);
-        return true;
-    }
-    *error = std::format("{}: a colour is a palette index, a palette name, \"empty\" or \"#rrggbb\"", what);
-    return false;
-}
-
-bool get_color(Document& d, yyjson_val* p, const char* key, u16* out, std::string* error, bool required) {
-    yyjson_val* v = params::get(p, key);
-    if (!v) {
-        if (required) {
-            *error = std::format("missing required parameter '{}' (palette index, name or \"#rrggbb\")", key);
-        }
-        return !required;
-    }
-    return color_from(d, v, key, out, error);
-}
-
-// `mode` and `color` of an edit; color is required unless the mode is remove.
-bool get_mode_color(Document& d, yyjson_val* p, EditMode* mode, u16* color, std::string* error) {
-    std::string_view s = "add";
-    if (!params::get_str(p, "mode", &s, error, false)) {
-        return false;
-    }
-    if (!model::parse_edit_mode(s, mode)) {
-        *error = "'mode' must be \"add\", \"remove\" or \"paint\"";
-        return false;
-    }
-    *color = 0;
-    return get_color(d, p, "color", color, error, *mode != EditMode::Remove);
-}
-
-void write_vec3(JsonWriter& out, IVec3 v) {
-    out.begin_array();
-    out.i64(v.x);
-    out.i64(v.y);
-    out.i64(v.z);
-    out.end_array();
-}
-
-void write_box(JsonWriter& out, const IBox& b) {
-    if (b.empty()) {
-        out.null();
-        return;
-    }
-    out.begin_object();
-    out.key("min");
-    write_vec3(out, b.min);
-    out.key("max");
-    write_vec3(out, b.max);
-    out.key("size");
-    write_vec3(out, b.size());
-    out.end_object();
-}
-
-void write_edit(JsonWriter& out, Document& d, const Part& part, u64 changed) {
-    if (changed > 0) {
-        d.dirty = true;
-    }
-    out.begin_object();
-    out.key("changed");
-    out.u64(changed);
-    out.key("part");
-    out.string(part.name);
-    out.key("part_voxels");
-    out.u64(part.volume.count());
-    out.end_object();
-}
-
-u64 box_bricks(const IBox& b) {
-    const IVec3 b0 = voxel::brick_of(b.min), b1 = voxel::brick_of(b.max);
-    return static_cast<u64>(b1.x - b0.x + 1) * static_cast<u64>(b1.y - b0.y + 1) *
-           static_cast<u64>(b1.z - b0.z + 1);
-}
-
-bool check_volume(const IBox& b, u64 max, const char* what, std::string* error) {
-    if (static_cast<u64>(b.volume()) > max) {
-        *error = std::format("{}: the box has {} voxels, the limit is {}: split the operation", what,
-                             b.volume(), max);
-        return false;
-    }
-    return true;
-}
 
 // ---- documents ----
 
@@ -447,6 +121,7 @@ VfResult model_list(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* er
     out.key("models");
     out.begin_array();
     for (const auto& d : e.models.documents()) {
+        refresh(e, *d);
         out.begin_object();
         out.key("id");
         out.u64(d->id);
@@ -480,7 +155,8 @@ bool get_path(yyjson_val* p, std::string_view* out, bool required, std::string* 
     return true;
 }
 
-void write_opened(JsonWriter& out, const Document& d) {
+void write_opened(VfEngine& e, JsonWriter& out, Document& d) {
+    refresh(e, d);
     out.begin_object();
     out.key("model");
     out.u64(d.id);
@@ -502,18 +178,27 @@ void write_opened(JsonWriter& out, const Document& d) {
 }
 
 VfResult model_save(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* error) {
-    if (!check_keys(p, {"model", "path"}, error))
+    if (!check_keys(p, {"model", "path", "incremental"}, error))
         return VF_ERR_INVALID_ARG;
     Document* d = get_doc(e, p, error);
     if (!d)
         return VF_ERR_NOT_FOUND;
     std::string_view path_param;
-    if (!get_path(p, &path_param, false, error))
+    bool incremental = false;
+    if (!get_path(p, &path_param, false, error) ||
+        !params::get_bool(p, "incremental", false, &incremental, error))
         return VF_ERR_INVALID_ARG;
-    const std::string path = path_param.empty() ? d->path : platform::path_absolute(path_param);
+    std::string path = path_param.empty() ? d->path : platform::path_absolute(path_param);
     if (path.empty()) {
         *error = "the model has never been saved: give 'path' (for example \"models/robot.vfmodel.toml\")";
         return VF_ERR_INVALID_ARG;
+    }
+    if (incremental) { // next free version next to it: robot_001, robot_002, ...
+        path = model::next_version_path(path, platform::file_exists);
+        if (path.empty()) {
+            *error = "incremental save needs a .vfmodel.toml path";
+            return VF_ERR_INVALID_ARG;
+        }
     }
     usize toml_bytes = 0, bin_bytes = 0;
     if (!model::save_model(d->model, d->active_part, path, &toml_bytes, &bin_bytes, error))
@@ -551,21 +236,127 @@ VfResult model_open(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* er
     d.path = path;
     d.dirty = false;
     d.origin = model::Origin::File;
-    write_opened(out, d);
+    write_opened(e, out, d);
+    return VF_OK;
+}
+
+// Opens a copy (an autosave) as if it were the original: the document gets the original path (or
+// none for a never-saved model) and stays unsaved, so Save writes over the original, not the copy.
+VfResult model_recover(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* error) {
+    if (!check_keys(p, {"file", "path"}, error))
+        return VF_ERR_INVALID_ARG;
+    yyjson_val* file = yyjson_obj_get(p, "file");
+    if (!file || !yyjson_is_str(file) || yyjson_get_len(file) == 0) {
+        *error = "'file' is required: the copy to recover (a .vfmodel.toml, for example an autosave)";
+        return VF_ERR_INVALID_ARG;
+    }
+    std::string_view original;
+    if (!get_path(p, &original, false, error))
+        return VF_ERR_INVALID_ARG;
+    const std::string copy =
+        platform::path_absolute(std::string_view(yyjson_get_str(file), yyjson_get_len(file)));
+    Model m;
+    u32 active = 0;
+    if (!model::load_model(copy, &m, &active, error))
+        return platform::file_exists(copy) ? VF_ERR_VALIDATION : VF_ERR_NOT_FOUND;
+    Document& d = e.models.create(std::move(m));
+    d.active_part = active;
+    d.path = original.empty() ? std::string() : platform::path_absolute(original);
+    d.dirty = true; // not written to the original yet
+    d.origin = model::Origin::File;
+    write_opened(e, out, d);
+    return VF_OK;
+}
+
+VfResult import_mesh(VfEngine& e, yyjson_val* p, const std::string& path, std::string_view name,
+                     JsonWriter& out, std::string* error) {
+    model::VoxelizeDesc desc;
+    f32 voxel_size = 0;
+    u64 resolution = 64, colors = 64;
+    std::string_view fill = "auto";
+    if (!get_f32(p, "voxel_size", 0.0f, 1e-6f, 1e6f, &voxel_size, error) ||
+        !params::get_u64(p, "resolution", 64, 1, model::kMaxVoxelizeSide, &resolution, error) ||
+        !params::get_u64(p, "colors", 64, 1, 1024, &colors, error) ||
+        !params::get_str(p, "fill", &fill, error, false) ||
+        !params::get_bool(p, "split", true, &desc.split, error))
+        return VF_ERR_INVALID_ARG;
+    if (params::get(p, "voxel_size") && params::get(p, "resolution")) {
+        *error = "give either 'voxel_size' or 'resolution'";
+        return VF_ERR_INVALID_ARG;
+    }
+    if (fill == "auto") {
+        desc.fill = model::VoxelFill::Auto;
+    } else if (fill == "solid") {
+        desc.fill = model::VoxelFill::Solid;
+    } else if (fill == "surface") {
+        desc.fill = model::VoxelFill::Surface;
+    } else {
+        *error = "'fill' must be \"auto\", \"solid\" or \"surface\"";
+        return VF_ERR_INVALID_ARG;
+    }
+    desc.voxel_size = static_cast<f64>(voxel_size);
+    desc.resolution = static_cast<i32>(resolution);
+    desc.max_colors = static_cast<u32>(colors);
+    model::TriMesh mesh;
+    if (!model::load_mesh(path, &mesh, error))
+        return platform::file_exists(path) ? VF_ERR_VALIDATION : VF_ERR_NOT_FOUND;
+    Model m;
+    model::VoxelizeStats stats;
+    if (!model::voxelize(mesh, desc, &m, &stats, error))
+        return VF_ERR_VALIDATION;
+    if (!name.empty()) {
+        m.name = std::string(name);
+    }
+    Document& d = e.models.create(std::move(m));
+    d.dirty = true;
+    d.origin = model::Origin::Import;
+    out.begin_object();
+    out.key("model");
+    out.u64(d.id);
+    out.key("name");
+    out.string(d.model.name);
+    out.key("parts");
+    out.u64(d.model.parts.size());
+    out.key("palette_size");
+    out.u64(d.model.palette.size());
+    out.key("voxels");
+    out.u64(d.model.voxel_count());
+    out.key("voxel_size");
+    out.f64(static_cast<f64>(d.model.voxel_size));
+    out.key("bounds");
+    write_box(out, d.model.bounds());
+    out.key("triangles");
+    out.u64(stats.triangles);
+    out.key("open_objects"); // objects with holes: their inside may be hollow
+    out.u64(stats.open_objects);
+    out.key("lost_objects"); // smaller than a voxel
+    out.u64(stats.empty_objects);
+    out.key("hash");
+    out.string(std::format("{:016x}", d.model.hash()));
+    out.end_object();
     return VF_OK;
 }
 
 VfResult model_import(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* error) {
-    if (!check_keys(p, {"path", "name"}, error))
+    if (!check_keys(p, {"path", "name", "voxel_size", "resolution", "fill", "split", "colors"}, error))
         return VF_ERR_INVALID_ARG;
     std::string_view path_param, name;
     if (!get_path(p, &path_param, true, error) || !params::get_str(p, "name", &name, error, false))
         return VF_ERR_INVALID_ARG;
+    const std::string path = platform::path_absolute(path_param);
+    if (model::is_mesh_path(path_param))
+        return import_mesh(e, p, path, name, out, error);
     if (!path_param.ends_with(".vox")) {
-        *error = "model.import reads MagicaVoxel .vox files; open .vfmodel.toml files with model.open";
+        *error =
+            "model.import reads .vox, .gltf, .glb and .obj files; open .vfmodel.toml files with model.open";
         return VF_ERR_INVALID_ARG;
     }
-    const std::string path = platform::path_absolute(path_param);
+    for (const char* key : {"voxel_size", "resolution", "fill", "split", "colors"}) {
+        if (params::get(p, key)) {
+            *error = std::format("'{}' is for .gltf, .glb and .obj files: a .vox already has voxels", key);
+            return VF_ERR_INVALID_ARG;
+        }
+    }
     Model m;
     if (!model::vox_import_file(path, &m, error))
         return platform::file_exists(path) ? VF_ERR_VALIDATION : VF_ERR_NOT_FOUND;
@@ -575,7 +366,7 @@ VfResult model_import(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* 
     Document& d = e.models.create(std::move(m));
     d.dirty = true; // not saved as .vfmodel yet; path stays empty
     d.origin = model::Origin::Import;
-    write_opened(out, d);
+    write_opened(e, out, d);
     return VF_OK;
 }
 
@@ -588,18 +379,36 @@ VfResult model_export(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* 
     std::string_view path_param;
     if (!get_path(p, &path_param, true, error))
         return VF_ERR_INVALID_ARG;
-    if (!path_param.ends_with(".vox")) {
-        *error = "model.export writes MagicaVoxel .vox files: the path must end with .vox (save .vfmodel "
-                 "with model.save)";
+    const bool vox = path_param.ends_with(".vox");
+    if (!vox && !model::is_mesh_path(path_param)) {
+        *error = "model.export writes .vox, .glb, .gltf and .obj files: the path must end with one of them "
+                 "(save .vfmodel with model.save)";
         return VF_ERR_INVALID_ARG;
     }
     const std::string path = platform::path_absolute(path_param);
     usize bytes = 0;
-    if (!model::vox_export_file(d->model, path, &bytes, error))
-        return VF_ERR_VALIDATION;
     u64 shapes = 0;
-    for (const Part& part : d->model.parts) {
-        shapes += part.volume.count() != 0;
+    model::MeshStats stats;
+    refresh(e, *d);
+    if (vox) {
+        if (!model::vox_export_file(d->model, path, &bytes, error))
+            return VF_ERR_VALIDATION;
+        for (const Part& part : d->model.parts) {
+            shapes += part.shown().count() != 0;
+        }
+    } else {
+        std::string data, mtl;
+        const bool obj = path.ends_with(".obj") || path.ends_with(".OBJ");
+        const std::string stem = platform::path_filename_stem(path);
+        if (obj ? !model::export_obj(d->model, stem + ".mtl", &data, &mtl, &stats, error)
+                : !model::export_gltf(d->model, !path.ends_with(".gltf"), &data, &stats, error))
+            return VF_ERR_VALIDATION;
+        // The material library first: an .obj never points to a missing one.
+        if ((obj && !platform::file_write_atomic(path.substr(0, path.size() - 4) + ".mtl", mtl, error)) ||
+            !platform::file_write_atomic(path, data, error))
+            return VF_ERR_UNKNOWN;
+        bytes = data.size() + mtl.size();
+        shapes = stats.parts;
     }
     out.begin_object();
     out.key("path");
@@ -608,6 +417,16 @@ VfResult model_export(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* 
     out.u64(bytes);
     out.key("shapes");
     out.u64(shapes);
+    if (!vox) {
+        out.key("quads");
+        out.u64(stats.quads);
+        if (!path.ends_with(".obj")) {
+            out.key("bones");
+            out.u64(stats.bones);
+            out.key("clips");
+            out.u64(stats.clips);
+        }
+    }
     out.key("voxels");
     out.u64(d->model.voxel_count());
     out.end_object();
@@ -623,11 +442,39 @@ constexpr std::string_view kRecipeCommands[] = {
     "model.part.add",
     "model.part.remove",
     "model.part.set",
+    "model.part.duplicate",
+    "model.part.separate",
+    "model.part.join",
+    "model.part.transform",
+    "model.bone.add",
+    "model.bone.set",
+    "model.bone.remove",
+    "model.pose.set",
+    "model.pose.reset",
+    "model.clip.add",
+    "model.clip.set",
+    "model.clip.remove",
+    "model.key.set",
+    "model.key.remove",
+    "model.key.move",
+    "model.reference.add",
+    "model.reference.set",
+    "model.reference.remove",
+    "model.modifier.add",
+    "model.modifier.set",
+    "model.modifier.remove",
+    "model.modifier.apply",
     "model.set_voxels",
     "model.fill_box",
     "model.primitive",
     "model.line",
     "model.brush",
+    "model.sculpt",
+    "model.lathe",
+    "model.tube",
+    "model.image",
+    "model.gradient",
+    "model.color_noise",
     "model.flood_fill",
     "model.paint",
     "model.select",
@@ -638,7 +485,8 @@ constexpr std::string_view kRecipeCommands[] = {
 // Steps that depend on the selection: model.recipe.record cannot replay them yet (the selection is
 // not in the history, ADR-030).
 constexpr std::string_view kSelectionCommands[] = {"model.selection.delete", "model.selection.paint",
-                                                   "model.transform_selection", "model.paste"};
+                                                   "model.transform_selection", "model.paste",
+                                                   "model.part.separate"};
 
 bool recipe_command_allowed(std::string_view name) {
     return std::find(std::begin(kRecipeCommands), std::end(kRecipeCommands), name) !=
@@ -673,7 +521,8 @@ VfResult model_recipe_run(VfEngine& e, yyjson_val* p, JsonWriter& out, std::stri
         if (!recipe_command_allowed(st.cmd)) {
             *error =
                 std::format("{}:{}: '{}' cannot be a recipe step (allowed: model.palette.set, model.part.*, "
-                            "model.set_voxels, fill_box, primitive, line, brush, flood_fill, paint, select, "
+                            "model.modifier.*, model.set_voxels, fill_box, primitive, line, brush, "
+                            "flood_fill, paint, select, "
                             "selection.delete/paint, transform_selection)",
                             source, st.line, st.cmd);
             return VF_ERR_VALIDATION;
@@ -722,6 +571,7 @@ VfResult model_recipe_run(VfEngine& e, yyjson_val* p, JsonWriter& out, std::stri
     }
     Document* built = e.models.find(id);
     built->dirty = true;
+    refresh(e, *built);
     out.begin_object();
     out.key("model");
     out.u64(id);
@@ -1021,12 +871,33 @@ void write_part(JsonWriter& out, const Document& d, const Part& p) {
     out.boolean(p.visible);
     out.key("locked");
     out.boolean(p.locked);
+    if (p.bone != 0) {
+        const model::Bone* b = d.model.rig.find_bone(p.bone);
+        out.key("bone");
+        out.string(b ? b->name : "");
+    }
+    if (p.has_pivot) {
+        out.key("pivot");
+        out.begin_array();
+        for (const f32 x : p.pivot) {
+            out.f64(static_cast<f64>(x));
+        }
+        out.end_array();
+    }
     out.key("active");
     out.boolean(p.id == d.active_part);
     out.key("voxels");
     out.u64(p.volume.count());
     out.key("bounds");
     write_box(out, p.volume.bounds());
+    if (!p.modifiers.empty()) { // what is shown differs from the source voxels above
+        out.key("modifiers");
+        out.u64(p.modifiers.size());
+        out.key("shown_voxels");
+        out.u64(p.shown().count());
+        out.key("shown_bounds");
+        write_box(out, p.shown().bounds());
+    }
     out.end_object();
 }
 
@@ -1069,6 +940,319 @@ VfResult model_part_add(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string
     return VF_OK;
 }
 
+// "body" -> "body.001", "body.001" -> "body.002" (Blender naming), the first name not taken.
+std::string unique_part_name(const Model& m, std::string_view base) {
+    if (base.size() > 4 && base[base.size() - 4] == '.' &&
+        std::all_of(base.end() - 3, base.end(), [](char c) { return c >= '0' && c <= '9'; })) {
+        base.remove_suffix(4);
+    }
+    for (u32 n = 1;; ++n) {
+        std::string name = std::format("{}.{:03}", base, n);
+        if (std::none_of(m.parts.begin(), m.parts.end(), [&](const Part& p) { return p.name == name; })) {
+            return name;
+        }
+    }
+}
+
+// A new part after the last one, tracked for undo; returns its id (pointers into parts move).
+u32 add_part_like(Document& d, const Part& like, std::string name) {
+    Part part;
+    part.id = d.model.next_part_id++;
+    part.name = std::move(name);
+    part.parent = like.parent;
+    part.offset = like.offset;
+    part.bone = like.bone;
+    part.has_pivot = like.has_pivot;
+    part.pivot = like.pivot;
+    const u32 id = part.id;
+    d.model.parts.push_back(std::move(part));
+    if (d.history.recording()) {
+        d.history.track(d.model.parts.back());
+    }
+    return id;
+}
+
+void write_new_part(JsonWriter& out, Document& d, u32 id) {
+    const Part* p = d.model.find_part(id);
+    out.begin_object();
+    out.key("part");
+    out.u64(id);
+    out.key("name");
+    out.string(p ? p->name : "");
+    out.key("voxels");
+    out.u64(p ? p->volume.count() : 0);
+    out.key("active");
+    out.u64(d.active_part);
+    out.end_object();
+}
+
+VfResult model_part_duplicate(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* error) {
+    if (!check_keys(p, {"model", "part", "name", "offset"}, error))
+        return VF_ERR_INVALID_ARG;
+    Document* d = get_doc(e, p, error);
+    if (!d)
+        return VF_ERR_NOT_FOUND;
+    yyjson_val* pv = params::get(p, "part");
+    Part* src = pv ? part_from(*d, pv, error) : d->model.find_part(d->active_part);
+    if (!src) {
+        if (!pv) {
+            *error = "the model has no active part";
+        }
+        return VF_ERR_NOT_FOUND;
+    }
+    std::string_view name;
+    IVec3 move{};
+    if (!params::get_str(p, "name", &name, error, false) || !get_vec3(p, "offset", &move, error, false))
+        return VF_ERR_INVALID_ARG;
+    const std::string new_name = name.empty() ? unique_part_name(d->model, src->name) : std::string(name);
+    if (!check_part_name(d->model, new_name, nullptr, error))
+        return VF_ERR_INVALID_ARG;
+    const u32 src_id = src->id;
+    const u32 id = add_part_like(*d, *src, new_name);
+    src = d->model.find_part(src_id);
+    Part* dup = d->model.find_part(id);
+    for (const IVec3 b : src->volume.sorted_bricks()) {
+        dup->volume.put_brick(b, *src->volume.find_brick(b));
+    }
+    dup->modifiers = src->modifiers;
+    dup->next_modifier_id = src->next_modifier_id;
+    dup->offset = src->offset + move;
+    dup->visible = src->visible;
+    d->active_part = id;
+    d->dirty = true;
+    write_new_part(out, *d, id);
+    return VF_OK;
+}
+
+VfResult model_part_separate(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* error) {
+    if (!check_keys(p, {"model", "name"}, error))
+        return VF_ERR_INVALID_ARG;
+    Document* d = get_doc(e, p, error);
+    if (!d)
+        return VF_ERR_NOT_FOUND;
+    Part* src = get_selection_part(*d, error);
+    std::string_view name;
+    if (!src || !params::get_str(p, "name", &name, error, false))
+        return VF_ERR_INVALID_ARG;
+    const std::string new_name = name.empty() ? unique_part_name(d->model, src->name) : std::string(name);
+    if (!check_part_name(d->model, new_name, nullptr, error))
+        return VF_ERR_INVALID_ARG;
+    const u32 src_id = src->id;
+    const u32 id = add_part_like(*d, *src, new_name);
+    src = d->model.find_part(src_id);
+    Part* sep = d->model.find_part(id);
+    sep->modifiers = src->modifiers; // both pieces keep looking the way they did
+    sep->next_modifier_id = src->next_modifier_id;
+    model::for_each_selected(d->selection.mask, [&](IVec3 q) {
+        const u16 v = src->volume.get(q);
+        if (v != 0) {
+            sep->volume.set(q, v);
+            src->volume.set(q, 0);
+        }
+    });
+    d->selection.part = id; // the selection follows the voxels into the new part
+    d->active_part = id;
+    d->dirty = true;
+    write_new_part(out, *d, id);
+    return VF_OK;
+}
+
+VfResult model_part_join(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* error) {
+    if (!check_keys(p, {"model", "parts", "into"}, error))
+        return VF_ERR_INVALID_ARG;
+    Document* d = get_doc(e, p, error);
+    if (!d)
+        return VF_ERR_NOT_FOUND;
+    yyjson_val* iv = params::get(p, "into");
+    Part* into = iv ? part_from(*d, iv, error) : d->model.find_part(d->active_part);
+    if (!into)
+        return VF_ERR_NOT_FOUND;
+    if (into->locked) {
+        *error = std::format("part '{}' is locked", into->name);
+        return VF_ERR_INVALID_ARG;
+    }
+    yyjson_val* arr = params::get(p, "parts");
+    if (!arr || !yyjson_is_arr(arr) || yyjson_arr_size(arr) == 0 || yyjson_arr_size(arr) > 4096) {
+        *error = "'parts' must be a non-empty array of part ids or names to join into 'into'";
+        return VF_ERR_INVALID_ARG;
+    }
+    std::vector<u32> ids;
+    usize i, n;
+    yyjson_val* v;
+    yyjson_arr_foreach(arr, i, n, v) {
+        Part* part = part_from(*d, v, error);
+        if (!part)
+            return VF_ERR_NOT_FOUND;
+        if (part->id == into->id || std::find(ids.begin(), ids.end(), part->id) != ids.end()) {
+            continue;
+        }
+        if (part->locked) {
+            *error = std::format("part '{}' is locked", part->name);
+            return VF_ERR_INVALID_ARG;
+        }
+        ids.push_back(part->id);
+    }
+    // The joined parts keep their look: what their modifiers give is what is moved.
+    refresh(e, *d);
+    // Check the range first: nothing changes if a voxel would not fit.
+    const IVec3 io = into->offset;
+    for (const u32 id : ids) {
+        const Part* part = d->model.find_part(id);
+        const IBox b = part->shown().bounds();
+        if (b.empty()) {
+            continue;
+        }
+        const IVec3 lo = b.min + part->offset - io, hi = b.max + part->offset - io;
+        if (!voxel::in_range(lo) || !voxel::in_range(hi)) {
+            *error = std::format("part '{}' is too far from '{}' to join", part->name, into->name);
+            return VF_ERR_INVALID_ARG;
+        }
+    }
+    if (d->history.recording()) {
+        d->history.track(*into);
+    }
+    const u32 into_id = into->id;
+    u64 moved = 0;
+    for (const u32 id : ids) {
+        Part* part = d->model.find_part(id);
+        Part* dst = d->model.find_part(into_id);
+        if (d->history.recording()) {
+            d->history.track(*part);
+        }
+        const IVec3 delta = part->offset - dst->offset;
+        part->shown().visit_box(part->shown().bounds(), [&](IVec3 q, u16 val) {
+            if (val != 0) {
+                dst->volume.set(q + delta, val);
+                ++moved;
+            }
+        });
+        for (const IVec3 b : part->volume.sorted_bricks()) {
+            part->volume.put_brick(b, voxel::Brick{});
+        }
+        if (d->selection.part == id) {
+            d->selection.clear();
+        }
+        for (Part& c : d->model.parts) {
+            if (c.parent == id) {
+                c.parent = into_id;
+            }
+        }
+        std::erase_if(d->model.parts, [&](const Part& x) { return x.id == id; });
+        model::replace_operand(d->model, id, into_id);
+        d->model.rig.part_removed(id);
+    }
+    d->active_part = into_id;
+    d->dirty = true;
+    out.begin_object();
+    out.key("part");
+    out.u64(into_id);
+    out.key("joined");
+    out.u64(ids.size());
+    out.key("voxels_moved");
+    out.u64(moved);
+    out.end_object();
+    return VF_OK;
+}
+
+bool vec3f_from(yyjson_val* v, model::Vec3* out) {
+    bool ok = yyjson_is_arr(v) && yyjson_arr_size(v) == 3;
+    for (usize i = 0; ok && i < 3; ++i) {
+        yyjson_val* x = yyjson_arr_get(v, i);
+        ok = yyjson_is_num(x) && std::abs(yyjson_get_num(x)) <= model::kModelCoordLimit;
+        (*out)[i] = ok ? static_cast<f32>(yyjson_get_num(x)) : 0.0f;
+    }
+    return ok;
+}
+
+VfResult model_part_transform(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* error) {
+    if (!check_keys(p, {"model", "part", "axis", "degrees", "scale", "mirror", "center"}, error))
+        return VF_ERR_INVALID_ARG;
+    Document* d = get_doc(e, p, error);
+    if (!d)
+        return VF_ERR_NOT_FOUND;
+    model::VolumeTransform t;
+    if (!get_axis(p, "axis", 1, &t.axis, error) || !get_axis(p, "mirror", -1, &t.mirror_axis, error))
+        return VF_ERR_INVALID_ARG;
+    if (yyjson_val* dv = params::get(p, "degrees")) {
+        if (!yyjson_is_num(dv) || std::abs(yyjson_get_num(dv)) > 1e6) {
+            *error = "'degrees' must be a number";
+            return VF_ERR_INVALID_ARG;
+        }
+        t.degrees = static_cast<f32>(yyjson_get_num(dv));
+    }
+    if (yyjson_val* sv = params::get(p, "scale")) {
+        if (yyjson_is_num(sv)) {
+            t.scale[0] = t.scale[1] = t.scale[2] = static_cast<f32>(yyjson_get_num(sv));
+        } else if (yyjson_is_arr(sv) && yyjson_arr_size(sv) == 3 && yyjson_is_num(yyjson_arr_get(sv, 0)) &&
+                   yyjson_is_num(yyjson_arr_get(sv, 1)) && yyjson_is_num(yyjson_arr_get(sv, 2))) {
+            for (usize k = 0; k < 3; ++k) {
+                t.scale[k] = static_cast<f32>(yyjson_get_num(yyjson_arr_get(sv, k)));
+            }
+        } else {
+            *error = "'scale' must be a number or [sx, sy, sz]";
+            return VF_ERR_INVALID_ARG;
+        }
+    }
+    voxel::Volume result;
+    {
+        // Read the part before tracking it: a failed transform must not touch the history.
+        yyjson_val* pv = params::get(p, "part");
+        const Part* src = pv ? part_from(*d, pv, error) : d->model.find_part(d->active_part);
+        if (!src)
+            return VF_ERR_NOT_FOUND;
+        model::Vec3 center{};
+        yyjson_val* cv = params::get(p, "center");
+        const std::string_view cs = cv && yyjson_is_str(cv) ? yyjson_get_str(cv) : cv ? "" : "auto";
+        const model::Bone* bone = d->model.rig.find_bone(model::part_bone(d->model, *src));
+        auto local = [&](const model::Vec3& at) {
+            return model::Vec3{at[0] - static_cast<f32>(src->offset.x),
+                               at[1] - static_cast<f32>(src->offset.y),
+                               at[2] - static_cast<f32>(src->offset.z)};
+        };
+        t.has_center = true;
+        if (cv && yyjson_is_arr(cv) && vec3f_from(cv, &center)) {
+        } else if (cs == "cursor") {
+            center = local(e.view.cursor);
+        } else if (cs == "auto" && src->has_pivot) {
+            center = src->pivot;
+        } else if (cs == "auto" && bone) {
+            center = local(bone->head);
+        } else if (cs == "auto" || cs == "bounds") {
+            t.has_center = false;
+        } else {
+            *error = "'center' must be \"auto\", \"bounds\", \"cursor\" or [x, y, z] in part coordinates";
+            return VF_ERR_INVALID_ARG;
+        }
+        std::copy(center.begin(), center.end(), t.center);
+        if (!model::transform_volume(src->volume, t, kMaxBoxBricks, &result, error))
+            return VF_ERR_INVALID_ARG;
+    }
+    Part* part = get_edit_part(*d, p, error);
+    if (!part)
+        return VF_ERR_INVALID_ARG;
+    for (const IVec3 b : part->volume.sorted_bricks()) {
+        part->volume.put_brick(b, voxel::Brick{});
+    }
+    for (const IVec3 b : result.sorted_bricks()) {
+        part->volume.put_brick(b, *result.find_brick(b));
+    }
+    if (d->selection.part == part->id) {
+        d->selection.clear(); // the selected positions no longer mean the same voxels
+    }
+    d->dirty = true;
+    out.begin_object();
+    out.key("part");
+    out.string(part->name);
+    out.key("exact");
+    out.boolean(model::is_exact(t));
+    out.key("voxels");
+    out.u64(part->volume.count());
+    out.key("bounds");
+    write_box(out, part->volume.bounds());
+    out.end_object();
+    return VF_OK;
+}
+
 VfResult model_part_remove(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* error) {
     if (!check_keys(p, {"model", "part"}, error))
         return VF_ERR_INVALID_ARG;
@@ -1106,6 +1290,8 @@ VfResult model_part_remove(VfEngine& e, yyjson_val* p, JsonWriter& out, std::str
         }
     }
     std::erase_if(d->model.parts, [&](const Part& x) { return x.id == id; });
+    model::replace_operand(d->model, id, 0);
+    d->model.rig.part_removed(id);
     if (d->active_part == id) {
         d->active_part = d->model.parts.back().id;
     }
@@ -1122,7 +1308,9 @@ VfResult model_part_remove(VfEngine& e, yyjson_val* p, JsonWriter& out, std::str
 }
 
 VfResult model_part_set(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* error) {
-    if (!check_keys(p, {"model", "part", "name", "parent", "offset", "visible", "locked", "active"}, error))
+    if (!check_keys(
+            p, {"model", "part", "name", "parent", "offset", "visible", "locked", "active", "bone", "pivot"},
+            error))
         return VF_ERR_INVALID_ARG;
     Document* d = get_doc(e, p, error);
     if (!d)
@@ -1164,6 +1352,30 @@ VfResult model_part_set(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string
         *error = "a model always has an active part: activate another part instead of deactivating this one";
         return VF_ERR_INVALID_ARG;
     }
+    u32 bone = part->bone;
+    if (yyjson_val* bv = params::get(p, "bone")) {
+        const model::Bone* b =
+            yyjson_is_uint(bv)  ? d->model.rig.find_bone(static_cast<u32>(yyjson_get_uint(bv)))
+            : yyjson_is_str(bv) ? d->model.rig.find_bone(std::string_view(yyjson_get_str(bv)))
+                                : nullptr;
+        if (!b && !(yyjson_is_uint(bv) && yyjson_get_uint(bv) == 0)) {
+            *error = "no such bone (see model.bone.list); 0 follows no bone";
+            return VF_ERR_NOT_FOUND;
+        }
+        bone = b ? b->id : 0;
+    }
+    bool has_pivot = part->has_pivot;
+    model::Vec3 pivot = part->pivot;
+    if (yyjson_val* pv2 = params::get(p, "pivot")) {
+        has_pivot = !yyjson_is_null(pv2);
+        if (has_pivot && !vec3f_from(pv2, &pivot)) {
+            *error = "'pivot' must be [x, y, z] in part coordinates (fractions allowed), or null";
+            return VF_ERR_INVALID_ARG;
+        }
+    }
+    part->bone = bone;
+    part->has_pivot = has_pivot;
+    part->pivot = pivot;
     part->name = std::string(name);
     part->offset = offset;
     part->visible = visible;
@@ -1183,6 +1395,7 @@ VfResult model_part_list(VfEngine& e, yyjson_val* p, JsonWriter& out, std::strin
     Document* d = get_doc(e, p, error);
     if (!d)
         return VF_ERR_NOT_FOUND;
+    refresh(e, *d);
     out.begin_object();
     out.key("active");
     out.u64(d->active_part);
@@ -1456,6 +1669,7 @@ VfResult model_get_voxels(VfEngine& e, yyjson_val* p, JsonWriter& out, std::stri
     Document* d = get_doc(e, p, error);
     if (!d)
         return VF_ERR_NOT_FOUND;
+    refresh(e, *d);
     const Part* only = nullptr;
     IBox box;
     std::string_view format = "list";
@@ -1525,6 +1739,7 @@ VfResult model_hash(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* er
     Document* d = get_doc(e, p, error);
     if (!d)
         return VF_ERR_NOT_FOUND;
+    refresh(e, *d);
     out.begin_object();
     out.key("hash");
     out.string(std::format("{:016x}", d->model.hash())); // string: JSON numbers lose precision above 2^53
@@ -1540,6 +1755,7 @@ VfResult model_stats(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* e
     Document* d = get_doc(e, p, error);
     if (!d)
         return VF_ERR_NOT_FOUND;
+    refresh(e, *d);
     const Part* only = nullptr;
     if (!get_view_part(*d, p, &only, error))
         return VF_ERR_INVALID_ARG;
@@ -1551,14 +1767,14 @@ VfResult model_stats(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* e
         if (only ? &part != only : !part.visible) {
             continue;
         }
-        model::color_counts(part.volume, &part_counts);
+        model::color_counts(part.shown(), &part_counts);
         for (usize i = 1; i < counts.size(); ++i) {
             counts[i] += part_counts[i];
         }
-        voxels += part.volume.count();
-        bricks += part.volume.brick_count();
-        memory += part.volume.memory_bytes();
-        const IBox b = part.volume.bounds();
+        voxels += part.shown().count();
+        bricks += part.shown().brick_count();
+        memory += part.shown().memory_bytes();
+        const IBox b = part.shown().bounds();
         if (!b.empty()) {
             bounds.extend(IBox{b.min + part.offset, b.max + part.offset});
         }
@@ -1680,7 +1896,7 @@ bool picture_box(Document& d, const Part* only, yyjson_val* p, const model::View
     }
     if (!given) {
         if (only) {
-            const IBox b = only->volume.bounds();
+            const IBox b = only->shown().bounds();
             *box = b.empty() ? b : IBox{b.min + only->offset, b.max + only->offset};
         } else {
             *box = d.model.bounds();
@@ -1721,6 +1937,7 @@ VfResult model_ascii_slice(VfEngine& e, yyjson_val* p, JsonWriter& out, std::str
     Document* d = get_doc(e, p, error);
     if (!d)
         return VF_ERR_NOT_FOUND;
+    refresh(e, *d);
     const Part* only = nullptr;
     i32 axis = 1, layer = 0;
     if (!get_view_part(*d, p, &only, error) || !get_axis(p, "axis", 1, &axis, error))
@@ -1774,6 +1991,7 @@ VfResult model_projection(VfEngine& e, yyjson_val* p, JsonWriter& out, std::stri
     Document* d = get_doc(e, p, error);
     if (!d)
         return VF_ERR_NOT_FOUND;
+    refresh(e, *d);
     const Part* only = nullptr;
     std::string_view view = "front";
     model::ViewAxes axes{};
@@ -2301,23 +2519,6 @@ constexpr u32 kModelEdit = VF_CMD_FLAG_AI_EXPOSED;
 constexpr const char* kNoParams = R"({"type":"object","properties":{},"additionalProperties":false})";
 
 // Shared JSON Schema fragments.
-#define VF_M_MODEL                                                                                           \
-    R"j("model":{"type":"integer","minimum":1,"description":"model id (default: the active model)"})j"
-#define VF_M_PART_EDIT                                                                                       \
-    R"j("part":{"type":["integer","string"],"description":"part id or name (default: the active part)"})j"
-#define VF_M_PART_VIEW                                                                                       \
-    R"j("part":{"type":["integer","string"],"description":"part id or name; default or \"*\": all visible parts"})j"
-#define VF_M_VEC3(name, doc)                                                                                 \
-    "\"" name "\":{\"type\":\"array\",\"items\":{\"type\":\"integer\"},\"minItems\":3,\"maxItems\":3,"       \
-    "\"description\":\"" doc "\"}"
-#define VF_M_COLOR(name)                                                                                     \
-    "\"" name "\":{\"type\":[\"integer\",\"string\"],\"description\":\"palette index, palette name, "        \
-    "\\\"empty\\\" or \\\"#rrggbb[aa]\\\" (added to the palette if new)\"}"
-#define VF_M_MODE                                                                                            \
-    R"j("mode":{"type":"string","enum":["add","remove","paint"],"default":"add","description":"add: write colour; remove: erase; paint: recolour non-empty voxels"})j"
-#define VF_M_AXIS(name, def)                                                                                 \
-    "\"" name "\":{\"type\":\"string\",\"enum\":[\"x\",\"y\",\"z\"],\"default\":\"" def "\"}"
-
 } // namespace
 
 void register_model_commands(VfEngine& e) {
@@ -2343,11 +2544,20 @@ void register_model_commands(VfEngine& e) {
          "<name>.vfmodel.bin "
          "(voxels, zstd) next to it. Without 'path' saves where it was opened or last saved. Equal "
          "models give "
-         "byte-identical files. Paths are relative to the engine's working directory or absolute.",
+         "byte-identical files. Paths are relative to the engine's working directory or absolute. "
+         "incremental: true saves the next free version instead (robot_001, robot_002, ...).",
          "{\"type\":\"object\",\"properties\":{" VF_M_MODEL
          ",\"path\":{\"type\":\"string\",\"description\":\"ends with "
-         ".vfmodel.toml\"}},\"additionalProperties\":false}",
+         ".vfmodel.toml\"},\"incremental\":{\"type\":\"boolean\",\"default\":false,\"description\":"
+         "\"save as the next free version next to the path; the model then refers to it\"}},"
+         "\"additionalProperties\":false}",
          model_save},
+        {"model.recover", CmdKind::Command, kModelEdit,
+         "Opens a copy of a model (for example an editor autosave after a crash) as a new unsaved "
+         "model that refers to the original path, so model.save writes over the original. 'path' "
+         "empty or absent: the model had never been saved.",
+         R"j({"type":"object","properties":{"file":{"type":"string","description":"the copy, ends with .vfmodel.toml"},"path":{"type":"string","description":"original .vfmodel.toml path; empty for a never-saved model"}},"required":["file"],"additionalProperties":false})j",
+         model_recover},
         {"model.open", CmdKind::Command, kModelEdit,
          "Opens a .vfmodel.toml (and its .vfmodel.bin) as a new model and makes it active. Errors "
          "name the file, "
@@ -2355,21 +2565,23 @@ void register_model_commands(VfEngine& e) {
          R"j({"type":"object","properties":{"path":{"type":"string","description":"ends with .vfmodel.toml"}},"required":["path"],"additionalProperties":false})j",
          model_open},
         {"model.import", CmdKind::Command, kModelEdit,
-         "Imports a MagicaVoxel .vox as a new model: every shape of the scene becomes a part (name "
-         "from the "
-         "scene, translations and rotations applied), palette indices 1..255 and materials kept. "
-         ".vox is Z-up: "
-         "engine (x, y, z) = vox (x, z, -y).",
-         R"j({"type":"object","properties":{"path":{"type":"string","description":"ends with .vox"},"name":{"type":"string","description":"model name (default: the file name)"}},"required":["path"],"additionalProperties":false})j",
+         "Imports a foreign file as a new model. .vox (MagicaVoxel): every shape of the scene becomes a "
+         "part, "
+         "palette and materials kept; .vox is Z-up: engine (x, y, z) = vox (x, z, -y). .gltf, .glb, .obj: "
+         "the "
+         "triangles are turned into voxels with their colours and textures, a part per object; skeletons and "
+         "animations are ignored.",
+         R"j({"type":"object","properties":{"path":{"type":"string","description":".vox, .gltf, .glb or .obj"},"name":{"type":"string","description":"model name (default: the file name)"},"resolution":{"type":"integer","minimum":1,"maximum":1024,"default":64,"description":"meshes: voxels along the longest side"},"voxel_size":{"type":"number","description":"meshes, instead of resolution: size of a voxel in units of the file (metres in glTF); keeps the model's place on the grid"},"fill":{"type":"string","enum":["auto","solid","surface"],"default":"auto","description":"meshes: solid inside or only the surface; auto: solid if the surface has no holes"},"split":{"type":"boolean","default":true,"description":"meshes: a part per object of the file"},"colors":{"type":"integer","minimum":1,"maximum":1024,"default":64,"description":"meshes: at most this many colours"}},"required":["path"],"additionalProperties":false})j",
          model_import},
         {"model.export", CmdKind::Command, kModelEdit,
-         "Exports a model to MagicaVoxel .vox: one shape per non-empty part at its place. Fails if "
-         "the model uses "
-         "more than 255 colours or a part exceeds 256 voxels along an axis. Lost: palette names, "
-         "part parents "
-         "and locks.",
+         "Exports a model with its modifiers applied. .glb or .gltf: glTF 2.0 for Blender and other tools "
+         "(visible "
+         "parts as nodes, palette texture, materials, metres). .obj: with an .mtl next to it. .vox: "
+         "MagicaVoxel, "
+         "one shape per part; fails above 255 colours or 256 voxels along an axis; loses palette names, part "
+         "parents and locks.",
          "{\"type\":\"object\",\"properties\":{" VF_M_MODEL
-         ",\"path\":{\"type\":\"string\",\"description\":\"ends with "
+         ",\"path\":{\"type\":\"string\",\"description\":\"ends with .glb, .gltf, .obj or "
          ".vox\"}},\"required\":[\"path\"],\"additionalProperties\":false}",
          model_export},
         {"model.recipe.run", CmdKind::Command, kModelEdit,
@@ -2422,16 +2634,55 @@ void register_model_commands(VfEngine& e) {
          ",\"part\":{\"type\":[\"integer\",\"string\"]}},\"required\":[\"part\"],"
          "\"additionalProperties\":false}",
          recorded<model_part_remove>},
+        {"model.part.duplicate", CmdKind::Command, kModelEdit,
+         "Copies a part (default: the active part) with its voxels into a new part, moved by `offset`; "
+         "the copy becomes active. Name defaults to the next free \"<name>.001\".",
+         "{\"type\":\"object\",\"properties\":{" VF_M_MODEL
+         ",\"part\":{\"type\":[\"integer\",\"string\"]},\"name\":{\"type\":\"string\"}," VF_M_VEC3(
+             "offset", "move the copy by [x, y, z] voxels") "},\"additionalProperties\":false}",
+         recorded<model_part_duplicate>},
+        {"model.part.separate", CmdKind::Command, kModelEdit,
+         "Moves the selected voxels out of their part into a new part at the same place (Blender P); "
+         "the new part becomes active and keeps the selection.",
+         "{\"type\":\"object\",\"properties\":{" VF_M_MODEL
+         ",\"name\":{\"type\":\"string\"}},\"additionalProperties\":false}",
+         recorded<model_part_separate>},
+        {"model.part.join", CmdKind::Command, kModelEdit,
+         "Merges `parts` into `into` (default: the active part) keeping every voxel where it is in the "
+         "model, then removes them (Blender Ctrl+J); voxels of later parts win where they overlap.",
+         "{\"type\":\"object\",\"properties\":{" VF_M_MODEL
+         ",\"parts\":{\"type\":\"array\",\"items\":{\"type\":[\"integer\",\"string\"]},\"minItems\":1},"
+         "\"into\":{\"type\":[\"integer\",\"string\"]}},\"required\":[\"parts\"],\"additionalProperties\":"
+         "false}",
+         recorded<model_part_join>},
+        {"model.part.transform", CmdKind::Command, kModelEdit,
+         "Bakes a transform into a part's voxels: mirror, then scale, "
+         "then rotate by `degrees` around `axis` (right-hand rule). Quarter turns and mirrors at scale 1 "
+         "are exact; other angles and scales resample with the nearest voxel (`exact` in the result). "
+         "center: "
+         "auto (the part's pivot, else the joint of its bone, else the centre of its bounds), bounds, cursor "
+         "(view.cursor) or a point.",
+         "{\"type\":\"object\",\"properties\":{" VF_M_MODEL "," VF_M_PART_EDIT
+         ",\"axis\":{\"type\":\"string\",\"enum\":[\"x\",\"y\",\"z\"],\"default\":\"y\"},"
+         "\"degrees\":{\"type\":\"number\",\"default\":0},"
+         "\"scale\":{\"type\":[\"number\",\"array\"],\"items\":{\"type\":\"number\"},\"description\":"
+         "\"factor "
+         "or [sx, sy, sz], 1/64..64\"},"
+         "\"mirror\":{\"type\":\"string\",\"enum\":[\"x\",\"y\",\"z\"]},"
+         "\"center\":{\"type\":[\"string\",\"array\"],\"default\":\"auto\"}},\"additionalProperties\":false}",
+         recorded<model_part_transform>},
         {"model.part.set", CmdKind::Command, kModelEdit,
          "Changes a part: name, parent (0 = root), offset, visible, locked (locked parts refuse "
-         "edits), active.",
+         "edits), active, bone (it follows this bone; 0: its parent's), pivot (the point it turns and scales "
+         "about, part coordinates; null: none).",
          "{\"type\":\"object\",\"properties\":{" VF_M_MODEL
          ",\"part\":{\"type\":[\"integer\",\"string\"]},\"name\":{\"type\":\"string\"},\"parent\":{"
          "\"type\":[\"integer\",\"string\"]}," VF_M_VEC3(
-             "offset",
-             "translation in voxels") ",\"visible\":{\"type\":\"boolean\"},\"locked\":{\"type\":"
-                                      "\"boolean\"},\"active\":{\"type\":\"boolean\"}},\"required\":["
-                                      "\"part\"],\"additionalProperties\":false}",
+             "offset", "translation in voxels") ",\"visible\":{\"type\":\"boolean\"},\"locked\":{\"type\":"
+                                                "\"boolean\"},\"active\":{\"type\":\"boolean\"},\"bone\":{"
+                                                "\"type\":[\"integer\",\"string\"]},"
+                                                "\"pivot\":{\"type\":[\"array\",\"null\"]}},\"required\":["
+                                                "\"part\"],\"additionalProperties\":false}",
          recorded<model_part_set>},
         {"model.part.list", CmdKind::Query, VF_CMD_FLAG_AI_EXPOSED,
          "Parts with flags, offsets, voxel counts and bounds.",

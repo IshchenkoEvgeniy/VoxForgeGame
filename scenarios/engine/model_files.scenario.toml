@@ -98,7 +98,7 @@ expect_error = "cannot open"
 [[step]]
 cmd = "model.export"
 args = { path = "target/scenario-files/crate.vfmodel.toml" }
-expect_error = "must end with .vox"
+expect_error = "the path must end with one of them"
 
 [[step]]
 cmd = "model.export"
@@ -132,4 +132,4 @@ expect = { hash = "2dbe6f3fdb5f4568" }
 [[step]]
 cmd = "model.import"
 args = { path = "target/scenario-files/crate.vfmodel.toml" }
-expect_error = "reads MagicaVoxel .vox"
+expect_error = "model.import reads .vox"

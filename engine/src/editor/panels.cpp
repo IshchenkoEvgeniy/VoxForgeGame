@@ -45,6 +45,20 @@ std::string free_part_name(const model::Model& m) {
     }
 }
 
+// Who made a history step, for people: "user" -> "you", "ai:claude" -> "AI claude".
+std::string source_label(const Editor& ed, std::string_view source) {
+    if (source == "user") {
+        return ed.tr("you");
+    }
+    if (source.starts_with("ai:")) {
+        return std::format("{} {}", ed.tr("AI"), source.substr(3));
+    }
+    if (source == "recipe" || source == "game") {
+        return ed.tr(source == "recipe" ? "recipe" : "game");
+    }
+    return source == "rpc" ? std::string("RPC") : std::string(source);
+}
+
 } // namespace
 
 // ---- outliner: open models as tabs, the part tree of the active one ----
@@ -298,10 +312,86 @@ void Editor::properties(VfEngine& e) {
         p = d ? d->model.find_part(id) : nullptr;
         if (p) {
             ImGui::Text("%s: %llu", tr("Voxels"), static_cast<unsigned long long>(p->volume.count()));
+            const model::Vec3 c = e.view.cursor;
+            if (ImGui::Button(tr("Pivot to Cursor"))) {
+                run(e, "model.part.set",
+                    std::format("{{\"model\":{},\"part\":{},\"pivot\":[{},{},{}]}}", doc, id,
+                                c[0] - static_cast<f32>(p->offset.x), c[1] - static_cast<f32>(p->offset.y),
+                                c[2] - static_cast<f32>(p->offset.z)));
+            }
+            tip(tr("The part turns and scales about the 3D cursor (Shift+RMB)"), Action::None,
+                "model.part.set");
+            p = e.models.find(doc)->model.find_part(id);
+            if (p && p->has_pivot) {
+                ImGui::SameLine();
+                if (ImGui::Button(tr("Clear Pivot"))) {
+                    run(e, "model.part.set",
+                        std::format("{{\"model\":{},\"part\":{},\"pivot\":null}}", doc, id));
+                }
+            }
+        }
+        ImGui::PopID();
+        modifiers_panel(e, doc, id);
+    }
+    references_panel(e);
+    ImGui::End();
+}
+
+void Editor::references_panel(VfEngine& e) {
+    const model::Document* d = e.models.active();
+    if (!d || d->model.references.empty() || !ImGui::CollapsingHeader(tr("Reference Pictures"))) {
+        return;
+    }
+    const std::vector<model::Reference> list = d->model.references; // commands below change the model's
+    for (const model::Reference& r : list) {
+        ImGui::PushID(static_cast<int>(r.id));
+        auto set = [&](const std::string& field) {
+            run(e, "model.reference.set",
+                std::format("{{\"model\":{},\"reference\":{},{}}}", d->id, r.id, field));
+        };
+        bool visible = r.visible;
+        if (ImGui::Checkbox(r.name.c_str(), &visible)) {
+            set(std::format("\"visible\":{}", visible));
+        }
+        ImGui::SameLine();
+        if (ImGui::SmallButton(tr("Delete"))) {
+            run(e, "model.reference.remove", std::format("{{\"model\":{},\"reference\":{}}}", d->id, r.id));
+        }
+        // One value is dragged at a time: it is kept here until the drag ends.
+        model::Reference& edit = m_ref_edit;
+        const bool editing = m_ref_dragging && edit.id == r.id;
+        model::Reference v = editing ? edit : r;
+        bool active = false, done = false;
+        std::string field;
+        ImGui::DragFloat3(tr("Center"), v.center.data(), 0.1f, 0, 0, "%.1f");
+        active |= ImGui::IsItemActive();
+        if (ImGui::IsItemDeactivatedAfterEdit()) {
+            field = std::format("\"center\":[{},{},{}]", v.center[0], v.center[1], v.center[2]);
+            done = true;
+        }
+        ImGui::DragFloat(tr("Width"), &v.width, 0.1f, 0.01f, 1e6f, "%.1f", ImGuiSliderFlags_AlwaysClamp);
+        active |= ImGui::IsItemActive();
+        if (ImGui::IsItemDeactivatedAfterEdit()) {
+            field = std::format("\"width\":{}", v.width);
+            done = true;
+        }
+        ImGui::SliderFloat(tr("Opacity"), &v.opacity, 0, 1, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+        active |= ImGui::IsItemActive();
+        if (ImGui::IsItemDeactivatedAfterEdit()) {
+            field = std::format("\"opacity\":{}", v.opacity);
+            done = true;
+        }
+        if (active) {
+            m_ref_dragging = true;
+            edit = v;
+        } else if (editing) {
+            m_ref_dragging = false;
+        }
+        if (done) {
+            set(field);
         }
         ImGui::PopID();
     }
-    ImGui::End();
 }
 
 // ---- palette: the current colour for tools, colour editing ----
@@ -364,6 +454,9 @@ void Editor::palette(VfEngine& e) {
             m_edit_rgb[0] = pal[i].r / 255.0f;
             m_edit_rgb[1] = pal[i].g / 255.0f;
             m_edit_rgb[2] = pal[i].b / 255.0f;
+            m_edit_alpha = pal[i].a / 255.0f;
+            m_edit_roughness = pal[i].roughness;
+            m_edit_emission = pal[i].emission;
             open_editor = true;
         }
         ImGui::PopID();
@@ -394,10 +487,56 @@ void Editor::palette(VfEngine& e) {
             ImGui::Text("%s %u", tr("Colour"), m_edit_color);
             ImGui::ColorPicker3("##picker", m_edit_rgb, ImGuiColorEditFlags_NoSidePreview);
             // One history step per edit: applied when the picker is released.
-            if (ImGui::IsItemDeactivatedAfterEdit()) {
+            auto set = [&](const std::string& field) {
                 run(e, "model.palette.set",
-                    std::format("{{\"model\":{},\"entries\":[{{\"index\":{},\"color\":\"{}\"}}]}}", d->id,
-                                m_edit_color, hex(m_edit_rgb)));
+                    std::format("{{\"model\":{},\"entries\":[{{\"index\":{},{}}}]}}", d->id, m_edit_color,
+                                field));
+            };
+            auto set_color = [&] {
+                set(std::format("\"color\":\"{}{:02x}\"", hex(m_edit_rgb),
+                                static_cast<u32>(m_edit_alpha * 255.0f + 0.5f)));
+            };
+            if (ImGui::IsItemDeactivatedAfterEdit()) {
+                set_color();
+            }
+            constexpr const char* kMaterials[4] = {"Diffuse", "Metal", "Emissive", "Glass"};
+            const model::Material material = d->model.palette[m_edit_color].material;
+            const f32 width = ImGui::GetFontSize() * 9;
+            ImGui::SetNextItemWidth(width);
+            if (ImGui::BeginCombo(tr("Material"), tr(kMaterials[static_cast<usize>(material)]))) {
+                for (usize i = 0; i < 4; ++i) {
+                    const auto m = static_cast<model::Material>(i);
+                    if (ImGui::Selectable(tr(kMaterials[i]), m == material) && m != material) {
+                        // A glow of 0 would look like plain paint.
+                        const bool light = m == model::Material::Emissive && m_edit_emission <= 0;
+                        m_edit_emission = light ? 2.0f : m_edit_emission;
+                        set(std::format("\"material\":\"{}\"{}", model::material_name(m),
+                                        light ? ",\"emission\":2" : ""));
+                    }
+                }
+                ImGui::EndCombo();
+            }
+            tip(tr("Studio and Sun show materials: metal, glass, glow"), Action::CycleShading,
+                "model.palette.set");
+            ImGui::SetNextItemWidth(width);
+            ImGui::SliderFloat(tr("Roughness"), &m_edit_roughness, 0, 1, "%.2f",
+                               ImGuiSliderFlags_AlwaysClamp);
+            if (ImGui::IsItemDeactivatedAfterEdit()) {
+                set(std::format("\"roughness\":{:.3f}", m_edit_roughness));
+            }
+            if (material == model::Material::Emissive) {
+                ImGui::SetNextItemWidth(width);
+                ImGui::SliderFloat(tr("Glow##strength"), &m_edit_emission, 0, 10, "%.1f",
+                                   ImGuiSliderFlags_AlwaysClamp);
+                if (ImGui::IsItemDeactivatedAfterEdit()) {
+                    set(std::format("\"emission\":{:.2f}", m_edit_emission));
+                }
+            } else if (material == model::Material::Glass) {
+                ImGui::SetNextItemWidth(width);
+                ImGui::SliderFloat(tr("Opacity"), &m_edit_alpha, 0, 1, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+                if (ImGui::IsItemDeactivatedAfterEdit()) {
+                    set_color();
+                }
             }
         }
         ImGui::EndPopup();
@@ -431,14 +570,21 @@ void Editor::history(VfEngine& e) {
             for (int i = clipper.DisplayStart; i < clipper.DisplayEnd; ++i) {
                 const model::HistoryStep& s = steps[static_cast<usize>(i)];
                 const bool applied = static_cast<usize>(i) < pos;
+                const bool by_ai = s.source.starts_with("ai:");
                 if (!applied) {
                     ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+                } else if (by_ai) { // agent edits stand out among the person's own
+                    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_PlotHistogram));
                 }
-                const std::string label = std::format("{}  ({})##{}", s.label, s.source, s.seq);
+                const std::string label =
+                    std::format("{}  ({})##{}", s.label, source_label(*this, s.source), s.seq);
                 if (ImGui::Selectable(label.c_str(), static_cast<usize>(i) + 1 == pos)) {
                     target = i + 1;
                 }
-                if (!applied) {
+                if (by_ai && ImGui::IsItemHovered()) {
+                    ImGui::SetTooltip(tr("Made by the AI agent %s"), s.source.c_str() + 3);
+                }
+                if (!applied || by_ai) {
                     ImGui::PopStyleColor();
                 }
             }

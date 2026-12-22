@@ -6,6 +6,7 @@
 #include "core/profiler.h"
 
 #include <algorithm>
+#include <cstddef>
 
 namespace vf {
 namespace {
@@ -212,6 +213,58 @@ VfResult SystemRegistry::add(const VfSystemDesc& desc, u32 owner, ecs::World& wo
     return VF_OK;
 }
 
+VfResult SystemRegistry::add_voxel_subscription(const VfVoxelSubscriptionDesc& desc, u32 owner,
+                                                const world::ChannelRegistry& channels, std::string* error) {
+    const std::string_view name = to_view(desc.name);
+    const std::string prefix = "voxel subscription '" + std::string(name) + "': ";
+    if (!valid_name(name)) {
+        *error = prefix + "the name must look like 'namespace:snake_name'";
+        return VF_ERR_INVALID_ARG;
+    }
+    const VfPhaseId phase = desc.phase == 0 ? VF_PHASE_POST_TICK : desc.phase;
+    if (!desc.fn || phase > VF_PHASE_END_TICK || (desc.channel_count > 0 && !desc.channels)) {
+        *error = prefix + "fn or channels is NULL, or the phase is unknown";
+        return VF_ERR_INVALID_ARG;
+    }
+    SystemEntry e;
+    for (u32 i = 0; i < desc.channel_count; ++i) {
+        if (desc.channels[i] >= channels.count()) {
+            *error = prefix + "unknown channel id " + std::to_string(desc.channels[i]) +
+                     " (register channels before subscribing to them)";
+            return VF_ERR_INVALID_HANDLE;
+        }
+        e.voxel_channels |= u64{1} << desc.channels[i];
+    }
+    if (desc.channel_count == 0) {
+        e.voxel_channels = ~u64{0};
+    }
+    for (const SystemEntry& s : m_systems) {
+        if (s.name == name) {
+            *error = prefix + "a system or subscription with this name is already registered";
+            return VF_ERR_ALREADY_EXISTS;
+        }
+    }
+    e.id = m_next_id++;
+    e.name = std::string(name);
+    e.name_hash = fnv1a(name);
+    e.phase = phase;
+    e.flags = VF_SYSTEM_FLAG_EXCLUSIVE | VF_SYSTEM_FLAG_MAIN_THREAD | VF_SYSTEM_FLAG_VOXEL_EDIT;
+    e.voxel_fn = desc.fn;
+    e.user = desc.user;
+    e.owner = owner;
+    m_systems.push_back(std::move(e));
+    m_dirty = true;
+    return VF_OK;
+}
+
+u64 SystemRegistry::voxel_channels(VfPhaseId phase) const {
+    u64 mask = 0;
+    for (const SystemEntry& s : m_systems) {
+        mask |= s.phase == phase && s.enabled ? s.voxel_channels : 0;
+    }
+    return mask;
+}
+
 void SystemRegistry::remove_owner(u32 owner, ecs::World& world) {
     m_saved_events.clear();
     for (const SystemEntry& s : m_systems) {
@@ -374,6 +427,7 @@ SystemTask& SystemRegistry::next_task(VfEngine& engine) {
     t.cmds.reset(&engine.world, static_cast<u32>(m_task_count) + 1, false);
     t.submitted.clear();
     t.logs.clear();
+    t.voxel_edits.clear();
     t.result = VF_OK;
     ++m_task_count;
     return t;
@@ -390,11 +444,18 @@ void SystemRegistry::gather(VfEngine& engine, const SystemEntry& s, u32 index, u
         t.ctx.tick = tick;
         t.ctx.cmds = &t.cmds;
         t.ctx.system = &s;
+        t.ctx.voxel_edits = &t.voxel_edits;
         t.it = VfIter{};
         t.it.tick = tick;
         t.it.dt = dt;
         return t;
     };
+    if (s.voxel_fn) {
+        if (!engine.voxels.logs[s.phase].empty()) {
+            make(0);
+        }
+        return;
+    }
     if (s.query == 0) {
         if (tick % s.every_n_ticks == 0) {
             make(0);
@@ -440,7 +501,18 @@ void SystemRegistry::run_task(SystemTask& task) {
     ZoneScopedN("system");
     ZoneName(s.name.data(), s.name.size());
     t_current_task = &task;
-    task.result = s.fn(&task.ctx, &task.it, s.user);
+    if (s.voxel_fn) {
+        static_assert(sizeof(world::VoxelChange) == sizeof(VfVoxelChange) &&
+                      offsetof(world::VoxelChange, new_value) == offsetof(VfVoxelChange, new_value));
+        const VoxelRuntime& v = task.ctx.engine->voxels;
+        v.logs[s.phase].deliver(v.world, s.voxel_channels, [&](const world::VoxelChange* c, u32 n) {
+            const auto* changes = reinterpret_cast<const VfVoxelChange*>(c);
+            task.result = s.voxel_fn(&task.ctx, changes, n, s.user);
+            return task.result == VF_OK;
+        });
+    } else {
+        task.result = s.fn(&task.ctx, &task.it, s.user);
+    }
     t_current_task = nullptr;
     if (task.result == VF_ERR_GAME_PANIC) {
         m_panicked[task.system].store(1, std::memory_order_relaxed);
@@ -540,7 +612,27 @@ void SystemRegistry::run_phase(VfEngine& engine, VfPhaseId phase, u64 tick, floa
         t.submitted.clear();
     }
     engine.events.end_merge();
+    sync_voxels(engine, phase);
     m_task_count = 0;
+}
+
+void SystemRegistry::sync_voxels(VfEngine& engine, VfPhaseId phase) {
+    engine.voxels.logs[phase].clear(); // delivered; edits of this phase are seen in the next tick
+    m_edit_buffers.clear();
+    for (usize i = 0; i < m_task_count; ++i) {
+        if (!m_tasks[i]->voxel_edits.empty()) {
+            m_edit_buffers.push_back(&m_tasks[i]->voxel_edits);
+        }
+    }
+    if (m_edit_buffers.empty()) {
+        return;
+    }
+    const world::EditStats stats = apply_voxel_edits(engine, m_edit_buffers);
+    if (stats.not_loaded > 0 && engine.tick >= engine.voxels.next_warning_tick) {
+        engine.voxels.next_warning_tick = engine.tick + 300; // not every tick: it would flood the log
+        VF_WARN("systems", "{} voxel edits outside the loaded chunks were dropped (see world.stats)",
+                stats.not_loaded);
+    }
 }
 
 } // namespace vf

@@ -1,0 +1,96 @@
+description = "model.export to .glb/.gltf/.obj and model.import of meshes: our own files come back exactly, options, errors"
+
+[setup]
+game = "none"
+seed = 1
+
+[[step]]
+cmd = "model.new"
+args = { name = "mug" }
+
+[[step]]
+cmd = "model.lathe"
+args = { profile = [[6, 0], [8, 2], [8, 18], [7, 18], [7, 3], [0, 3]], color = "white" }
+
+[[step]]
+cmd = "model.part.add"
+args = { name = "handle", parent = "body" }
+
+[[step]]
+cmd = "model.part.set"
+args = { part = "handle", offset = [9, 4, 0] }
+
+[[step]]
+cmd = "model.fill_box"
+args = { part = "handle", min = [0, 0, 0], max = [4, 9, 1], color = "red" }
+expect = { changed = 100 }
+
+# Modifiers are exported applied.
+[[step]]
+cmd = "model.modifier.add"
+args = { part = "handle", type = "array", params = { count = 2, step = [0, 0, 5] } }
+
+[[step]]
+cmd = "model.stats"
+args = { part = "handle" }
+expect = { voxels = 200 }
+
+[[step]]
+cmd = "model.export"
+args = { path = "target/scenario-files/mug.glb" }
+expect = { shapes = 2 }
+
+[[step]]
+cmd = "model.export"
+args = { path = "target/scenario-files/mug.gltf" }
+
+[[step]]
+cmd = "model.export"
+args = { path = "target/scenario-files/mug.obj" }
+
+[[step]]
+cmd = "model.export"
+args = { path = "target/scenario-files/mug.fbx" }
+expect_error = ".glb"
+
+# Same voxel size: the same voxels.
+[[step]]
+cmd = "model.import"
+args = { path = "target/scenario-files/mug.glb", voxel_size = 0.0625 }
+expect = { parts = 2, open_objects = 0, voxels = 1427 }
+
+[[step]]
+cmd = "model.stats"
+args = { part = "handle" }
+expect = { voxels = 200, bounds = { min = [9, 4, 0], max = [13, 13, 6] } }
+
+[[step]]
+cmd = "model.import"
+args = { path = "target/scenario-files/mug.gltf", voxel_size = 0.0625 }
+expect = { parts = 2, voxels = 1427 }
+
+[[step]]
+cmd = "model.import"
+args = { path = "target/scenario-files/mug.obj", voxel_size = 0.0625, split = false, name = "one" }
+expect = { parts = 1, voxels = 1427, name = "one" }
+
+# By resolution, surface only.
+[[step]]
+cmd = "model.import"
+args = { path = "target/scenario-files/mug.glb", resolution = 60, fill = "surface", colors = 1 }
+expect = { palette_size = 2 }
+
+[[step]]
+cmd = "model.import"
+args = { path = "target/scenario-files/mug.glb", resolution = 60, voxel_size = 1.0 }
+expect_error = "either 'voxel_size' or 'resolution'"
+
+[[step]]
+cmd = "model.import"
+args = { path = "target/scenario-files/mug.glb", fill = "jelly" }
+expect_error = "'fill' must be"
+
+[[step]]
+cmd = "model.import"
+args = { path = "target/scenario-files/none.glb" }
+expect_error = "none.glb"

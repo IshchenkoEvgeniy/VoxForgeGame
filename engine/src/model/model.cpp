@@ -184,7 +184,7 @@ u32 Model::find_or_add_rgba(u8 r, u8 g, u8 b, u8 a) {
 u64 Model::voxel_count() const {
     u64 n = 0;
     for (const Part& p : parts) {
-        n += p.volume.count();
+        n += p.shown().count();
     }
     return n;
 }
@@ -195,7 +195,7 @@ IBox Model::bounds() const {
         if (!p.visible) {
             continue;
         }
-        const IBox b = p.volume.bounds();
+        const IBox b = p.shown().bounds();
         if (!b.empty()) {
             out.extend(IBox{b.min + p.offset, b.max + p.offset});
         }
@@ -226,8 +226,46 @@ u64 Model::hash() const {
         h = mix(h, static_cast<u32>(p.offset.z));
         h = mix(h, (p.visible ? 1u : 0u) | (p.locked ? 2u : 0u));
         h = p.volume.hash(h);
+        if (!p.modifiers.empty() || p.next_modifier_id != 1) { // models without modifiers keep their hash
+            h = mix(h, p.next_modifier_id);
+            for (const Modifier& m : p.modifiers) {
+                h = mix(h, modifier_hash(m));
+            }
+        }
+    }
+    for (const Part& p : parts) { // models without a rig keep their hash
+        if (p.bone != 0 || p.has_pivot) {
+            h = mix(h, u64{p.id} << 32 | p.bone);
+            for (usize c = 0; c < 3; ++c) {
+                h = mix(h, p.has_pivot ? std::bit_cast<u32>(p.pivot[c]) : 0x7FC00000u);
+            }
+        }
+    }
+    if (!rig.empty()) {
+        h = rig.hash(h);
+    }
+    if (next_reference_id != 1) {
+        h = mix(h, next_reference_id);
+        for (const Reference& r : references) {
+            h = mix_str(mix_str(mix(h, r.id), r.name), r.path);
+            h = mix(h, u64{r.axis} | (r.flip ? 16u : 0u) | (r.visible ? 32u : 0u));
+            for (const f32 x : {r.center[0], r.center[1], r.center[2], r.width, r.opacity}) {
+                h = mix(h, std::bit_cast<u32>(x));
+            }
+        }
     }
     return h;
+}
+
+std::vector<u64> glass_mask(const Model& m) {
+    std::vector<u64> mask;
+    for (usize i = 1; i < m.palette.size(); ++i) {
+        if (m.palette[i].material == Material::Glass) {
+            mask.resize(1024);
+            mask[i >> 6] |= u64{1} << (i & 63);
+        }
+    }
+    return mask;
 }
 
 } // namespace vf::model

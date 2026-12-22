@@ -44,6 +44,11 @@
   `rpc.auth {token}`. Второй транспорт — stdio: так `vf-client` (vfctl, vf-mcp, сценарии)
   запускает движок дочерним процессом. В release выключено. Флаги: `--rpc off|stdio|<port>`,
   `--rpc-file`. Подробности — ADR-016.
+- **Имя клиента** (ADR-039): `rpc.auth {client: "claude-code"}` (вместе с токеном или отдельным
+  вызовом, на любом транспорте; можно сменить) — команды соединения идут с источником
+  `ai:claude-code` в журнале команд и истории моделей, без имени — `rpc`. Имя — 1..32 символа
+  `[A-Za-z0-9_.-]`. `vf-mcp` называет себя по `clientInfo` MCP-клиента, `vfctl` — по `--client` или
+  `VF_CLIENT`.
 - Все запросы выполняются на главном потоке между тиками. Команды из RPC применяются
   сразу (то же, что «в начале следующего тика»), команды из игрового кода — в начале
   следующего тика (ADR-019). Ошибки: `-32601` неизвестная команда (с подсказками похожих
@@ -67,8 +72,8 @@
 |---|---|
 | Жизненный цикл | `engine.status`, `engine.launch(game, world, headless)`, `engine.shutdown`, `game.hot_reload` |
 | Время | `sim.pause`, `sim.resume`, `sim.step(ticks)`, `sim.set_speed`, `sim.run_until(condition, max_ticks)` |
-| Мир (чтение) | `world.get_voxels(box, channel)`, `world.find_voxels(type, box)`, `world.stats`, `world.hash` (✅ пока по ECS и ресурсам) |
-| Мир (правка) | `world.set_voxels`, `world.fill_box`, `world.load_template(name, pos)` |
+| Мир (чтение) | `world.get_voxels(box, channel)`, `world.find_voxels(type, box)`, `world.stats`, `world.raycast`, `world.voxel_types`, `world.terrains`, `world.stream_status`, `world.hash` (✅ ECS, ресурсы, воксели) |
+| Мир (правка) | `world.create_chunks`, `world.set_voxels`, `world.fill_box` (✅), `world.save`, `world.load`, `world.save_status` (✅ воксели), `world.create`, `world.generate`, `world.interest.set/remove` (✅), `world.load_template(name, pos)` (позже) |
 | **Текстовое зрение** | `view.ascii_slice(z, rect, layers)`, `view.ascii_column`, `view.legend` |
 | Визуальное зрение | `view.screenshot(camera?, size, overlays)`, `camera.set/look_at/orbit`, `debug.draw_*`, `debug.clear` |
 | ECS | ✅ `ecs.components`, `ecs.query(with, without, fields, limit, offset)`, `entity.inspect(id)`, `entity.spawn(components, count)`, `entity.set(id, components)`, `entity.remove(id, components)`, `entity.destroy(ids)`; позже `entity.spawn(prefab, pos)` |
@@ -132,7 +137,8 @@ expect = { count_min = 1 }
 [perf]
 max_tick_ms_p99 = 4.0
 ```
-- **Реализовано в фазе 1** (мира ещё нет): `[setup]` (`game`, `seed`, `args`, `commands`),
+- **Реализовано в фазе 1** (мира ещё нет): `[setup]` (`game`, `seed`, `args`, `commands`; `client` —
+  имя соединения, команды получают источник `ai:<имя>`),
   `[[step]]` (`run_ticks`; `run_until = {query, args, expect, max_ticks, every}`;
   `cmd` + `args` + `expect` / `expect_error`), `[[assert]]`, `[options] allow_errors`,
   `[options] requires = ["gpu"]` (без видеокарты сценарий пропускается: SKIP, не FAIL).

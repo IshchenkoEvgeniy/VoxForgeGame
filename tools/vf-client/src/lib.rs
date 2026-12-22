@@ -261,6 +261,13 @@ impl Client {
         Ok(client)
     }
 
+    /// Names this connection: the engine runs its commands with source `ai:<name>` (command
+    /// journal, model history), so a person sees which agent made a change. See `client_name`.
+    pub fn identify(&mut self, name: &str) -> Result<()> {
+        self.call("rpc.auth", json!({ "client": name }))?;
+        Ok(())
+    }
+
     /// Calls a command or query and returns its `result`.
     pub fn call(&mut self, method: &str, params: Value) -> Result<Value> {
         let id = self.next_id;
@@ -345,4 +352,39 @@ impl Drop for Client {
 /// Pretty JSON for humans and models.
 pub fn pretty(v: &Value) -> String {
     serde_json::to_string_pretty(v).unwrap_or_else(|_| v.to_string())
+}
+
+/// Turns any label (an MCP client name such as "Claude Code") into a valid RPC client name:
+/// 1..32 of `[A-Za-z0-9_.-]`, lower case, other characters become `-`. Empty input gives "agent".
+pub fn client_name(raw: &str) -> String {
+    let mut s: String = raw
+        .trim()
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-') {
+                c.to_ascii_lowercase()
+            } else {
+                '-'
+            }
+        })
+        .take(32)
+        .collect();
+    while s.ends_with('-') {
+        s.pop();
+    }
+    if s.is_empty() { "agent".to_owned() } else { s }
+}
+
+#[cfg(test)]
+mod client_name_tests {
+    use super::client_name;
+
+    #[test]
+    fn sanitizes_labels() {
+        assert_eq!(client_name("claude-code"), "claude-code");
+        assert_eq!(client_name("Claude Code"), "claude-code");
+        assert_eq!(client_name("  "), "agent");
+        assert_eq!(client_name("ИИ"), "agent");
+        assert_eq!(client_name(&"x".repeat(40)).len(), 32);
+    }
 }

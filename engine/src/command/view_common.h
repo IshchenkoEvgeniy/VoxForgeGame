@@ -1,0 +1,25 @@
+#pragma once
+
+// Shared by the viewport commands (builtin_view.cpp) and rendering to files (builtin_render.cpp).
+#include "render/lighting.h"
+
+#include <string>
+#include <yyjson.h>
+
+struct VfEngine;
+namespace vf::render {
+class Renderer;
+}
+
+namespace vf::viewcmd {
+
+// The window's renderer, or (headless) an offscreen one created on first use.
+render::Renderer* get_renderer(VfEngine& e, std::string* error);
+// Parameters shading, sun [yaw, pitch] (degrees), shadows, glow; absent ones keep their values.
+bool get_lighting(yyjson_val* p, render::Lighting* light, std::string* error);
+const char* shading_name(render::Shading s);
+
+} // namespace vf::viewcmd
+
+#define VF_V_LIGHTING                                                                                        \
+    R"j("shading":{"type":"string","enum":["solid","studio","sun"]},"sun":{"type":"array","items":{"type":"number"},"minItems":2,"maxItems":2,"description":"[yaw, pitch] in degrees: where the sun stands (yaw 0: in front of the model); turns shading to sun"},"shadows":{"type":"boolean"},"glow":{"type":"boolean"})j"

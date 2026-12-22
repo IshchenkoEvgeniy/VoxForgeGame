@@ -250,6 +250,52 @@ void selection_tests(test::Runner& t) {
         VF_CHECK(t, c.count() == 15);
     }
 
+    t.begin("model: transform_volume exact turns and mirrors, resampled scale and angle");
+    {
+        voxel::Volume v;
+        fill_box(v, {{0, 0, 0}, {5, 2, 1}}, EditMode::Add, 1); // 6 x 3 x 2, uneven on purpose
+        v.set({0, 3, 0}, 2);
+        const u64 h = v.hash();
+        std::string err;
+        voxel::Volume a, b;
+        VolumeTransform turn;
+        turn.degrees = 90;
+        VF_CHECK(t, is_exact(turn));
+        a = v;
+        for (i32 i = 0; i < 4; ++i) {
+            VF_CHECK(t, transform_volume(a, turn, 1000, &b, &err));
+            a = b;
+        }
+        VF_CHECK(t, a.hash() == h); // four quarter turns: back exactly
+        VF_CHECK(t, transform_volume(v, turn, 1000, &a, &err));
+        VF_CHECK(t, a.count() == v.count());
+        const IBox ab = a.bounds(); // 6 along X became 6 along Z
+        VF_CHECK(t, ab.max.z - ab.min.z == 5 && ab.max.x - ab.min.x == 1 && ab.max.y - ab.min.y == 3);
+        VolumeTransform back;
+        back.degrees = -90;
+        VF_CHECK(t, transform_volume(a, back, 1000, &b, &err) && b.hash() == h);
+        VolumeTransform mirror;
+        mirror.mirror_axis = 1;
+        VF_CHECK(t, transform_volume(v, mirror, 1000, &a, &err) && a.get({0, 0, 0}) == 2 &&
+                        transform_volume(a, mirror, 1000, &b, &err) && b.hash() == h);
+
+        VolumeTransform up;
+        up.scale[0] = up.scale[1] = up.scale[2] = 2;
+        VF_CHECK(t, !is_exact(up));
+        VF_CHECK(t, transform_volume(v, up, 1000, &a, &err) && a.count() == v.count() * 8);
+        VolumeTransform down;
+        down.scale[0] = down.scale[1] = down.scale[2] = 0.5f;
+        VF_CHECK(t, transform_volume(a, down, 1000, &b, &err) && b.hash() == h); // nearest: exact round trip
+
+        VolumeTransform tilt;
+        tilt.axis = 2;
+        tilt.degrees = 45;
+        VF_CHECK(t, transform_volume(v, tilt, 1000, &a, &err) && a.count() > 0);
+        VF_CHECK(t, !transform_volume(v, up, 0, &a, &err) && a.count() == 0); // brick limit
+        up.scale[0] = 0;
+        VF_CHECK(t, !transform_volume(v, up, 1000, &a, &err));
+    }
+
     t.begin("model: transform_selected rotate, mirror, move, copy");
     {
         Model m = Model::make_default("r");

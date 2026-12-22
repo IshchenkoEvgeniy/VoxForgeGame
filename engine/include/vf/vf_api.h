@@ -20,7 +20,7 @@
 #include <stdint.h>
 
 #define VF_ABI_MAJOR 0u
-#define VF_ABI_MINOR 5u
+#define VF_ABI_MINOR 6u
 
 #if defined(_WIN32)
 #define VF_DLL_EXPORT __declspec(dllexport)
@@ -275,6 +275,7 @@ typedef struct VfCommandDesc {
 
 #define VF_CHANNEL_AUTHORITATIVE 1u /* saved                                                  */
 #define VF_CHANNEL_DERIVED       2u /* cache, rebuildable, not saved                          */
+#define VF_CHANNEL_BLOCKS        0u /* id of core:blocks, the channel of voxel states */
 
 typedef struct VfChannelDesc {
     uint32_t struct_size;
@@ -416,7 +417,18 @@ typedef struct VfEngineApi {
     VfResult (*components_get)(VfSystemCtx* ctx, VfComponentId comp, const VfEntity* entities, void* out_data,
                                uint8_t* out_present, uint32_t n); /* random access, batched */
 
-    /* --- voxels --- */
+    /* --- voxels (docs/architecture/04-voxel-world.md) ---
+     * A system declares access with VF_SYSTEM_FLAG_VOXEL_READ / _EDIT (edit implies read), otherwise
+     * VF_ERR_WRONG_PHASE; commands have full access. Reads see the world as of the last sync point.
+     * Voxels that are not loaded read as the channel default and the call returns
+     * VF_ERR_NOT_LOADED (the output is still filled). In systems edits are buffered and applied at the
+     * sync point after the phase, in task order: the last edit of a voxel wins, edits of voxels that
+     * are not loaded are dropped and counted. In commands edits apply at once.
+     * voxels_raycast finds the first voxel that is neither air nor fluid, max_dist 0..4096;
+     * out_hit_face: 0..5 = +X -X +Y -Y +Z -Z (the face the ray enters), 6 = starts inside.
+     * voxel_subscribe: the callback runs in its phase as an exclusive system, with the changes since
+     * the previous run in batches of up to 4096; several edits of one voxel give one change.
+     * registry_lookup knows the registries "channels" and "voxel_states".                      */
     VfResult (*voxels_read_box)(VfSystemCtx* ctx, VfIBox box, VfChannelId channel, uint32_t* out,
                                 size_t out_count); /* layout: x fastest, then z, then y       */
     VfResult (*voxels_read_points)(VfSystemCtx* ctx, VfChannelId channel, const VfIVec3* pos, uint32_t* out,

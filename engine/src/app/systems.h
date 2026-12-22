@@ -5,6 +5,7 @@
 #include "core/types.h"
 #include "ecs/command_buffer.h"
 #include "ecs/world.h"
+#include "world/edits.h"
 
 #include <atomic>
 #include <memory>
@@ -55,6 +56,9 @@ struct SystemEntry {
     u32 owner = kOwnerEngine;
     u32 wave = 0; // systems of one wave of a phase run in parallel
     bool enabled = true;
+    // A subscription to voxel changes: called with batches of changes instead of `fn`.
+    VfVoxelChangeFn voxel_fn = nullptr;
+    u64 voxel_channels = 0; // bit mask of channel ids
     // Events (EventRegistry generations): the system reads events merged after `events_after`;
     // `events_seen` is the generation at the start of its latest run.
     u64 events_after = 0;
@@ -75,8 +79,9 @@ struct VfSystemCtx {
     vf::u64 rng_key = 0; // system name hash (+ task ordinal): separates RNG streams per caller
     vf::u64 tick = 0;
     vf::u64 rng_counter = 0;
-    vf::ecs::CommandBuffer* cmds = nullptr;  // structural changes of this invocation
-    const vf::SystemEntry* system = nullptr; // NULL in commands (full access)
+    vf::ecs::CommandBuffer* cmds = nullptr;       // structural changes of this invocation
+    const vf::SystemEntry* system = nullptr;      // NULL in commands (full access)
+    vf::world::EditBuffer* voxel_edits = nullptr; // NULL in commands: edits apply at once
 };
 
 // Opaque context handed to commands and queries. `sys` lets commands use the system-context API
@@ -102,6 +107,7 @@ struct SystemTask {
     VfIter it{};
     void* columns[32] = {};
     ecs::CommandBuffer cmds;
+    world::EditBuffer voxel_edits;
     std::vector<PendingCommand> submitted; // command_submit from the task
     std::vector<LogRecord> logs;           // game log lines from the task
     struct EventRecord {
@@ -127,6 +133,11 @@ class SystemRegistry {
   public:
     VfResult add(const VfSystemDesc& desc, u32 owner, ecs::World& world, const ResourceRegistry& resources,
                  VfSystemId* out_id, std::string* error);
+    // A subscription is an exclusive main-thread system that runs when there are changes.
+    VfResult add_voxel_subscription(const VfVoxelSubscriptionDesc& desc, u32 owner,
+                                    const world::ChannelRegistry& channels, std::string* error);
+    // Bit mask of the channels that the subscribers of a phase watch.
+    u64 voxel_channels(VfPhaseId phase) const;
     void remove_owner(u32 owner, ecs::World& world);
     // Runs the systems of `phase` and then its sync point (buffers, submitted commands, logs).
     void run_phase(VfEngine& engine, VfPhaseId phase, u64 tick, float dt);
@@ -142,7 +153,9 @@ class SystemRegistry {
     void run_wave(VfEngine& engine, usize first_task);
     static void run_task_range(u32 begin, u32 end, void* user);
     void run_task(SystemTask& task);
+    void sync_voxels(VfEngine& engine, VfPhaseId phase);
 
+    std::vector<const world::EditBuffer*> m_edit_buffers;
     std::vector<SystemEntry> m_systems; // registration order
     std::vector<u32> m_schedule[VF_PHASE_END_TICK + 1];
     bool m_dirty = true;

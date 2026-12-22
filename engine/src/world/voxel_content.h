@@ -1,0 +1,36 @@
+#pragma once
+
+#include "core/types.h"
+#include "world/voxel_registry.h"
+
+#include <span>
+#include <string>
+#include <vector>
+
+// Voxel types from content packs (docs/architecture/08-persistence-content.md, "Контент"):
+//   <pack>/pack.toml       name, version, depends
+//   <pack>/voxels/*.toml   one table per type: [granite] is "<pack>:granite"
+//   <pack>/worldgen/*.toml terrain recipes (worldgen/terrain.h)
+// Loading is strict: unknown keys, missing references and wrong types are errors with file and line.
+namespace vf::world {
+
+struct ContentFile {
+    std::string path; // for messages
+    std::string text;
+};
+
+struct ContentPack {
+    ContentFile manifest;
+    std::vector<ContentFile> voxels;
+    std::vector<ContentFile> worldgen; // parsed by worldgen/terrain.h
+};
+
+// Reads a pack folder. Files are taken in name order.
+[[nodiscard]] bool read_content_pack(std::string_view dir, ContentPack* out, std::string* error);
+
+// Parses and validates all packs together and builds the registry. Collects every error it can
+// find, not just the first one; on failure `out` is unchanged.
+[[nodiscard]] bool load_voxel_types(std::span<const ContentPack> packs, VoxelRegistry* out,
+                                    std::vector<std::string>* errors);
+
+} // namespace vf::world

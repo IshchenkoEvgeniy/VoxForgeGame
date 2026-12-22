@@ -2,6 +2,18 @@
 
 namespace vf::model {
 
+void show_clip(Document& d, u32 clip, f32 frame) {
+    const Clip* c = d.model.rig.find_clip(clip);
+    if (!c || d.clip != clip) {
+        d.pose = {};
+    }
+    d.clip = c ? clip : 0;
+    d.frame = c ? frame : 0;
+    if (c) {
+        apply_clip(*c, frame, &d.pose);
+    }
+}
+
 Document& Session::create(Model model) {
     auto doc = std::make_unique<Document>();
     doc->id = m_next_id++;

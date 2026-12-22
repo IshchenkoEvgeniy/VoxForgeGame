@@ -2,9 +2,12 @@
 
 #include "core/math.h"
 #include "core/types.h"
+#include "model/image.h"
+#include "model/rig.h"
 #include "render/buffer.h"
 #include "render/camera.h"
 #include "render/gpu.h"
+#include "render/lighting.h"
 #include "render/model_meshes.h"
 
 #include <string>
@@ -28,6 +31,22 @@ namespace vf::render {
 
 constexpr u32 kFramesInFlight = 2;
 
+// A part drawn once: where its pose puts it (Scene::instances).
+struct PartInstance {
+    u32 part = 0;
+    model::Affine transform; // model space at rest -> posed
+    bool ghost = false;      // onion skin: flat, see-through, in the tint
+    f32 tint[4] = {1, 1, 1, 1};
+};
+
+// A reference picture hanging in the model's space.
+struct Picture {
+    u32 key = 0;                           // another key: other pixels
+    const model::Image* image = nullptr;   // valid during the call
+    model::Vec3 corner{}, right{}, down{}; // top-left corner and the two sides
+    f32 opacity = 1;
+};
+
 // What to draw. The model's meshes are brought up to date by the call (changed bricks only).
 struct Scene {
     OrbitCamera camera;
@@ -35,6 +54,7 @@ struct Scene {
     u32 doc = 0;                   // document id: a different id drops the cached meshes
     bool grid = true;
     bool ao = true;
+    bool xray = false; // the model drawn see-through, without depth (selections show behind it)
     bool clip = false; // show only voxels in [clip_min, clip_max] (model coordinates)
     IVec3 clip_min{}, clip_max{};
     f32 background_top[3] = {0.24f, 0.24f, 0.26f}; // sRGB
@@ -49,6 +69,10 @@ struct Scene {
     voxel::Volume* selection = nullptr;
     IVec3 selection_offset{};
     u32 selection_key = 0;
+    std::vector<PartInstance> instances; // the parts to draw; ghosts after the others
+    std::vector<Picture> pictures;
+    Lighting light;
+    bool transparent = false; // offscreen: no background, the picture keeps alpha
 };
 
 // Drawn over the scene in the same frame (the editor interface): `record` gets the command buffer
@@ -110,13 +134,15 @@ class Renderer {
         VkImageView view = VK_NULL_HANDLE;
         VkExtent2D extent{};
     };
+    struct ModelPass;
     struct Frame {
         VkCommandPool pool = VK_NULL_HANDLE;
         VkCommandBuffer cmd = VK_NULL_HANDLE;
         VkFence done = VK_NULL_HANDLE;
         VkSemaphore acquired = VK_NULL_HANDLE;
         HostBuffer frame_data; // FrameData of this slot
-        HostBuffer palette;    // RGBA8 per palette index
+        HostBuffer palette;    // RGBA8 per palette index, then the materials
+        HostBuffer instances;  // InstanceData per instance (0: at rest), then PictureData
         u64 palette_hash = 0;
         u64 frame_index = 0; // frame last recorded in this slot
         bool timed = false;  // has timestamps to read
@@ -132,9 +158,18 @@ class Renderer {
     bool create_pipelines(std::string* error);
     void destroy_pipelines();
     bool ensure_readback(usize bytes, std::string* error);
-    void read_rgba(usize bytes, std::vector<u8>* rgba); // from m_readback, BGRA -> RGBA
+    void read_rgba(usize bytes, std::vector<u8>* rgba, bool alpha = false); // from m_readback, BGRA -> RGBA
     // Waits for the slot's previous use, then begins its command buffer.
     Frame& begin_slot();
+    bool upload_pictures(const Scene& scene, u64 frame, u64 completed);
+    bool ensure_shadow(std::string* error);
+    bool ensure_glow(VkExtent2D extent, std::string* error);
+    void draw_part(VkCommandBuffer cmd, const ModelPass& pass, const ModelMeshes& meshes, u32 part,
+                   usize index, const model::Affine& m);
+    void draw_model(VkCommandBuffer cmd, const ModelPass& pass, const Scene& scene, VkPipeline pipeline,
+                    bool ghosts = false);
+    void record_shadow(VkCommandBuffer cmd, const ModelPass& pass, const Scene& scene);
+    void record_glow(VkCommandBuffer cmd, const ModelPass& pass, const Scene& scene, VkExtent2D size);
     void record_scene(Frame& f, Scene& scene, VkImage color, VkImageView color_view, const Image& depth,
                       VkExtent2D extent);
 
@@ -166,6 +201,28 @@ class Renderer {
     VkPipeline m_model_pipeline = VK_NULL_HANDLE;
     VkPipeline m_grid_pipeline = VK_NULL_HANDLE;
     VkPipeline m_select_pipeline = VK_NULL_HANDLE;
+    VkPipeline m_xray_pipeline = VK_NULL_HANDLE;
+    VkPipeline m_ghost_pipeline = VK_NULL_HANDLE;
+    VkPipeline m_reference_pipeline = VK_NULL_HANDLE;
+    // Studio and Sun shading (E5): made with the others, their images on first use.
+    VkPipeline m_studio_pipeline = VK_NULL_HANDLE;
+    VkPipeline m_glass_pipeline = VK_NULL_HANDLE;
+    VkPipeline m_floor_pipeline = VK_NULL_HANDLE;
+    VkPipeline m_shadow_pipeline = VK_NULL_HANDLE;
+    VkPipeline m_glow_pipeline = VK_NULL_HANDLE; // the glowing voxels
+    VkPipeline m_glow_add_pipeline = VK_NULL_HANDLE;
+    VkPipeline m_blur_pipeline = VK_NULL_HANDLE; // compute
+    Image m_shadow;
+    HostBuffer m_shadow_buffer; // the shadow map as the shaders read it (no descriptors)
+    Image m_glow, m_glow_depth; // a quarter of the view; grow only
+    HostBuffer m_glow_buffer[2];
+
+    struct Pixels { // of a reference picture
+        u32 key = 0;
+        HostBuffer buffer;
+        u64 used = 0; // last frame that drew it
+    };
+    std::vector<Pixels> m_pixels;
 
     ModelMeshes m_meshes;
     ModelMeshes m_selection_meshes; // the selection mask (Scene::selection)
