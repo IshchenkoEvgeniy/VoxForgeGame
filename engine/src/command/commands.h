@@ -99,6 +99,7 @@ void register_modifier_commands(VfEngine& e); // builtin_modifier.cpp
 void register_rig_commands(VfEngine& e);      // bones, poses, clips, references (builtin_rig.cpp)
 void register_generate_commands(VfEngine& e); // sculpt, generators, colouring (builtin_generate.cpp)
 void register_view_commands(VfEngine& e);     // builtin_view.cpp
+void register_render_commands(VfEngine& e);   // pictures, GIFs, icons (builtin_render.cpp)
 void register_world_commands(VfEngine& e);    // builtin_world.cpp
 
 } // namespace vf

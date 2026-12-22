@@ -207,6 +207,12 @@ void Editor::timeline_bar(VfEngine& e) {
         return;
     }
     ImGui::SameLine();
+    if (ImGui::Button(tr("Mirror..."))) {
+        open_command_form(e, "model.clip.mirror");
+    }
+    tip(tr("The other side repeats the keys: half the length later for the other leg of a walk"),
+        Action::None, "model.clip.mirror");
+    ImGui::SameLine();
     if (ImGui::Button(tr(e.view.playing ? "Stop" : "Play"), {unit * 4, 0})) {
         toggle_play(e);
     }

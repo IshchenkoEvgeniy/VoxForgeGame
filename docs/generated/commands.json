@@ -799,6 +799,27 @@
     },
     {
       "cost": "cheap",
+      "doc": "Looks for mistakes that are hard to see: `overlaps` are parts showing different colours on the same visible face, which flickers (move the voxels into one part, or carve one of them). Hidden overlaps (joints) and parts never shown together are fine.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "query",
+      "name": "model.check",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "model": {
+            "description": "model id (default: the active model)",
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
       "doc": "Adds an animation clip and shows it. `from`: a copy of another clip. In a loop frame `length` is frame 0 again: put the same key on both.",
       "flags": [
         "ai_exposed"
@@ -902,6 +923,50 @@
           "model": {
             "description": "model id (default: the active model)",
             "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [],
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Replaces the keys of `bones` (default: all, a flipped clip) by the mirrored keys of their counterparts (see model.pose.mirror), `offset` frames later; loops wrap around. Animate one leg, then {bones: [\"leg_r\"], offset: half the length} makes the other. `name`: into a new clip.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "command",
+      "name": "model.clip.mirror",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "bones": {
+            "items": {
+              "type": [
+                "integer",
+                "string"
+              ]
+            },
+            "type": "array"
+          },
+          "clip": {
+            "type": [
+              "integer",
+              "string"
+            ]
+          },
+          "model": {
+            "description": "model id (default: the active model)",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "offset": {
+            "default": 0,
             "type": "integer"
           }
         },
@@ -1592,6 +1657,101 @@
             "type": "integer"
           }
         },
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Icons of every model file (.vfmodel.toml) of a folder, <out>/<name>.png (out default: <folder>/icons), each model at rest, fitted, by default in studio light without a background. Broken files are listed in `failed`, the others are still drawn.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "query",
+      "name": "model.icons",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "ao": {
+            "default": true,
+            "type": "boolean"
+          },
+          "background": {
+            "description": "#rrggbb",
+            "type": "string"
+          },
+          "folder": {
+            "type": "string"
+          },
+          "glow": {
+            "type": "boolean"
+          },
+          "ortho": {
+            "default": false,
+            "type": "boolean"
+          },
+          "out": {
+            "type": "string"
+          },
+          "pitch": {
+            "type": "number"
+          },
+          "samples": {
+            "description": "smooth edges: samples per pixel side",
+            "maximum": 4,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "shading": {
+            "enum": [
+              "solid",
+              "studio",
+              "sun"
+            ],
+            "type": "string"
+          },
+          "shadows": {
+            "type": "boolean"
+          },
+          "size": {
+            "default": 128,
+            "maximum": 1024,
+            "minimum": 16,
+            "type": "integer"
+          },
+          "sun": {
+            "description": "[yaw, pitch] in degrees: where the sun stands (yaw 0: in front of the model); turns shading to sun",
+            "items": {
+              "type": "number"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "type": "array"
+          },
+          "transparent": {
+            "type": "boolean"
+          },
+          "view": {
+            "default": "three_quarter",
+            "enum": [
+              "front",
+              "back",
+              "right",
+              "left",
+              "top",
+              "bottom",
+              "three_quarter",
+              "three_quarter_back"
+            ],
+            "type": "string"
+          },
+          "yaw": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "folder"
+        ],
         "type": "object"
       }
     },
@@ -2888,6 +3048,37 @@
       "params": {
         "additionalProperties": false,
         "properties": {
+          "model": {
+            "description": "model id (default: the active model)",
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [],
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Reflects the shown pose left to right: each bone of `bones` (default: all, a flipped pose) takes the mirrored pose of its counterpart by name (left/right, or L/R as in arm.L, R_leg); a bone without one mirrors itself. Key it with model.key.set.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "command",
+      "name": "model.pose.mirror",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "bones": {
+            "items": {
+              "type": [
+                "integer",
+                "string"
+              ]
+            },
+            "type": "array"
+          },
           "model": {
             "description": "model id (default: the active model)",
             "minimum": 1,
@@ -4410,7 +4601,7 @@
     },
     {
       "cost": "cheap",
-      "doc": "Viewport overlays: grid (floor grid and axes, X red, Z blue), ao (voxel ambient occlusion), xray (the model see-through, selections visible behind it), selection (tint the selected voxels) and local (Local view: show only these parts; [] shows all; the model itself does not change). Without params returns the current values.",
+      "doc": "Shading and overlays of the viewport. shading: solid (flat palette colours, for editing), studio (materials under a soft key light that follows the camera) or sun (materials under a sun fixed at sun [yaw, pitch]); shadows and glow of emissive voxels belong to the last two. Overlays: grid (floor grid and axes, X red, Z blue), ao (voxel ambient occlusion), xray (the model see-through, selections visible behind it), selection (tint the selected voxels) and local (Local view: show only these parts; [] shows all; the model itself does not change). Without params returns the current values.",
       "flags": [
         "ai_exposed"
       ],
@@ -4421,6 +4612,9 @@
         "additionalProperties": false,
         "properties": {
           "ao": {
+            "type": "boolean"
+          },
+          "glow": {
             "type": "boolean"
           },
           "grid": {
@@ -4437,6 +4631,26 @@
           },
           "selection": {
             "type": "boolean"
+          },
+          "shading": {
+            "enum": [
+              "solid",
+              "studio",
+              "sun"
+            ],
+            "type": "string"
+          },
+          "shadows": {
+            "type": "boolean"
+          },
+          "sun": {
+            "description": "[yaw, pitch] in degrees: where the sun stands (yaw 0: in front of the model); turns shading to sun",
+            "items": {
+              "type": "number"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "type": "array"
           },
           "xray": {
             "type": "boolean"
@@ -4488,6 +4702,138 @@
             "type": "number"
           }
         },
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Renders a model to a file with materials and light (shading default studio), fitted to the picture. .png: one picture; `views` directions around the model and `frames` moments of `clip` make a sprite sheet (a row per direction, a column per frame, one scale). .gif: plays `clip` (at its speed, or `frames` in total) and/or turns the model (turntable; the default without a clip). `yaw` and `pitch` (degrees) replace those of `view`. The viewport does not change; view.screenshot shows the viewport itself.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "query",
+      "name": "view.render",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "ao": {
+            "default": true,
+            "type": "boolean"
+          },
+          "background": {
+            "description": "#rrggbb",
+            "type": "string"
+          },
+          "clip": {
+            "type": [
+              "integer",
+              "string"
+            ]
+          },
+          "fps": {
+            "maximum": 50,
+            "minimum": 1,
+            "type": "number"
+          },
+          "frame": {
+            "minimum": 0,
+            "type": "number"
+          },
+          "frames": {
+            "maximum": 1024,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "glow": {
+            "type": "boolean"
+          },
+          "height": {
+            "description": "default: width",
+            "maximum": 4096,
+            "minimum": 16,
+            "type": "integer"
+          },
+          "model": {
+            "description": "model id (default: the active model)",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "ortho": {
+            "default": false,
+            "type": "boolean"
+          },
+          "path": {
+            "type": "string"
+          },
+          "pitch": {
+            "type": "number"
+          },
+          "samples": {
+            "description": "smooth edges: samples per pixel side",
+            "maximum": 4,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "shading": {
+            "enum": [
+              "solid",
+              "studio",
+              "sun"
+            ],
+            "type": "string"
+          },
+          "shadows": {
+            "type": "boolean"
+          },
+          "sun": {
+            "description": "[yaw, pitch] in degrees: where the sun stands (yaw 0: in front of the model); turns shading to sun",
+            "items": {
+              "type": "number"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "type": "array"
+          },
+          "transparent": {
+            "type": "boolean"
+          },
+          "turntable": {
+            "type": "boolean"
+          },
+          "view": {
+            "default": "three_quarter",
+            "enum": [
+              "front",
+              "back",
+              "right",
+              "left",
+              "top",
+              "bottom",
+              "three_quarter",
+              "three_quarter_back"
+            ],
+            "type": "string"
+          },
+          "views": {
+            "default": 1,
+            "maximum": 64,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "width": {
+            "default": 512,
+            "maximum": 4096,
+            "minimum": 16,
+            "type": "integer"
+          },
+          "yaw": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "path"
+        ],
         "type": "object"
       }
     },

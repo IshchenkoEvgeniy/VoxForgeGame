@@ -37,3 +37,4 @@ void run_modifier_tests(vf::test::Runner& t);
 void run_generate_tests(vf::test::Runner& t);
 void run_mesh_file_tests(vf::test::Runner& t);
 void run_rig_tests(vf::test::Runner& t);
+void run_render_tests(vf::test::Runner& t);

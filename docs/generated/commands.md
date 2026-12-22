@@ -30,9 +30,11 @@
 | [`model.bone.remove`](#modelboneremove) | command | engine | Removes a bone and its keys; its children and parts go to its parent. |
 | [`model.bone.set`](#modelboneset) | command | engine | Changes a bone; a new `head` moves the whole bone unless `tail` is given. `parts` replaces the list of parts that follow it. The parts stay in place: only the joint moves. |
 | [`model.brush`](#modelbrush) | command | engine | Brush stroke through points (pencil, eraser, paint brush): a sphere swept along the segments, or a cube of half-size floor(radius) stamped at every voxel step. One point = one stamp. |
+| [`model.check`](#modelcheck) | query | engine | Looks for mistakes that are hard to see: `overlaps` are parts showing different colours on the same visible face, which flickers (move the voxels into one part, or carve one of them). Hidden overlaps (joints) and parts never shown together are fine. |
 | [`model.clip.add`](#modelclipadd) | command | engine | Adds an animation clip and shows it. `from`: a copy of another clip. In a loop frame `length` is frame 0 again: put the same key on both. |
 | [`model.clip.get`](#modelclipget) | query | engine | One clip with all its keys (default: the shown one). |
 | [`model.clip.list`](#modelcliplist) | query | engine | Animation clips of the model. |
+| [`model.clip.mirror`](#modelclipmirror) | command | engine | Replaces the keys of `bones` (default: all, a flipped clip) by the mirrored keys of their counterparts (see model.pose.mirror), `offset` frames later; loops wrap around. Animate one leg, then {bones: ["leg_r"], offset: half the length} makes the other. `name`: into a new clip. |
 | [`model.clip.remove`](#modelclipremove) | command | engine | Removes a clip. |
 | [`model.clip.set`](#modelclipset) | command | engine | Changes a clip: name, fps, length, loop, events for the game ("step", "hit"). Keys stay where they are: see model.key.move. |
 | [`model.close`](#modelclose) | command | engine | Closes a model (unsaved changes are lost; the result says if there were any). |
@@ -47,6 +49,7 @@
 | [`model.history`](#modelhistory) | query | engine | Undo history: the newest `limit` steps with command, source, touched bricks and memory; `position` = number of applied steps. Old steps are evicted above the memory budget (512 MB). |
 | [`model.history.begin_group`](#modelhistorybegin_group) | command | engine | Opens a group: the editing commands until model.history.end_group become one undo step labelled `label` (the editor uses it for a brush stroke). model.recipe.record replays the commands of a group. Undo and redo are refused while a group is open. |
 | [`model.history.end_group`](#modelhistoryend_group) | command | engine | Closes the open group into one undo step. `step` = false if the group changed nothing. |
+| [`model.icons`](#modelicons) | query | engine | Icons of every model file (.vfmodel.toml) of a folder, <out>/<name>.png (out default: <folder>/icons), each model at rest, fitted, by default in studio light without a background. Broken files are listed in `failed`, the others are still drawn. |
 | [`model.image`](#modelimage) | command | engine | Turns a PNG or JPEG into voxels. flat: a slab (pixel art, signs); height: columns as high as the pixel is bright; layers: the picture is a column of equal frames, top layer first. Transparent pixels are empty. An ascii_slice along `axis` shows the picture upright. |
 | [`model.import`](#modelimport) | command | engine | Imports a foreign file as a new model. .vox (MagicaVoxel): every shape of the scene becomes a part, palette and materials kept; .vox is Z-up: engine (x, y, z) = vox (x, z, -y). .gltf, .glb, .obj: the triangles are turned into voxels with their colours and textures, a part per object; skeletons and animations are ignored. |
 | [`model.key.move`](#modelkeymove) | command | engine | Moves keys in time (all keys of the clip by default): frame = (frame - around) * scale + around + shift, rounded. Keys already on the new frames are replaced. copy: the old keys stay. |
@@ -76,6 +79,7 @@
 | [`model.part.transform`](#modelparttransform) | command | engine | Bakes a transform into a part's voxels: mirror, then scale, then rotate by `degrees` around `axis` (right-hand rule). Quarter turns and mirrors at scale 1 are exact; other angles and scales resample with the nearest voxel (`exact` in the result). center: auto (the part's pivot, else the joint of its bone, else the centre of its bounds), bounds, cursor (view.cursor) or a point. |
 | [`model.paste`](#modelpaste) | command | engine | Pastes the clipboard into a part at `at` (default: where it was copied from), maps colours to the palette and selects the pasted voxels. |
 | [`model.pose.get`](#modelposeget) | query | engine | The pose the viewport shows: bones out of rest, and where every joint is. |
+| [`model.pose.mirror`](#modelposemirror) | command | engine | Reflects the shown pose left to right: each bone of `bones` (default: all, a flipped pose) takes the mirrored pose of its counterpart by name (left/right, or L/R as in arm.L, R_leg); a bone without one mirrors itself. Key it with model.key.set. |
 | [`model.pose.reset`](#modelposereset) | command | engine | Puts bones (all by default) back to rest. |
 | [`model.pose.set`](#modelposeset) | command | engine | Poses bones and turns Pose view on: location (voxels), rotation (degrees, about X, then Y, then Z of the parent), scale; channels not given stay. A pose is not saved with the model: write it into a clip with model.key.set. |
 | [`model.primitive`](#modelprimitive) | command | engine | Draws a shape inscribed in the box min..max: box, ellipsoid, cylinder, cone, pyramid, torus (axis for cylinder/cone/pyramid/torus; flip puts the apex at the low end; hollow = shell thickness). |
@@ -114,8 +118,9 @@
 | [`view.camera`](#viewcamera) | control | engine | Reads or moves the viewport camera (orbit camera, Blender-style; units are model voxels, Y up, the model faces +Z). view: front\|back\|right\|left\|top\|bottom\|three_quarter\|three_quarter_back sets the direction; frame=true fits the active model; target, yaw and pitch (degrees; yaw 0 looks at the front, pitch > 0 from above), distance and ortho set the rest. Returns the camera. The viewport fits each model once when it is first shown. |
 | [`view.clip`](#viewclip) | control | engine | Section view: shows only voxels inside a box (min, max: model voxels, inclusive) or one layer (axis x\|y\|z, default y, and layer), so the inside of a model can be seen and picked; off=true shows everything. Only the view changes, never the model. Without params returns the current clip. |
 | [`view.cursor`](#viewcursor) | control | engine | Reads or moves the 3D cursor: where new bones appear, a centre for model.part.transform. position (model voxels) or to: origin, part (centre of the active part), selection. |
-| [`view.options`](#viewoptions) | control | engine | Viewport overlays: grid (floor grid and axes, X red, Z blue), ao (voxel ambient occlusion), xray (the model see-through, selections visible behind it), selection (tint the selected voxels) and local (Local view: show only these parts; [] shows all; the model itself does not change). Without params returns the current values. |
+| [`view.options`](#viewoptions) | control | engine | Shading and overlays of the viewport. shading: solid (flat palette colours, for editing), studio (materials under a soft key light that follows the camera) or sun (materials under a sun fixed at sun [yaw, pitch]); shadows and glow of emissive voxels belong to the last two. Overlays: grid (floor grid and axes, X red, Z blue), ao (voxel ambient occlusion), xray (the model see-through, selections visible behind it), selection (tint the selected voxels) and local (Local view: show only these parts; [] shows all; the model itself does not change). Without params returns the current values. |
 | [`view.pick`](#viewpick) | query | engine | The voxel under a pixel of the viewport (x, y from the top-left; the viewport is the window, or 1280x720 headless, or width x height) or along a ray (origin, direction in model voxels): voxel, the face normal it was hit through, place (the empty cell in front of that face, where a new voxel would go), part and colour. Hidden parts and voxels outside view.clip are skipped. |
+| [`view.render`](#viewrender) | query | engine | Renders a model to a file with materials and light (shading default studio), fitted to the picture. .png: one picture; `views` directions around the model and `frames` moments of `clip` make a sprite sheet (a row per direction, a column per frame, one scale). .gif: plays `clip` (at its speed, or `frames` in total) and/or turns the model (turntable; the default without a clip). `yaw` and `pitch` (degrees) replace those of `view`. The viewport does not change; view.screenshot shows the viewport itself. |
 | [`view.screenshot`](#viewscreenshot) | query | engine | Renders the active model offscreen (works headless) to a PNG file: view=current (the viewport camera; default), a named view fitted to the model (front, back, right, left, top, bottom, three_quarter, three_quarter_back) or turntable4 (front, right, back, left from 30 degrees above, tiled 2x2). width/height per view (default 512); grid overrides the overlay. The viewport camera is not moved. window=true instead captures the editor window as it looks (viewport and interface panels; windowed engine only). |
 | [`view.timeline`](#viewtimeline) | control | engine | What the viewport shows of the animation: clip (id or name; 0: none) at frame (fractions between frames), play (runs in real time), pose (false: the parts at rest), onion [before, after, step]: ghosts of nearby frames. Giving a clip or a frame turns pose on. view.screenshot and view.pick see the same. Without params returns the current state. |
 | [`world.create`](#worldcreate) | command | engine | Replaces the voxel world by a new one: empty, filled on demand by a terrain (world.generate, world.interest.set). Without 'terrain' nothing is generated. Unsaved voxels are lost. |
@@ -414,6 +419,16 @@ Brush stroke through points (pencil, eraser, paint brush): a sphere swept along 
 | `radius` | number 0..64 | `1` |  |
 | `shape` | "sphere" / "cube" | `"sphere"` |  |
 
+## `model.check`
+
+Looks for mistakes that are hard to see: `overlaps` are parts showing different colours on the same visible face, which flickers (move the voxels into one part, or carve one of them). Hidden overlaps (joints) and parts never shown together are fine.
+
+Вид: query · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `model` | integer ≥ 1 | — | model id (default: the active model) |
+
 ## `model.clip.add`
 
 Adds an animation clip and shows it. `from`: a copy of another clip. In a loop frame `length` is frame 0 again: put the same key on both.
@@ -450,6 +465,20 @@ Animation clips of the model.
 | Параметр | Тип | По умолчанию | Описание |
 |---|---|---|---|
 | `model` | integer ≥ 1 | — | model id (default: the active model) |
+
+## `model.clip.mirror`
+
+Replaces the keys of `bones` (default: all, a flipped clip) by the mirrored keys of their counterparts (see model.pose.mirror), `offset` frames later; loops wrap around. Animate one leg, then {bones: ["leg_r"], offset: half the length} makes the other. `name`: into a new clip.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `bones` | array of any | — |  |
+| `clip` | any | — |  |
+| `model` | integer ≥ 1 | — | model id (default: the active model) |
+| `name` | string | — |  |
+| `offset` | integer | `0` |  |
 
 ## `model.clip.remove`
 
@@ -640,6 +669,30 @@ Closes the open group into one undo step. `step` = false if the group changed no
 | Параметр | Тип | По умолчанию | Описание |
 |---|---|---|---|
 | `model` | integer ≥ 1 | — | model id (default: the active model) |
+
+## `model.icons`
+
+Icons of every model file (.vfmodel.toml) of a folder, <out>/<name>.png (out default: <folder>/icons), each model at rest, fitted, by default in studio light without a background. Broken files are listed in `failed`, the others are still drawn.
+
+Вид: query · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `ao` | boolean | `true` |  |
+| `background` | string | — | #rrggbb |
+| `folder` | string | **обязателен** |  |
+| `glow` | boolean | — |  |
+| `ortho` | boolean | `false` |  |
+| `out` | string | — |  |
+| `pitch` | number | — |  |
+| `samples` | integer 1..4 | — | smooth edges: samples per pixel side |
+| `shading` | "solid" / "studio" / "sun" | — |  |
+| `shadows` | boolean | — |  |
+| `size` | integer 16..1024 | `128` |  |
+| `sun` | array of number | — | [yaw, pitch] in degrees: where the sun stands (yaw 0: in front of the model); turns shading to sun |
+| `transparent` | boolean | — |  |
+| `view` | "front" / "back" / "right" / "left" / "top" / "bottom" / "three_quarter" / "three_quarter_back" | `"three_quarter"` |  |
+| `yaw` | number | — |  |
 
 ## `model.image`
 
@@ -1020,6 +1073,17 @@ The pose the viewport shows: bones out of rest, and where every joint is.
 
 | Параметр | Тип | По умолчанию | Описание |
 |---|---|---|---|
+| `model` | integer ≥ 1 | — | model id (default: the active model) |
+
+## `model.pose.mirror`
+
+Reflects the shown pose left to right: each bone of `bones` (default: all, a flipped pose) takes the mirrored pose of its counterpart by name (left/right, or L/R as in arm.L, R_leg); a bone without one mirrors itself. Key it with model.key.set.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `bones` | array of any | — |  |
 | `model` | integer ≥ 1 | — | model id (default: the active model) |
 
 ## `model.pose.reset`
@@ -1487,16 +1551,20 @@ Reads or moves the 3D cursor: where new bones appear, a centre for model.part.tr
 
 ## `view.options`
 
-Viewport overlays: grid (floor grid and axes, X red, Z blue), ao (voxel ambient occlusion), xray (the model see-through, selections visible behind it), selection (tint the selected voxels) and local (Local view: show only these parts; [] shows all; the model itself does not change). Without params returns the current values.
+Shading and overlays of the viewport. shading: solid (flat palette colours, for editing), studio (materials under a soft key light that follows the camera) or sun (materials under a sun fixed at sun [yaw, pitch]); shadows and glow of emissive voxels belong to the last two. Overlays: grid (floor grid and axes, X red, Z blue), ao (voxel ambient occlusion), xray (the model see-through, selections visible behind it), selection (tint the selected voxels) and local (Local view: show only these parts; [] shows all; the model itself does not change). Without params returns the current values.
 
 Вид: control · владелец: engine · стоимость: cheap · флаги: ai_exposed
 
 | Параметр | Тип | По умолчанию | Описание |
 |---|---|---|---|
 | `ao` | boolean | — |  |
+| `glow` | boolean | — |  |
 | `grid` | boolean | — |  |
 | `local` | array of any | — |  |
 | `selection` | boolean | — |  |
+| `shading` | "solid" / "studio" / "sun" | — |  |
+| `shadows` | boolean | — |  |
+| `sun` | array of number | — | [yaw, pitch] in degrees: where the sun stands (yaw 0: in front of the model); turns shading to sun |
 | `xray` | boolean | — |  |
 
 ## `view.pick`
@@ -1513,6 +1581,37 @@ The voxel under a pixel of the viewport (x, y from the top-left; the viewport is
 | `width` | integer ≥ 1 | — |  |
 | `x` | number | — |  |
 | `y` | number | — |  |
+
+## `view.render`
+
+Renders a model to a file with materials and light (shading default studio), fitted to the picture. .png: one picture; `views` directions around the model and `frames` moments of `clip` make a sprite sheet (a row per direction, a column per frame, one scale). .gif: plays `clip` (at its speed, or `frames` in total) and/or turns the model (turntable; the default without a clip). `yaw` and `pitch` (degrees) replace those of `view`. The viewport does not change; view.screenshot shows the viewport itself.
+
+Вид: query · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `ao` | boolean | `true` |  |
+| `background` | string | — | #rrggbb |
+| `clip` | any | — |  |
+| `fps` | number 1..50 | — |  |
+| `frame` | number ≥ 0 | — |  |
+| `frames` | integer 1..1024 | — |  |
+| `glow` | boolean | — |  |
+| `height` | integer 16..4096 | — | default: width |
+| `model` | integer ≥ 1 | — | model id (default: the active model) |
+| `ortho` | boolean | `false` |  |
+| `path` | string | **обязателен** |  |
+| `pitch` | number | — |  |
+| `samples` | integer 1..4 | — | smooth edges: samples per pixel side |
+| `shading` | "solid" / "studio" / "sun" | — |  |
+| `shadows` | boolean | — |  |
+| `sun` | array of number | — | [yaw, pitch] in degrees: where the sun stands (yaw 0: in front of the model); turns shading to sun |
+| `transparent` | boolean | — |  |
+| `turntable` | boolean | — |  |
+| `view` | "front" / "back" / "right" / "left" / "top" / "bottom" / "three_quarter" / "three_quarter_back" | `"three_quarter"` |  |
+| `views` | integer 1..64 | `1` |  |
+| `width` | integer 16..4096 | `512` |  |
+| `yaw` | number | — |  |
 
 ## `view.screenshot`
 

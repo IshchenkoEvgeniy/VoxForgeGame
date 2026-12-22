@@ -420,6 +420,21 @@ void Editor::main_menu(VfEngine& e) {
             export_dialog(e);
         }
         tip(nullptr, Action::None, "model.export");
+        if (ImGui::MenuItem(tr("Render to File..."), nullptr, false, d != nullptr)) {
+            open_command_form(e, "view.render", "path", d->model.name + ".png");
+        }
+        tip(tr("A picture, a sprite sheet, or a GIF of a clip or of the turning model"), Action::None,
+            "view.render");
+        if (ImGui::MenuItem(tr("Icons of a Folder..."))) {
+            const usize slash = d ? d->path.find_last_of("/\\") : std::string::npos;
+            open_command_form(e, "model.icons", "folder",
+                              slash == std::string::npos ? std::string() : d->path.substr(0, slash));
+        }
+        tip(tr("A picture of every model file in it"), Action::None, "model.icons");
+        if (ImGui::MenuItem(tr("Check Model"), nullptr, false, d != nullptr)) {
+            check_model(e);
+        }
+        tip(tr("Finds parts whose colours flicker through each other"), Action::None, "model.check");
         ImGui::Separator();
         if (ImGui::MenuItem(tr("Close"), key_hint(Action::FileClose), false, d != nullptr)) {
             close_model(e, d->id);
@@ -487,6 +502,27 @@ void Editor::main_menu(VfEngine& e) {
             viewport_frame_model(e);
         }
         ImGui::Separator();
+        if (ImGui::BeginMenu(tr("Shading"))) {
+            constexpr const char* kNames[3] = {"Solid", "Studio", "Sun"};
+            constexpr const char* kIds[3] = {"solid", "studio", "sun"};
+            for (usize i = 0; i < 3; ++i) {
+                if (ImGui::MenuItem(tr(kNames[i]), nullptr, static_cast<usize>(e.view.light.shading) == i)) {
+                    run(e, "view.options", std::format("{{\"shading\":\"{}\"}}", kIds[i]));
+                }
+            }
+            ImGui::Separator();
+            const bool lit = e.view.light.shading != render::Shading::Solid;
+            ImGui::MenuItem(tr("Shadows"), nullptr, &e.view.light.shadows, lit);
+            ImGui::MenuItem(tr("Glow"), nullptr, &e.view.light.glow, lit);
+            if (e.view.light.shading == render::Shading::Sun) {
+                ImGui::SetNextItemWidth(ImGui::GetFontSize() * 9);
+                ImGui::SliderAngle(tr("Sun Direction"), &e.view.light.sun_yaw, -180, 180);
+                ImGui::SetNextItemWidth(ImGui::GetFontSize() * 9);
+                ImGui::SliderAngle(tr("Sun Height"), &e.view.light.sun_pitch, 5, 90);
+            }
+            ImGui::EndMenu();
+        }
+        tip(tr("Studio and Sun show materials: metal, glass, glow"), Action::CycleShading, "view.options");
         bool xray = e.view.xray;
         if (ImGui::MenuItem(tr("X-Ray"), key_hint(Action::ToggleXRay), &xray)) {
             run(e, "view.options", std::format("{{\"xray\":{}}}", xray ? "true" : "false"));
@@ -528,6 +564,30 @@ void Editor::main_menu(VfEngine& e) {
         ImGui::EndMenu();
     }
     ImGui::EndMainMenuBar();
+}
+
+void Editor::check_model(VfEngine& e) {
+    const model::Document* d = e.models.active();
+    std::string result;
+    if (!d || !run(e, "model.check", std::format("{{\"model\":{}}}", d->id), &result)) {
+        return;
+    }
+    yyjson_doc* doc = yyjson_read(result.data(), result.size(), 0);
+    yyjson_val* list = yyjson_obj_get(yyjson_doc_get_root(doc), "overlaps");
+    std::string text;
+    usize i, n;
+    yyjson_val* o;
+    yyjson_arr_foreach(list, i, n, o) {
+        yyjson_val* parts = yyjson_obj_get(o, "parts");
+        text += std::format("{}{} + {}", text.empty() ? "" : ", ", yyjson_get_str(yyjson_arr_get(parts, 0)),
+                            yyjson_get_str(yyjson_arr_get(parts, 1)));
+    }
+    yyjson_doc_free(doc);
+    if (text.empty()) {
+        notify(tr("No mistakes found"), false);
+    } else {
+        notify(std::format("{}: {}", tr("Parts share visible voxels and will flicker"), text), true);
+    }
 }
 
 void Editor::status_bar(VfEngine& e) {

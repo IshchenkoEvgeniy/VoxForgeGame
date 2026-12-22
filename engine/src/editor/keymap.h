@@ -48,6 +48,7 @@ enum class Action : u16 {
     RepeatLast,
     ToggleMode,
     ToggleXRay,
+    CycleShading,
     TogglePose,
     LocalView,
     // Edit mode: tools
@@ -101,6 +102,7 @@ enum class Action : u16 {
     SelectNoBones,
     InsertKey,
     ResetPose,
+    MirrorPose,
     PlayStop,
     NextFrame,
     PreviousFrame,

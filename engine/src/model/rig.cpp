@@ -531,4 +531,121 @@ bool part_visible(const Part& p, const Clip* c, f32 frame) {
     return p.visible;
 }
 
+// ---- left and right ----
+
+namespace {
+
+std::string other_side(std::string_view name) {
+    constexpr std::string_view kWords[6] = {"left", "right", "Left", "Right", "LEFT", "RIGHT"};
+    for (usize i = 0; i < 6; ++i) {
+        if (const usize at = name.find(kWords[i]); at != std::string_view::npos) {
+            return std::string(name.substr(0, at)) + std::string(kWords[i ^ 1]) +
+                   std::string(name.substr(at + kWords[i].size()));
+        }
+    }
+    auto swapped = [](char c) {
+        return c == 'l' ? 'r' : c == 'r' ? 'l' : c == 'L' ? 'R' : c == 'R' ? 'L' : c;
+    };
+    auto separator = [](char c) { return c == '.' || c == '_' || c == '-' || c == ' '; };
+    std::string s(name);
+    const usize n = s.size();
+    for (usize i = 0; i < n; ++i) {
+        const bool alone = (i == 0 || separator(s[i - 1])) && (i + 1 == n || separator(s[i + 1])) && n > 1;
+        if (alone && swapped(s[i]) != s[i]) {
+            s[i] = swapped(s[i]);
+            return s;
+        }
+    }
+    return s;
+}
+
+Vec3 reflected(Channel c, const Vec3& v) {
+    return c == Channel::Location   ? Vec3{-v[0], v[1], v[2]}
+           : c == Channel::Rotation ? Vec3{v[0], -v[1], -v[2]}
+                                    : v;
+}
+
+bool wanted(const std::vector<u32>& bones, u32 id) {
+    return bones.empty() || std::find(bones.begin(), bones.end(), id) != bones.end();
+}
+
+} // namespace
+
+u32 counterpart(const Rig& rig, u32 bone) {
+    const Bone* b = rig.find_bone(bone);
+    const Bone* o = b ? rig.find_bone(std::string_view(other_side(b->name))) : nullptr;
+    return o ? o->id : bone;
+}
+
+BonePose mirrored(const BonePose& p, u32 bone) {
+    BonePose r;
+    r.bone = bone;
+    for (const Channel c : {Channel::Location, Channel::Rotation, Channel::Scale}) {
+        r.channel(c) = reflected(c, p.channel(c));
+    }
+    return r;
+}
+
+Pose mirror_pose(const Rig& rig, const Pose& pose, const std::vector<u32>& bones) {
+    Pose out = pose;
+    for (const Bone& b : rig.bones) {
+        if (wanted(bones, b.id)) {
+            out.set(mirrored(pose.get(counterpart(rig, b.id)), b.id));
+        }
+    }
+    return out;
+}
+
+Clip mirror_clip(const Rig& rig, const Clip& clip, const std::vector<u32>& bones, i32 offset) {
+    Clip out = clip;
+    std::erase_if(out.tracks, [&](const Track& t) { return wanted(bones, t.bone); });
+    const bool looped = clip.loop == Loop::Loop && clip.length > 0;
+    for (const Bone& b : rig.bones) {
+        if (!wanted(bones, b.id)) {
+            continue;
+        }
+        const u32 from = counterpart(rig, b.id);
+        for (const Channel c : {Channel::Location, Channel::Rotation, Channel::Scale}) {
+            const Track* src = clip.find_track(from, c);
+            if (!src) {
+                continue;
+            }
+            const i32 shift = looped ? (offset % clip.length + clip.length) % clip.length : offset;
+            for (Key k : src->keys) {
+                // Frame `length` of a loop is frame 0 again.
+                if (looped && shift != 0 && k.frame == clip.length && src->keys.front().frame == 0) {
+                    continue;
+                }
+                k.frame += shift;
+                if (looped && shift != 0 && k.frame >= clip.length) {
+                    k.frame -= clip.length;
+                }
+                if (k.frame < 0 || k.frame > kMaxFrame) {
+                    continue;
+                }
+                k.value = reflected(c, k.value);
+                k.in = reflected(c, k.in);
+                k.out = reflected(c, k.out);
+                out.set_key(b.id, c, k);
+            }
+            // The seam moved into the clip: close the loop where it is now.
+            if (Track* t = out.find_track(b.id, c); t && looped && shift != 0) {
+                Key seam;
+                if (t->keys.front().frame == 0) {
+                    seam = t->keys.front();
+                } else {
+                    seam.value =
+                        reflected(c, sample(*src, static_cast<f32>(clip.length - shift), true, clip.length));
+                    seam.interp =
+                        t->keys.back().interp == Interp::Bezier ? Interp::Smooth : t->keys.back().interp;
+                    out.set_key(b.id, c, seam);
+                }
+                seam.frame = clip.length;
+                out.set_key(b.id, c, seam);
+            }
+        }
+    }
+    return out;
+}
+
 } // namespace vf::model

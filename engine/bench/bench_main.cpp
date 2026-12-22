@@ -100,6 +100,7 @@ struct Bench {
     std::vector<vf::IVec3> bricks;
     std::unique_ptr<vf::mesh::Scratch> scratch;
     std::unique_ptr<vf::mesh::BrickMesh> mesh;
+    std::vector<u64> glass;
     u64 quads = 0;
     // world cases
     std::vector<VfVoxelEdit> edits;
@@ -772,6 +773,22 @@ std::vector<Case> cases() {
              const vf::IVec3 br = b.bricks[b.iteration % b.bricks.size()];
              vf::mesh::gather(b.volume, br, b.scratch.get());
              vf::mesh::mesh_brick(b.scratch.get(), b.mesh.get());
+             b.quads += b.mesh->quads.size();
+         },
+         2000, 50},
+        {"mesh.brick_glass_256", "the same with half of the colours see-through", 0.3,
+         [](Bench& b) {
+             voxel_volume_256(b.volume);
+             b.scratch = std::make_unique<vf::mesh::Scratch>();
+             b.mesh = std::make_unique<vf::mesh::BrickMesh>();
+             b.glass.assign(1024, 0xAAAAAAAAAAAAAAAAull);
+             b.bricks = b.volume.sorted_bricks();
+         },
+         [](Bench& b, u64 runs) { return !b.bricks.empty() && b.quads >= runs; },
+         [](Bench& b) {
+             const vf::IVec3 br = b.bricks[b.iteration % b.bricks.size()];
+             vf::mesh::gather(b.volume, br, b.scratch.get());
+             vf::mesh::mesh_brick(b.scratch.get(), b.mesh.get(), b.glass.data());
              b.quads += b.mesh->quads.size();
          },
          2000, 50},

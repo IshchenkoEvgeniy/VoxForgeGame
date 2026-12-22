@@ -165,6 +165,8 @@ class Editor {
     void add_bone(VfEngine& e);
     void delete_bones(VfEngine& e);
     void reset_pose(VfEngine& e);
+    void mirror_pose(VfEngine& e);
+    void check_model(VfEngine& e);
     void begin_pose_modal(VfEngine& e, u8 kind, const platform::WindowEvents& ev);
     void update_pose_modal(VfEngine& e, const platform::WindowEvents& ev, f32 number);
     void end_pose_modal(VfEngine& e, u8 kind, bool confirm);
@@ -333,6 +335,7 @@ class Editor {
     u32 m_shown_doc = 0;  // the tab the outliner showed last frame
     u32 m_edit_color = 0; // palette entry in the colour editor popup
     f32 m_edit_rgb[3] = {};
+    f32 m_edit_alpha = 1, m_edit_roughness = 0.8f, m_edit_emission = 0;
     IVec3 m_offset_edit{}; // properties: the offset being dragged
     u32 m_offset_part = 0;
     bool m_offset_dragging = false;

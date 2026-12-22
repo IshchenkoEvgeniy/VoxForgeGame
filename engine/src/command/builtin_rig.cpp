@@ -403,6 +403,42 @@ VfResult pose_reset(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* er
     return VF_OK;
 }
 
+// 'bones': ids or names; absent: empty, meaning all.
+bool get_bones(Document& d, yyjson_val* p, std::vector<u32>* out, std::string* error) {
+    yyjson_val* list = params::get(p, "bones");
+    if (!list) {
+        return true;
+    }
+    if (!yyjson_is_arr(list) || yyjson_arr_size(list) == 0) {
+        *error = "'bones' must be an array of bone ids or names (omit it for all bones)";
+        return false;
+    }
+    usize i, n;
+    yyjson_val* v;
+    yyjson_arr_foreach(list, i, n, v) {
+        const Bone* b = bone_from(d, v, error);
+        if (!b)
+            return false;
+        out->push_back(b->id);
+    }
+    return true;
+}
+
+VfResult pose_mirror(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* error) {
+    if (!check_keys(p, {"model", "bones"}, error))
+        return VF_ERR_INVALID_ARG;
+    Document* d = get_doc(e, p, error);
+    if (!d)
+        return VF_ERR_NOT_FOUND;
+    std::vector<u32> bones;
+    if (!get_bones(*d, p, &bones, error))
+        return VF_ERR_INVALID_ARG;
+    d->pose = model::mirror_pose(d->model.rig, d->pose, bones);
+    e.view.pose = true;
+    write_pose(out, *d);
+    return VF_OK;
+}
+
 // ---- clips ----
 
 void write_clip(JsonWriter& out, const Document& d, const Clip& c, bool keys) {
@@ -614,6 +650,48 @@ VfResult clip_remove(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* e
     out.key("removed");
     out.u64(id);
     out.end_object();
+    return VF_OK;
+}
+
+VfResult clip_mirror(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* error) {
+    if (!check_keys(p, {"model", "clip", "bones", "offset", "name"}, error))
+        return VF_ERR_INVALID_ARG;
+    Document* d = get_doc(e, p, error);
+    Clip* clip = d ? clip_from(*d, p, error) : nullptr;
+    if (!clip)
+        return VF_ERR_NOT_FOUND;
+    std::vector<u32> bones;
+    if (!get_bones(*d, p, &bones, error))
+        return VF_ERR_INVALID_ARG;
+    i32 offset = 0;
+    if (yyjson_val* v = params::get(p, "offset");
+        v && !parse_i32(v, -model::kMaxFrame, model::kMaxFrame, &offset)) {
+        *error = std::format("'offset' must be a whole number of frames in ±{}", model::kMaxFrame);
+        return VF_ERR_INVALID_ARG;
+    }
+    Rig& rig = d->model.rig;
+    Clip c = model::mirror_clip(rig, *clip, bones, offset);
+    if (c.key_count() > model::kMaxKeys) {
+        *error = std::format("a clip has at most {} keys", model::kMaxKeys);
+        return VF_ERR_INVALID_ARG;
+    }
+    if (params::get(p, "name")) { // into a new clip
+        std::string_view name;
+        if (!params::get_str(p, "name", &name, error, true) || !check_name(rig.clips, name, 0, "clip", error))
+            return VF_ERR_INVALID_ARG;
+        if (rig.clips.size() >= model::kMaxClips) {
+            *error = std::format("a model has at most {} clips", model::kMaxClips);
+            return VF_ERR_INVALID_ARG;
+        }
+        c.name = name;
+        c.id = rig.next_clip_id++;
+        rig.clips.push_back(c);
+        show_clip(*d, c.id, 0);
+    } else {
+        *clip = c;
+        refresh_pose(*d, *clip);
+    }
+    write_clip(out, *d, c, false);
     return VF_OK;
 }
 
@@ -1063,6 +1141,12 @@ void register_rig_commands(VfEngine& e) {
          recorded<pose_set>},
         {"model.pose.reset", CmdKind::Command, kAi, "Puts bones (all by default) back to rest.",
          VF_OBJ(",\"bones\":" VF_LIST, ""), recorded<pose_reset>},
+        {"model.pose.mirror", CmdKind::Command, kAi,
+         "Reflects the shown pose left to right: each bone of `bones` (default: all, a flipped pose) takes "
+         "the "
+         "mirrored pose of its counterpart by name (left/right, or L/R as in arm.L, R_leg); a bone without "
+         "one mirrors itself. Key it with model.key.set.",
+         VF_OBJ(",\"bones\":" VF_LIST, ""), recorded<pose_mirror>},
         {"model.clip.list", CmdKind::Query, kAi, "Animation clips of the model.", VF_OBJ("", ""), clip_list},
         {"model.clip.get", CmdKind::Query, kAi, "One clip with all its keys (default: the shown one).",
          VF_OBJ(",\"clip\":" VF_ID, ""), clip_get},
@@ -1077,6 +1161,15 @@ void register_rig_commands(VfEngine& e) {
          VF_OBJ(",\"clip\":" VF_ID VF_CLIP, ""), recorded<clip_set>},
         {"model.clip.remove", CmdKind::Command, kAi, "Removes a clip.", VF_OBJ(",\"clip\":" VF_ID, ""),
          recorded<clip_remove>},
+        {"model.clip.mirror", CmdKind::Command, kAi,
+         "Replaces the keys of `bones` (default: all, a flipped clip) by the mirrored keys of their "
+         "counterparts (see model.pose.mirror), `offset` frames later; loops wrap around. Animate one leg, "
+         "then "
+         "{bones: [\"leg_r\"], offset: half the length} makes the other. `name`: into a new clip.",
+         VF_OBJ(",\"clip\":" VF_ID ",\"bones\":" VF_LIST
+                ",\"offset\":{\"type\":\"integer\",\"default\":0},\"name\":{\"type\":\"string\"}",
+                ""),
+         recorded<clip_mirror>},
         {"model.key.set", CmdKind::Command, kAi,
          "Adds or changes keys of a clip, all or none. A key of a bone: {bone, channel: "
          "location|rotation|scale, frame, value: [x, y, z], interp: constant|linear|smooth|bezier (to the "

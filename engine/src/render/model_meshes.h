@@ -67,7 +67,7 @@ class ModelMeshes {
     void update(const Gpu& gpu, model::Model* model, u32 doc, jobs::Pool& pool, u64 frame, u64 completed);
     // The same for any volumes; `doc` = 0 drops everything, a different key drops the cache.
     void update_sources(const Gpu& gpu, std::span<const MeshSource> sources, u32 doc, jobs::Pool& pool,
-                        u64 frame, u64 completed);
+                        u64 frame, u64 completed, const u64* glass = nullptr);
 
     // All bricks in a fixed order: by source, then by position.
     const std::vector<BrickDraw>& draws() const { return m_draws; }
@@ -109,6 +109,8 @@ class ModelMeshes {
     };
     std::vector<Job> m_jobs;
     std::vector<MeshSource> m_sources; // update(model): the parts as sources
+    std::vector<u64> m_glass;          // see-through colours (model::glass_mask)
+    u32 m_glass_version = 0;           // another set of them: every brick is meshed again
     std::vector<std::unique_ptr<mesh::BrickMesh>> m_results;
     std::vector<std::unique_ptr<mesh::Scratch>> m_scratch;
 };

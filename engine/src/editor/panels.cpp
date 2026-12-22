@@ -454,6 +454,9 @@ void Editor::palette(VfEngine& e) {
             m_edit_rgb[0] = pal[i].r / 255.0f;
             m_edit_rgb[1] = pal[i].g / 255.0f;
             m_edit_rgb[2] = pal[i].b / 255.0f;
+            m_edit_alpha = pal[i].a / 255.0f;
+            m_edit_roughness = pal[i].roughness;
+            m_edit_emission = pal[i].emission;
             open_editor = true;
         }
         ImGui::PopID();
@@ -484,10 +487,56 @@ void Editor::palette(VfEngine& e) {
             ImGui::Text("%s %u", tr("Colour"), m_edit_color);
             ImGui::ColorPicker3("##picker", m_edit_rgb, ImGuiColorEditFlags_NoSidePreview);
             // One history step per edit: applied when the picker is released.
-            if (ImGui::IsItemDeactivatedAfterEdit()) {
+            auto set = [&](const std::string& field) {
                 run(e, "model.palette.set",
-                    std::format("{{\"model\":{},\"entries\":[{{\"index\":{},\"color\":\"{}\"}}]}}", d->id,
-                                m_edit_color, hex(m_edit_rgb)));
+                    std::format("{{\"model\":{},\"entries\":[{{\"index\":{},{}}}]}}", d->id, m_edit_color,
+                                field));
+            };
+            auto set_color = [&] {
+                set(std::format("\"color\":\"{}{:02x}\"", hex(m_edit_rgb),
+                                static_cast<u32>(m_edit_alpha * 255.0f + 0.5f)));
+            };
+            if (ImGui::IsItemDeactivatedAfterEdit()) {
+                set_color();
+            }
+            constexpr const char* kMaterials[4] = {"Diffuse", "Metal", "Emissive", "Glass"};
+            const model::Material material = d->model.palette[m_edit_color].material;
+            const f32 width = ImGui::GetFontSize() * 9;
+            ImGui::SetNextItemWidth(width);
+            if (ImGui::BeginCombo(tr("Material"), tr(kMaterials[static_cast<usize>(material)]))) {
+                for (usize i = 0; i < 4; ++i) {
+                    const auto m = static_cast<model::Material>(i);
+                    if (ImGui::Selectable(tr(kMaterials[i]), m == material) && m != material) {
+                        // A glow of 0 would look like plain paint.
+                        const bool light = m == model::Material::Emissive && m_edit_emission <= 0;
+                        m_edit_emission = light ? 2.0f : m_edit_emission;
+                        set(std::format("\"material\":\"{}\"{}", model::material_name(m),
+                                        light ? ",\"emission\":2" : ""));
+                    }
+                }
+                ImGui::EndCombo();
+            }
+            tip(tr("Studio and Sun show materials: metal, glass, glow"), Action::CycleShading,
+                "model.palette.set");
+            ImGui::SetNextItemWidth(width);
+            ImGui::SliderFloat(tr("Roughness"), &m_edit_roughness, 0, 1, "%.2f",
+                               ImGuiSliderFlags_AlwaysClamp);
+            if (ImGui::IsItemDeactivatedAfterEdit()) {
+                set(std::format("\"roughness\":{:.3f}", m_edit_roughness));
+            }
+            if (material == model::Material::Emissive) {
+                ImGui::SetNextItemWidth(width);
+                ImGui::SliderFloat(tr("Glow##strength"), &m_edit_emission, 0, 10, "%.1f",
+                                   ImGuiSliderFlags_AlwaysClamp);
+                if (ImGui::IsItemDeactivatedAfterEdit()) {
+                    set(std::format("\"emission\":{:.2f}", m_edit_emission));
+                }
+            } else if (material == model::Material::Glass) {
+                ImGui::SetNextItemWidth(width);
+                ImGui::SliderFloat(tr("Opacity"), &m_edit_alpha, 0, 1, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+                if (ImGui::IsItemDeactivatedAfterEdit()) {
+                    set_color();
+                }
             }
         }
         ImGui::EndPopup();

@@ -39,6 +39,7 @@ constexpr ActionInfo kActions[] = {
     {"edit.repeat", "Repeat Last", G, "", {k(Key::R, kModShift), kNone}},
     {"view.toggle_mode", "Switch Edit / Object Mode", G, "", {k(Key::Tab), kNone}},
     {"view.xray", "X-Ray", G, "view.options", {k(Key::Z, kModAlt), kNone}},
+    {"view.shading", "Next Shading", G, "view.options", {k(Key::Z, kModShift), kNone}},
     {"view.pose_mode", "Pose Mode", G, "view.timeline", {k(Key::Tab, kModCtrl), kNone}},
     {"view.local", "Local View", G, "view.options", {k(Key::Slash), kNone}},
 
@@ -100,6 +101,7 @@ constexpr ActionInfo kActions[] = {
     {"pose.select_none", "Select No Bones", P, "", {k(Key::A, kModAlt), kNone}},
     {"pose.insert_key", "Insert Key", P, "model.key.set", {k(Key::I), kNone}},
     {"pose.reset", "Reset Pose", P, "model.pose.reset", {k(Key::R, kModAlt), kNone}},
+    {"pose.mirror", "Mirror Pose", P, "model.pose.mirror", {k(Key::M, kModCtrl), kNone}},
     {"pose.play", "Play / Stop", P, "view.timeline", {k(Key::Space), kNone}},
     {"pose.next_frame", "Next Frame", P, "view.timeline", {k(Key::Right), kNone}},
     {"pose.previous_frame", "Previous Frame", P, "view.timeline", {k(Key::Left), kNone}},

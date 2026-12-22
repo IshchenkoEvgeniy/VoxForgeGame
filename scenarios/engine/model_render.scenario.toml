@@ -1,0 +1,118 @@
+description = "Phase 3 E5: materials and light, pictures, sprite sheets and GIFs in files, icons of a folder, overlap check, mirrored poses and clips"
+
+[setup]
+commands = [
+    { cmd = "model.new", args = { name = "lamp" } },
+    { cmd = "model.palette.set", args = { entries = [
+        { color = "#c0c4d0", name = "m_steel", material = "metal", roughness = 0.2 },
+        { color = "#ffb040", name = "m_flame", material = "emissive", emission = 4 },
+        { color = "#90d0ff60", name = "m_pane", material = "glass", roughness = 0.1 },
+    ] } },
+    { cmd = "model.fill_box", args = { min = [-6, 0, -6], max = [5, 1, 5], color = "m_steel" } },
+    { cmd = "model.fill_box", args = { min = [-5, 2, -5], max = [4, 11, 4], color = "m_pane" } },
+    { cmd = "model.fill_box", args = { min = [-2, 2, -2], max = [1, 7, 1], color = "m_flame" } },
+    { cmd = "model.part.add", args = { name = "arm_l" } },
+    { cmd = "model.fill_box", args = { part = "arm_l", min = [6, 4, 0], max = [12, 5, 1], color = "m_steel" } },
+    { cmd = "model.part.add", args = { name = "arm_r" } },
+    { cmd = "model.fill_box", args = { part = "arm_r", min = [-13, 4, 0], max = [-7, 5, 1], color = "m_steel" } },
+    { cmd = "model.bone.add", args = { name = "arm.L", head = [6, 5, 1], tail = [12, 5, 1], parts = ["arm_l"] } },
+    { cmd = "model.bone.add", args = { name = "arm.R", head = [-6, 5, 1], tail = [-12, 5, 1], parts = ["arm_r"] } },
+    { cmd = "model.clip.add", args = { name = "wave", length = 12, fps = 12 } },
+    { cmd = "model.key.set", args = { keys = [
+        { bone = "arm.L", channel = "rotation", frame = 0, value = [0, 0, 0] },
+        { bone = "arm.L", channel = "rotation", frame = 6, value = [10, 20, 60] },
+        { bone = "arm.L", channel = "rotation", frame = 12, value = [0, 0, 0] },
+    ] } },
+]
+
+[options]
+requires = ["gpu"] # skipped on machines without a Vulkan 1.3 GPU
+
+# The other arm: the same keys, reflected, half a cycle later.
+[[step]]
+cmd = "model.clip.mirror"
+args = { bones = ["arm.R"], offset = 6 }
+
+[[step]]
+cmd = "view.timeline"
+args = { clip = "wave", frame = 0 }
+
+[[step]]
+cmd = "model.pose.get"
+expect = { bones = [{ bone = "arm.R", rotation = [10, -20, -60] }] }
+
+[[step]]
+cmd = "model.pose.mirror"
+expect = { bones = [{ bone = "arm.L", rotation = [10, 20, 60] }] }
+
+[[step]]
+cmd = "view.options"
+args = { shading = "studio", glow = false }
+expect = { shading = "studio", glow = false, shadows = true }
+
+[[step]]
+cmd = "view.options"
+args = { sun = [45, 120] }
+expect_error = "pitch 0..90"
+
+[[step]]
+cmd = "view.render"
+args = { path = "target/vf-scenario-out/lamp.png", width = 200, transparent = true }
+expect = { width = 200, height = 200, shots = 1, bytes_min = 2000 }
+
+[[step]]
+cmd = "view.render"
+args = { path = "target/vf-scenario-out/lamp_sheet.png", width = 64, clip = "wave", frames = 6, views = 4, shading = "sun" }
+expect = { width = 384, height = 256, columns = 6, rows = 4, shots = 24 }
+
+[[step]]
+cmd = "view.render"
+args = { path = "target/vf-scenario-out/lamp_wave.gif", width = 96, clip = "wave" }
+expect = { shots = 12, bytes_min = 2000 }
+
+[[step]]
+cmd = "view.render"
+args = { path = "target/vf-scenario-out/lamp_turn.gif", width = 96, frames = 16 }
+expect = { shots = 16, bytes_min = 2000 }
+
+[[step]]
+cmd = "view.render"
+args = { path = "target/vf-scenario-out/lamp_turn.png", turntable = true }
+expect_error = "turntable and fps are for .gif"
+
+[[step]]
+cmd = "view.render"
+args = { path = "target/vf-scenario-out/lamp.png", width = 4096, views = 64 }
+expect_error = "the limit is"
+
+# Icons of a folder.
+[[step]]
+cmd = "model.save"
+args = { path = "target/vf-scenario-out/icons_in/lamp.vfmodel.toml" }
+
+[[step]]
+cmd = "model.icons"
+args = { folder = "target/vf-scenario-out/icons_in", out = "target/vf-scenario-out/icons_out", size = 64 }
+expect = { count = 1, failed = [], size = 64 }
+
+[[step]]
+cmd = "model.icons"
+args = { folder = "scenarios/engine" }
+expect_error = "no .vfmodel.toml files"
+
+# Parts in the same visible voxels.
+[[step]]
+cmd = "model.check"
+expect = { ok = true, overlaps = [] }
+
+[[step]]
+cmd = "model.part.add"
+args = { name = "stripe" }
+
+[[step]]
+cmd = "model.fill_box"
+args = { part = "stripe", min = [-6, 0, 5], max = [5, 0, 5], color = "m_flame" }
+
+[[step]]
+cmd = "model.check"
+expect = { ok = false, overlaps = [{ parts = ["body", "stripe"], voxels = 12, sample = [-6, 0, 5] }] }

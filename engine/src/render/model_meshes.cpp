@@ -22,6 +22,7 @@ struct MeshCtx {
     std::unique_ptr<mesh::BrickMesh>* results;
     std::unique_ptr<mesh::Scratch>* scratch;
     u32 grain;
+    const u64* glass;
 };
 
 } // namespace
@@ -92,16 +93,22 @@ void ModelMeshes::update(const Gpu& gpu, model::Model* model, u32 doc, jobs::Poo
                          u64 completed) {
     m_sources.clear();
     if (model) {
+        std::vector<u64> glass = model::glass_mask(*model);
+        if (glass != m_glass) {
+            m_glass = std::move(glass);
+            ++m_glass_version;
+        }
         for (model::Part& part : model->parts) {
-            m_sources.push_back(
-                {part.id, &part.shown(), part.offset, part.visible, &part.shown() == &part.volume ? 0u : 1u});
+            m_sources.push_back({part.id, &part.shown(), part.offset, part.visible,
+                                 (&part.shown() == &part.volume ? 0u : 1u) | m_glass_version << 1});
         }
     }
-    update_sources(gpu, m_sources, model ? doc : 0, pool, frame, completed);
+    update_sources(gpu, m_sources, model ? doc : 0, pool, frame, completed,
+                   m_glass.empty() ? nullptr : m_glass.data());
 }
 
 void ModelMeshes::update_sources(const Gpu& gpu, std::span<const MeshSource> sources, u32 doc,
-                                 jobs::Pool& pool, u64 frame, u64 completed) {
+                                 jobs::Pool& pool, u64 frame, u64 completed, const u64* glass) {
     const u64 t0 = platform::now_ns();
     m_alloc.release_until(completed);
     for (usize i = 0; i < m_retired.size();) {
@@ -194,7 +201,7 @@ void ModelMeshes::update_sources(const Gpu& gpu, std::span<const MeshSource> sou
         while (m_scratch.size() < (count + grain - 1) / grain) {
             m_scratch.push_back(std::make_unique<mesh::Scratch>());
         }
-        MeshCtx ctx{&m_jobs, m_results.data(), m_scratch.data(), grain};
+        MeshCtx ctx{&m_jobs, m_results.data(), m_scratch.data(), grain, glass};
         pool.parallel_for(
             count, grain,
             [](u32 begin, u32 end, void* user) {
@@ -203,7 +210,7 @@ void ModelMeshes::update_sources(const Gpu& gpu, std::span<const MeshSource> sou
                 mesh::Scratch* s = c.scratch[begin / c.grain].get();
                 for (u32 i = begin; i < end; ++i) {
                     mesh::gather(*jobs[i].volume, jobs[i].brick, s);
-                    mesh::mesh_brick(s, c.results[i].get());
+                    mesh::mesh_brick(s, c.results[i].get(), c.glass);
                 }
             },
             &ctx);

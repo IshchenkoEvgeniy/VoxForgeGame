@@ -21,6 +21,8 @@ struct HostBuffer {
     // readback: memory the CPU reads fast (cached), for GPU -> CPU copies.
     bool create(const Gpu& gpu, usize bytes, VkBufferUsageFlags usage, std::string* error,
                 bool readback = false);
+    // GPU memory the CPU never touches (mapped stays null).
+    bool create_device(const Gpu& gpu, usize bytes, VkBufferUsageFlags usage, std::string* error);
     void invalidate(const Gpu& gpu) const; // before CPU reads of a readback buffer
     void destroy(const Gpu& gpu);
     // After CPU writes: makes [offset, offset + bytes) visible to the GPU (no-op if coherent).

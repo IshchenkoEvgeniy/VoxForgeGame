@@ -4,6 +4,7 @@
 #include "model/image.h"
 #include "model/rig.h"
 #include "render/camera.h"
+#include "render/lighting.h"
 #include "render/math3d.h"
 
 #include <string>
@@ -14,11 +15,13 @@ namespace vf::platform {
 struct WindowEvents;
 }
 namespace vf::model {
+struct Model;
 struct Part;
-}
+} // namespace vf::model
 namespace vf::render {
+struct PartInstance;
 struct Scene;
-}
+} // namespace vf::render
 
 // Viewport of the model editor (chapter 11, "Вьюпорт"): camera, overlays and clipping of the view
 // of the active model. Shared by the window and offscreen rendering (view.screenshot), so
@@ -31,7 +34,8 @@ struct ViewState {
     bool ao = true;
     bool selection = true; // tint the selected voxels
     bool xray = false;     // the model see-through (Alt+Z)
-    bool clip = false;     // show only clip_box (MagicaVoxel-style section)
+    render::Lighting light;
+    bool clip = false; // show only clip_box (MagicaVoxel-style section)
     IBox clip_box{};
     bool pose = false;    // show the pose of the document (Pose mode), not the parts at rest
     bool playing = false; // the shown clip runs (real time: the view only, never the simulation)
@@ -81,6 +85,10 @@ struct ViewportHit {
     f32 t = 0;
     const model::Part* part = nullptr;
 };
+
+// The visible parts of a model: at rest (pose nullptr), or posed at a frame of the clip.
+void model_instances(const model::Model& m, const model::Pose* pose, const model::Clip* clip, f32 frame,
+                     std::vector<render::PartInstance>* out);
 
 // The size of the 3D view: the editor's view rectangle, the window, or 1280x720 headless.
 void viewport_size(const VfEngine& e, u32* width, u32* height);

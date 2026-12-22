@@ -215,6 +215,12 @@ void Editor::do_action(VfEngine& e, Action a, const platform::WindowEvents& ev) 
     case Action::ToggleXRay:
         run(e, "view.options", std::format("{{\"xray\":{}}}", e.view.xray ? "false" : "true"));
         break;
+    case Action::CycleShading: {
+        constexpr const char* kNext[3] = {"studio", "sun", "solid"};
+        run(e, "view.options",
+            std::format("{{\"shading\":\"{}\"}}", kNext[static_cast<usize>(e.view.light.shading)]));
+        break;
+    }
     case Action::ToolPencil:
     case Action::ToolEraser:
     case Action::ToolPaint:
@@ -369,6 +375,9 @@ void Editor::do_action(VfEngine& e, Action a, const platform::WindowEvents& ev) 
         break;
     case Action::ResetPose:
         reset_pose(e);
+        break;
+    case Action::MirrorPose:
+        mirror_pose(e);
         break;
     case Action::PlayStop:
         toggle_play(e);

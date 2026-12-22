@@ -142,6 +142,18 @@ struct Pose {
     friend bool operator==(const Pose&, const Pose&) = default;
 };
 
+// ---- left and right ----
+
+// The bone of the other side by name: left/right, or L/R set off by . _ - or a space ("arm.L",
+// "R_leg"), upper or lower case. A bone without one is its own counterpart (spine, head).
+u32 counterpart(const Rig& rig, u32 bone);
+BonePose mirrored(const BonePose& p, u32 bone); // reflected left to right (across x)
+// Every bone of `bones` (empty: all) takes the reflected pose of its counterpart.
+Pose mirror_pose(const Rig& rig, const Pose& pose, const std::vector<u32>& bones);
+// The same for the keys of a clip, `offset` frames later (a loop wraps around; half its length gives
+// the other leg of a walk). Visibility and events stay.
+Clip mirror_clip(const Rig& rig, const Clip& clip, const std::vector<u32>& bones, i32 offset);
+
 // p' = m * (p, 1): rows.
 struct Affine {
     f32 m[3][4] = {{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}};

@@ -422,6 +422,24 @@ struct EditorTestAccess {
         keys({Key::X, Key::D4, Key::Enter});
         VF_CHECK(t, near(d.pose.get(2).location, {0, 3 - 2, 0}));
 
+        // Mirror: the arm has no other side, so it reflects itself; pose and key are one step.
+        ed.run(e, "model.pose.set",
+               "{\"bones\":[{\"bone\":2,\"location\":[1,2,3],\"rotation\":[10,20,30]}]}");
+        ed.select_bone(e, 2, false);
+        ed.m_auto_key = true;
+        const usize before_mirror = d.history.position();
+        ed.do_action(e, Action::MirrorPose, events(0, 0));
+        VF_CHECK(t, near(d.pose.get(2).location, {-1, 2, 3}) && near(d.pose.get(2).rotation, {10, -20, -30}));
+        VF_CHECK(t, near(c.find_track(2, Channel::Rotation)->keys[0].value, {10, -20, -30}));
+        VF_CHECK(t, d.history.position() == before_mirror + 1);
+        ed.m_auto_key = false;
+        // Shading goes round: solid, studio, sun.
+        for (const render::Shading want :
+             {render::Shading::Studio, render::Shading::Sun, render::Shading::Solid}) {
+            ed.do_action(e, Action::CycleShading, events(0, 0));
+            VF_CHECK(t, e.view.light.shading == want);
+        }
+
         // A click selects the bone, or the part's bone; leaving the mode puts the parts at rest.
         ed.run(e, "model.pose.reset", "{}");
         const ViewProjector proj = viewport_projector(e, 800, 600);

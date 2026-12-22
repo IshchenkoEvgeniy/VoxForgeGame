@@ -257,4 +257,15 @@ u64 Model::hash() const {
     return h;
 }
 
+std::vector<u64> glass_mask(const Model& m) {
+    std::vector<u64> mask;
+    for (usize i = 1; i < m.palette.size(); ++i) {
+        if (m.palette[i].material == Material::Glass) {
+            mask.resize(1024);
+            mask[i >> 6] |= u64{1} << (i & 63);
+        }
+    }
+    return mask;
+}
+
 } // namespace vf::model

@@ -51,14 +51,17 @@ struct BrickMesh {
 // Scratch memory of the mesher: one per thread, reused (no allocations once warm).
 struct Scratch {
     u16 voxels[kPaddedVolume];
-    u16 brick[32 * 32 * 32];     // decoded centre brick
-    u64 rows[kPadded * kPadded]; // [y][z]: opacity bits over x
-    u32 planes[32 * 32];         // [layer][v]: bits over u, for one face direction
+    u16 brick[32 * 32 * 32];      // decoded centre brick
+    u64 rows[kPadded * kPadded];  // [y][z]: opacity bits over x
+    u32 planes[32 * 32];          // [layer][v]: bits over u, for one face direction
+    u64 solid[kPadded * kPadded]; // like rows, without the see-through voxels
 };
 
 // Copies the brick at brick coordinates `brick` and its 1-voxel border into scratch.voxels.
 void gather(const voxel::Volume& volume, IVec3 brick, Scratch* scratch);
-// Meshes scratch.voxels into `out` (quads cleared first).
-void mesh_brick(Scratch* scratch, BrickMesh* out);
+// Meshes scratch.voxels into `out` (quads cleared first). `glass`: bit per voxel value (65536 bits),
+// set = see-through: what stands behind glass keeps its faces, glass has none towards any voxel,
+// and it casts no AO. nullptr: everything is opaque.
+void mesh_brick(Scratch* scratch, BrickMesh* out, const u64* glass = nullptr);
 
 } // namespace vf::mesh

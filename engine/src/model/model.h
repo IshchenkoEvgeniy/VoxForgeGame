@@ -115,5 +115,7 @@ struct Model {
 // "#rrggbb" or "#rrggbbaa".
 bool parse_hex_color(std::string_view s, u8* r, u8* g, u8* b, u8* a);
 std::string format_hex_color(const PaletteEntry& e);
+// Bit per palette index (65536 bits), set for glass; empty if the palette has none.
+std::vector<u64> glass_mask(const Model& m);
 
 } // namespace vf::model

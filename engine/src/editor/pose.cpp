@@ -213,6 +213,32 @@ void Editor::reset_pose(VfEngine& e) {
                     : std::format("{{\"model\":{},\"bones\":[{}]}}", d->id, ids));
 }
 
+// The selected bones take the mirrored pose of the other side; without a selection the pose is flipped.
+void Editor::mirror_pose(VfEngine& e) {
+    const model::Document* d = e.models.active();
+    if (!d || d->model.rig.bones.empty()) {
+        return;
+    }
+    std::string ids;
+    for (const u32 id : selected_bones(e)) {
+        ids += std::format("{}{}", ids.empty() ? "" : ",", id);
+    }
+    // The pose and its keys are one undo step.
+    const u32 doc = d->id;
+    const bool group =
+        m_auto_key && run(e, "model.history.begin_group",
+                          std::format("{{\"model\":{},\"label\":\"model.pose.mirror\"}}", doc));
+    if (run(e, "model.pose.mirror",
+            ids.empty() ? std::format("{{\"model\":{}}}", doc)
+                        : std::format("{{\"model\":{},\"bones\":[{}]}}", doc, ids)) &&
+        m_auto_key) {
+        insert_keys(e, 7);
+    }
+    if (group) {
+        run(e, "model.history.end_group", std::format("{{\"model\":{}}}", doc));
+    }
+}
+
 // ---- modal transforms ----
 
 void Editor::begin_pose_modal(VfEngine& e, u8 kind, const platform::WindowEvents& ev) {
@@ -561,6 +587,12 @@ void Editor::pose_panel(VfEngine& e) {
         reset_pose(e);
     }
     tip(tr("The selected bones (or all) go back to rest"), Action::ResetPose, "model.pose.reset");
+    ImGui::SameLine();
+    if (ImGui::Button(tr("Mirror Pose"))) {
+        mirror_pose(e);
+    }
+    tip(tr("The selected bones take the mirrored pose of the other side (arm.L and arm.R)"),
+        Action::MirrorPose, "model.pose.mirror");
 
     b = d->model.rig.find_bone(id);
     ImGui::SeparatorText(tr("Bone at Rest"));

@@ -78,11 +78,11 @@ boolean, hollow, thicken, smooth, noise, twist, bend, taper, recolor: правк
 следующая версия `robot_001`), `model.recover` (копия, например автосейв, вместо оригинала), `.vox` через
 `model.import/export` (там же `.glb/.gltf/.obj`: экспорт сетки и вокселизация чужой модели — `resolution` или `voxel_size`, `fill`, `split`, `colors`), лепка `model.sculpt` (draw, clay, smooth, flatten, inflate, grab, pinch, crease), скелет и анимация (ADR-049) `model.bone.list/add/set/remove`, `model.pose.get/set/reset`,
 `model.clip.list/get/add/set/remove`, `model.key.set/remove/move`, привязка части `model.part.set {bone, pivot}`,
-картинки-образцы `model.reference.*`, показ кадра `view.timeline`, 3D-курсор `view.cursor`; генераторы `model.lathe/tube/image/gradient/color_noise`, рецепты `model.recipe.run/record`.
+зеркало `model.pose.mirror`, `model.clip.mirror`, проверка `model.check` (мерцающие перекрытия частей), картинки-образцы `model.reference.*`, показ кадра `view.timeline`, 3D-курсор `view.cursor`; генераторы `model.lathe/tube/image/gradient/color_noise`, рецепты `model.recipe.run/record`.
 Источник правок: клиент RPC называет себя `rpc.auth {client}` → его команды идут как `ai:<имя>` в журнале и истории
 (`vf-mcp` — по имени MCP-клиента, `vfctl --client <имя>` или `VF_CLIENT`, сценарий — `[setup] client`).
 Вьюпорт и редактор (фаза 3, E1–E2): `vfhost --editor [file]` — окно редактора с панелями (ImGui) и моделью; `view.camera`,
-`view.options` (сетка, AO, X-Ray), `view.clip` (секущий бокс, срез по слою), `view.pick` (воксель под пикселем),
+`view.options` (сетка, AO, X-Ray, `shading`: solid, studio, sun — материалы, тени, свечение), `view.render` (PNG, спрайт-лист, GIF клипа или облёта), `model.icons` (иконки папки моделей), `view.clip` (секущий бокс, срез по слою), `view.pick` (воксель под пикселем),
 `view.screenshot` (PNG, в том числе headless и `turntable4` — 4 ракурса; `window: true` — окно редактора
 вместе с интерфейсом, как его видит человек), `gpu.info`. Интерфейс редактора меняет модели только командами
 (источник `user`), поэтому всё, что сделал человек, видно в журнале и истории. Горячие клавиши редактора —

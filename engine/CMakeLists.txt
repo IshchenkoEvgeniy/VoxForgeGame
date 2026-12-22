@@ -79,6 +79,9 @@ add_library(vfengine_lib STATIC
     src/command/builtin_modifier.cpp
     src/command/builtin_generate.cpp
     src/command/builtin_rig.cpp
+    src/command/builtin_render.cpp
+    src/model/check.cpp
+    src/render/gif.cpp
     src/command/builtin_view.cpp
     src/command/builtin_world.cpp
     src/command/commands.cpp
@@ -92,7 +95,7 @@ target_include_directories(vfengine_lib
 )
 target_compile_definitions(vfengine_lib PUBLIC VF_ENGINE_BUILD WIN32_LEAN_AND_MEAN NOMINMAX)
 target_link_libraries(vfengine_lib PUBLIC SDL3::SDL3-static Tracy::TracyClient yyjson vf_flecs vf_zstd vf_tomlpp vf_vulkan vf_stb vf_cgltf vf_imgui)
-vf_add_shaders(vfengine_lib DIR ${CMAKE_CURRENT_SOURCE_DIR}/shaders SOURCES background.slang model.slang grid.slang reference.slang imgui.slang)
+vf_add_shaders(vfengine_lib DIR ${CMAKE_CURRENT_SOURCE_DIR}/shaders SOURCES background.slang model.slang grid.slang reference.slang glow.slang blur.slang imgui.slang)
 vf_embed_binary(vfengine_lib NAME noto_sans FILE ${VF_FONT_NOTO_SANS} NAMESPACE vf::fonts)
 vf_set_compile_options(vfengine_lib)
 
@@ -105,7 +108,7 @@ vf_set_compile_options(vfengine)
 add_executable(vf_engine_tests tests/engine_tests.cpp tests/ecs_tests.cpp tests/systems_tests.cpp tests/jobs_tests.cpp
     tests/events_tests.cpp tests/voxel_tests.cpp tests/model_tests.cpp tests/file_tests.cpp tests/mesh_tests.cpp
     tests/ui_tests.cpp tests/world_tests.cpp tests/world_edit_tests.cpp tests/world_save_tests.cpp
-    tests/worldgen_tests.cpp tests/modifier_tests.cpp tests/generate_tests.cpp tests/mesh_file_tests.cpp tests/rig_tests.cpp)
+    tests/worldgen_tests.cpp tests/modifier_tests.cpp tests/generate_tests.cpp tests/mesh_file_tests.cpp tests/rig_tests.cpp tests/render_tests.cpp)
 target_link_libraries(vf_engine_tests PRIVATE vfengine_lib)
 vf_set_compile_options(vf_engine_tests)
 

@@ -75,3 +75,26 @@ FsOut fs_main(VsOut i) {
     r.depth = clip.z / clip.w;
     return r;
 }
+
+// The floor under a lit model: only its shadow (phase 3 E5).
+[shader("fragment")]
+FsOut fs_floor(VsOut i) {
+    FrameData f = *push.frame;
+    const float4 a = mul(f.inv_view_proj, float4(i.ndc, 1.0, 1.0));
+    const float4 b = mul(f.inv_view_proj, float4(i.ndc, 0.0, 1.0));
+    const float3 o = a.xyz / a.w, d = b.xyz / b.w - o;
+    const float t = -o.y / d.y;
+    if (d.y > -1e-6 || t < 0.0 || t > 1.0) {
+        discard;
+    }
+    const float3 p = o + d * t;
+    const float dark = 1.0 - key_light_visible(f, p, float3(0, 1, 0));
+    if (dark < 0.004) {
+        discard;
+    }
+    const float4 clip = mul(f.view_proj, float4(p, 1.0));
+    FsOut r;
+    r.color = float4(0.0, 0.0, 0.0, dark * 0.45);
+    r.depth = clip.z / clip.w;
+    return r;
+}

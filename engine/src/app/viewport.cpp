@@ -117,6 +117,28 @@ bool viewport_shows(const VfEngine& e, u32 part) {
            std::find(e.view.local.begin(), e.view.local.end(), part) != e.view.local.end();
 }
 
+void model_instances(const model::Model& m, const model::Pose* pose, const model::Clip* clip, f32 frame,
+                     std::vector<render::PartInstance>* out) {
+    std::vector<model::Affine> bones;
+    if (pose) {
+        model::bone_matrices(m.rig, *pose, &bones);
+    }
+    for (const model::Part& p : m.parts) {
+        if (!model::part_visible(p, clip, frame)) {
+            continue;
+        }
+        render::PartInstance in;
+        in.part = p.id;
+        const u32 bone = pose ? model::part_bone(m, p) : 0;
+        for (usize i = 0; bone != 0 && i < bones.size(); ++i) {
+            if (m.rig.bones[i].id == bone) {
+                in.transform = bones[i];
+            }
+        }
+        out->push_back(in);
+    }
+}
+
 void viewport_play(VfEngine& e, bool play) {
     const model::Document* d = e.models.active();
     const model::Clip* c = d ? d->model.rig.find_clip(d->clip) : nullptr;
@@ -144,32 +166,18 @@ void advance_clip(VfEngine& e, model::Document& d) {
     }
 }
 
-// The visible parts of one frame of the clip.
+// What the viewport shows of one frame of the clip.
 void add_instances(const VfEngine& e, const model::Document& d, const model::Pose& pose, f32 frame,
                    const f32* ghost, std::vector<render::PartInstance>* out) {
-    const model::Rig& rig = d.model.rig;
-    const model::Clip* clip = e.view.pose ? rig.find_clip(d.clip) : nullptr;
-    std::vector<model::Affine> bones;
-    if (e.view.pose) {
-        model::bone_matrices(rig, pose, &bones);
-    }
-    for (const model::Part& p : d.model.parts) {
-        if (!viewport_shows(e, p.id) || !model::part_visible(p, clip, frame)) {
-            continue;
-        }
-        render::PartInstance in;
-        in.part = p.id;
-        const u32 bone = e.view.pose ? model::part_bone(d.model, p) : 0;
-        for (usize i = 0; bone != 0 && i < bones.size(); ++i) {
-            if (rig.bones[i].id == bone) {
-                in.transform = bones[i];
-            }
-        }
-        if (ghost) {
-            in.ghost = true;
-            std::copy(ghost, ghost + 4, in.tint);
-        }
-        out->push_back(in);
+    const usize first = out->size();
+    model_instances(d.model, e.view.pose ? &pose : nullptr,
+                    e.view.pose ? d.model.rig.find_clip(d.clip) : nullptr, frame, out);
+    out->erase(std::remove_if(out->begin() + static_cast<std::ptrdiff_t>(first), out->end(),
+                              [&](const render::PartInstance& in) { return !viewport_shows(e, in.part); }),
+               out->end());
+    for (usize i = first; ghost && i < out->size(); ++i) {
+        (*out)[i].ghost = true;
+        std::copy(ghost, ghost + 4, (*out)[i].tint);
     }
 }
 
@@ -320,6 +328,7 @@ render::Scene viewport_scene(VfEngine& e, bool evaluate) {
     s.grid = e.view.grid;
     s.ao = e.view.ao;
     s.xray = e.view.xray;
+    s.light = e.view.light;
     s.clip = e.view.clip;
     s.clip_min = e.view.clip_box.min;
     s.clip_max = e.view.clip_box.max;

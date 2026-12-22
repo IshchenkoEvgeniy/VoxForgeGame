@@ -25,14 +25,15 @@ struct Quad {
     u16 color;
 };
 
-void part_quads(const Part& part, mesh::Scratch* scratch, std::vector<Quad>* out) {
+void part_quads(const Part& part, const std::vector<u64>& glass, mesh::Scratch* scratch,
+                std::vector<Quad>* out) {
     constexpr IVec3 kUnit[3] = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
     auto scaled = [](IVec3 v, i32 k) { return IVec3{v.x * k, v.y * k, v.z * k}; };
     mesh::BrickMesh bm;
     const voxel::Volume& volume = part.shown();
     for (const IVec3 brick : volume.sorted_bricks()) {
         mesh::gather(volume, brick, scratch);
-        mesh::mesh_brick(scratch, &bm);
+        mesh::mesh_brick(scratch, &bm, glass.empty() ? nullptr : glass.data());
         for (const mesh::Quad& q : bm.quads) {
             const u32 face = q.a >> 25 & 7, axis = face / 2;
             const IVec3 local{static_cast<i32>(q.a & 31), static_cast<i32>(q.a >> 5 & 31),
@@ -158,12 +159,13 @@ bool export_gltf(const Model& m, bool binary, std::string* out, MeshStats* stats
     const usize n = m.parts.size();
     std::vector<std::vector<Quad>> quads(n);
     auto scratch = std::make_unique<mesh::Scratch>();
+    const std::vector<u64> glass = glass_mask(m);
     *stats = {};
     std::vector<u8> switched(n);
     for (usize i = 0; i < n; ++i) {
         switched[i] = animated_visibility(m, m.parts[i].id);
         if (m.parts[i].visible || switched[i]) {
-            part_quads(m.parts[i], scratch.get(), &quads[i]);
+            part_quads(m.parts[i], glass, scratch.get(), &quads[i]);
             stats->quads += quads[i].size();
             stats->parts += !quads[i].empty();
             if (stats->quads > kMaxQuads) {
@@ -798,6 +800,7 @@ bool export_obj(const Model& m, std::string_view mtl_name, std::string* obj, std
                 MeshStats* stats, std::string* error) {
     *stats = {};
     auto scratch = std::make_unique<mesh::Scratch>();
+    const std::vector<u64> glass = glass_mask(m);
     std::vector<u8> used(m.palette.size());
     // Names go into a line-based format: no spaces or line breaks.
     auto clean = [](std::string_view s) {
@@ -817,7 +820,7 @@ bool export_obj(const Model& m, std::string_view mtl_name, std::string* obj, std
     for (const Part& part : m.parts) {
         std::vector<Quad> list;
         if (part.visible) {
-            part_quads(part, scratch.get(), &list);
+            part_quads(part, glass, scratch.get(), &list);
         }
         if (list.empty()) {
             continue;

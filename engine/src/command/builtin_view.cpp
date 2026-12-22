@@ -4,6 +4,7 @@
 #include "app/viewport.h"
 #include "command/commands.h"
 #include "command/params.h"
+#include "command/view_common.h"
 #include "editor/editor.h"
 #include "model/model.h"
 #include "platform/platform.h"
@@ -21,6 +22,8 @@
 namespace vf {
 namespace {
 
+using viewcmd::get_renderer;
+
 #if defined(VF_DEV)
 constexpr bool kValidation = true;
 #else
@@ -29,26 +32,6 @@ constexpr bool kValidation = false;
 
 constexpr f32 kPi = 3.14159265358979f;
 constexpr f32 kDeg = kPi / 180.0f;
-
-// The renderer: the window's, or (headless) an offscreen one created on first use.
-render::Renderer* get_renderer(VfEngine& e, std::string* error) {
-    if (e.renderer && e.renderer->ready()) {
-        return e.renderer;
-    }
-    if (!e.renderer) {
-        e.renderer = new render::Renderer();
-        std::string why;
-        if (!e.renderer->init_offscreen(&e.jobs, kValidation, &why)) {
-            delete e.renderer;
-            e.renderer = nullptr;
-            *error = std::format("no GPU for rendering: {}", why);
-            return nullptr;
-        }
-        return e.renderer;
-    }
-    *error = "the renderer failed to start (see the log)";
-    return nullptr;
-}
 
 // Viewport size: the window's, or the default window size when headless.
 bool get_number(yyjson_val* p, const char* key, f64 lo, f64 hi, f64* out, bool* given, std::string* error) {
@@ -220,12 +203,14 @@ VfResult view_camera(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* e
 // ---- view.options / view.clip ----
 
 VfResult view_options(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* error) {
-    if (!params::check_keys(p, {"grid", "ao", "xray", "selection", "local"}, error))
+    if (!params::check_keys(
+            p, {"grid", "ao", "xray", "selection", "local", "shading", "sun", "shadows", "glow"}, error))
         return VF_ERR_INVALID_ARG;
     if (!params::get_bool(p, "grid", e.view.grid, &e.view.grid, error) ||
         !params::get_bool(p, "ao", e.view.ao, &e.view.ao, error) ||
         !params::get_bool(p, "xray", e.view.xray, &e.view.xray, error) ||
-        !params::get_bool(p, "selection", e.view.selection, &e.view.selection, error))
+        !params::get_bool(p, "selection", e.view.selection, &e.view.selection, error) ||
+        !viewcmd::get_lighting(p, &e.view.light, error))
         return VF_ERR_INVALID_ARG;
     if (yyjson_val* v = params::get(p, "local")) {
         std::vector<u32> parts;
@@ -259,6 +244,17 @@ VfResult view_options(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* 
     out.boolean(e.view.xray);
     out.key("selection");
     out.boolean(e.view.selection);
+    out.key("shading");
+    out.string(viewcmd::shading_name(e.view.light.shading));
+    out.key("sun");
+    out.begin_array();
+    out.f64(std::round(static_cast<f64>(e.view.light.sun_yaw / kDeg) * 10.0) / 10.0);
+    out.f64(std::round(static_cast<f64>(e.view.light.sun_pitch / kDeg) * 10.0) / 10.0);
+    out.end_array();
+    out.key("shadows");
+    out.boolean(e.view.light.shadows);
+    out.key("glow");
+    out.boolean(e.view.light.glow);
     out.key("local");
     out.begin_array();
     for (const u32 id : e.view.local) {
@@ -742,6 +738,65 @@ constexpr const char* kNoParams = R"({"type":"object","properties":{},"additiona
 
 } // namespace
 
+namespace viewcmd {
+
+// The renderer: the window's, or (headless) an offscreen one created on first use.
+render::Renderer* get_renderer(VfEngine& e, std::string* error) {
+    if (e.renderer && e.renderer->ready()) {
+        return e.renderer;
+    }
+    if (!e.renderer) {
+        e.renderer = new render::Renderer();
+        std::string why;
+        if (!e.renderer->init_offscreen(&e.jobs, kValidation, &why)) {
+            delete e.renderer;
+            e.renderer = nullptr;
+            *error = std::format("no GPU for rendering: {}", why);
+            return nullptr;
+        }
+        return e.renderer;
+    }
+    *error = "the renderer failed to start (see the log)";
+    return nullptr;
+}
+
+const char* shading_name(render::Shading s) {
+    return s == render::Shading::Solid ? "solid" : s == render::Shading::Studio ? "studio" : "sun";
+}
+
+bool get_lighting(yyjson_val* p, render::Lighting* light, std::string* error) {
+    render::Lighting l = *light;
+    if (yyjson_val* v = params::get(p, "sun")) {
+        yyjson_val *yaw = yyjson_arr_get(v, 0), *pitch = yyjson_arr_get(v, 1);
+        if (yyjson_arr_size(v) != 2 || !yyjson_is_num(yaw) || !yyjson_is_num(pitch) ||
+            !(std::abs(yyjson_get_num(yaw)) <= 3600) ||
+            !(yyjson_get_num(pitch) >= 0 && yyjson_get_num(pitch) <= 90)) {
+            *error = "'sun' must be [yaw, pitch] in degrees, pitch 0..90 above the horizon";
+            return false;
+        }
+        l.sun_yaw = static_cast<f32>(yyjson_get_num(yaw)) * kDeg;
+        l.sun_pitch = static_cast<f32>(yyjson_get_num(pitch)) * kDeg;
+        l.shading = render::Shading::Sun;
+    }
+    std::string_view name = shading_name(l.shading);
+    if (!params::get_str(p, "shading", &name, error, false) ||
+        !params::get_bool(p, "shadows", l.shadows, &l.shadows, error) ||
+        !params::get_bool(p, "glow", l.glow, &l.glow, error)) {
+        return false;
+    }
+    if (name != "solid" && name != "studio" && name != "sun") {
+        *error = "'shading' must be \"solid\", \"studio\" or \"sun\"";
+        return false;
+    }
+    l.shading = name == "solid"    ? render::Shading::Solid
+                : name == "studio" ? render::Shading::Studio
+                                   : render::Shading::Sun;
+    *light = l;
+    return true;
+}
+
+} // namespace viewcmd
+
 void register_view_commands(VfEngine& e) {
     const NativeCommandDesc list[] = {
         {"gpu.info", CmdKind::Query, VF_CMD_FLAG_AI_EXPOSED,
@@ -759,12 +814,17 @@ void register_view_commands(VfEngine& e) {
          R"({"type":"object","properties":{"view":{"type":"string","enum":["front","back","right","left","top","bottom","three_quarter","three_quarter_back"]},"frame":{"type":"boolean"},"target":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3},"yaw":{"type":"number"},"pitch":{"type":"number","minimum":-90,"maximum":90},"distance":{"type":"number","minimum":0.5},"ortho":{"type":"boolean"}},"additionalProperties":false})",
          view_camera},
         {"view.options", CmdKind::Control, VF_CMD_FLAG_AI_EXPOSED,
-         "Viewport overlays: grid (floor grid and axes, X red, Z blue), ao (voxel ambient occlusion), xray "
+         "Shading and overlays of the viewport. shading: solid (flat palette colours, for editing), studio "
+         "(materials under a soft key light that follows the camera) or sun (materials under a sun fixed at "
+         "sun "
+         "[yaw, pitch]); shadows and glow of emissive voxels belong to the last two. Overlays: grid (floor "
+         "grid and axes, X red, Z blue), ao (voxel ambient occlusion), xray "
          "(the model see-through, selections visible behind it), selection (tint the selected voxels) and "
          "local "
          "(Local view: show only these parts; [] shows all; the model itself does not change). "
          "Without params returns the current values.",
-         R"({"type":"object","properties":{"grid":{"type":"boolean"},"ao":{"type":"boolean"},"xray":{"type":"boolean"},"selection":{"type":"boolean"},"local":{"type":"array","items":{"type":["integer","string"]}}},"additionalProperties":false})",
+         R"({"type":"object","properties":{"grid":{"type":"boolean"},"ao":{"type":"boolean"},"xray":{"type":"boolean"},"selection":{"type":"boolean"},"local":{"type":"array","items":{"type":["integer","string"]}},)" VF_V_LIGHTING
+         R"(},"additionalProperties":false})",
          view_options},
         {"view.timeline", CmdKind::Control, VF_CMD_FLAG_AI_EXPOSED,
          "What the viewport shows of the animation: clip (id or name; 0: none) at frame (fractions between "
