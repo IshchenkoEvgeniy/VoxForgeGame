@@ -34,3 +34,5 @@ void run_world_edit_tests(vf::test::Runner& t);
 void run_world_save_tests(vf::test::Runner& t);
 void run_worldgen_tests(vf::test::Runner& t);
 void run_modifier_tests(vf::test::Runner& t);
+void run_generate_tests(vf::test::Runner& t);
+void run_mesh_file_tests(vf::test::Runner& t);

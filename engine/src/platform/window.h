@@ -131,6 +131,7 @@ struct WindowEvents {
     bool left = false, middle = false, right = false; // buttons held
     bool left_pressed = false, right_pressed = false; // went down during this poll
     bool left_released = false;                       // went up during this poll
+    f32 pressure = 1.0f;                              // of the pen that draws (0..1); 1 for a mouse
     bool shift = false, ctrl = false, alt = false;    // modifiers held
     static constexpr u32 kMaxKeys = 16;
     u32 key_count = 0;

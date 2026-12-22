@@ -1,0 +1,134 @@
+description = "model.sculpt, lathe, tube, image, gradient, color_noise: the agent sculpts and generates by commands; undo, errors"
+
+[setup]
+game = "none"
+seed = 1
+
+[[step]]
+cmd = "model.new"
+args = { name = "sculpt" }
+
+[[step]]
+cmd = "model.fill_box"
+args = { min = [0, 0, 0], max = [40, 11, 40], color = "stone" }
+expect = { changed = 20172 }
+
+# One dab in the middle: a mound 4 voxels high.
+[[step]]
+cmd = "model.sculpt"
+args = { brush = "draw", points = [[20, 11, 20]], radius = 8, strength = 4 }
+
+[[step]]
+cmd = "model.stats"
+expect = { bounds = { max = [40, 15, 40] }, components = 1 }
+
+[[step]]
+cmd = "model.undo"
+
+[[step]]
+cmd = "model.stats"
+expect = { voxels = 20172 }
+
+# Every other brush, along a stroke.
+[[step]]
+cmd = "model.sculpt"
+args = { brush = "clay", points = [[8, 11, 8], [30, 11, 8]], radius = 5, strength = 2, color = "red" }
+
+[[step]]
+cmd = "model.sculpt"
+args = { brush = "crease", points = [[8, 11, 30], [30, 11, 30]], radius = 5, strength = 3 }
+
+[[step]]
+cmd = "model.sculpt"
+args = { brush = "smooth", points = [[8, 12, 8], [30, 12, 8]], radius = 6 }
+
+[[step]]
+cmd = "model.sculpt"
+args = { brush = "flatten", points = [[8, 12, 8]], radius = 6 }
+
+[[step]]
+cmd = "model.sculpt"
+args = { brush = "inflate", points = [[40, 6, 20]], radius = 6, strength = 2 }
+
+[[step]]
+cmd = "model.sculpt"
+args = { brush = "pinch", points = [[20, 11, 30]], radius = 6, strength = 1 }
+
+[[step]]
+cmd = "model.sculpt"
+args = { brush = "grab", points = [[20, 11, 20], [20, 24, 20]], radius = 6 }
+
+[[step]]
+cmd = "model.stats"
+expect = { bounds = { max = [42, 24, 40] }, components = 1 }
+
+[[step]]
+cmd = "model.sculpt"
+args = { brush = "melt", points = [[0, 0, 0]] }
+expect_error = "'brush' must be one of"
+
+[[step]]
+cmd = "model.sculpt"
+args = { brush = "grab", points = [[0, 0, 0]] }
+expect_error = "2..4096 points"
+
+# Generators in parts of their own.
+[[step]]
+cmd = "model.part.add"
+args = { name = "vase" }
+
+[[step]]
+cmd = "model.lathe"
+args = { profile = [[4, 0], [4, 10]], color = "wood" }
+expect = { changed = 450 }
+
+[[step]]
+cmd = "model.gradient"
+args = { colors = ["blue", "white"], steps = 10 }
+expect = { changed = 450 }
+
+[[step]]
+cmd = "model.lathe"
+args = { profile = [[4, 0], [4, 0]], color = "wood" }
+expect_error = "no height"
+
+[[step]]
+cmd = "model.part.add"
+args = { name = "rope" }
+
+[[step]]
+cmd = "model.tube"
+args = { points = [[0, 0, 0, 2], [10, 10, 0], [20, 0, 5, 0.5]], curve = "smooth", color = "brown" }
+
+[[step]]
+cmd = "model.stats"
+args = { part = "rope" }
+expect = { components = 1 }
+
+[[step]]
+cmd = "model.color_noise"
+args = { variation = 0.2, seed = 3 }
+
+[[step]]
+cmd = "model.color_noise"
+args = { colors = ["red"], variation = 0.2 }
+expect_error = "either 'colors' or 'variation'"
+
+# A picture: the engine's own screenshot.
+[[step]]
+cmd = "view.screenshot"
+args = { path = "target/scenario-files/sculpt.png", width = 64, height = 64 }
+
+[[step]]
+cmd = "model.part.add"
+args = { name = "sign" }
+
+[[step]]
+cmd = "model.image"
+args = { path = "target/scenario-files/sculpt.png", depth = 2, width = 32, colors = 8 }
+expect = { changed = 2048 }
+
+[[step]]
+cmd = "model.image"
+args = { path = "target/scenario-files/none.png" }
+expect_error = "none.png"

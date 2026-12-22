@@ -645,6 +645,107 @@
     },
     {
       "cost": "cheap",
+      "doc": "Breaks up flat colours: spots of the given `colors`, or without them shades of each voxel's own colour (natural stone, wood, grass).",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "command",
+      "name": "model.color_noise",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "amount": {
+            "default": 1,
+            "description": "share of voxels that change",
+            "maximum": 1,
+            "minimum": 0,
+            "type": "number"
+          },
+          "colors": {
+            "items": {
+              "type": [
+                "integer",
+                "string"
+              ]
+            },
+            "maxItems": 256,
+            "minItems": 1,
+            "type": "array"
+          },
+          "max": {
+            "description": "opposite corner, inclusive",
+            "items": {
+              "type": "integer"
+            },
+            "maxItems": 3,
+            "minItems": 3,
+            "type": "array"
+          },
+          "min": {
+            "description": "corner of the box to colour (default: the whole part)",
+            "items": {
+              "type": "integer"
+            },
+            "maxItems": 3,
+            "minItems": 3,
+            "type": "array"
+          },
+          "model": {
+            "description": "model id (default: the active model)",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "only": {
+            "description": "palette index, palette name, \"empty\" or \"#rrggbb[aa]\" (added to the palette if new)",
+            "type": [
+              "integer",
+              "string"
+            ]
+          },
+          "part": {
+            "description": "part id or name (default: the active part)",
+            "type": [
+              "integer",
+              "string"
+            ]
+          },
+          "scale": {
+            "default": 1,
+            "description": "size of the spots in voxels; 1: every voxel by itself",
+            "maximum": 256,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "seed": {
+            "default": 0,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "selection": {
+            "default": false,
+            "description": "only selected voxels",
+            "type": "boolean"
+          },
+          "shades": {
+            "default": 5,
+            "maximum": 32,
+            "minimum": 2,
+            "type": "integer"
+          },
+          "variation": {
+            "default": 0.1,
+            "description": "how much darker and lighter the shades get",
+            "maximum": 1,
+            "minimum": 0,
+            "type": "number"
+          }
+        },
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
       "doc": "Copies the selected voxels with their colours to the clipboard (shared by all open models).",
       "flags": [
         "ai_exposed"
@@ -666,7 +767,7 @@
     },
     {
       "cost": "cheap",
-      "doc": "Exports a model to MagicaVoxel .vox: one shape per non-empty part at its place. Fails if the model uses more than 255 colours or a part exceeds 256 voxels along an axis. Lost: palette names, part parents and locks.",
+      "doc": "Exports a model with its modifiers applied. .glb or .gltf: glTF 2.0 for Blender and other tools (visible parts as nodes, palette texture, materials, metres). .obj: with an .mtl next to it. .vox: MagicaVoxel, one shape per part; fails above 255 colours or 256 voxels along an axis; loses palette names, part parents and locks.",
       "flags": [
         "ai_exposed"
       ],
@@ -682,7 +783,7 @@
             "type": "integer"
           },
           "path": {
-            "description": "ends with .vox",
+            "description": "ends with .glb, .gltf, .obj or .vox",
             "type": "string"
           }
         },
@@ -900,6 +1001,132 @@
     },
     {
       "cost": "cheap",
+      "doc": "Recolours voxels with a gradient through `colors`: along an axis, between two points or outwards from a centre. New in-between colours are added to the palette.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "command",
+      "name": "model.gradient",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "axis": {
+            "default": "y",
+            "enum": [
+              "x",
+              "y",
+              "z"
+            ],
+            "type": "string"
+          },
+          "colors": {
+            "description": "from the start to the end",
+            "items": {
+              "type": [
+                "integer",
+                "string"
+              ]
+            },
+            "maxItems": 256,
+            "minItems": 2,
+            "type": "array"
+          },
+          "dither": {
+            "default": 0,
+            "description": "mixes neighbouring bands",
+            "maximum": 1,
+            "minimum": 0,
+            "type": "number"
+          },
+          "from": {
+            "description": "start (radial: centre); default: the ends of the coloured box",
+            "items": {
+              "type": "number"
+            },
+            "maxItems": 3,
+            "minItems": 3,
+            "type": "array"
+          },
+          "max": {
+            "description": "opposite corner, inclusive",
+            "items": {
+              "type": "integer"
+            },
+            "maxItems": 3,
+            "minItems": 3,
+            "type": "array"
+          },
+          "min": {
+            "description": "corner of the box to colour (default: the whole part)",
+            "items": {
+              "type": "integer"
+            },
+            "maxItems": 3,
+            "minItems": 3,
+            "type": "array"
+          },
+          "model": {
+            "description": "model id (default: the active model)",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "only": {
+            "description": "palette index, palette name, \"empty\" or \"#rrggbb[aa]\" (added to the palette if new)",
+            "type": [
+              "integer",
+              "string"
+            ]
+          },
+          "part": {
+            "description": "part id or name (default: the active part)",
+            "type": [
+              "integer",
+              "string"
+            ]
+          },
+          "seed": {
+            "default": 0,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "selection": {
+            "default": false,
+            "description": "only selected voxels",
+            "type": "boolean"
+          },
+          "shape": {
+            "default": "linear",
+            "enum": [
+              "linear",
+              "radial"
+            ],
+            "type": "string"
+          },
+          "steps": {
+            "default": 8,
+            "description": "different colours in the gradient, not fewer than `colors`",
+            "maximum": 256,
+            "minimum": 2,
+            "type": "integer"
+          },
+          "to": {
+            "items": {
+              "type": "number"
+            },
+            "maxItems": 3,
+            "minItems": 3,
+            "type": "array"
+          }
+        },
+        "required": [
+          "colors"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
       "doc": "Deterministic hash of the model (palette, parts, voxels). Equal commands on equal files give equal hashes.",
       "flags": [
         "ai_exposed"
@@ -995,7 +1222,112 @@
     },
     {
       "cost": "cheap",
-      "doc": "Imports a MagicaVoxel .vox as a new model: every shape of the scene becomes a part (name from the scene, translations and rotations applied), palette indices 1..255 and materials kept. .vox is Z-up: engine (x, y, z) = vox (x, z, -y).",
+      "doc": "Turns a PNG or JPEG into voxels. flat: a slab (pixel art, signs); height: columns as high as the pixel is bright; layers: the picture is a column of equal frames, top layer first. Transparent pixels are empty. An ascii_slice along `axis` shows the picture upright.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "command",
+      "name": "model.image",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "as": {
+            "default": "flat",
+            "enum": [
+              "flat",
+              "height",
+              "layers"
+            ],
+            "type": "string"
+          },
+          "at": {
+            "description": "min corner of the result (default [0, 0, 0])",
+            "items": {
+              "type": "integer"
+            },
+            "maxItems": 3,
+            "minItems": 3,
+            "type": "array"
+          },
+          "axis": {
+            "description": "direction the picture faces (default: z for flat, y for height and layers)",
+            "enum": [
+              "x",
+              "y",
+              "z"
+            ],
+            "type": "string"
+          },
+          "color": {
+            "description": "palette index, palette name, \"empty\" or \"#rrggbb[aa]\" (added to the palette if new)",
+            "type": [
+              "integer",
+              "string"
+            ]
+          },
+          "colors": {
+            "default": 32,
+            "description": "at most this many colours are kept; 0: only colours already in the palette",
+            "maximum": 1024,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "depth": {
+            "description": "flat: thickness (default 1); height: the highest column (default 16)",
+            "maximum": 1024,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "layers": {
+            "default": 1,
+            "maximum": 1024,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "mode": {
+            "default": "add",
+            "description": "add: write colour; remove: erase; paint: recolour non-empty voxels",
+            "enum": [
+              "add",
+              "remove",
+              "paint"
+            ],
+            "type": "string"
+          },
+          "model": {
+            "description": "model id (default: the active model)",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "part": {
+            "description": "part id or name (default: the active part)",
+            "type": [
+              "integer",
+              "string"
+            ]
+          },
+          "path": {
+            "description": ".png or .jpg file",
+            "type": "string"
+          },
+          "width": {
+            "default": 0,
+            "description": "scale the picture to this width in voxels; 0: one pixel is one voxel",
+            "maximum": 2048,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Imports a foreign file as a new model. .vox (MagicaVoxel): every shape of the scene becomes a part, palette and materials kept; .vox is Z-up: engine (x, y, z) = vox (x, z, -y). .gltf, .glb, .obj: the triangles are turned into voxels with their colours and textures, a part per object; skeletons and animations are ignored.",
       "flags": [
         "ai_exposed"
       ],
@@ -1005,17 +1337,148 @@
       "params": {
         "additionalProperties": false,
         "properties": {
+          "colors": {
+            "default": 64,
+            "description": "meshes: at most this many colours",
+            "maximum": 1024,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "fill": {
+            "default": "auto",
+            "description": "meshes: solid inside or only the surface; auto: solid if the surface has no holes",
+            "enum": [
+              "auto",
+              "solid",
+              "surface"
+            ],
+            "type": "string"
+          },
           "name": {
             "description": "model name (default: the file name)",
             "type": "string"
           },
           "path": {
-            "description": "ends with .vox",
+            "description": ".vox, .gltf, .glb or .obj",
             "type": "string"
+          },
+          "resolution": {
+            "default": 64,
+            "description": "meshes: voxels along the longest side",
+            "maximum": 1024,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "split": {
+            "default": true,
+            "description": "meshes: a part per object of the file",
+            "type": "boolean"
+          },
+          "voxel_size": {
+            "description": "meshes, instead of resolution: size of a voxel in units of the file (metres in glTF); keeps the model's place on the grid",
+            "type": "number"
           }
         },
         "required": [
           "path"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Body of revolution: turns a profile of [radius, height] points around an axis (vase, column, wheel). The profile is filled to the axis; with `closed` it is an outline of its own (ring, wall with a hole).",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "command",
+      "name": "model.lathe",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "at": {
+            "description": "voxel on the axis at height 0 (default [0, 0, 0])",
+            "items": {
+              "type": "integer"
+            },
+            "maxItems": 3,
+            "minItems": 3,
+            "type": "array"
+          },
+          "axis": {
+            "default": "y",
+            "enum": [
+              "x",
+              "y",
+              "z"
+            ],
+            "type": "string"
+          },
+          "closed": {
+            "default": false,
+            "type": "boolean"
+          },
+          "color": {
+            "description": "palette index, palette name, \"empty\" or \"#rrggbb[aa]\" (added to the palette if new)",
+            "type": [
+              "integer",
+              "string"
+            ]
+          },
+          "curve": {
+            "default": "line",
+            "description": "straight lines between the points or a smooth curve through them",
+            "enum": [
+              "line",
+              "smooth"
+            ],
+            "type": "string"
+          },
+          "even": {
+            "default": false,
+            "description": "axis at the low corner of `at` (even widths) instead of its centre (odd widths)",
+            "type": "boolean"
+          },
+          "mode": {
+            "default": "add",
+            "description": "add: write colour; remove: erase; paint: recolour non-empty voxels",
+            "enum": [
+              "add",
+              "remove",
+              "paint"
+            ],
+            "type": "string"
+          },
+          "model": {
+            "description": "model id (default: the active model)",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "part": {
+            "description": "part id or name (default: the active part)",
+            "type": [
+              "integer",
+              "string"
+            ]
+          },
+          "profile": {
+            "description": "[radius, height] in voxels; height 0 is the bottom face of the voxel `at`",
+            "items": {
+              "items": {
+                "type": "number"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": "array"
+            },
+            "maxItems": 4096,
+            "minItems": 2,
+            "type": "array"
+          }
+        },
+        "required": [
+          "profile"
         ],
         "type": "object"
       }
@@ -2194,6 +2657,100 @@
     },
     {
       "cost": "cheap",
+      "doc": "Sculpts the surface with a soft brush along a stroke. draw: raise along the surface normal; clay: add a flat layer and fill dents; smooth: round off; flatten: level to the mean height; inflate: grow in all directions; grab: pull the voxels at the first point to the last one; pinch: draw towards the brush axis; crease: cut a sharp groove. Points are voxels of the surface.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "command",
+      "name": "model.sculpt",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "brush": {
+            "default": "draw",
+            "enum": [
+              "draw",
+              "clay",
+              "smooth",
+              "flatten",
+              "inflate",
+              "grab",
+              "pinch",
+              "crease"
+            ],
+            "type": "string"
+          },
+          "color": {
+            "description": "palette index, palette name, \"empty\" or \"#rrggbb[aa]\" (added to the palette if new)",
+            "type": [
+              "integer",
+              "string"
+            ]
+          },
+          "first_dab": {
+            "default": 0,
+            "description": "number of the first dab when a stroke is sent in several commands: weak dabs then add up smoothly",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "model": {
+            "description": "model id (default: the active model)",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "normal": {
+            "description": "direction of the brush (default: estimated from the surface under each dab)",
+            "items": {
+              "type": "number"
+            },
+            "maxItems": 3,
+            "minItems": 3,
+            "type": "array"
+          },
+          "part": {
+            "description": "part id or name (default: the active part)",
+            "type": [
+              "integer",
+              "string"
+            ]
+          },
+          "points": {
+            "description": "stroke points [x, y, z]; long gaps are filled with dabs every half radius",
+            "items": {
+              "items": {
+                "type": "integer"
+              },
+              "maxItems": 3,
+              "minItems": 3,
+              "type": "array"
+            },
+            "maxItems": 4096,
+            "minItems": 1,
+            "type": "array"
+          },
+          "radius": {
+            "default": 6,
+            "maximum": 48,
+            "minimum": 1,
+            "type": "number"
+          },
+          "strength": {
+            "default": 1,
+            "description": "voxels per dab in the centre, negative reverses the brush; smooth: number of passes; grab: not used",
+            "maximum": 8,
+            "minimum": -8,
+            "type": "number"
+          }
+        },
+        "required": [
+          "points"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
       "doc": "Selects non-empty voxels of a part (default: the active part): by box (min..max), color (optionally within min..max), wand (connected from start; same_color=false: any colour), face (the flat region of exposed faces at start facing `normal`, like a click on a surface), rect / lasso (voxels whose centre is inside a rectangle or polygon in view pixels with the current camera, at any depth), all, invert, grow, shrink (one voxel layer), none. mode: replace, add, subtract, intersect. The selection is not saved and not undone.",
       "flags": [
         "ai_exposed"
@@ -2518,6 +3075,89 @@
             "type": "integer"
           }
         },
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "A round tube through points: pipes, ropes, horns, branches. Each point may have its own radius.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "command",
+      "name": "model.tube",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "closed": {
+            "default": false,
+            "description": "join the last point to the first",
+            "type": "boolean"
+          },
+          "color": {
+            "description": "palette index, palette name, \"empty\" or \"#rrggbb[aa]\" (added to the palette if new)",
+            "type": [
+              "integer",
+              "string"
+            ]
+          },
+          "curve": {
+            "default": "line",
+            "description": "straight lines between the points or a smooth curve through them",
+            "enum": [
+              "line",
+              "smooth"
+            ],
+            "type": "string"
+          },
+          "mode": {
+            "default": "add",
+            "description": "add: write colour; remove: erase; paint: recolour non-empty voxels",
+            "enum": [
+              "add",
+              "remove",
+              "paint"
+            ],
+            "type": "string"
+          },
+          "model": {
+            "description": "model id (default: the active model)",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "part": {
+            "description": "part id or name (default: the active part)",
+            "type": [
+              "integer",
+              "string"
+            ]
+          },
+          "points": {
+            "description": "[x, y, z] or [x, y, z, radius]; whole numbers are voxel centres",
+            "items": {
+              "items": {
+                "type": "number"
+              },
+              "maxItems": 4,
+              "minItems": 3,
+              "type": "array"
+            },
+            "maxItems": 4096,
+            "minItems": 2,
+            "type": "array"
+          },
+          "radius": {
+            "default": 1,
+            "description": "of points without their own radius; 0: a thin line",
+            "maximum": 256,
+            "minimum": 0,
+            "type": "number"
+          }
+        },
+        "required": [
+          "points"
+        ],
         "type": "object"
       }
     },

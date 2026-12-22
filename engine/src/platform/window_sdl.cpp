@@ -16,6 +16,8 @@ struct Window {
     u32 dialog_tag = 0;
     std::string dialog_path;
     bool dialog_open = false; // main thread only
+    bool pen_down = false;
+    f32 pen_pressure = 1.0f;
 };
 
 Window* window_create(const char* title, int width, int height, std::string* error) {
@@ -221,6 +223,18 @@ void window_poll(Window* w, WindowEvents* out) {
             out->mouse_dx += e.motion.xrel * sx;
             out->mouse_dy += e.motion.yrel * sy;
             break;
+        // SDL also turns a pen into mouse events: only its pressure is read here.
+        case SDL_EVENT_PEN_DOWN:
+            w->pen_down = true;
+            break;
+        case SDL_EVENT_PEN_UP:
+            w->pen_down = false;
+            break;
+        case SDL_EVENT_PEN_AXIS:
+            if (e.paxis.axis == SDL_PEN_AXIS_PRESSURE) {
+                w->pen_pressure = e.paxis.value;
+            }
+            break;
         case SDL_EVENT_MOUSE_WHEEL:
             out->wheel += e.wheel.y;
             break;
@@ -251,6 +265,7 @@ void window_poll(Window* w, WindowEvents* out) {
     out->mouse_x = mx * sx;
     out->mouse_y = my * sy;
     out->left = (buttons & SDL_BUTTON_LMASK) != 0;
+    out->pressure = w->pen_down ? w->pen_pressure : 1.0f;
     out->middle = (buttons & SDL_BUTTON_MMASK) != 0;
     out->right = (buttons & SDL_BUTTON_RMASK) != 0;
     const SDL_Keymod mod = SDL_GetModState();

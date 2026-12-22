@@ -144,7 +144,22 @@ FetchContent_Declare(slang
 FetchContent_MakeAvailable(slang)
 set(VF_SLANGC ${slang_SOURCE_DIR}/bin/slangc.exe CACHE INTERNAL "")
 
-# ---- stb: PNG writing for view.screenshot (stb_image_write v1.19; ADR-026) ------------------------
+# ---- cgltf: reading glTF 2.0 for voxelization (v1.15, MIT; ADR-026, ADR-048) ----------------------
+FetchContent_Declare(cgltf
+    URL https://github.com/jkuhlmann/cgltf/archive/refs/tags/v1.15.tar.gz
+    URL_HASH SHA256=84e352092e5cd6aab7f66de62ddb66beb5e6f18d412ca9d12950d7a55bfef25a
+    SOURCE_SUBDIR do-not-build
+    SYSTEM
+)
+FetchContent_MakeAvailable(cgltf)
+add_library(vf_cgltf STATIC ${PROJECT_SOURCE_DIR}/engine/src/model/cgltf_impl.cpp)
+target_include_directories(vf_cgltf SYSTEM PUBLIC ${cgltf_SOURCE_DIR})
+if(MSVC)
+    target_compile_options(vf_cgltf PRIVATE /W0 /utf-8 /EHs-c-)
+    target_compile_definitions(vf_cgltf PRIVATE _HAS_EXCEPTIONS=0 _CRT_SECURE_NO_WARNINGS)
+endif()
+
+# ---- stb: PNG writing (stb_image_write v1.19), PNG and JPEG reading (stb_image); ADR-026 ----------
 # Public domain, header-only; no releases upstream, so a commit is pinned.
 FetchContent_Declare(stb
     URL https://github.com/nothings/stb/archive/6b5799bae8a1fe3792691ef4b72ae26434c3e799.tar.gz

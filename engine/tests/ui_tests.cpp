@@ -100,7 +100,7 @@ void run_keymap_tests(test::Runner& t) {
     VF_CHECK(t, km.find({Key::A, 0}, false) == Action::SelectAll);
     VF_CHECK(t, km.find({Key::A, 0}, true) == Action::SelectAllParts);
     VF_CHECK(t, km.find({Key::G, 0}, false) == Action::Move && km.find({Key::G, 0}, true) == Action::Move);
-    VF_CHECK(t, km.find({Key::S, 0}, false) == Action::None);
+    VF_CHECK(t, km.find({Key::S, 0}, false) == Action::ToolSculpt);
     VF_CHECK(t, km.find({Key::Z, platform::kModCtrl}, true) == Action::Undo);
     VF_CHECK(t, km.find({Key::Y, platform::kModCtrl}, false) == Action::Redo); // second slot
     VF_CHECK(t, km.find({Key::F3, 0}, false) == Action::CommandSearch);

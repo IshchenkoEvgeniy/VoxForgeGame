@@ -48,7 +48,7 @@ class Editor {
     friend struct SettingsAccess; // ImGui ini handler (editor.cpp)
     // Pending action after the "unsaved changes" question.
     enum class Pending : u8 { None, Quit, Close };
-    enum DialogTag : u32 { kDialogOpen = 1, kDialogSaveAs, kDialogImport, kDialogExport };
+    enum DialogTag : u32 { kDialogOpen = 1, kDialogSaveAs, kDialogImport, kDialogExport, kDialogImage };
 
     void dockspace(VfEngine& e);
     void build_default_layout(u32 dock_id);
@@ -72,7 +72,9 @@ class Editor {
 
     // F3 command search and the command form (command_search.cpp, E2.4).
     void command_search(VfEngine& e);
-    void open_command_form(VfEngine& e, std::string_view name);
+    // `field` = `value` fills in one parameter.
+    void open_command_form(VfEngine& e, std::string_view name, std::string_view field = {},
+                           std::string_view value = {});
     void command_form(VfEngine& e);
     void push_recent(std::string id);
     void run_form(VfEngine& e);
@@ -97,6 +99,11 @@ class Editor {
 
     // Tools of the viewport (tools.cpp, E2.2): each action is a command on the active part.
     void tools_panel(VfEngine& e);
+    void sculpt_panel(f32 width);
+    bool sculpt_pick(const VfEngine& e, f32 x, f32 y, IVec3* out) const;
+    void sculpt_send(VfEngine& e, const std::vector<IVec3>& points);
+    void sculpt_press(VfEngine& e, const platform::WindowEvents& ev, f32 x, f32 y);
+    void sculpt_move(VfEngine& e, const platform::WindowEvents& ev, f32 x, f32 y);
     void tool_input(VfEngine& e, const platform::WindowEvents& ev, bool over_view);
     void tool_overlay(VfEngine& e);
     void add_menu(VfEngine& e);
@@ -156,6 +163,7 @@ class Editor {
         Paint,
         Fill,
         Eyedropper,
+        Sculpt,
         SelectBox,
         SelectLasso,
         SelectWand,
@@ -176,6 +184,19 @@ class Editor {
     IVec3 m_stroke_last{}; // last stroke point (model coordinates)
     i32 m_stroke_axis = 1; // pencil: the stroke stays in this layer across the start face
     i32 m_stroke_layer = 0;
+    // Sculpt tool (sculpt.cpp, E3.2): settings, then the stroke under way (with m_stroke).
+    u8 m_sculpt_brush = 0; // model::SculptBrush
+    i32 m_sculpt_radius = 6;
+    f32 m_sculpt_strength = 1.0f;
+    bool m_sculpt_color = false; // added voxels take the current colour, not the surface's
+    bool m_sculpting = false;
+    u8 m_sculpting_brush = 0;      // of this stroke: Shift makes it Smooth
+    voxel::Volume m_sculpt_before; // the part when the stroke began: picking and normals
+    IVec3 m_sculpt_offset{};       // of the part
+    IVec3 m_sculpt_target{};       // grab: where the start point goes
+    bool m_sculpt_shift = false, m_sculpt_invert = false;
+    f32 m_sculpt_pressure = 1.0f;
+    u32 m_sculpt_dab = 0;
     bool m_tool_drag = false; // a select tool drag (box or lasso) is under way
     f32 m_drag_x0 = 0, m_drag_y0 = 0, m_drag_x1 = 0, m_drag_y1 = 0; // view pixels
     std::vector<f32> m_lasso;                                       // x, y pairs, view pixels

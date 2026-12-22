@@ -256,7 +256,8 @@ void Editor::command_search(VfEngine& e) {
 
 // ---- command form ----
 
-void Editor::open_command_form(VfEngine& e, std::string_view name) {
+void Editor::open_command_form(VfEngine& e, std::string_view name, std::string_view field,
+                               std::string_view value) {
     const CommandEntry* c = e.commands.find(name);
     if (!c) {
         notify(std::format("{}: {}", tr("Unknown command"), name), true);
@@ -380,6 +381,12 @@ void Editor::open_command_form(VfEngine& e, std::string_view name) {
             f.use = true;
         }
         m_form.fields.push_back(std::move(f));
+    }
+    for (FormField& f : m_form.fields) {
+        if (!field.empty() && f.name == field) {
+            set_text(f.text, kTextCap, value);
+            f.use = true;
+        }
     }
     yyjson_doc_free(doc);
     if (m_form.fields.empty()) {

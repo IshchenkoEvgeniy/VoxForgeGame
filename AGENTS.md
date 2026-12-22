@@ -76,7 +76,7 @@ ECS (фаза 2): `ecs.components`, `ecs.query`, `entity.inspect/spawn/set/remov
 `model.copy/paste`, неразрушающие модификаторы `model.modifier.types/list/add/set/remove/apply` (mirror, array, radial,
 boolean, hollow, thicken, smooth, noise, twist, bend, taper, recolor: правки меняют исходные воксели, запросы и вид показывают результат), кисть `model.brush`, файлы `model.save/open` (`.vfmodel.toml` + `.vfmodel.bin`; `model.save {incremental}` —
 следующая версия `robot_001`), `model.recover` (копия, например автосейв, вместо оригинала), `.vox` через
-`model.import/export`, рецепты `model.recipe.run/record`.
+`model.import/export` (там же `.glb/.gltf/.obj`: экспорт сетки и вокселизация чужой модели — `resolution` или `voxel_size`, `fill`, `split`, `colors`), лепка `model.sculpt` (draw, clay, smooth, flatten, inflate, grab, pinch, crease), генераторы `model.lathe/tube/image/gradient/color_noise`, рецепты `model.recipe.run/record`.
 Источник правок: клиент RPC называет себя `rpc.auth {client}` → его команды идут как `ai:<имя>` в журнале и истории
 (`vf-mcp` — по имени MCP-клиента, `vfctl --client <имя>` или `VF_CLIENT`, сценарий — `[setup] client`).
 Вьюпорт и редактор (фаза 3, E1–E2): `vfhost --editor [file]` — окно редактора с панелями (ImGui) и моделью; `view.camera`,

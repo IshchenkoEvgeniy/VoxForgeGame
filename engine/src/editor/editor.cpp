@@ -5,6 +5,7 @@
 #include "core/json.h"
 #include "core/log.h"
 #include "editor/json.h"
+#include "model/tri_mesh.h"
 #include "platform/platform.h"
 #include "render/renderer.h"
 
@@ -20,7 +21,12 @@ namespace vf::editor {
 namespace {
 
 constexpr platform::FileFilter kModelFilters[] = {{"VoxForge model (*.vfmodel.toml)", "toml"}};
-constexpr platform::FileFilter kVoxFilters[] = {{"MagicaVoxel (*.vox)", "vox"}};
+constexpr platform::FileFilter kImportFilters[] = {{"3D (*.vox, *.glb, *.gltf, *.obj)", "vox;glb;gltf;obj"}};
+constexpr platform::FileFilter kExportFilters[] = {{"glTF 2.0 (*.glb)", "glb"},
+                                                   {"glTF 2.0 + JSON (*.gltf)", "gltf"},
+                                                   {"Wavefront (*.obj)", "obj"},
+                                                   {"MagicaVoxel (*.vox)", "vox"}};
+constexpr platform::FileFilter kImageFilters[] = {{"PNG, JPEG", "png;jpg;jpeg"}};
 constexpr u64 kNotificationNs = 5'000'000'000ull;
 
 bool ends_with(std::string_view s, std::string_view suffix) {
@@ -371,11 +377,15 @@ void Editor::main_menu(VfEngine& e) {
         tip(tr("Saves the next version next to the file: robot_001, robot_002, ..."),
             Action::FileSaveIncremental, "model.save");
         ImGui::Separator();
-        if (ImGui::MenuItem(tr("Import .vox..."))) {
+        if (ImGui::MenuItem(tr("Import..."))) {
             open_dialog(true);
         }
-        tip(nullptr, Action::None, "model.import");
-        if (ImGui::MenuItem(tr("Export .vox..."), nullptr, false, d != nullptr)) {
+        tip(tr("MagicaVoxel models, or meshes turned into voxels"), Action::None, "model.import");
+        if (ImGui::MenuItem(tr("Picture to voxels..."), nullptr, false, d != nullptr)) {
+            platform::window_file_dialog(m_window, kDialogImage, false, kImageFilters, 1, nullptr);
+        }
+        tip(tr("Every pixel becomes a voxel of the active part"), Action::None, "model.image");
+        if (ImGui::MenuItem(tr("Export..."), nullptr, false, d != nullptr)) {
             export_dialog(e);
         }
         tip(nullptr, Action::None, "model.export");
@@ -529,7 +539,7 @@ void Editor::new_model(VfEngine& e) {
 
 void Editor::open_dialog(bool import_vox) {
     if (import_vox) {
-        platform::window_file_dialog(m_window, kDialogImport, false, kVoxFilters, 1, nullptr);
+        platform::window_file_dialog(m_window, kDialogImport, false, kImportFilters, 1, nullptr);
     } else {
         platform::window_file_dialog(m_window, kDialogOpen, false, kModelFilters, 1, nullptr);
     }
@@ -559,8 +569,8 @@ void Editor::export_dialog(VfEngine& e) {
         return;
     }
     m_dialog_doc = d->id;
-    const std::string name = d->model.name + ".vox";
-    platform::window_file_dialog(m_window, kDialogExport, true, kVoxFilters, 1, name.c_str());
+    const std::string name = d->model.name + ".glb";
+    platform::window_file_dialog(m_window, kDialogExport, true, kExportFilters, 4, name.c_str());
 }
 
 void Editor::dialog_results(VfEngine& e) {
@@ -582,7 +592,14 @@ void Editor::dialog_results(VfEngine& e) {
             std::format("{{\"path\":{}}}", jstr(path)));
         break;
     case kDialogImport:
-        run(e, "model.import", std::format("{{\"path\":{}}}", jstr(path)));
+        if (model::is_mesh_path(path)) { // the size in voxels is the person's choice
+            open_command_form(e, "model.import", "path", path);
+        } else {
+            run(e, "model.import", std::format("{{\"path\":{}}}", jstr(path)));
+        }
+        break;
+    case kDialogImage:
+        open_command_form(e, "model.image", "path", path);
         break;
     case kDialogSaveAs: {
         path = model_path(std::move(path));
@@ -596,8 +613,8 @@ void Editor::dialog_results(VfEngine& e) {
         break;
     }
     case kDialogExport:
-        if (!ends_with(path, ".vox")) {
-            path += ".vox";
+        if (!ends_with(path, ".vox") && !model::is_mesh_path(path)) {
+            path += ".glb";
         }
         if (run(e, "model.export", std::format("{{\"model\":{},\"path\":{}}}", m_dialog_doc, jstr(path)))) {
             notify(std::format("{} {}", tr("Exported"), path), false);

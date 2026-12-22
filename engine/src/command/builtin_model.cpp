@@ -7,11 +7,14 @@
 #include "command/model_common.h"
 #include "command/params.h"
 #include "model/file.h"
+#include "model/mesh_export.h"
 #include "model/model.h"
 #include "model/ops.h"
 #include "model/recipe.h"
 #include "model/session.h"
+#include "model/tri_mesh.h"
 #include "model/vox.h"
+#include "model/voxelize.h"
 #include "platform/platform.h"
 
 #include <algorithm>
@@ -265,17 +268,95 @@ VfResult model_recover(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string*
     return VF_OK;
 }
 
+VfResult import_mesh(VfEngine& e, yyjson_val* p, const std::string& path, std::string_view name,
+                     JsonWriter& out, std::string* error) {
+    model::VoxelizeDesc desc;
+    f32 voxel_size = 0;
+    u64 resolution = 64, colors = 64;
+    std::string_view fill = "auto";
+    if (!get_f32(p, "voxel_size", 0.0f, 1e-6f, 1e6f, &voxel_size, error) ||
+        !params::get_u64(p, "resolution", 64, 1, model::kMaxVoxelizeSide, &resolution, error) ||
+        !params::get_u64(p, "colors", 64, 1, 1024, &colors, error) ||
+        !params::get_str(p, "fill", &fill, error, false) ||
+        !params::get_bool(p, "split", true, &desc.split, error))
+        return VF_ERR_INVALID_ARG;
+    if (params::get(p, "voxel_size") && params::get(p, "resolution")) {
+        *error = "give either 'voxel_size' or 'resolution'";
+        return VF_ERR_INVALID_ARG;
+    }
+    if (fill == "auto") {
+        desc.fill = model::VoxelFill::Auto;
+    } else if (fill == "solid") {
+        desc.fill = model::VoxelFill::Solid;
+    } else if (fill == "surface") {
+        desc.fill = model::VoxelFill::Surface;
+    } else {
+        *error = "'fill' must be \"auto\", \"solid\" or \"surface\"";
+        return VF_ERR_INVALID_ARG;
+    }
+    desc.voxel_size = static_cast<f64>(voxel_size);
+    desc.resolution = static_cast<i32>(resolution);
+    desc.max_colors = static_cast<u32>(colors);
+    model::TriMesh mesh;
+    if (!model::load_mesh(path, &mesh, error))
+        return platform::file_exists(path) ? VF_ERR_VALIDATION : VF_ERR_NOT_FOUND;
+    Model m;
+    model::VoxelizeStats stats;
+    if (!model::voxelize(mesh, desc, &m, &stats, error))
+        return VF_ERR_VALIDATION;
+    if (!name.empty()) {
+        m.name = std::string(name);
+    }
+    Document& d = e.models.create(std::move(m));
+    d.dirty = true;
+    d.origin = model::Origin::Import;
+    out.begin_object();
+    out.key("model");
+    out.u64(d.id);
+    out.key("name");
+    out.string(d.model.name);
+    out.key("parts");
+    out.u64(d.model.parts.size());
+    out.key("palette_size");
+    out.u64(d.model.palette.size());
+    out.key("voxels");
+    out.u64(d.model.voxel_count());
+    out.key("voxel_size");
+    out.f64(static_cast<f64>(d.model.voxel_size));
+    out.key("bounds");
+    write_box(out, d.model.bounds());
+    out.key("triangles");
+    out.u64(stats.triangles);
+    out.key("open_objects"); // objects with holes: their inside may be hollow
+    out.u64(stats.open_objects);
+    out.key("lost_objects"); // smaller than a voxel
+    out.u64(stats.empty_objects);
+    out.key("hash");
+    out.string(std::format("{:016x}", d.model.hash()));
+    out.end_object();
+    return VF_OK;
+}
+
 VfResult model_import(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* error) {
-    if (!check_keys(p, {"path", "name"}, error))
+    if (!check_keys(p, {"path", "name", "voxel_size", "resolution", "fill", "split", "colors"}, error))
         return VF_ERR_INVALID_ARG;
     std::string_view path_param, name;
     if (!get_path(p, &path_param, true, error) || !params::get_str(p, "name", &name, error, false))
         return VF_ERR_INVALID_ARG;
+    const std::string path = platform::path_absolute(path_param);
+    if (model::is_mesh_path(path_param))
+        return import_mesh(e, p, path, name, out, error);
     if (!path_param.ends_with(".vox")) {
-        *error = "model.import reads MagicaVoxel .vox files; open .vfmodel.toml files with model.open";
+        *error =
+            "model.import reads .vox, .gltf, .glb and .obj files; open .vfmodel.toml files with model.open";
         return VF_ERR_INVALID_ARG;
     }
-    const std::string path = platform::path_absolute(path_param);
+    for (const char* key : {"voxel_size", "resolution", "fill", "split", "colors"}) {
+        if (params::get(p, key)) {
+            *error = std::format("'{}' is for .gltf, .glb and .obj files: a .vox already has voxels", key);
+            return VF_ERR_INVALID_ARG;
+        }
+    }
     Model m;
     if (!model::vox_import_file(path, &m, error))
         return platform::file_exists(path) ? VF_ERR_VALIDATION : VF_ERR_NOT_FOUND;
@@ -298,19 +379,36 @@ VfResult model_export(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* 
     std::string_view path_param;
     if (!get_path(p, &path_param, true, error))
         return VF_ERR_INVALID_ARG;
-    if (!path_param.ends_with(".vox")) {
-        *error = "model.export writes MagicaVoxel .vox files: the path must end with .vox (save .vfmodel "
-                 "with model.save)";
+    const bool vox = path_param.ends_with(".vox");
+    if (!vox && !model::is_mesh_path(path_param)) {
+        *error = "model.export writes .vox, .glb, .gltf and .obj files: the path must end with one of them "
+                 "(save .vfmodel with model.save)";
         return VF_ERR_INVALID_ARG;
     }
     const std::string path = platform::path_absolute(path_param);
     usize bytes = 0;
-    refresh(e, *d);
-    if (!model::vox_export_file(d->model, path, &bytes, error))
-        return VF_ERR_VALIDATION;
     u64 shapes = 0;
-    for (const Part& part : d->model.parts) {
-        shapes += part.shown().count() != 0;
+    model::MeshStats stats;
+    refresh(e, *d);
+    if (vox) {
+        if (!model::vox_export_file(d->model, path, &bytes, error))
+            return VF_ERR_VALIDATION;
+        for (const Part& part : d->model.parts) {
+            shapes += part.shown().count() != 0;
+        }
+    } else {
+        std::string data, mtl;
+        const bool obj = path.ends_with(".obj") || path.ends_with(".OBJ");
+        const std::string stem = platform::path_filename_stem(path);
+        if (obj ? !model::export_obj(d->model, stem + ".mtl", &data, &mtl, &stats, error)
+                : !model::export_gltf(d->model, !path.ends_with(".gltf"), &data, &stats, error))
+            return VF_ERR_VALIDATION;
+        // The material library first: an .obj never points to a missing one.
+        if ((obj && !platform::file_write_atomic(path.substr(0, path.size() - 4) + ".mtl", mtl, error)) ||
+            !platform::file_write_atomic(path, data, error))
+            return VF_ERR_UNKNOWN;
+        bytes = data.size() + mtl.size();
+        shapes = stats.parts;
     }
     out.begin_object();
     out.key("path");
@@ -319,6 +417,10 @@ VfResult model_export(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* 
     out.u64(bytes);
     out.key("shapes");
     out.u64(shapes);
+    if (!vox) {
+        out.key("quads");
+        out.u64(stats.quads);
+    }
     out.key("voxels");
     out.u64(d->model.voxel_count());
     out.end_object();
@@ -347,6 +449,12 @@ constexpr std::string_view kRecipeCommands[] = {
     "model.primitive",
     "model.line",
     "model.brush",
+    "model.sculpt",
+    "model.lathe",
+    "model.tube",
+    "model.image",
+    "model.gradient",
+    "model.color_noise",
     "model.flood_fill",
     "model.paint",
     "model.select",
@@ -2359,21 +2467,23 @@ void register_model_commands(VfEngine& e) {
          R"j({"type":"object","properties":{"path":{"type":"string","description":"ends with .vfmodel.toml"}},"required":["path"],"additionalProperties":false})j",
          model_open},
         {"model.import", CmdKind::Command, kModelEdit,
-         "Imports a MagicaVoxel .vox as a new model: every shape of the scene becomes a part (name "
-         "from the "
-         "scene, translations and rotations applied), palette indices 1..255 and materials kept. "
-         ".vox is Z-up: "
-         "engine (x, y, z) = vox (x, z, -y).",
-         R"j({"type":"object","properties":{"path":{"type":"string","description":"ends with .vox"},"name":{"type":"string","description":"model name (default: the file name)"}},"required":["path"],"additionalProperties":false})j",
+         "Imports a foreign file as a new model. .vox (MagicaVoxel): every shape of the scene becomes a "
+         "part, "
+         "palette and materials kept; .vox is Z-up: engine (x, y, z) = vox (x, z, -y). .gltf, .glb, .obj: "
+         "the "
+         "triangles are turned into voxels with their colours and textures, a part per object; skeletons and "
+         "animations are ignored.",
+         R"j({"type":"object","properties":{"path":{"type":"string","description":".vox, .gltf, .glb or .obj"},"name":{"type":"string","description":"model name (default: the file name)"},"resolution":{"type":"integer","minimum":1,"maximum":1024,"default":64,"description":"meshes: voxels along the longest side"},"voxel_size":{"type":"number","description":"meshes, instead of resolution: size of a voxel in units of the file (metres in glTF); keeps the model's place on the grid"},"fill":{"type":"string","enum":["auto","solid","surface"],"default":"auto","description":"meshes: solid inside or only the surface; auto: solid if the surface has no holes"},"split":{"type":"boolean","default":true,"description":"meshes: a part per object of the file"},"colors":{"type":"integer","minimum":1,"maximum":1024,"default":64,"description":"meshes: at most this many colours"}},"required":["path"],"additionalProperties":false})j",
          model_import},
         {"model.export", CmdKind::Command, kModelEdit,
-         "Exports a model to MagicaVoxel .vox: one shape per non-empty part at its place. Fails if "
-         "the model uses "
-         "more than 255 colours or a part exceeds 256 voxels along an axis. Lost: palette names, "
-         "part parents "
-         "and locks.",
+         "Exports a model with its modifiers applied. .glb or .gltf: glTF 2.0 for Blender and other tools "
+         "(visible "
+         "parts as nodes, palette texture, materials, metres). .obj: with an .mtl next to it. .vox: "
+         "MagicaVoxel, "
+         "one shape per part; fails above 255 colours or 256 voxels along an axis; loses palette names, part "
+         "parents and locks.",
          "{\"type\":\"object\",\"properties\":{" VF_M_MODEL
-         ",\"path\":{\"type\":\"string\",\"description\":\"ends with "
+         ",\"path\":{\"type\":\"string\",\"description\":\"ends with .glb, .gltf, .obj or "
          ".vox\"}},\"required\":[\"path\"],\"additionalProperties\":false}",
          model_export},
         {"model.recipe.run", CmdKind::Command, kModelEdit,

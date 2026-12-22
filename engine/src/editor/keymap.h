@@ -54,6 +54,7 @@ enum class Action : u16 {
     ToolPaint,
     ToolFill,
     ToolEyedropper,
+    ToolSculpt,
     ToolSelectBox,
     ToolSelectLasso,
     ToolSelectWand,

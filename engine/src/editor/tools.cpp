@@ -5,6 +5,7 @@
 #include "app/engine.h"
 #include "editor/editor.h"
 #include "editor/json.h"
+#include "model/sculpt.h"
 #include "model/session.h"
 #include "render/math3d.h"
 
@@ -36,12 +37,13 @@ constexpr ToolInfo kTools[] = {
     {"Paint", "LMB: recolour  Ctrl+LMB: pick colour  [ ]: size"},
     {"Fill", "LMB: recolour the region  Shift+LMB: fill the empty area in front of the face"},
     {"Eyedropper", "LMB: pick the colour under the cursor"},
+    {"Sculpt", "LMB: sculpt  Ctrl: reverse  Shift: smooth  [ ]: size"},
     {"Box select", "Drag: select in a rectangle  Click: face  Shift: add  Ctrl: subtract"},
     {"Lasso select", "Drag: select in a freehand outline  Shift: add  Ctrl: subtract"},
     {"Wand", "Click: connected voxels  Shift: add  Ctrl: subtract"},
     {"Face select", "Click: the flat face under the cursor  Shift: add  Ctrl: subtract  Alt+E: extrude"},
 };
-static_assert(std::size(kTools) == 9, "one entry per tool");
+static_assert(std::size(kTools) == 10, "one entry per tool");
 
 std::string vec3(IVec3 v) {
     return std::format("[{},{},{}]", v.x, v.y, v.z);
@@ -212,7 +214,8 @@ void Editor::finish_stroke(VfEngine& e) {
     if (!m_stroke) {
         return;
     }
-    m_stroke = false;
+    m_stroke = m_sculpting = false;
+    m_sculpt_before.clear();
     if (e.models.find(m_stroke_doc)) {
         run(e, "model.history.end_group", std::format("{{\"model\":{}}}", m_stroke_doc));
     }
@@ -307,15 +310,19 @@ void Editor::tools_panel(VfEngine& e) {
                                             ImGui::GetColorU32(ImGuiCol_TextDisabled), key.c_str());
     }
     ImGui::Separator();
-    if (m_tool == Tool::Pencil || m_tool == Tool::Eraser || m_tool == Tool::Paint) {
-        ImGui::TextUnformatted(tr("Size"));
-        ImGui::SetNextItemWidth(w);
-        ImGui::SliderInt("##size", &m_brush_radius, 0, 32);
-        int shape = m_brush_sphere ? 1 : 0;
-        ImGui::RadioButton(tr("Cube"), &shape, 0);
-        ImGui::SameLine();
-        ImGui::RadioButton(tr("Sphere"), &shape, 1);
-        m_brush_sphere = shape == 1;
+    if (m_tool == Tool::Pencil || m_tool == Tool::Eraser || m_tool == Tool::Paint || m_tool == Tool::Sculpt) {
+        if (m_tool == Tool::Sculpt) {
+            sculpt_panel(w);
+        } else {
+            ImGui::TextUnformatted(tr("Size"));
+            ImGui::SetNextItemWidth(w);
+            ImGui::SliderInt("##size", &m_brush_radius, 0, 32);
+            int shape = m_brush_sphere ? 1 : 0;
+            ImGui::RadioButton(tr("Cube"), &shape, 0);
+            ImGui::SameLine();
+            ImGui::RadioButton(tr("Sphere"), &shape, 1);
+            m_brush_sphere = shape == 1;
+        }
         ImGui::TextUnformatted(tr("Symmetry"));
         for (i32 a = 0; a < 3; ++a) {
             if (a > 0) {
@@ -378,6 +385,10 @@ void Editor::tool_input(VfEngine& e, const platform::WindowEvents& ev, bool over
     const f32 y = ev.mouse_y - static_cast<f32>(e.view.rect_y);
 
     // Continue or finish what a press started (even outside the view: the drag keeps going).
+    if (m_sculpting) {
+        sculpt_move(e, ev, x, y);
+        return;
+    }
     if (m_stroke) {
         if (!ev.left) {
             finish_stroke(e);
@@ -484,6 +495,9 @@ void Editor::tool_input(VfEngine& e, const platform::WindowEvents& ev, bool over
                         vec3(start), m_color, plane));
         break;
     }
+    case Tool::Sculpt:
+        sculpt_press(e, ev, x, y);
+        break;
     case Tool::SelectBox:
     case Tool::SelectLasso:
         m_tool_drag = true;
@@ -528,6 +542,41 @@ void Editor::tool_overlay(VfEngine& e) {
         return;
     }
     const ViewProjector proj = viewport_projector(e, e.view.rect_w, e.view.rect_h);
+    if (m_tool == Tool::Sculpt) {
+        const bool grab = m_sculpting && m_sculpting_brush == static_cast<u8>(model::SculptBrush::Grab);
+        IVec3 p;
+        if (m_sculpting) {
+            p = m_stroke_last + m_sculpt_offset;
+        } else if (m_hover.hit) {
+            p = m_hover.voxel;
+        } else {
+            return;
+        }
+        // A circle as wide as the brush, facing the camera.
+        const ImU32 color = IM_COL32(255, 170, 60, 230);
+        Vec3 o0, d0, o1, d1; // left and right edge of the view: their difference points right
+        const f32 mid = static_cast<f32>(e.view.rect_h) * 0.5f;
+        viewport_ray(e, 0, mid, e.view.rect_w, e.view.rect_h, &o0, &d0);
+        viewport_ray(e, static_cast<f32>(e.view.rect_w), mid, e.view.rect_w, e.view.rect_h, &o1, &d1);
+        const Vec3 right = render::normalize((o1 + d1) - (o0 + d0)) * static_cast<f32>(m_sculpt_radius);
+        auto ring = [&](IVec3 v) {
+            const Vec3 centre{static_cast<f32>(v.x) + 0.5f, static_cast<f32>(v.y) + 0.5f,
+                              static_cast<f32>(v.z) + 0.5f};
+            f32 cx, cy, rx, ry;
+            if (proj.project(centre, &cx, &cy) && proj.project(centre + right, &rx, &ry)) {
+                const ImVec2 a = to_screen(e, cx, cy), b = to_screen(e, rx, ry);
+                dl->AddCircle(a, std::hypot(b.x - a.x, b.y - a.y), color, 48, 1.5f);
+                dl->AddCircleFilled(a, 2.0f, color);
+                return a;
+            }
+            return ImVec2(-1, -1);
+        };
+        const ImVec2 a = ring(p);
+        if (grab) {
+            dl->AddLine(a, ring(m_sculpt_target + m_sculpt_offset), color, 1.5f);
+        }
+        return;
+    }
     const bool brush = m_tool == Tool::Pencil || m_tool == Tool::Eraser || m_tool == Tool::Paint;
     if (brush) {
         // The brush footprint where the next dab goes.

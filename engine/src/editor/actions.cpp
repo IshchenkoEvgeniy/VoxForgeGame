@@ -211,6 +211,7 @@ void Editor::do_action(VfEngine& e, Action a, const platform::WindowEvents& ev) 
     case Action::ToolPaint:
     case Action::ToolFill:
     case Action::ToolEyedropper:
+    case Action::ToolSculpt:
     case Action::ToolSelectBox:
     case Action::ToolSelectLasso:
     case Action::ToolSelectWand:
@@ -218,10 +219,18 @@ void Editor::do_action(VfEngine& e, Action a, const platform::WindowEvents& ev) 
         select_tool(e, static_cast<u8>(static_cast<u32>(a) - static_cast<u32>(Action::ToolPencil)));
         break;
     case Action::BrushSmaller:
-        m_brush_radius = std::max(0, m_brush_radius - 1);
+        if (m_tool == Tool::Sculpt) {
+            m_sculpt_radius = std::max(1, m_sculpt_radius - 1);
+        } else {
+            m_brush_radius = std::max(0, m_brush_radius - 1);
+        }
         break;
     case Action::BrushBigger:
-        m_brush_radius = std::min(32, m_brush_radius + 1);
+        if (m_tool == Tool::Sculpt) {
+            m_sculpt_radius = std::min(48, m_sculpt_radius + 1); // model::kMaxSculptRadius
+        } else {
+            m_brush_radius = std::min(32, m_brush_radius + 1);
+        }
         break;
     case Action::SymmetryX:
     case Action::SymmetryY:

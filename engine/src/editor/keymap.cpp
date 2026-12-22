@@ -44,6 +44,7 @@ constexpr ActionInfo kActions[] = {
     {"tool.paint", "Paint", E, "model.brush", {k(Key::V), kNone}},
     {"tool.fill", "Fill", E, "model.flood_fill", {k(Key::K), kNone}},
     {"tool.eyedropper", "Eyedropper", E, "", {k(Key::I), kNone}},
+    {"tool.sculpt", "Sculpt", E, "model.sculpt", {k(Key::S), kNone}},
     {"tool.select_box", "Box select", E, "model.select", {k(Key::M), kNone}},
     {"tool.select_lasso", "Lasso select", E, "model.select", {k(Key::Q), kNone}},
     {"tool.select_wand", "Wand", E, "model.select", {k(Key::W), kNone}},

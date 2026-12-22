@@ -27,16 +27,20 @@
 | [`model.ascii_slice`](#modelascii_slice) | query | engine | One layer of the model as text: a character per voxel ('.' empty, legend maps characters to colours). Axis z reads like the front view, x like the right view, y like the top view. |
 | [`model.brush`](#modelbrush) | command | engine | Brush stroke through points (pencil, eraser, paint brush): a sphere swept along the segments, or a cube of half-size floor(radius) stamped at every voxel step. One point = one stamp. |
 | [`model.close`](#modelclose) | command | engine | Closes a model (unsaved changes are lost; the result says if there were any). |
+| [`model.color_noise`](#modelcolor_noise) | command | engine | Breaks up flat colours: spots of the given `colors`, or without them shades of each voxel's own colour (natural stone, wood, grass). |
 | [`model.copy`](#modelcopy) | command | engine | Copies the selected voxels with their colours to the clipboard (shared by all open models). |
-| [`model.export`](#modelexport) | command | engine | Exports a model to MagicaVoxel .vox: one shape per non-empty part at its place. Fails if the model uses more than 255 colours or a part exceeds 256 voxels along an axis. Lost: palette names, part parents and locks. |
+| [`model.export`](#modelexport) | command | engine | Exports a model with its modifiers applied. .glb or .gltf: glTF 2.0 for Blender and other tools (visible parts as nodes, palette texture, materials, metres). .obj: with an .mtl next to it. .vox: MagicaVoxel, one shape per part; fails above 255 colours or 256 voxels along an axis; loses palette names, part parents and locks. |
 | [`model.fill_box`](#modelfill_box) | command | engine | Fills the box min..max (inclusive corners, any order) in the part: add, remove or paint. |
 | [`model.flood_fill`](#modelflood_fill) | command | engine | Replaces the 6-connected region of voxels equal to the start voxel by `color` (empty regions too). Limited to min..max, by default the part's bounds grown by one voxel; `plane` keeps the fill in one layer. |
 | [`model.get_voxels`](#modelget_voxels) | query | engine | Voxels of the box min..max (up to 2^20): list of non-empty [x, y, z, color] or dense values. |
+| [`model.gradient`](#modelgradient) | command | engine | Recolours voxels with a gradient through `colors`: along an axis, between two points or outwards from a centre. New in-between colours are added to the palette. |
 | [`model.hash`](#modelhash) | query | engine | Deterministic hash of the model (palette, parts, voxels). Equal commands on equal files give equal hashes. |
 | [`model.history`](#modelhistory) | query | engine | Undo history: the newest `limit` steps with command, source, touched bricks and memory; `position` = number of applied steps. Old steps are evicted above the memory budget (512 MB). |
 | [`model.history.begin_group`](#modelhistorybegin_group) | command | engine | Opens a group: the editing commands until model.history.end_group become one undo step labelled `label` (the editor uses it for a brush stroke). model.recipe.record replays the commands of a group. Undo and redo are refused while a group is open. |
 | [`model.history.end_group`](#modelhistoryend_group) | command | engine | Closes the open group into one undo step. `step` = false if the group changed nothing. |
-| [`model.import`](#modelimport) | command | engine | Imports a MagicaVoxel .vox as a new model: every shape of the scene becomes a part (name from the scene, translations and rotations applied), palette indices 1..255 and materials kept. .vox is Z-up: engine (x, y, z) = vox (x, z, -y). |
+| [`model.image`](#modelimage) | command | engine | Turns a PNG or JPEG into voxels. flat: a slab (pixel art, signs); height: columns as high as the pixel is bright; layers: the picture is a column of equal frames, top layer first. Transparent pixels are empty. An ascii_slice along `axis` shows the picture upright. |
+| [`model.import`](#modelimport) | command | engine | Imports a foreign file as a new model. .vox (MagicaVoxel): every shape of the scene becomes a part, palette and materials kept; .vox is Z-up: engine (x, y, z) = vox (x, z, -y). .gltf, .glb, .obj: the triangles are turned into voxels with their colours and textures, a part per object; skeletons and animations are ignored. |
+| [`model.lathe`](#modellathe) | command | engine | Body of revolution: turns a profile of [radius, height] points around an axis (vase, column, wheel). The profile is filled to the axis; with `closed` it is an outline of its own (ring, wall with a hole). |
 | [`model.line`](#modelline) | command | engine | Draws a line from..to: radius 0 is a connected one-voxel line, radius > 0 a capsule. |
 | [`model.list`](#modellist) | query | engine | Open models with parts, voxel counts, path and dirty flag. |
 | [`model.modifier.add`](#modelmodifieradd) | command | engine | Adds a modifier to a part: mirror, array, radial, boolean, hollow, thicken, smooth, noise, twist, bend, taper, recolor. The source voxels stay as they are: editing commands change them, views, stats and export show the result. |
@@ -66,6 +70,7 @@
 | [`model.recover`](#modelrecover) | command | engine | Opens a copy of a model (for example an editor autosave after a crash) as a new unsaved model that refers to the original path, so model.save writes over the original. 'path' empty or absent: the model had never been saved. |
 | [`model.redo`](#modelredo) | command | engine | Redoes `steps` undone changes (a new edit drops them). |
 | [`model.save`](#modelsave) | command | engine | Saves a model as <name>.vfmodel.toml (meta, palette, parts: readable text) plus <name>.vfmodel.bin (voxels, zstd) next to it. Without 'path' saves where it was opened or last saved. Equal models give byte-identical files. Paths are relative to the engine's working directory or absolute. incremental: true saves the next free version instead (robot_001, robot_002, ...). |
+| [`model.sculpt`](#modelsculpt) | command | engine | Sculpts the surface with a soft brush along a stroke. draw: raise along the surface normal; clay: add a flat layer and fill dents; smooth: round off; flatten: level to the mean height; inflate: grow in all directions; grab: pull the voxels at the first point to the last one; pinch: draw towards the brush axis; crease: cut a sharp groove. Points are voxels of the surface. |
 | [`model.select`](#modelselect) | command | engine | Selects non-empty voxels of a part (default: the active part): by box (min..max), color (optionally within min..max), wand (connected from start; same_color=false: any colour), face (the flat region of exposed faces at start facing `normal`, like a click on a surface), rect / lasso (voxels whose centre is inside a rectangle or polygon in view pixels with the current camera, at any depth), all, invert, grow, shrink (one voxel layer), none. mode: replace, add, subtract, intersect. The selection is not saved and not undone. |
 | [`model.selection`](#modelselection) | query | engine | The current selection (made by a person in the editor or by model.select): part, voxel count, bounds, colours. |
 | [`model.selection.delete`](#modelselectiondelete) | command | engine | Erases the selected voxels. |
@@ -73,6 +78,7 @@
 | [`model.set_voxels`](#modelset_voxels) | command | engine | Sets single voxels: [x, y, z, color] or [x, y, z] with the top-level colour (colour 0 / "empty" erases). Batch: up to 1 000 000 per call. |
 | [`model.stats`](#modelstats) | query | engine | Size and content: voxel count, bounds, colours used with counts, bricks, memory, 6-connected components (null if the bounds exceed 2^24 voxels). |
 | [`model.transform_selection`](#modeltransform_selection) | command | engine | Moves the selected voxels: mirror along an axis, rotate by quarter turns (right-hand rule) around the selection centre, then move by an offset; copy=true keeps the originals. The selection follows. |
+| [`model.tube`](#modeltube) | command | engine | A round tube through points: pipes, ropes, horns, branches. Each point may have its own radius. |
 | [`model.undo`](#modelundo) | command | engine | Undoes the last `steps` changes of the model (each editing command is one step). |
 | [`profiler.frame_stats`](#profilerframe_stats) | query | engine | Rendering statistics: frames drawn, frame interval (mean, p99, fps; window only), CPU time to update meshes and record the last frame, its GPU time, draw calls and quads drawn, and the model's meshes (bricks, quads, bricks meshed last frame, pending, mesh time, GPU arena use). |
 | [`profiler.tick_stats`](#profilertick_stats) | query | engine | Wall-clock tick durations since the last reset (the last 4096 ticks at most): mean, p50, p99 and max in ms. reset=true starts a new window after reading. Profiling only: logic never sees wall time. |
@@ -345,6 +351,27 @@ Closes a model (unsaved changes are lost; the result says if there were any).
 |---|---|---|---|
 | `model` | integer ≥ 1 | — | model id (default: the active model) |
 
+## `model.color_noise`
+
+Breaks up flat colours: spots of the given `colors`, or without them shades of each voxel's own colour (natural stone, wood, grass).
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `amount` | number 0..1 | `1` | share of voxels that change |
+| `colors` | array of any | — |  |
+| `max` | array of integer | — | opposite corner, inclusive |
+| `min` | array of integer | — | corner of the box to colour (default: the whole part) |
+| `model` | integer ≥ 1 | — | model id (default: the active model) |
+| `only` | any | — | palette index, palette name, "empty" or "#rrggbb[aa]" (added to the palette if new) |
+| `part` | any | — | part id or name (default: the active part) |
+| `scale` | integer 1..256 | `1` | size of the spots in voxels; 1: every voxel by itself |
+| `seed` | integer ≥ 0 | `0` |  |
+| `selection` | boolean | `false` | only selected voxels |
+| `shades` | integer 2..32 | `5` |  |
+| `variation` | number 0..1 | `0.1` | how much darker and lighter the shades get |
+
 ## `model.copy`
 
 Copies the selected voxels with their colours to the clipboard (shared by all open models).
@@ -357,14 +384,14 @@ Copies the selected voxels with their colours to the clipboard (shared by all op
 
 ## `model.export`
 
-Exports a model to MagicaVoxel .vox: one shape per non-empty part at its place. Fails if the model uses more than 255 colours or a part exceeds 256 voxels along an axis. Lost: palette names, part parents and locks.
+Exports a model with its modifiers applied. .glb or .gltf: glTF 2.0 for Blender and other tools (visible parts as nodes, palette texture, materials, metres). .obj: with an .mtl next to it. .vox: MagicaVoxel, one shape per part; fails above 255 colours or 256 voxels along an axis; loses palette names, part parents and locks.
 
 Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
 
 | Параметр | Тип | По умолчанию | Описание |
 |---|---|---|---|
 | `model` | integer ≥ 1 | — | model id (default: the active model) |
-| `path` | string | **обязателен** | ends with .vox |
+| `path` | string | **обязателен** | ends with .glb, .gltf, .obj or .vox |
 
 ## `model.fill_box`
 
@@ -412,6 +439,29 @@ Voxels of the box min..max (up to 2^20): list of non-empty [x, y, z, color] or d
 | `model` | integer ≥ 1 | — | model id (default: the active model) |
 | `part` | any | — | part id or name; default or "*": all visible parts |
 
+## `model.gradient`
+
+Recolours voxels with a gradient through `colors`: along an axis, between two points or outwards from a centre. New in-between colours are added to the palette.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `axis` | "x" / "y" / "z" | `"y"` |  |
+| `colors` | array of any | **обязателен** | from the start to the end |
+| `dither` | number 0..1 | `0` | mixes neighbouring bands |
+| `from` | array of number | — | start (radial: centre); default: the ends of the coloured box |
+| `max` | array of integer | — | opposite corner, inclusive |
+| `min` | array of integer | — | corner of the box to colour (default: the whole part) |
+| `model` | integer ≥ 1 | — | model id (default: the active model) |
+| `only` | any | — | palette index, palette name, "empty" or "#rrggbb[aa]" (added to the palette if new) |
+| `part` | any | — | part id or name (default: the active part) |
+| `seed` | integer ≥ 0 | `0` |  |
+| `selection` | boolean | `false` | only selected voxels |
+| `shape` | "linear" / "radial" | `"linear"` |  |
+| `steps` | integer 2..256 | `8` | different colours in the gradient, not fewer than `colors` |
+| `to` | array of number | — |  |
+
 ## `model.hash`
 
 Deterministic hash of the model (palette, parts, voxels). Equal commands on equal files give equal hashes.
@@ -454,16 +504,61 @@ Closes the open group into one undo step. `step` = false if the group changed no
 |---|---|---|---|
 | `model` | integer ≥ 1 | — | model id (default: the active model) |
 
-## `model.import`
+## `model.image`
 
-Imports a MagicaVoxel .vox as a new model: every shape of the scene becomes a part (name from the scene, translations and rotations applied), palette indices 1..255 and materials kept. .vox is Z-up: engine (x, y, z) = vox (x, z, -y).
+Turns a PNG or JPEG into voxels. flat: a slab (pixel art, signs); height: columns as high as the pixel is bright; layers: the picture is a column of equal frames, top layer first. Transparent pixels are empty. An ascii_slice along `axis` shows the picture upright.
 
 Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
 
 | Параметр | Тип | По умолчанию | Описание |
 |---|---|---|---|
+| `as` | "flat" / "height" / "layers" | `"flat"` |  |
+| `at` | array of integer | — | min corner of the result (default [0, 0, 0]) |
+| `axis` | "x" / "y" / "z" | — | direction the picture faces (default: z for flat, y for height and layers) |
+| `color` | any | — | palette index, palette name, "empty" or "#rrggbb[aa]" (added to the palette if new) |
+| `colors` | integer 0..1024 | `32` | at most this many colours are kept; 0: only colours already in the palette |
+| `depth` | integer 1..1024 | — | flat: thickness (default 1); height: the highest column (default 16) |
+| `layers` | integer 1..1024 | `1` |  |
+| `mode` | "add" / "remove" / "paint" | `"add"` | add: write colour; remove: erase; paint: recolour non-empty voxels |
+| `model` | integer ≥ 1 | — | model id (default: the active model) |
+| `part` | any | — | part id or name (default: the active part) |
+| `path` | string | **обязателен** | .png or .jpg file |
+| `width` | integer 0..2048 | `0` | scale the picture to this width in voxels; 0: one pixel is one voxel |
+
+## `model.import`
+
+Imports a foreign file as a new model. .vox (MagicaVoxel): every shape of the scene becomes a part, palette and materials kept; .vox is Z-up: engine (x, y, z) = vox (x, z, -y). .gltf, .glb, .obj: the triangles are turned into voxels with their colours and textures, a part per object; skeletons and animations are ignored.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `colors` | integer 1..1024 | `64` | meshes: at most this many colours |
+| `fill` | "auto" / "solid" / "surface" | `"auto"` | meshes: solid inside or only the surface; auto: solid if the surface has no holes |
 | `name` | string | — | model name (default: the file name) |
-| `path` | string | **обязателен** | ends with .vox |
+| `path` | string | **обязателен** | .vox, .gltf, .glb or .obj |
+| `resolution` | integer 1..1024 | `64` | meshes: voxels along the longest side |
+| `split` | boolean | `true` | meshes: a part per object of the file |
+| `voxel_size` | number | — | meshes, instead of resolution: size of a voxel in units of the file (metres in glTF); keeps the model's place on the grid |
+
+## `model.lathe`
+
+Body of revolution: turns a profile of [radius, height] points around an axis (vase, column, wheel). The profile is filled to the axis; with `closed` it is an outline of its own (ring, wall with a hole).
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `at` | array of integer | — | voxel on the axis at height 0 (default [0, 0, 0]) |
+| `axis` | "x" / "y" / "z" | `"y"` |  |
+| `closed` | boolean | `false` |  |
+| `color` | any | — | palette index, palette name, "empty" or "#rrggbb[aa]" (added to the palette if new) |
+| `curve` | "line" / "smooth" | `"line"` | straight lines between the points or a smooth curve through them |
+| `even` | boolean | `false` | axis at the low corner of `at` (even widths) instead of its centre (odd widths) |
+| `mode` | "add" / "remove" / "paint" | `"add"` | add: write colour; remove: erase; paint: recolour non-empty voxels |
+| `model` | integer ≥ 1 | — | model id (default: the active model) |
+| `part` | any | — | part id or name (default: the active part) |
+| `profile` | array of array of number | **обязателен** | [radius, height] in voxels; height 0 is the bottom face of the voxel `at` |
 
 ## `model.line`
 
@@ -829,6 +924,24 @@ Saves a model as <name>.vfmodel.toml (meta, palette, parts: readable text) plus 
 | `model` | integer ≥ 1 | — | model id (default: the active model) |
 | `path` | string | — | ends with .vfmodel.toml |
 
+## `model.sculpt`
+
+Sculpts the surface with a soft brush along a stroke. draw: raise along the surface normal; clay: add a flat layer and fill dents; smooth: round off; flatten: level to the mean height; inflate: grow in all directions; grab: pull the voxels at the first point to the last one; pinch: draw towards the brush axis; crease: cut a sharp groove. Points are voxels of the surface.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `brush` | "draw" / "clay" / "smooth" / "flatten" / "inflate" / "grab" / "pinch" / "crease" | `"draw"` |  |
+| `color` | any | — | palette index, palette name, "empty" or "#rrggbb[aa]" (added to the palette if new) |
+| `first_dab` | integer ≥ 0 | `0` | number of the first dab when a stroke is sent in several commands: weak dabs then add up smoothly |
+| `model` | integer ≥ 1 | — | model id (default: the active model) |
+| `normal` | array of number | — | direction of the brush (default: estimated from the surface under each dab) |
+| `part` | any | — | part id or name (default: the active part) |
+| `points` | array of array of integer | **обязателен** | stroke points [x, y, z]; long gaps are filled with dabs every half radius |
+| `radius` | number 1..48 | `6` |  |
+| `strength` | number -8..8 | `1` | voxels per dab in the centre, negative reverses the brush; smooth: number of passes; grab: not used |
+
 ## `model.select`
 
 Selects non-empty voxels of a part (default: the active part): by box (min..max), color (optionally within min..max), wand (connected from start; same_color=false: any colour), face (the flat region of exposed faces at start facing `normal`, like a click on a surface), rect / lasso (voxels whose centre is inside a rectangle or polygon in view pixels with the current camera, at any depth), all, invert, grow, shrink (one voxel layer), none. mode: replace, add, subtract, intersect. The selection is not saved and not undone.
@@ -919,6 +1032,23 @@ Moves the selected voxels: mirror along an axis, rotate by quarter turns (right-
 | `move` | array of integer | — | offset in voxels |
 | `rotate` | "x" / "y" / "z" | — |  |
 | `turns` | integer -3..3 | `1` |  |
+
+## `model.tube`
+
+A round tube through points: pipes, ropes, horns, branches. Each point may have its own radius.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `closed` | boolean | `false` | join the last point to the first |
+| `color` | any | — | palette index, palette name, "empty" or "#rrggbb[aa]" (added to the palette if new) |
+| `curve` | "line" / "smooth" | `"line"` | straight lines between the points or a smooth curve through them |
+| `mode` | "add" / "remove" / "paint" | `"add"` | add: write colour; remove: erase; paint: recolour non-empty voxels |
+| `model` | integer ≥ 1 | — | model id (default: the active model) |
+| `part` | any | — | part id or name (default: the active part) |
+| `points` | array of array of number | **обязателен** | [x, y, z] or [x, y, z, radius]; whole numbers are voxel centres |
+| `radius` | number 0..256 | `1` | of points without their own radius; 0: a thin line |
 
 ## `model.undo`
 

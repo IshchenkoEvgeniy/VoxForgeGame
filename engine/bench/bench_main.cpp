@@ -15,13 +15,17 @@
 #include "mesh/mesher.h"
 #include "model/evaluate.h"
 #include "model/file.h"
+#include "model/mesh_export.h"
 #include "model/ops.h"
+#include "model/tri_mesh.h"
+#include "model/voxelize.h"
 #include "platform/platform.h"
 
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <format>
 #include <fstream>
 #include <functional>
 #include <memory>
@@ -275,6 +279,7 @@ vf::model::Document& model_256(Bench& b) {
     using namespace vf::model;
     if (!b.e.commands.find("model.brush")) {
         vf::register_model_commands(b.e);
+        vf::register_generate_commands(b.e);
     }
     Model m = Model::make_default("bench");
     voxel_volume_256(m.parts[0].volume);
@@ -297,6 +302,33 @@ void run_modifier(Bench& b) { // forget the key: the whole stack is computed aga
     vf::model::Model& m = b.e.models.active()->model;
     m.parts[0].result.key = 0;
     vf::model::evaluate(m, &b.e.jobs);
+}
+
+// A ball of 131k triangles, 1 unit in radius: the usual size of a downloaded model.
+const vf::model::TriMesh& bench_mesh() {
+    static const vf::model::TriMesh mesh = [] {
+        vf::model::TriMesh m;
+        m.materials.push_back({{0.8f, 0.3f, 0.1f, 1.0f}, -1, true, 0.0f});
+        m.objects.push_back({"ball", {}});
+        constexpr int n = 256;
+        auto at = [](int i, int j) {
+            const double a = 3.14159265358979 * i / n, c = 3.14159265358979 * (j % (2 * n)) / n;
+            return vf::model::MeshVertex{
+                {std::sin(a) * std::cos(c), std::cos(a), std::sin(a) * std::sin(c)}, {0, 0}, {1, 1, 1}};
+        };
+        for (int i = 0; i < n; ++i) {
+            for (int j = 0; j < 2 * n; ++j) {
+                if (i + 1 < n) {
+                    m.objects[0].triangles.push_back({{at(i, j), at(i + 1, j + 1), at(i + 1, j)}, 0});
+                }
+                if (i > 0) {
+                    m.objects[0].triangles.push_back({{at(i, j), at(i, j + 1), at(i + 1, j + 1)}, 0});
+                }
+            }
+        }
+        return m;
+    }();
+    return mesh;
 }
 
 void run_model_command(Bench& b, const char* name, const std::string& json) {
@@ -553,6 +585,40 @@ std::vector<Case> cases() {
          },
          [](Bench& b, u64) { return b.e.voxels.world.chunk_count() == 3087; },
          [](Bench& b) { b.e.voxels.streamer.tick(b.e.voxels.world, b.e.jobs); }},
+        {"model.sculpt_r16_256",
+         "model.sculpt draw, radius 16, one dab on the surface of a 256^3 model through the command", 2.0,
+         [](Bench& b) { model_256(b); },
+         [](Bench& b, u64) { return b.e.models.active()->history.steps().size() > 0; },
+         [](Bench& b) {
+             const vf::i32 i = static_cast<vf::i32>(b.e.models.active()->history.steps().size() % 16);
+             run_model_command(b, "model.sculpt",
+                               std::format("{{\"points\":[[{},{},{}]],\"radius\":16,\"strength\":{}}}",
+                                           128 + 4 * i, 250, 100 + 3 * i, i % 2 == 0 ? 2 : -2));
+         },
+         100},
+        {"mesh.voxelize_128", "a 131k-triangle ball -> 128^3 voxels with colours", 400.0,
+         [](Bench&) { bench_mesh(); }, [](Bench& b, u64) { return b.e.models.documents().empty(); },
+         [](Bench&) {
+             vf::model::Model m;
+             vf::model::VoxelizeStats stats;
+             std::string error;
+             vf::model::VoxelizeDesc d;
+             d.resolution = 128;
+             if (!vf::model::voxelize(bench_mesh(), d, &m, &stats, &error) || stats.voxels < 1'000'000) {
+                 std::fprintf(stderr, "vf_bench: voxelize failed: %s\n", error.c_str());
+             }
+         },
+         20},
+        {"mesh.export_glb_256", "a 256^3 model -> .glb in memory", 150.0, [](Bench& b) { model_256(b); },
+         [](Bench& b, u64) { return b.e.models.active() != nullptr; },
+         [](Bench& b) {
+             std::string data, error;
+             vf::model::MeshStats stats;
+             if (!vf::model::export_gltf(b.e.models.active()->model, true, &data, &stats, &error)) {
+                 std::fprintf(stderr, "vf_bench: export failed: %s\n", error.c_str());
+             }
+         },
+         20},
         {"model.brush_r8_256",
          "model.brush, sphere radius 8, one stamp on the surface of a 256^3 model through the "
          "command (params, undo step with zstd delta)",
