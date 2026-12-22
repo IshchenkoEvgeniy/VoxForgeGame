@@ -335,7 +335,9 @@ int run_loop(VfEngine& e) {
                 e.editor->frame(e, events); // panels, hotkeys; the viewport gets the rest of the input
                 overlay = e.editor->overlay();
             }
-            render::Scene scene = viewport_scene(e);
+            model::Document* shown = e.models.active();
+            e.modifiers.update(shown ? &shown->model : nullptr, shown ? shown->id : 0, e.jobs);
+            render::Scene scene = viewport_scene(e, false);
             if (!e.renderer->frame(scene, e.editor ? &overlay : nullptr)) {
                 platform::sleep_ns(kRpcPollNs); // minimised: nothing to draw, don't spin
             }

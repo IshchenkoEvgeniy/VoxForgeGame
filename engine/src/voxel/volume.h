@@ -96,6 +96,10 @@ class Volume {
     // Turning it on counts every stored brick as changed. Bounded by the number of bricks.
     void track_changes(bool on);
     bool tracking_changes() const { return m_track_changes; }
+    // Identity of the content: changes after every write, never repeats within the process, so an
+    // equal revision means equal voxels (a copy keeps it). Key of results derived from the volume
+    // (model/evaluate.h). Main thread only.
+    u64 revision() const;
     // Keys of the changed bricks in key order; the set is emptied.
     void take_changes(std::vector<u64>* out);
 
@@ -108,6 +112,7 @@ class Volume {
     BrickJournal* m_journal = nullptr;
     std::unordered_set<u64> m_changed; // see track_changes
     bool m_track_changes = false;
+    mutable u64 m_revision = 0; // 0: written since the last revision()
 };
 
 template <class F> u64 Volume::apply_box(const IBox& box, bool skip_empty, F&& fn) {

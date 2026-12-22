@@ -1,14 +1,15 @@
 #include "worldgen/terrain.h"
 
+#include "core/noise.h"
 #include "core/profiler.h"
 #include "voxel/volume.h"
-#include "worldgen/noise.h"
 
 #include <algorithm>
 #include <format>
 #include <toml++/toml.hpp>
 
 namespace vf::worldgen {
+using namespace vf::noise;
 namespace {
 
 using voxel::kBrickSize;

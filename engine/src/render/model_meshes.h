@@ -41,6 +41,7 @@ struct MeshSource {
     voxel::Volume* volume = nullptr; // change tracking is turned on and consumed
     IVec3 offset{};                  // added to the brick origins (model coordinates)
     bool visible = true;             // meshed but not drawn when false
+    u32 variant = 0;                 // another value: another volume under the same id, mesh it all
 };
 
 struct MeshStats {
@@ -80,6 +81,7 @@ class ModelMeshes {
     struct PartCache {
         std::unordered_map<u64, Entry> bricks; // brick key -> arena range
         std::vector<u64> pending;              // sorted keys still to mesh
+        u32 variant = 0;
     };
     void clear_all(u64 frame);
     void free_part(PartCache& pc, u64 frame);

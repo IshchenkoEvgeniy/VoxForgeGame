@@ -314,6 +314,7 @@ void Editor::properties(VfEngine& e) {
             ImGui::Text("%s: %llu", tr("Voxels"), static_cast<unsigned long long>(p->volume.count()));
         }
         ImGui::PopID();
+        modifiers_panel(e, doc, id);
     }
     ImGui::End();
 }

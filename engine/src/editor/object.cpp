@@ -602,7 +602,7 @@ void Editor::object_overlay(VfEngine& e) {
     // Selected parts: their bounds, the active one brighter.
     for (const u32 id : selected_parts(e)) {
         const model::Part* p = d->model.find_part(id);
-        const IBox b = p ? p->volume.bounds() : IBox{};
+        const IBox b = p ? p->shown().bounds() : IBox{};
         if (!p || b.empty() || !p->visible) {
             continue;
         }

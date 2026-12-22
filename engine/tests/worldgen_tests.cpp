@@ -1,10 +1,10 @@
 // Native tests of terrain generation and streaming (phase 4, W5): determinism of noise, chunks and
 // ticks, recipe errors, seams between chunks, parking of edited chunks, saves with a generator.
+#include "core/noise.h"
 #include "platform/platform.h"
 #include "test.h"
 #include "world/voxel_content.h"
 #include "world/world_save.h"
-#include "worldgen/noise.h"
 #include "worldgen/streamer.h"
 #include "worldgen/terrain.h"
 
@@ -14,6 +14,7 @@
 
 using namespace vf;
 using namespace vf::world;
+using namespace vf::noise;
 using namespace vf::worldgen;
 
 namespace {

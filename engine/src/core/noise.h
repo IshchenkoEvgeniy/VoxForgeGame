@@ -2,9 +2,9 @@
 
 #include "core/types.h"
 
-// Integer gradient noise (ADR-040, ADR-043): no floating point, so the same seed gives the same
-// terrain with any compiler, optimisation level and CPU.
-namespace vf::worldgen {
+// Integer gradient noise (ADR-040, ADR-043), used by terrain generation and model modifiers: no floating
+// point, so the same seed gives the same terrain with any compiler, optimisation level and CPU.
+namespace vf::noise {
 
 constexpr i32 kOne = 1 << 16; // fixed point 16.16
 
@@ -29,4 +29,4 @@ i32 noise3(u64 seed, i32 x, i32 y, i32 z, i32 scale);
 // `octaves` layers, each with half the scale and half the weight of the previous one.
 i32 fractal2(u64 seed, i32 x, i32 z, i32 scale, u32 octaves);
 
-} // namespace vf::worldgen
+} // namespace vf::noise

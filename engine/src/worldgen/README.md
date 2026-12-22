@@ -9,7 +9,7 @@ L3. Зависит от `core/`, `voxel/`, `world/` и `jobs/`. К тику, к�
 `app/engine.cpp` и `app/voxels.*`.
 
 ## API
-- `noise.h`: `noise2`, `noise3`, `fractal2` — целочисленный градиентный шум, `hash3`.
+- шум — `core/noise.h`: `noise2`, `noise3`, `fractal2` — целочисленный градиентный шум, `hash3`.
 - `terrain.h`: `Terrain`, `load_terrains` (`<пак>/worldgen/*.toml`), `generate_chunk`,
   `terrain_height`.
 - `streamer.h`: `Streamer` — источники интереса, `tick`, `load_box`.

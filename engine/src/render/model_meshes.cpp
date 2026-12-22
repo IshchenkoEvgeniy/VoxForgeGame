@@ -93,7 +93,8 @@ void ModelMeshes::update(const Gpu& gpu, model::Model* model, u32 doc, jobs::Poo
     m_sources.clear();
     if (model) {
         for (model::Part& part : model->parts) {
-            m_sources.push_back({part.id, &part.volume, part.offset, part.visible});
+            m_sources.push_back(
+                {part.id, &part.shown(), part.offset, part.visible, &part.shown() == &part.volume ? 0u : 1u});
         }
     }
     update_sources(gpu, m_sources, model ? doc : 0, pool, frame, completed);
@@ -139,8 +140,9 @@ void ModelMeshes::update_sources(const Gpu& gpu, std::span<const MeshSource> sou
     for (const MeshSource& part : sources) {
         auto [it, inserted] = m_parts.try_emplace(part.id);
         PartCache& pc = it->second;
-        if (inserted || !part.volume->tracking_changes()) {
+        if (inserted || pc.variant != part.variant || !part.volume->tracking_changes()) {
             free_part(pc, frame);
+            pc.variant = part.variant;
             part.volume->track_changes(true); // every brick counts as changed
         }
         part.volume->take_changes(&changed);

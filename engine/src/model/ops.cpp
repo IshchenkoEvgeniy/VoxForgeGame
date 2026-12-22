@@ -302,12 +302,12 @@ void read_region(const Model& m, const Part* only, const IBox& box, std::vector<
             continue;
         }
         const IBox local{box.min - p.offset, box.max - p.offset};
-        const IBox used = local.intersect(p.volume.bounds());
+        const IBox used = local.intersect(p.shown().bounds());
         if (used.empty()) {
             continue;
         }
         tmp.assign(static_cast<usize>(used.volume()), 0);
-        p.volume.read_box(used, tmp.data());
+        p.shown().read_box(used, tmp.data());
         const IVec3 s = used.size();
         usize i = 0;
         for (i32 y = 0; y < s.y; ++y) {

@@ -73,7 +73,8 @@ ECS (фаза 2): `ecs.components`, `ecs.query`, `entity.inspect/spawn/set/remov
 `model.ascii_slice/projection/stats/get_voxels/hash`, история `model.undo/redo/history` (группа правок в один шаг — `model.history.begin_group/end_group`),
 части целиком `model.part.duplicate/separate/join/transform` (поворот и масштаб запекаются в воксели),
 выделение `model.select/selection` (box, color, wand, face, rect, lasso, grow, shrink), `model.selection.delete/paint`, `model.transform_selection`,
-`model.copy/paste`, кисть `model.brush`, файлы `model.save/open` (`.vfmodel.toml` + `.vfmodel.bin`; `model.save {incremental}` —
+`model.copy/paste`, неразрушающие модификаторы `model.modifier.types/list/add/set/remove/apply` (mirror, array, radial,
+boolean, hollow, thicken, smooth, noise, twist, bend, taper, recolor: правки меняют исходные воксели, запросы и вид показывают результат), кисть `model.brush`, файлы `model.save/open` (`.vfmodel.toml` + `.vfmodel.bin`; `model.save {incremental}` —
 следующая версия `robot_001`), `model.recover` (копия, например автосейв, вместо оригинала), `.vox` через
 `model.import/export`, рецепты `model.recipe.run/record`.
 Источник правок: клиент RPC называет себя `rpc.auth {client}` → его команды идут как `ai:<имя>` в журнале и истории

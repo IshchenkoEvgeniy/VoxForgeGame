@@ -1,8 +1,8 @@
-#include "worldgen/noise.h"
+#include "core/noise.h"
 
 #include <algorithm>
 
-namespace vf::worldgen {
+namespace vf::noise {
 namespace {
 
 struct Cell {
@@ -88,4 +88,4 @@ i32 fractal2(u64 seed, i32 x, i32 z, i32 scale, u32 octaves) {
     return static_cast<i32>(sum / std::max<i64>(weight, 1));
 }
 
-} // namespace vf::worldgen
+} // namespace vf::noise

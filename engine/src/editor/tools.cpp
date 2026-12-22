@@ -116,7 +116,7 @@ std::string Editor::tool_hint() const {
 bool Editor::pick_at(VfEngine& e, f32 x, f32 y, u32 only_part, ViewportHit* hit) const {
     Vec3 o, d;
     viewport_ray(e, x, y, e.view.rect_w, e.view.rect_h, &o, &d);
-    *hit = viewport_pick(e, o, d, only_part);
+    *hit = viewport_pick(e, o, d, only_part, m_object_mode ? 0 : only_part);
     return hit->hit;
 }
 
@@ -139,7 +139,7 @@ bool Editor::brush_target(VfEngine& e, f32 x, f32 y, bool start, IVec3* out) {
     Vec3 o, dir;
     viewport_ray(e, x, y, e.view.rect_w, e.view.rect_h, &o, &dir);
     if (start) {
-        const ViewportHit h = viewport_pick(e, o, dir);
+        const ViewportHit h = viewport_pick(e, o, dir, 0, d->active_part);
         if (h.hit) {
             *out = h.voxel + h.normal;
             m_stroke_axis = normal_axis(h.normal);

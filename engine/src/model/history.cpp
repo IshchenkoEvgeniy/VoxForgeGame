@@ -22,7 +22,7 @@ usize meta_bytes(const ModelMeta& m) {
         n += sizeof(PaletteEntry) + e.name.size();
     }
     for (const PartMeta& p : m.parts) {
-        n += sizeof(PartMeta) + p.name.size();
+        n += sizeof(PartMeta) + p.name.size() + p.modifiers.size() * sizeof(Modifier);
     }
     return n;
 }
@@ -51,7 +51,8 @@ ModelMeta capture_meta(const Document& d) {
     m.active_part = d.active_part;
     m.parts.reserve(d.model.parts.size());
     for (const Part& p : d.model.parts) {
-        m.parts.push_back({p.id, p.name, p.parent, p.offset, p.visible, p.locked});
+        m.parts.push_back(
+            {p.id, p.name, p.parent, p.offset, p.visible, p.locked, p.modifiers, p.next_modifier_id});
     }
     return m;
 }
@@ -76,6 +77,8 @@ void restore_meta(Document& d, const ModelMeta& meta) {
         p.offset = pm.offset;
         p.visible = pm.visible;
         p.locked = pm.locked;
+        p.modifiers = pm.modifiers;
+        p.next_modifier_id = pm.next_modifier_id;
         parts.push_back(std::move(p));
     }
     m.parts = std::move(parts);

@@ -39,6 +39,12 @@
 | [`model.import`](#modelimport) | command | engine | Imports a MagicaVoxel .vox as a new model: every shape of the scene becomes a part (name from the scene, translations and rotations applied), palette indices 1..255 and materials kept. .vox is Z-up: engine (x, y, z) = vox (x, z, -y). |
 | [`model.line`](#modelline) | command | engine | Draws a line from..to: radius 0 is a connected one-voxel line, radius > 0 a capsule. |
 | [`model.list`](#modellist) | query | engine | Open models with parts, voxel counts, path and dirty flag. |
+| [`model.modifier.add`](#modelmodifieradd) | command | engine | Adds a modifier to a part: mirror, array, radial, boolean, hollow, thicken, smooth, noise, twist, bend, taper, recolor. The source voxels stay as they are: editing commands change them, views, stats and export show the result. |
+| [`model.modifier.apply`](#modelmodifierapply) | command | engine | Bakes modifiers into the source voxels and removes them: the whole stack, or everything up to and including `modifier`. Disabled modifiers stay in the stack. |
+| [`model.modifier.list`](#modelmodifierlist) | query | engine | Modifier stack of a part in the order of application, with the size of the source and of the result. `error`: why a modifier is skipped now. |
+| [`model.modifier.remove`](#modelmodifierremove) | command | engine | Removes a modifier; the source voxels stay. |
+| [`model.modifier.set`](#modelmodifierset) | command | engine | Changes a modifier: the given parameters, enabled, place in the stack. |
+| [`model.modifier.types`](#modelmodifiertypes) | query | engine | Types of modifiers with their parameters, defaults and limits. |
 | [`model.new`](#modelnew) | command | engine | Creates a voxel model with one empty part "body" and makes it active. Y is up, the model faces +Z; a voxel is a palette index (0 = empty). |
 | [`model.open`](#modelopen) | command | engine | Opens a .vfmodel.toml (and its .vfmodel.bin) as a new model and makes it active. Errors name the file, line and what to fix. The result has model.hash for checking a save/open round trip. |
 | [`model.paint`](#modelpaint) | command | engine | Recolours non-empty voxels of the part (only those of colour `from`, if given) inside min..max (default: the whole part). |
@@ -478,6 +484,79 @@ Draws a line from..to: radius 0 is a connected one-voxel line, radius > 0 a caps
 ## `model.list`
 
 Open models with parts, voxel counts, path and dirty flag.
+
+Вид: query · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+Без параметров.
+
+## `model.modifier.add`
+
+Adds a modifier to a part: mirror, array, radial, boolean, hollow, thicken, smooth, noise, twist, bend, taper, recolor. The source voxels stay as they are: editing commands change them, views, stats and export show the result.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `enabled` | boolean | — |  |
+| `index` | integer ≥ 0 | — | place in the stack, 0 is applied first |
+| `model` | integer ≥ 1 | — | model id (default: the active model) |
+| `params` | object | — | parameters of the type: see model.modifier.types |
+| `part` | any | — | part id or name (default: the active part) |
+| `type` | "mirror" / "array" / "radial" / "boolean" / "hollow" / "thicken" / "smooth" / "noise" / "twist" / "bend" / "taper" / "recolor" | **обязателен** |  |
+
+## `model.modifier.apply`
+
+Bakes modifiers into the source voxels and removes them: the whole stack, or everything up to and including `modifier`. Disabled modifiers stay in the stack.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `model` | integer ≥ 1 | — | model id (default: the active model) |
+| `modifier` | integer ≥ 1 | — | modifier id |
+| `part` | any | — | part id or name (default: the active part) |
+
+## `model.modifier.list`
+
+Modifier stack of a part in the order of application, with the size of the source and of the result. `error`: why a modifier is skipped now.
+
+Вид: query · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `model` | integer ≥ 1 | — | model id (default: the active model) |
+| `part` | any | — | part id or name (default: the active part) |
+
+## `model.modifier.remove`
+
+Removes a modifier; the source voxels stay.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `model` | integer ≥ 1 | — | model id (default: the active model) |
+| `modifier` | integer ≥ 1 | **обязателен** | modifier id |
+| `part` | any | — | part id or name (default: the active part) |
+
+## `model.modifier.set`
+
+Changes a modifier: the given parameters, enabled, place in the stack.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `enabled` | boolean | — |  |
+| `index` | integer ≥ 0 | — | place in the stack, 0 is applied first |
+| `model` | integer ≥ 1 | — | model id (default: the active model) |
+| `modifier` | integer ≥ 1 | **обязателен** | modifier id |
+| `params` | object | — | parameters of the type: see model.modifier.types |
+| `part` | any | — | part id or name (default: the active part) |
+
+## `model.modifier.types`
+
+Types of modifiers with their parameters, defaults and limits.
 
 Вид: query · владелец: engine · стоимость: cheap · флаги: ai_exposed
 

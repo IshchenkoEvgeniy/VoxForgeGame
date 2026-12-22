@@ -24,6 +24,8 @@ struct PartMeta {
     u32 parent = 0;
     IVec3 offset{};
     bool visible = true, locked = false;
+    std::vector<Modifier> modifiers;
+    u32 next_modifier_id = 1;
     friend bool operator==(const PartMeta&, const PartMeta&) = default;
 };
 struct ModelMeta {

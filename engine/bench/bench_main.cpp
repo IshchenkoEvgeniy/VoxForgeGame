@@ -13,6 +13,7 @@
 #include "command/commands.h"
 #include "core/json.h"
 #include "mesh/mesher.h"
+#include "model/evaluate.h"
 #include "model/file.h"
 #include "model/ops.h"
 #include "platform/platform.h"
@@ -283,6 +284,21 @@ vf::model::Document& model_256(Bench& b) {
     return b.e.models.create(std::move(m));
 }
 
+void bench_modifier(Bench& b, vf::model::ModifierType type,
+                    std::initializer_list<vf::model::ParamValue> values) {
+    vf::model::Part& p = model_256(b).model.parts[0];
+    vf::model::Modifier m = vf::model::make_modifier(type);
+    std::copy(values.begin(), values.end(), m.values.begin());
+    m.id = p.next_modifier_id++;
+    p.modifiers.push_back(m);
+}
+
+void run_modifier(Bench& b) { // forget the key: the whole stack is computed again
+    vf::model::Model& m = b.e.models.active()->model;
+    m.parts[0].result.key = 0;
+    vf::model::evaluate(m, &b.e.jobs);
+}
+
 void run_model_command(Bench& b, const char* name, const std::string& json) {
     yyjson_doc* doc = yyjson_read(json.data(), json.size(), 0);
     vf::JsonWriter out;
@@ -367,6 +383,7 @@ struct Case {
     std::function<void(Bench&)> step = nullptr;
     u32 iterations = 0; // 0: --ticks
     u32 warmup = 50;
+    std::function<void(Bench&)> settle = nullptr; // after every step, not measured
 };
 
 struct Result {
@@ -569,6 +586,42 @@ std::vector<Case> cases() {
              run_model_command(b, "model.brush", b.calls[k * 2 + (round & 1)]);
          },
          1000, 20},
+        {"modifier.hollow_256", "hollow with 2-voxel walls, whole 256^3 part, all threads", 30.0,
+         [](Bench& b) { bench_modifier(b, vf::model::ModifierType::Hollow, {{{2}}}); },
+         [](Bench& b, u64) { return b.e.models.active()->model.parts[0].result.volume.count() > 0; },
+         [](Bench& b) { run_modifier(b); }, 20, 2},
+        {"modifier.thicken_256", "thicken by 3 voxels (sphere), whole 256^3 part, all threads", 100.0,
+         [](Bench& b) { bench_modifier(b, vf::model::ModifierType::Thicken, {{{3}}}); },
+         [](Bench& b, u64) { return b.e.models.active()->model.parts[0].result.volume.count() > 0; },
+         [](Bench& b) { run_modifier(b); }, 20, 2},
+        {"modifier.smooth_256", "smooth, radius 1, whole 256^3 part, all threads", 40.0,
+         [](Bench& b) { bench_modifier(b, vf::model::ModifierType::Smooth, {}); },
+         [](Bench& b, u64) { return b.e.models.active()->model.parts[0].result.volume.count() > 0; },
+         [](Bench& b) { run_modifier(b); }, 20, 2},
+        {"modifier.noise_256", "noise displacement by 3 voxels, whole 256^3 part, all threads", 200.0,
+         [](Bench& b) { bench_modifier(b, vf::model::ModifierType::Noise, {{{3}}}); },
+         [](Bench& b, u64) { return b.e.models.active()->model.parts[0].result.volume.count() > 0; },
+         [](Bench& b) { run_modifier(b); }, 20, 2},
+        {"modifier.mirror_256", "mirror across the middle, whole 256^3 part, all threads", 40.0,
+         [](Bench& b) { bench_modifier(b, vf::model::ModifierType::Mirror, {{{0}}, {{128}}, {{1}}}); },
+         [](Bench& b, u64) { return b.e.models.active()->model.parts[0].result.volume.count() > 0; },
+         [](Bench& b) { run_modifier(b); }, 20, 2},
+        {"modifier.twist_256", "twist by 90 degrees (resampling), whole 256^3 part, all threads", 100.0,
+         [](Bench& b) { bench_modifier(b, vf::model::ModifierType::Twist, {}); },
+         [](Bench& b, u64) { return b.e.models.active()->model.parts[0].result.volume.count() > 0; },
+         [](Bench& b) { run_modifier(b); }, 20, 2},
+        {"modifier.window_frame_256",
+         "main thread of the editor window for one voxel edited in a 256^3 part with a modifier: snapshot "
+         "for the background job and installing its result (the job itself is not counted)",
+         5.0, [](Bench& b) { bench_modifier(b, vf::model::ModifierType::Hollow, {{{2}}}); },
+         [](Bench& b, u64) { return b.e.models.active()->model.parts[0].result.volume.count() > 0; },
+         [](Bench& b) {
+             vf::model::Document& d = *b.e.models.active();
+             ++b.iteration;
+             d.model.parts[0].volume.set({128, 200, 128}, static_cast<vf::u16>(1 + b.iteration % 8));
+             b.e.modifiers.update(&d.model, d.id, b.e.jobs);
+         },
+         20, 2, [](Bench& b) { b.e.jobs.wait_idle(); }},
         {"model.open_256", "parse and decode a saved 256^3 model (.vfmodel.toml + .vfmodel.bin) from memory",
          100.0,
          [](Bench& b) {
@@ -660,6 +713,9 @@ Result run_case(const Case& c, u32 threads, u32 ticks) {
         const u64 t0 = vf::platform::now_ns();
         once();
         ms.push_back(static_cast<double>(vf::platform::now_ns() - t0) / 1e6);
+        if (c.settle) {
+            c.settle(b);
+        }
     }
     std::vector<double> sorted = ms;
     std::sort(sorted.begin(), sorted.end());

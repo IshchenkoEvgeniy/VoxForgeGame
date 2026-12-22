@@ -25,12 +25,14 @@ add_library(vfengine_lib STATIC
     src/world/edits.cpp
     src/world/region_file.cpp
     src/world/world_save.cpp
-    src/worldgen/noise.cpp
+    src/core/noise.cpp
     src/worldgen/terrain.cpp
     src/worldgen/streamer.cpp
     src/mesh/mesher.cpp
     src/model/model.cpp
     src/model/ops.cpp
+    src/model/modifiers.cpp
+    src/model/evaluate.cpp
     src/model/session.cpp
     src/model/history.cpp
     src/model/selection.cpp
@@ -54,6 +56,7 @@ add_library(vfengine_lib STATIC
     src/app/voxels.cpp
     src/editor/editor.cpp
     src/editor/panels.cpp
+    src/editor/modifiers.cpp
     src/editor/object.cpp
     src/editor/tools.cpp
     src/editor/actions.cpp
@@ -63,6 +66,7 @@ add_library(vfengine_lib STATIC
     src/command/builtin.cpp
     src/command/builtin_ecs.cpp
     src/command/builtin_model.cpp
+    src/command/builtin_modifier.cpp
     src/command/builtin_view.cpp
     src/command/builtin_world.cpp
     src/command/commands.cpp
@@ -89,7 +93,7 @@ vf_set_compile_options(vfengine)
 add_executable(vf_engine_tests tests/engine_tests.cpp tests/ecs_tests.cpp tests/systems_tests.cpp tests/jobs_tests.cpp
     tests/events_tests.cpp tests/voxel_tests.cpp tests/model_tests.cpp tests/file_tests.cpp tests/mesh_tests.cpp
     tests/ui_tests.cpp tests/world_tests.cpp tests/world_edit_tests.cpp tests/world_save_tests.cpp
-    tests/worldgen_tests.cpp)
+    tests/worldgen_tests.cpp tests/modifier_tests.cpp)
 target_link_libraries(vf_engine_tests PRIVATE vfengine_lib)
 vf_set_compile_options(vf_engine_tests)
 

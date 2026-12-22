@@ -1,0 +1,182 @@
+description = "model.modifier.*: a non-destructive stack - mirror, array, boolean, hollow; edits of the source, undo, apply, files, errors"
+
+[setup]
+game = "none"
+seed = 1
+
+[[step]]
+cmd = "model.new"
+args = { name = "gate" }
+
+[[step]]
+cmd = "model.modifier.types"
+expect = { types = { count = 12 } }
+
+# A post on one side; the mirror plane x = 0 makes the other one.
+[[step]]
+cmd = "model.fill_box"
+args = { min = [4, 0, 0], max = [6, 9, 2], color = "wood" }
+expect = { changed = 90 }
+
+[[step]]
+cmd = "model.modifier.add"
+args = { type = "mirror" }
+expect = { modifier = 1, source_voxels = 90, shown_voxels = 180, shown_bounds = { min = [-7, 0, 0], max = [6, 9, 2] } }
+
+# Views, stats and reads show the result; edits write the source.
+[[step]]
+cmd = "model.get_voxels"
+args = { min = [-7, 0, 0], max = [-7, 0, 0] }
+expect = { total = 1 }
+
+[[step]]
+cmd = "model.fill_box"
+args = { min = [0, 9, 0], max = [3, 9, 2], color = "red" }
+expect = { changed = 12, part_voxels = 102 }
+
+[[step]]
+cmd = "model.ascii_slice"
+args = { axis = "z", layer = 1, min = [-7, 8, 1], max = [6, 9, 1] }
+expect = { width = 14, rows = ["22211111111222", "222........222"], voxels = 20 }
+
+[[step]]
+cmd = "model.stats"
+expect = { voxels = 204, components = 1 }
+
+# A second modifier works on the result of the first: three gates in a row.
+[[step]]
+cmd = "model.modifier.add"
+args = { type = "array", params = { count = 3, step = [0, 0, 10] } }
+expect = { modifier = 2, shown_voxels = 612 }
+
+[[step]]
+cmd = "model.modifier.set"
+args = { modifier = 2, params = { count = 2 } }
+expect = { shown_voxels = 408, state = { params = { count = 2, step = [0, 0, 10] } } }
+
+# A hidden part as a cutter.
+[[step]]
+cmd = "model.part.add"
+args = { name = "cutter" }
+
+[[step]]
+cmd = "model.fill_box"
+args = { min = [-20, 0, 0], max = [20, 1, 20], color = "red" }
+
+[[step]]
+cmd = "model.part.set"
+args = { part = "cutter", visible = false }
+
+[[step]]
+cmd = "model.modifier.add"
+args = { part = "body", type = "boolean", params = { part = "cutter" } }
+expect = { modifier = 3, shown_voxels = 336, shown_bounds = { min = [-7, 2, 0] } }
+
+[[step]]
+cmd = "model.modifier.add"
+args = { part = "cutter", type = "boolean", params = { part = "body" } }
+expect_error = "it is the same part or depends on it"
+
+[[step]]
+cmd = "model.modifier.set"
+args = { part = "body", modifier = 1, params = { at = 100000 } }
+expect_error = "'at' must be"
+
+[[step]]
+cmd = "model.modifier.add"
+args = { part = "body", type = "array", params = { cuont = 2 } }
+expect_error = "has no parameter 'cuont'"
+
+[[step]]
+cmd = "model.modifier.list"
+args = { part = "body" }
+expect = { modifiers = [{ type = "mirror" }, { type = "array" }, { type = "boolean", params = { op = "difference" } }] }
+
+# Saved and opened again: the stack is still there.
+[[step]]
+cmd = "model.save"
+args = { path = "target/scenario-files/gate.vfmodel.toml" }
+
+[[step]]
+cmd = "model.open"
+args = { path = "target/scenario-files/gate.vfmodel.toml" }
+expect = { model = 2, voxels = 2058 }
+
+[[step]]
+cmd = "model.modifier.set"
+args = { part = "body", modifier = 3, enabled = false }
+expect = { shown_voxels = 408 }
+
+[[step]]
+cmd = "model.undo"
+
+# Baking the first two leaves the boolean in the stack; the look stays the same.
+[[step]]
+cmd = "model.modifier.apply"
+args = { part = "body", modifier = 2 }
+expect = { applied = 2, left = 1, source_voxels = 408, shown_voxels = 336 }
+
+[[step]]
+cmd = "model.modifier.apply"
+args = { part = "body" }
+expect = { applied = 1, left = 0, source_voxels = 336, shown_voxels = 336 }
+
+[[step]]
+cmd = "model.undo"
+args = { steps = 2 }
+
+[[step]]
+cmd = "model.modifier.list"
+args = { part = "body" }
+expect = { source_voxels = 102, shown_voxels = 336, modifiers = { count = 3 } }
+
+# A removed cutter leaves a modifier that says what is missing.
+[[step]]
+cmd = "model.part.remove"
+args = { part = "cutter" }
+
+[[step]]
+cmd = "model.modifier.list"
+args = { part = "body" }
+expect = { shown_voxels = 408 }
+
+[[step]]
+cmd = "model.undo"
+
+[[step]]
+cmd = "model.modifier.remove"
+args = { part = "body", modifier = 2 }
+expect = { left = 2, shown_voxels = 168 }
+
+# Shapes: a hollow open box, then the deforming ones.
+[[step]]
+cmd = "model.new"
+args = { name = "shapes" }
+
+[[step]]
+cmd = "model.fill_box"
+args = { min = [0, 0, 0], max = [9, 9, 9], color = "stone" }
+
+[[step]]
+cmd = "model.modifier.add"
+args = { type = "hollow", params = { open = "+y" } }
+expect = { shown_voxels = 424 }
+
+[[step]]
+cmd = "model.modifier.add"
+args = { type = "twist", params = { degrees = 180 } }
+
+[[step]]
+cmd = "model.modifier.add"
+args = { type = "bend", params = { toward = "+y" } }
+expect_error = "must not be along"
+
+# The stack is part of a recorded recipe.
+[[step]]
+cmd = "model.recipe.record"
+args = { path = "target/scenario-files/shapes.recipe.toml" }
+
+[[step]]
+cmd = "model.recipe.run"
+args = { file = "target/scenario-files/shapes.recipe.toml" }
+expect = { model = 4, steps = 3 }

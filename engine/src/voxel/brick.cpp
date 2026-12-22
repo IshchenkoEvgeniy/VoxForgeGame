@@ -247,11 +247,11 @@ u32 Brick::fill(const LocalBox& b, u16 value) {
     return changed;
 }
 
-void Brick::read_row(u32 idx, u32 count, u32* out) const {
+template <class T> void Brick::read_row_as(u32 idx, u32 count, T* out) const {
     VF_ASSERT((idx & 31u) + count <= 32, "a row must not leave the brick");
     switch (m_mode) {
     case Mode::Uniform:
-        std::fill(out, out + count, u32{m_value});
+        std::fill(out, out + count, T{m_value});
         return;
     case Mode::Paletted: {
         const u32 bits = m_bits, index_mask = (1u << bits) - 1;
@@ -275,14 +275,22 @@ void Brick::read_row(u32 idx, u32 count, u32* out) const {
     }
 }
 
+void Brick::read_row(u32 idx, u32 count, u32* out) const {
+    read_row_as(idx, count, out);
+}
+
+void Brick::read_row(u32 idx, u32 count, u16* out) const {
+    read_row_as(idx, count, out);
+}
+
 void Brick::decode(u16* out) const {
     switch (m_mode) {
     case Mode::Uniform:
         std::fill(out, out + kBrickVolume, m_value);
         return;
     case Mode::Paletted:
-        for (u32 i = 0; i < kBrickVolume; ++i) {
-            out[i] = m_palette[index_at(i)];
+        for (u32 i = 0; i < kBrickVolume; i += kBrickSize) {
+            read_row_as(i, kBrickSize, out + i);
         }
         return;
     case Mode::Raw16:
@@ -329,9 +337,12 @@ void Brick::assign(const u16* values) {
     m_words.assign(kWordsPerBit * m_bits, 0);
     m_palette = distinct;
     m_counts.assign(distinct.size(), 0);
+    u32 pi = 0;
     for (u32 i = 0; i < kBrickVolume; ++i) {
-        const u32 pi = static_cast<u32>(std::lower_bound(m_palette.begin(), m_palette.end(), values[i]) -
-                                        m_palette.begin());
+        if (m_palette[pi] != values[i]) { // voxels come in runs
+            pi = static_cast<u32>(std::lower_bound(m_palette.begin(), m_palette.end(), values[i]) -
+                                  m_palette.begin());
+        }
         ++m_counts[pi];
         const u32 bit = i << m_shift;
         m_words[bit >> 6] |= static_cast<u64>(pi) << (bit & 63);

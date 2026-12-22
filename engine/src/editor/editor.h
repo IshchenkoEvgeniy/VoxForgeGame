@@ -4,6 +4,7 @@
 #include "core/types.h"
 #include "editor/autosave.h"
 #include "editor/keymap.h"
+#include "model/model.h"
 #include "platform/window.h"
 #include "ui/ui.h"
 
@@ -80,6 +81,9 @@ class Editor {
     void outliner(VfEngine& e);
     void part_rows(VfEngine& e, u32 doc, u32 parent, int depth);
     void properties(VfEngine& e);
+    void modifiers_panel(VfEngine& e, u32 doc, u32 part); // modifiers.cpp (E3.1)
+    bool modifier_param(const model::Model& m, const model::Part& part, const model::ParamDesc& d,
+                        model::ParamValue* v);
     void palette(VfEngine& e);
     void history(VfEngine& e);
     void settings_window(VfEngine& e);
@@ -223,6 +227,10 @@ class Editor {
     IVec3 m_offset_edit{}; // properties: the offset being dragged
     u32 m_offset_part = 0;
     bool m_offset_dragging = false;
+    bool m_mod_drag = false; // properties: the modifier parameter being dragged
+    u32 m_mod_doc = 0, m_mod_part = 0, m_mod_id = 0;
+    usize m_mod_param = 0;
+    model::ParamValue m_mod_value;
 
     // Keys (E2.4): the keymap, its file and the key being rebound in Settings > Keys.
     // Autosave and crash recovery (E2.5, autosave.h).

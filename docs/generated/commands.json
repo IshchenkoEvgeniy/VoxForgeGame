@@ -1109,6 +1109,226 @@
     },
     {
       "cost": "cheap",
+      "doc": "Adds a modifier to a part: mirror, array, radial, boolean, hollow, thicken, smooth, noise, twist, bend, taper, recolor. The source voxels stay as they are: editing commands change them, views, stats and export show the result.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "command",
+      "name": "model.modifier.add",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "index": {
+            "description": "place in the stack, 0 is applied first",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "model": {
+            "description": "model id (default: the active model)",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "params": {
+            "description": "parameters of the type: see model.modifier.types",
+            "type": "object"
+          },
+          "part": {
+            "description": "part id or name (default: the active part)",
+            "type": [
+              "integer",
+              "string"
+            ]
+          },
+          "type": {
+            "enum": [
+              "mirror",
+              "array",
+              "radial",
+              "boolean",
+              "hollow",
+              "thicken",
+              "smooth",
+              "noise",
+              "twist",
+              "bend",
+              "taper",
+              "recolor"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "type"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Bakes modifiers into the source voxels and removes them: the whole stack, or everything up to and including `modifier`. Disabled modifiers stay in the stack.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "command",
+      "name": "model.modifier.apply",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "model": {
+            "description": "model id (default: the active model)",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "modifier": {
+            "description": "modifier id",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "part": {
+            "description": "part id or name (default: the active part)",
+            "type": [
+              "integer",
+              "string"
+            ]
+          }
+        },
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Modifier stack of a part in the order of application, with the size of the source and of the result. `error`: why a modifier is skipped now.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "query",
+      "name": "model.modifier.list",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "model": {
+            "description": "model id (default: the active model)",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "part": {
+            "description": "part id or name (default: the active part)",
+            "type": [
+              "integer",
+              "string"
+            ]
+          }
+        },
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Removes a modifier; the source voxels stay.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "command",
+      "name": "model.modifier.remove",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "model": {
+            "description": "model id (default: the active model)",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "modifier": {
+            "description": "modifier id",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "part": {
+            "description": "part id or name (default: the active part)",
+            "type": [
+              "integer",
+              "string"
+            ]
+          }
+        },
+        "required": [
+          "modifier"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Changes a modifier: the given parameters, enabled, place in the stack.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "command",
+      "name": "model.modifier.set",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "index": {
+            "description": "place in the stack, 0 is applied first",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "model": {
+            "description": "model id (default: the active model)",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "modifier": {
+            "description": "modifier id",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "params": {
+            "description": "parameters of the type: see model.modifier.types",
+            "type": "object"
+          },
+          "part": {
+            "description": "part id or name (default: the active part)",
+            "type": [
+              "integer",
+              "string"
+            ]
+          }
+        },
+        "required": [
+          "modifier"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Types of modifiers with their parameters, defaults and limits.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "query",
+      "name": "model.modifier.types",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
       "doc": "Creates a voxel model with one empty part \"body\" and makes it active. Y is up, the model faces +Z; a voxel is a palette index (0 = empty).",
       "flags": [
         "ai_exposed"

@@ -437,7 +437,7 @@ void Renderer::record_scene(Frame& f, Scene& scene, VkImage color, VkImageView c
     const u64 completed = frame > kFramesInFlight ? frame - kFramesInFlight : 0;
     m_meshes.update(m_gpu, scene.model, scene.doc, *m_pool, frame - 1, completed);
     {
-        const MeshSource sel{1, scene.selection, scene.selection_offset, true};
+        const MeshSource sel{1, scene.selection, scene.selection_offset, true, 0};
         const bool has = scene.model && scene.selection && scene.selection_key != 0;
         m_selection_meshes.update_sources(
             m_gpu, has ? std::span<const MeshSource>(&sel, 1) : std::span<const MeshSource>{},

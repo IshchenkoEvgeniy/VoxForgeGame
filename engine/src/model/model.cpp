@@ -184,7 +184,7 @@ u32 Model::find_or_add_rgba(u8 r, u8 g, u8 b, u8 a) {
 u64 Model::voxel_count() const {
     u64 n = 0;
     for (const Part& p : parts) {
-        n += p.volume.count();
+        n += p.shown().count();
     }
     return n;
 }
@@ -195,7 +195,7 @@ IBox Model::bounds() const {
         if (!p.visible) {
             continue;
         }
-        const IBox b = p.volume.bounds();
+        const IBox b = p.shown().bounds();
         if (!b.empty()) {
             out.extend(IBox{b.min + p.offset, b.max + p.offset});
         }
@@ -226,6 +226,12 @@ u64 Model::hash() const {
         h = mix(h, static_cast<u32>(p.offset.z));
         h = mix(h, (p.visible ? 1u : 0u) | (p.locked ? 2u : 0u));
         h = p.volume.hash(h);
+        if (!p.modifiers.empty() || p.next_modifier_id != 1) { // models without modifiers keep their hash
+            h = mix(h, p.next_modifier_id);
+            for (const Modifier& m : p.modifiers) {
+                h = mix(h, modifier_hash(m));
+            }
+        }
     }
     return h;
 }

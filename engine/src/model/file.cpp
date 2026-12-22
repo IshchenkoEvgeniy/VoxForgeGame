@@ -2,6 +2,7 @@
 
 #include "core/bytes.h"
 #include "core/compress.h"
+#include "model/evaluate.h"
 #include "platform/platform.h"
 #include "voxel/brick_io.h"
 
@@ -160,6 +161,91 @@ struct Reader {
     }
 };
 
+// [[parts.modifiers]] of one part (format version 2).
+bool parse_modifiers(const toml::table& t, Reader& r, Part* p) {
+    i64 next = 1;
+    if (!r.integer(t, "next_modifier_id", 1, 0xFFFF'FFFFll, &next, false)) {
+        return false;
+    }
+    p->next_modifier_id = static_cast<u32>(next);
+    const toml::node* node = t.get("modifiers");
+    if (!node) {
+        return true;
+    }
+    const toml::array* list = node->as_array();
+    if (!list || list->size() > kMaxModifiers) {
+        return r.fail(
+            node, std::format("'modifiers' must be at most {} [[parts.modifiers]] tables", kMaxModifiers));
+    }
+    std::set<i64> ids;
+    for (const toml::node& en : *list) {
+        const toml::table* mt = en.as_table();
+        if (!mt) {
+            return r.fail(&en, "each modifier must be a [[parts.modifiers]] table");
+        }
+        std::string type_name;
+        i64 id = 0;
+        ModifierType type;
+        if (!r.keys(*mt, {"id", "type", "enabled", "params"}, "a modifier") ||
+            !r.integer(*mt, "id", 1, next - 1, &id, true) || !r.str(*mt, "type", &type_name, true)) {
+            return false; // an id at or above next_modifier_id is reported by the range check
+        }
+        if (!ids.insert(id).second) {
+            return r.fail(mt, std::format("modifier id {} is used twice in part '{}'", id, p->name));
+        }
+        if (!parse_modifier_type(type_name, &type)) {
+            return r.fail(mt->get("type"), std::format("unknown modifier type '{}'", type_name));
+        }
+        Modifier m = make_modifier(type);
+        m.id = static_cast<u32>(id);
+        if (!r.boolean(*mt, "enabled", &m.enabled)) {
+            return false;
+        }
+        const std::span<const ParamDesc> descs = modifier_info(type).params;
+        const toml::node* pn = mt->get("params");
+        const toml::table* params = pn ? pn->as_table() : nullptr;
+        if (pn && !params) {
+            return r.fail(pn, "'params' must be a table");
+        }
+        if (params) {
+            for (auto&& [k, v] : *params) {
+                usize i = 0;
+                while (i < descs.size() && k.str() != descs[i].name) {
+                    ++i;
+                }
+                if (i == descs.size()) {
+                    return r.fail(&v, std::format("modifier '{}' has no parameter '{}'", type_name, k.str()));
+                }
+                const ParamDesc& d = descs[i];
+                ParamValue value;
+                std::string why = std::format("'{}' has a wrong type", d.name);
+                bool ok = true;
+                if (d.kind == ParamKind::Choice) {
+                    const i32 c = v.is_string() ? choice_index(d, v.as_string()->get()) : -1;
+                    ok = c >= 0;
+                    value.v[0] = c;
+                } else if (d.components() == 1) {
+                    ok = v.is_number();
+                    value.v[0] = v.value<f64>().value_or(0.0);
+                } else {
+                    const toml::array* a = v.as_array();
+                    ok = a && a->size() == 3;
+                    for (usize c = 0; ok && c < 3; ++c) {
+                        ok = a->get(c)->is_number();
+                        value.v[c] = a->get(c)->value<f64>().value_or(0.0);
+                    }
+                }
+                if (!ok || !check_param(d, value, &why)) {
+                    return r.fail(&v, why);
+                }
+                m.values[i] = value;
+            }
+        }
+        p->modifiers.push_back(m);
+    }
+    return true;
+}
+
 bool parse_meta(const toml::table& root, Reader& r, Model* m, u32* active_part, std::string* bin_name) {
     if (!r.keys(root,
                 {"format", "version", "name", "voxel_size", "next_part_id", "active_part", "voxels_file",
@@ -254,7 +340,10 @@ bool parse_meta(const toml::table& root, Reader& r, Model* m, u32* active_part, 
         if (!t) {
             return r.fail(&pn, "each part must be a [[parts]] table");
         }
-        if (!r.keys(*t, {"id", "name", "parent", "offset", "visible", "locked", "voxels"}, "a part")) {
+        if (!r.keys(*t,
+                    {"id", "name", "parent", "offset", "visible", "locked", "voxels", "next_modifier_id",
+                     "modifiers"},
+                    "a part")) {
             return false;
         }
         Part p;
@@ -274,7 +363,30 @@ bool parse_meta(const toml::table& root, Reader& r, Model* m, u32* active_part, 
         if (p.name.empty() || p.name == "*" || !part_names.insert(p.name).second) {
             return r.fail(t, std::format("part name '{}' is empty, \"*\" or used twice", p.name));
         }
+        if (!parse_modifiers(*t, r, &p)) {
+            return false;
+        }
         m->parts.push_back(std::move(p));
+    }
+    for (const Part& p : m->parts) {
+        for (const Modifier& mod : p.modifiers) {
+            const u32 o = modifier_operand(mod);
+            if (o != 0 && (!m->find_part(o) || !operand_allowed(*m, p.id, o))) {
+                return r.fail(nullptr,
+                              std::format("modifier {} of part '{}' refers to part {}, which does not "
+                                          "exist or depends on '{}'",
+                                          mod.id, p.name, o, p.name));
+            }
+            for (usize i = 0; i < modifier_info(mod.type).params.size(); ++i) {
+                if (modifier_info(mod.type).params[i].kind == ParamKind::Color &&
+                    mod.num(i) >= static_cast<f64>(m->palette.size())) {
+                    return r.fail(nullptr,
+                                  std::format("modifier {} of part '{}' uses colour {}, which is not "
+                                              "in the palette",
+                                              mod.id, p.name, mod.integer(i)));
+                }
+            }
+        }
     }
     for (const Part& p : m->parts) {
         // Parents must exist and the tree must have no cycles.
@@ -375,6 +487,35 @@ std::string model_to_toml(const Model& m, u32 active_part, std::string_view bin_
         s += std::format("visible = {}\n", p.visible);
         s += std::format("locked = {}\n", p.locked);
         s += std::format("voxels = {} # informative\n", p.volume.count());
+        if (p.next_modifier_id != 1) {
+            s += std::format("next_modifier_id = {}\n", p.next_modifier_id);
+        }
+        for (const Modifier& mod : p.modifiers) {
+            const ModifierInfo& info = modifier_info(mod.type);
+            s += "\n[[parts.modifiers]]\n";
+            s += std::format("id = {}\ntype = \"{}\"\nenabled = {}\n", mod.id, info.name, mod.enabled);
+            s += "params = { ";
+            for (usize i = 0; i < info.params.size(); ++i) {
+                const ParamDesc& d = info.params[i];
+                const auto number = [&](usize c) {
+                    std::string text = std::format("{}", mod.num(i, c) == 0.0 ? 0.0 : mod.num(i, c));
+                    if (!d.integral() && text.find_first_of(".e") == std::string::npos) {
+                        text += ".0";
+                    }
+                    return d.integral() ? std::format("{}", static_cast<i64>(mod.num(i, c))) : text;
+                };
+                s += i == 0 ? "" : ", ";
+                s += std::string(d.name) + " = ";
+                if (d.kind == ParamKind::Choice) {
+                    s += quote(choice_name(d, mod.integer(i)));
+                } else if (d.components() == 1) {
+                    s += number(0);
+                } else {
+                    s += "[" + number(0) + ", " + number(1) + ", " + number(2) + "]";
+                }
+            }
+            s += " }\n";
+        }
     }
     return s;
 }

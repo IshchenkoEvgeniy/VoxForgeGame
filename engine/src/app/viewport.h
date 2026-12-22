@@ -41,7 +41,9 @@ struct ViewState {
 void viewport_input(VfEngine& e, const platform::WindowEvents& ev, f32 viewport_height);
 // The scene for the renderer: the active model with the view state. Fits the camera to a model
 // seen for the first time.
-render::Scene viewport_scene(VfEngine& e);
+// `evaluate`: bring the results of modifiers up to date first; the window's own frames pass false
+// (VfEngine::modifiers does it in the background).
+render::Scene viewport_scene(VfEngine& e, bool evaluate = true);
 // Fits the camera to the active model's visible voxels (or the origin if it is empty).
 void viewport_frame_model(VfEngine& e);
 
@@ -60,8 +62,10 @@ void viewport_size(const VfEngine& e, u32* width, u32* height);
 // The ray through pixel (px, py) of a width x height view with the current camera (top-left origin).
 void viewport_ray(const VfEngine& e, f32 px, f32 py, u32 width, u32 height, render::Vec3* origin,
                   render::Vec3* direction);
-// only_part != 0: hits only that part (the edit tools work on the active part).
-ViewportHit viewport_pick(const VfEngine& e, render::Vec3 origin, render::Vec3 direction, u32 only_part = 0);
+// only_part != 0: hits only that part (the edit tools work on the active part). source_part: this
+// part is hit in its source voxels, not in the result of its modifiers (edits change the source).
+ViewportHit viewport_pick(const VfEngine& e, render::Vec3 origin, render::Vec3 direction, u32 only_part = 0,
+                          u32 source_part = 0);
 // World (model voxel) positions -> pixels of a width x height view with the current camera
 // (top-left origin). project() fails for points behind the camera.
 struct ViewProjector {

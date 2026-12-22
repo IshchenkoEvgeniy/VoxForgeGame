@@ -1,6 +1,7 @@
 #include "app/viewport.h"
 
 #include "app/engine.h"
+#include "model/evaluate.h"
 #include "platform/window.h"
 #include "render/renderer.h"
 #include "voxel/raycast.h"
@@ -109,7 +110,8 @@ bool ViewProjector::project(render::Vec3 p, f32* x, f32* y) const {
     return true;
 }
 
-ViewportHit viewport_pick(const VfEngine& e, render::Vec3 origin, render::Vec3 dir, u32 only_part) {
+ViewportHit viewport_pick(const VfEngine& e, render::Vec3 origin, render::Vec3 dir, u32 only_part,
+                          u32 source_part) {
     ViewportHit best;
     const model::Document* d = e.models.active();
     if (!d) {
@@ -128,7 +130,8 @@ ViewportHit viewport_pick(const VfEngine& e, render::Vec3 origin, render::Vec3 d
             clip = {e.view.clip_box.min - part.offset, e.view.clip_box.max - part.offset};
         }
         voxel::RayHit hit;
-        if (voxel::raycast(part.volume, o, dv, 1e7f, e.view.clip ? &clip : nullptr, &hit) &&
+        if (voxel::raycast(part.id == source_part ? part.volume : part.shown(), o, dv, 1e7f,
+                           e.view.clip ? &clip : nullptr, &hit) &&
             (!best.hit || hit.t < best.t)) {
             best.hit = true;
             best.voxel = hit.voxel + part.offset;
@@ -140,9 +143,13 @@ ViewportHit viewport_pick(const VfEngine& e, render::Vec3 origin, render::Vec3 d
     }
     return best;
 }
-render::Scene viewport_scene(VfEngine& e) {
+
+render::Scene viewport_scene(VfEngine& e, bool evaluate) {
     render::Scene s;
     model::Document* d = e.models.active();
+    if (d && evaluate) {
+        model::evaluate(d->model, &e.jobs);
+    }
     if (d && e.view.framed_doc != d->id) {
         viewport_frame_model(e);
         if (!d->model.bounds().empty()) { // an empty model is fitted again once it has voxels

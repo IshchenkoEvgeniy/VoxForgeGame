@@ -450,7 +450,7 @@ bool vox_export(const Model& m, std::string* out, std::string* error) {
     // Colour mapping: identity if every used index fits 1..255, else the used colours in index order.
     std::vector<u64> used(m.palette.size(), 0);
     for (const Part& p : m.parts) {
-        p.volume.visit_box(p.volume.bounds(), [&](IVec3, u16 v) {
+        p.shown().visit_box(p.shown().bounds(), [&](IVec3, u16 v) {
             if (v != 0 && v < used.size()) {
                 used[v] = 1;
             }
@@ -482,7 +482,7 @@ bool vox_export(const Model& m, std::string* out, std::string* error) {
     };
     std::vector<Shape> shapes;
     for (const Part& p : m.parts) {
-        const IBox b = p.volume.bounds();
+        const IBox b = p.shown().bounds();
         if (b.empty()) {
             continue;
         }
@@ -503,7 +503,7 @@ bool vox_export(const Model& m, std::string* out, std::string* error) {
         put_chunk(children, tag("SIZE"), sz);
         ByteWriter xyzi;
         std::vector<u8> vox;
-        p.volume.visit_box(b, [&](IVec3 q, u16 v) {
+        p.shown().visit_box(b, [&](IVec3 q, u16 v) {
             if (v == 0) {
                 return;
             }

@@ -185,7 +185,7 @@ void vfmodel_tests(test::Runner& t) {
         };
         const Case cases[] = {
             {"format = \"vfmodel\"", "format = \"vfmodle\"", "'format' must be \"vfmodel\""},
-            {"version = 1", "version = 99", "newer than this engine"},
+            {"version = 2", "version = 99", "newer than this engine"},
             {"voxel_size = 0.1", "voxel_size = \"big\"", "'voxel_size' must be a number"},
             {"index = 3,", "index = 4,", "palette indices must go 1, 2, 3"},
             {"index = 1, color = \"#", "index = 1, color = \"white", "is not a colour"},

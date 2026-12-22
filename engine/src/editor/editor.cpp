@@ -303,7 +303,8 @@ void Editor::viewport_hover(VfEngine& e, const platform::WindowEvents& ev) {
     render::Vec3 origin, dir;
     viewport_ray(e, ev.mouse_x - static_cast<f32>(e.view.rect_x),
                  ev.mouse_y - static_cast<f32>(e.view.rect_y), e.view.rect_w, e.view.rect_h, &origin, &dir);
-    m_hover = viewport_pick(e, origin, dir);
+    const model::Document* d = e.models.active();
+    m_hover = viewport_pick(e, origin, dir, 0, d && !m_object_mode ? d->active_part : 0);
 }
 
 void Editor::dockspace(VfEngine& /*e*/) {

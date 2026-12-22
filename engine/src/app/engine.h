@@ -12,6 +12,7 @@
 #include "ecs/command_buffer.h"
 #include "ecs/world.h"
 #include "jobs/pool.h"
+#include "model/evaluate.h"
 #include "model/session.h"
 #include "rpc/server.h"
 
@@ -52,9 +53,10 @@ struct VfEngine {
     vf::ecs::World world;
     vf::ecs::CommandBuffer command_buffer; // commands: direct mode (main thread, between ticks)
     vf::CommandRegistry commands;
-    vf::VoxelRuntime voxels;    // voxel types, channels, chunks (docs/architecture/04)
-    vf::jobs::Pool jobs;        // tick systems and background jobs (docs/architecture/07)
-    vf::model::Session models;  // open voxel model documents (editor core, docs/architecture/11)
+    vf::VoxelRuntime voxels;   // voxel types, channels, chunks (docs/architecture/04)
+    vf::jobs::Pool jobs;       // tick systems and background jobs (docs/architecture/07)
+    vf::model::Session models; // open voxel model documents (editor core, docs/architecture/11)
+    vf::model::BackgroundEvaluator modifiers; // modifier results of the model in the window
     std::string command_source; // source and name of the executing native command (model history)
     std::string command_name;
     vf::CommandJournal journal;
