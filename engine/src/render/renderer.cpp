@@ -7,6 +7,7 @@
 #include "render/world_textures.h"
 #include "shaders/background.spv.h"
 #include "shaders/blur.spv.h"
+#include "shaders/entity.spv.h"
 #include "shaders/glow.spv.h"
 #include "shaders/grid.spv.h"
 #include "shaders/model.spv.h"
@@ -136,6 +137,8 @@ struct PipelineDesc {
     const char* vertex = "vs_main";
 };
 
+} // namespace
+
 // model.slang, surface().
 u32 pack_material(const model::PaletteEntry& e) {
     const f32 emission = std::clamp(e.emission, 0.0f, 255.0f) * 256.0f;
@@ -143,6 +146,8 @@ u32 pack_material(const model::PaletteEntry& e) {
     return static_cast<u32>(e.material) | static_cast<u32>(roughness + 0.5f) << 8 |
            static_cast<u32>(emission + 0.5f) << 16;
 }
+
+namespace {
 
 u64 palette_hash(const model::Model& m) {
     u64 h = 0xcbf29ce484222325ull ^ m.palette.size();
@@ -521,6 +526,21 @@ bool Renderer::create_pipelines(std::string* error) {
          {.module = VK_NULL_HANDLE, .fragment = "fs_sky", .vertex = "vs_sky"},
          &m_sky_pipeline,
          "sky"},
+        {shaders::k_entity,
+         shaders::k_entity_size,
+         {.module = VK_NULL_HANDLE, .depth_test = true, .depth_write = true, .cull = true},
+         &m_entity_pipelines.models,
+         "entity"},
+        {shaders::k_entity,
+         shaders::k_entity_size,
+         {.module = VK_NULL_HANDLE,
+          .depth_test = true,
+          .blend = true,
+          .fragment = "fs_shadow",
+          .depth_equal = true,
+          .vertex = "vs_shadow"},
+         &m_entity_pipelines.shadows,
+         "entity shadow"},
     };
     for (const Item& it : items) {
         PipelineDesc d = it.desc;
@@ -552,10 +572,11 @@ bool Renderer::create_pipelines(std::string* error) {
 }
 
 void Renderer::destroy_pipelines() {
-    for (VkPipeline* p : {&m_bg_pipeline, &m_model_pipeline, &m_grid_pipeline, &m_select_pipeline,
-                          &m_xray_pipeline, &m_ghost_pipeline, &m_reference_pipeline, &m_studio_pipeline,
-                          &m_glass_pipeline, &m_floor_pipeline, &m_shadow_pipeline, &m_glow_pipeline,
-                          &m_glow_add_pipeline, &m_blur_pipeline, &m_world_pipeline, &m_sky_pipeline}) {
+    for (VkPipeline* p :
+         {&m_bg_pipeline, &m_model_pipeline, &m_grid_pipeline, &m_select_pipeline, &m_xray_pipeline,
+          &m_ghost_pipeline, &m_reference_pipeline, &m_studio_pipeline, &m_glass_pipeline, &m_floor_pipeline,
+          &m_shadow_pipeline, &m_glow_pipeline, &m_glow_add_pipeline, &m_blur_pipeline, &m_world_pipeline,
+          &m_sky_pipeline, &m_entity_pipelines.models, &m_entity_pipelines.shadows}) {
         if (*p != VK_NULL_HANDLE) {
             vkDestroyPipeline(m_gpu.device(), *p, nullptr);
             *p = VK_NULL_HANDLE;
@@ -1012,6 +1033,9 @@ void Renderer::record_scene(Frame& f, Scene& scene, VkImage color, VkImageView c
             m_world.update(m_gpu, scene.world, eye_chunk, offscreen, *m_pool, frame - 1, completed);
             world_draws = m_world.cull(m_gpu, static_cast<u32>(frame % kFramesInFlight), scene.world, wvp,
                                        weye, scene.camera.ortho, f_dir, anchor);
+            m_entities.prepare(m_gpu, scene.entities, m_world, anchor,
+                               static_cast<u32>(frame % kFramesInFlight), offscreen, *m_pool, frame - 1,
+                               completed);
         }
         WorldFrame wf{};
         std::memcpy(wf.view_proj, wvp.m, sizeof(wf.view_proj));
@@ -1139,6 +1163,11 @@ void Renderer::record_scene(Frame& f, Scene& scene, VkImage color, VkImageView c
             }
         }
         m_stats.quads_drawn = scene.world.world ? m_world.stats().quads_drawn : 0;
+        if (scene.world.world) {
+            m_entities.draw(cmd, m_layout, kStages, m_entity_pipelines, address, slot);
+            m_stats.draws += m_entities.stats().draws;
+            m_stats.quads_drawn += m_entities.stats().quads;
+        }
     }
     auto draw_grid = [&] {
         if (!scene.grid) {
@@ -1206,6 +1235,7 @@ void Renderer::record_scene(Frame& f, Scene& scene, VkImage color, VkImageView c
     m_stats.frames = m_frame_count;
     m_stats.mesh = m_meshes.stats();
     m_stats.world = scene.world.world ? m_world.stats() : WorldStats{};
+    m_stats.entities = scene.world.world ? m_entities.stats() : EntityStats{};
     m_stats.cpu_ms = static_cast<f64>(platform::now_ns() - t0) / 1e6;
 }
 
@@ -1435,6 +1465,7 @@ void Renderer::shutdown() {
     m_meshes.shutdown(m_gpu);
     m_selection_meshes.shutdown(m_gpu);
     m_world.shutdown(m_gpu);
+    m_entities.shutdown(m_gpu);
     for (Pixels& x : m_pixels) {
         x.buffer.destroy(m_gpu);
     }

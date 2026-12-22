@@ -2,6 +2,7 @@
 
 #include "app/args.h"
 #include "app/boxes.h"
+#include "app/entities.h"
 #include "app/events.h"
 #include "app/game_module.h"
 #include "app/plan_doc.h"
@@ -56,9 +57,10 @@ struct VfEngine {
     vf::ecs::World world;
     vf::ecs::CommandBuffer command_buffer; // commands: direct mode (main thread, between ticks)
     vf::CommandRegistry commands;
-    vf::VoxelRuntime voxels;   // voxel types, channels, chunks (docs/architecture/04)
-    vf::jobs::Pool jobs;       // tick systems and background jobs (docs/architecture/07)
-    vf::model::Session models; // open voxel model documents (editor core, docs/architecture/11)
+    vf::VoxelRuntime voxels;    // voxel types, channels, chunks (docs/architecture/04)
+    vf::EntityRuntime entities; // entities in the world: models, search, sleep (docs/architecture/03)
+    vf::jobs::Pool jobs;        // tick systems and background jobs (docs/architecture/07)
+    vf::model::Session models;  // open voxel model documents (editor core, docs/architecture/11)
     vf::model::BackgroundEvaluator modifiers; // modifier results of the model in the window
     vf::BlocksRuntime blocks;
     vf::PlanRuntime plan; // the open project plan (plan.* commands, the Plan page)

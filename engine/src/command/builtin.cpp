@@ -634,6 +634,7 @@ void register_builtin_commands(VfEngine& e) {
         e.commands.add_native(d);
     }
     register_ecs_commands(e);
+    register_entity_commands(e);
     register_model_commands(e);
     register_modifier_commands(e);
     register_generate_commands(e);

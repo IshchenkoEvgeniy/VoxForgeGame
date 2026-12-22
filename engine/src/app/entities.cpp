@@ -1,0 +1,440 @@
+#include "app/entities.h"
+
+#include "api/engine_api.h"
+#include "app/engine.h"
+#include "core/assert.h"
+#include "core/log.h"
+#include "core/profiler.h"
+#include "voxel/volume.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+
+namespace vf {
+namespace {
+
+constexpr VfStr str(std::string_view s) {
+    return VfStr{s.data(), s.size()};
+}
+
+constexpr f32 kOne = 1.0f, kFade = 0.2f;
+
+VfFieldDesc field(const char* name, u32 type, usize offset, const char* doc, const void* def = nullptr) {
+    VfFieldDesc f{};
+    f.name = str(name);
+    f.type = type;
+    f.offset = static_cast<u32>(offset);
+    f.array_len = 1;
+    f.doc = str(doc);
+    f.default_value = def;
+    return f;
+}
+
+struct Previous { // core:previous: where the entity was at the start of the tick
+    VfDVec3 pos;
+    VfVec3 rot;
+    f32 scale;
+};
+static_assert(sizeof(Previous) == sizeof(VfTransform));
+
+VfTypeDesc describe(const char* name, usize size, usize align, u32 flags,
+                    const std::vector<VfFieldDesc>& fields, const char* doc) {
+    VfTypeDesc d{};
+    d.struct_size = sizeof(VfTypeDesc);
+    d.name = str(name);
+    d.version = 1;
+    d.size = static_cast<u32>(size);
+    d.align = static_cast<u32>(align);
+    d.flags = flags;
+    d.fields = fields.data();
+    d.field_count = static_cast<u32>(fields.size());
+    d.doc = str(doc);
+    return d;
+}
+
+f32 wrap_degrees(f32 a) {
+    return a >= -360.0f && a <= 360.0f ? a : std::fmod(a, 360.0f);
+}
+
+VfResult move_system(VfSystemCtx*, const VfIter* it, void*) {
+    auto* t = static_cast<VfTransform*>(it->columns[0]);
+    const auto* v = static_cast<const VfVelocity*>(it->columns[1]);
+    for (u32 i = 0; i < it->count; ++i) {
+        t[i].pos.x += static_cast<f64>(v[i].linear.x * it->dt);
+        t[i].pos.y += static_cast<f64>(v[i].linear.y * it->dt);
+        t[i].pos.z += static_cast<f64>(v[i].linear.z * it->dt);
+        t[i].rot.y = wrap_degrees(t[i].rot.y + v[i].turn * it->dt);
+    }
+    return VF_OK;
+}
+
+VfResult animate_system(VfSystemCtx* ctx, const VfIter* it, void*) {
+    const EntityRuntime& r = ctx->engine->entities;
+    const auto* models = static_cast<const VfModelRef*>(it->columns[0]);
+    auto* anims = static_cast<VfAnim*>(it->columns[1]);
+    VfClipEvent batch[64];
+    u32 n = 0;
+    VfResult result = VF_OK;
+    const auto flush = [&] {
+        if (n != 0) {
+            const VfResult sent = api::engine_api()->events_send(ctx, r.clip_event, batch, n);
+            result = sent == VF_OK ? result : sent;
+            n = 0;
+        }
+    };
+    VfStringId last = 0;
+    const entity::EntityModel* m = nullptr;
+    for (u32 i = 0; i < it->count; ++i) {
+        if (models[i].model != last) {
+            last = models[i].model;
+            m = r.models.find(last);
+        }
+        entity::advance(anims[i], m, it->dt, [&](VfStringId name) {
+            batch[n++] = {it->entities[i], name, anims[i].playing};
+            if (n == std::size(batch)) {
+                flush();
+            }
+        });
+    }
+    flush();
+    return result;
+}
+
+void add_system(VfEngine& e, const char* name, const std::vector<VfTermDesc>& terms, VfSystemFn fn) {
+    VfSystemDesc d{};
+    d.struct_size = sizeof(VfSystemDesc);
+    d.name = str(name);
+    d.phase = VF_PHASE_POST_TICK;
+    d.terms = terms.data();
+    d.term_count = static_cast<u32>(terms.size());
+    d.fn = fn;
+    std::string error;
+    VF_VERIFY(e.systems.add(d, kOwnerEngine, e.world, e.resources, nullptr, &error) == VF_OK,
+              "an engine system was rejected");
+}
+
+// The entity that carries `id` in the end: an item in a hand of somebody on a cart. 0: a dead holder.
+VfEntity holder_of(const VfEngine& e, VfEntity id) {
+    const ecs::ComponentEntry& attach = *e.world.component(e.entities.attach);
+    for (int depth = 0; depth < 8; ++depth) {
+        if (!e.world.alive(id)) {
+            return 0;
+        }
+        const auto* a = static_cast<const VfAttach*>(e.world.get(id, attach));
+        if (!a || !e.world.alive(a->to)) {
+            return id;
+        }
+        id = a->to;
+    }
+    return id;
+}
+
+void follow_holders(VfEngine& e) {
+    EntityRuntime& r = e.entities;
+    const ecs::ComponentEntry& transform = *e.world.component(r.transform);
+    e.world.query_each(r.q_attached, [&](const VfEntity* ids, u32 count, void* const* columns) {
+        auto* t = static_cast<VfTransform*>(columns[0]);
+        for (u32 i = 0; i < count; ++i) {
+            const VfEntity holder = holder_of(e, ids[i]);
+            if (holder == ids[i] || holder == 0) {
+                continue;
+            }
+            if (const auto* h = static_cast<const VfTransform*>(e.world.get(holder, transform))) {
+                t[i].pos = h->pos;
+                t[i].rot = h->rot;
+            }
+        }
+    });
+}
+
+// `assign`: new entities get their number. Queries must not do that: they change nothing.
+void give_numbers(VfEngine& e, bool assign = true) {
+    EntityRuntime& r = e.entities;
+    r.list.clear();
+    u64 seen = 0xcbf29ce484222325ull, most = 0;
+    const auto look = [&](const VfEntity* ids, u32 count, void* const* columns) {
+        const auto* p = static_cast<const VfPersistent*>(columns[0]);
+        for (u32 i = 0; i < count; ++i) {
+            if (assign && p[i].number == 0) {
+                r.list.push_back(ids[i]);
+            }
+            most = std::max(most, p[i].number);
+            seen = (seen ^ ids[i]) * 0x100000001b3ull;
+            seen = (seen ^ p[i].number) * 0x100000001b3ull;
+        }
+    };
+    e.world.query_each(r.q_numbers, look);
+    if (assign && most != ~u64{0}) {
+        r.next_number = std::max(r.next_number, most + 1);
+    }
+    if (!r.list.empty()) {
+        std::sort(r.list.begin(), r.list.end());
+        const ecs::ComponentEntry& c = *e.world.component(r.persistent);
+        for (const VfEntity id : r.list) {
+            const VfPersistent p{r.next_number++};
+            e.world.set(id, c, &p);
+        }
+        seen = 0; // look again
+    } else if (seen == r.numbers_seen) {
+        return;
+    }
+    r.numbers.clear();
+    e.world.query_each(r.q_numbers, [&](const VfEntity* ids, u32 count, void* const* columns) {
+        const auto* p = static_cast<const VfPersistent*>(columns[0]);
+        for (u32 i = 0; i < count; ++i) {
+            r.numbers.emplace_back(p[i].number, ids[i]);
+        }
+    });
+    std::sort(r.numbers.begin(), r.numbers.end());
+    r.numbers_seen = seen;
+}
+
+entity::References references(VfEngine& e) {
+    entity::References refs;
+    refs.user = &e;
+    refs.number_of = [](void* user, VfEntity id) -> u64 {
+        const VfEngine& engine = *static_cast<VfEngine*>(user);
+        if (!engine.world.alive(id)) {
+            return 0;
+        }
+        const auto* p = static_cast<const VfPersistent*>(
+            engine.world.get(id, *engine.world.component(engine.entities.persistent)));
+        return p ? p->number : 0;
+    };
+    refs.entity_of = [](void* user, u64 number) {
+        return entity_by_number(*static_cast<VfEngine*>(user), number);
+    };
+    return refs;
+}
+
+void wake_arrived(VfEngine& e) {
+    EntityRuntime& r = e.entities;
+    const bool all = e.voxels.world.take_arrivals(&r.arrivals);
+    if (r.sleep.count() == 0) {
+        return;
+    }
+    if (all) {
+        r.arrivals = r.sleep.chunks();
+    }
+    r.woken.clear();
+    for (const u64 key : r.arrivals) {
+        if (r.sleep.in_chunk(key) && e.voxels.world.find_chunk(voxel::brick_from_key(key)).valid()) {
+            r.sleep.wake(e.world, key, &r.woken);
+        }
+    }
+    if (r.woken.empty()) {
+        return;
+    }
+    r.woken_total += r.woken.size();
+    give_numbers(e); // the woken ones can be found now
+    const entity::References refs = references(e);
+    for (const auto& [number, id] : r.woken) {
+        entity::SleepStore::resolve(e.world, id, refs);
+    }
+}
+
+void keep_previous(VfEngine& e) {
+    EntityRuntime& r = e.entities;
+    e.world.query_each(r.q_moved, [](const VfEntity*, u32 count, void* const* columns) {
+        std::copy_n(static_cast<const u8*>(columns[0]), usize{count} * sizeof(VfTransform),
+                    static_cast<u8*>(columns[1]));
+    });
+    r.list.clear();
+    std::vector<VfTransform> values;
+    e.world.query_each(r.q_new, [&](const VfEntity* ids, u32 count, void* const* columns) {
+        const auto* t = static_cast<const VfTransform*>(columns[0]);
+        r.list.insert(r.list.end(), ids, ids + count);
+        values.insert(values.end(), t, t + count);
+    });
+    const ecs::ComponentEntry& previous = *e.world.component(r.previous);
+    for (usize i = 0; i < r.list.size(); ++i) {
+        e.world.set(r.list[i], previous, &values[i]);
+    }
+}
+
+void build_index(VfEngine& e) {
+    EntityRuntime& r = e.entities;
+    r.index.clear();
+    e.world.query_each(r.q_transform, [&](const VfEntity* ids, u32 count, void* const* columns) {
+        const auto* t = static_cast<const VfTransform*>(columns[0]);
+        for (u32 i = 0; i < count; ++i) {
+            r.index.add(ids[i], t[i].pos);
+        }
+    });
+    r.index.build();
+}
+
+void leave_unloaded(VfEngine& e) {
+    EntityRuntime& r = e.entities;
+    // Without a terrain or sources of interest nothing would load the chunk again.
+    if (!e.voxels.streamer.terrain() || e.voxels.streamer.sources().empty()) {
+        return;
+    }
+    const ecs::ComponentEntry& awake = *e.world.component(r.awake);
+    const ecs::ComponentEntry& persistent = *e.world.component(r.persistent);
+    struct Leaving {
+        u64 number;
+        VfEntity id;
+        IVec3 chunk;
+    };
+    std::vector<Leaving> leaving;
+    for (const entity::SpatialIndex::Cell& c : r.index.cells()) {
+        if (e.voxels.world.find_chunk(c.chunk).valid() || !e.voxels.world.chunk_in_world(c.chunk)) {
+            continue; // above and below the world nothing is ever loaded
+        }
+        for (u32 i = c.begin; i < c.begin + c.count; ++i) {
+            const VfEntity id = r.index.items()[i].entity, holder = holder_of(e, id);
+            if (e.world.has(id, awake) || (holder != 0 && e.world.has(holder, awake))) {
+                continue;
+            }
+            const auto* p = static_cast<const VfPersistent*>(e.world.get(id, persistent));
+            leaving.push_back({p ? p->number : 0, id, c.chunk});
+        }
+    }
+    std::sort(leaving.begin(), leaving.end(), [](const Leaving& a, const Leaving& b) {
+        return a.number != b.number ? a.number < b.number : a.id < b.id;
+    });
+    const entity::References refs = references(e);
+    for (const Leaving& l : leaving) { // all are stored before the first one dies: they may be linked
+        if (l.number != 0) {
+            r.sleep.put(e.world, l.id, l.number, l.chunk, refs);
+            ++r.slept_total;
+        } else {
+            ++r.gone_total;
+        }
+    }
+    for (const Leaving& l : leaving) {
+        e.world.destroy(l.id);
+    }
+}
+
+} // namespace
+
+void register_entity_types(VfEngine& e) {
+    EntityRuntime& r = e.entities;
+    const auto add = [&](const VfTypeDesc& d, VfComponentId* id) {
+        std::string error;
+        VF_VERIFY(e.world.register_component(d, id, &error) == VF_OK, "an engine component was rejected");
+    };
+    const std::vector<VfFieldDesc> place = {
+        field("pos", VF_FIELD_DVEC3, offsetof(VfTransform, pos),
+              "metres (1 voxel = 1 m); the origin of the model: feet, in the middle"),
+        field("rot", VF_FIELD_VEC3, offsetof(VfTransform, rot),
+              "degrees about X, then Y, then Z; y = 0 looks to +Z, 90 to +X"),
+        field("scale", VF_FIELD_F32, offsetof(VfTransform, scale), "", &kOne)};
+    add(describe(VF_COMPONENT_TRANSFORM, sizeof(VfTransform), alignof(VfTransform), 0, place,
+                 "Where an entity stands. The picture moves smoothly between the ticks."),
+        &r.transform);
+    add(describe("core:previous", sizeof(Previous), alignof(Previous), VF_TYPE_FLAG_NO_SAVE, place,
+                 "The transform at the start of the tick, for a smooth picture. Kept by the engine."),
+        &r.previous);
+    const std::vector<VfFieldDesc> velocity = {
+        field("linear", VF_FIELD_VEC3, offsetof(VfVelocity, linear), "metres per second, world axes"),
+        field("turn", VF_FIELD_F32, offsetof(VfVelocity, turn), "degrees per second about Y")};
+    add(describe(VF_COMPONENT_VELOCITY, sizeof(VfVelocity), alignof(VfVelocity), 0, velocity,
+                 "Moves the transform every tick, through everything: no collisions yet."),
+        &r.velocity);
+    const std::vector<VfFieldDesc> model = {
+        field("model", VF_FIELD_STRING_ID, offsetof(VfModelRef, model), "pack:name, see entity.models")};
+    add(describe(VF_COMPONENT_MODEL, sizeof(VfModelRef), alignof(VfModelRef), 0, model,
+                 "The voxel model that is drawn."),
+        &r.model);
+    const std::vector<VfFieldDesc> anim = {
+        field("clip", VF_FIELD_STRING_ID, offsetof(VfAnim, clip), "wanted clip; empty: the model at rest"),
+        field("speed", VF_FIELD_F32, offsetof(VfAnim, speed), "", &kOne),
+        field("fade", VF_FIELD_F32, offsetof(VfAnim, fade), "seconds from the old clip to the new one",
+              &kFade),
+        field("restart", VF_FIELD_U32, offsetof(VfAnim, restart), "1: start the clip again"),
+        field("playing", VF_FIELD_STRING_ID, offsetof(VfAnim, playing), "engine: the clip that plays"),
+        field("time", VF_FIELD_F32, offsetof(VfAnim, time), "engine: seconds since its start"),
+        field("from", VF_FIELD_STRING_ID, offsetof(VfAnim, from), "engine: the clip that fades out"),
+        field("from_time", VF_FIELD_F32, offsetof(VfAnim, from_time), "engine"),
+        field("blend", VF_FIELD_F32, offsetof(VfAnim, blend), "engine: 0..1, share of the playing clip",
+              &kOne),
+        field("finished", VF_FIELD_U32, offsetof(VfAnim, finished),
+              "engine: 1 when a clip that plays once has ended")};
+    add(describe(VF_COMPONENT_ANIM, sizeof(VfAnim), alignof(VfAnim), 0, anim,
+                 "Plays clips of the model; events of the clip come as core:clip_event."),
+        &r.anim);
+    const std::vector<VfFieldDesc> attach = {
+        field("to", VF_FIELD_ENTITY, offsetof(VfAttach, to), "the holder"),
+        field("bone", VF_FIELD_STRING_ID, offsetof(VfAttach, bone),
+              "drawn at its end; empty: the origin of the holder"),
+        field("offset", VF_FIELD_VEC3, offsetof(VfAttach, offset), "metres, axes of the bone"),
+        field("rot", VF_FIELD_VEC3, offsetof(VfAttach, rot), "degrees"),
+        field("scale", VF_FIELD_F32, offsetof(VfAttach, scale), "", &kOne)};
+    add(describe(VF_COMPONENT_ATTACH, sizeof(VfAttach), alignof(VfAttach), 0, attach,
+                 "Held by another entity: an item in a hand."),
+        &r.attach);
+    const std::vector<VfFieldDesc> persistent = {
+        field("number", VF_FIELD_U64, 0, "0: the engine gives one at the start of the next tick")};
+    add(describe(VF_COMPONENT_PERSISTENT, sizeof(VfPersistent), alignof(VfPersistent), 0, persistent,
+                 "Part of the world: has a number for life, sleeps while its chunk is not loaded. "
+                 "Entities without it are gone with their chunk."),
+        &r.persistent);
+    add(describe(VF_COMPONENT_AWAKE, 0, 1, VF_TYPE_FLAG_TAG, {},
+                 "Never sleeps and never goes with its chunk (the hero)."),
+        &r.awake);
+
+    const std::vector<VfFieldDesc> clip = {
+        field("who", VF_FIELD_ENTITY, offsetof(VfClipEvent, who), ""),
+        field("name", VF_FIELD_STRING_ID, offsetof(VfClipEvent, name), "of the event: step, hit"),
+        field("clip", VF_FIELD_STRING_ID, offsetof(VfClipEvent, clip), "")};
+    std::string error;
+    VF_VERIFY(e.events.add(describe(VF_EVENT_CLIP, sizeof(VfClipEvent), alignof(VfClipEvent), 0, clip,
+                                    "An animation reached an event of its clip."),
+                           8192, &r.clip_event, &error) == VF_OK,
+              "core:clip_event was rejected");
+
+    const auto query = [&](std::initializer_list<ecs::QueryTerm> terms) {
+        const u32 q = e.world.query_create(terms.begin(), static_cast<u32>(terms.size()), &error);
+        VF_VERIFY(q != 0, "an engine query was rejected");
+        return q;
+    };
+    r.q_transform = query({{r.transform, VF_ACCESS_READ}});
+    r.q_moved = query({{r.transform, VF_ACCESS_READ}, {r.previous, VF_ACCESS_WRITE}});
+    r.q_new = query({{r.transform, VF_ACCESS_READ}, {r.previous, VF_ACCESS_WITHOUT}});
+    r.q_numbers = query({{r.persistent, VF_ACCESS_READ}});
+    r.q_attached = query({{r.transform, VF_ACCESS_WRITE}, {r.attach, VF_ACCESS_WITH}});
+    r.q_drawn = query({{r.model, VF_ACCESS_READ},
+                       {r.transform, VF_ACCESS_OPTIONAL_READ},
+                       {r.previous, VF_ACCESS_OPTIONAL_READ},
+                       {r.anim, VF_ACCESS_OPTIONAL_READ},
+                       {r.attach, VF_ACCESS_OPTIONAL_READ}});
+    add_system(e, "core:move",
+               {{r.transform, VF_ACCESS_WRITE}, {r.velocity, VF_ACCESS_READ}, {r.attach, VF_ACCESS_WITHOUT}},
+               move_system);
+    add_system(e, "core:animate", {{r.model, VF_ACCESS_READ}, {r.anim, VF_ACCESS_WRITE}}, animate_system);
+}
+
+void begin_entity_tick(VfEngine& e) {
+    if (e.entities.transform == 0) {
+        return; // tests without them
+    }
+    VF_PROFILE_SCOPE("entities");
+    give_numbers(e);
+    wake_arrived(e);
+    follow_holders(e);
+    keep_previous(e);
+    build_index(e);
+    leave_unloaded(e);
+}
+
+void index_entities(VfEngine& e) {
+    if (e.entities.transform == 0) {
+        return;
+    }
+    give_numbers(e, false);
+    build_index(e);
+}
+
+VfEntity entity_by_number(const VfEngine& e, u64 number) {
+    const auto& all = e.entities.numbers;
+    const auto it =
+        std::lower_bound(all.begin(), all.end(), number, [](const auto& a, u64 n) { return a.first < n; });
+    return number != 0 && it != all.end() && it->first == number && e.world.alive(it->second) ? it->second
+                                                                                              : 0;
+}
+
+} // namespace vf

@@ -696,6 +696,17 @@ void WorldMeshes::update_light(const Gpu& gpu, const WorldScene& scene, IVec3 ey
     m_stats.dark = static_cast<u32>(m_dark_urgent.size() + m_dark.size());
 }
 
+void WorldMeshes::light_of(IVec3 chunk, u64* address, u32* value) const {
+    const auto it = m_chunks.find(voxel::brick_key(chunk));
+    *address = 0;
+    *value = 15; // the open sky
+    if (it != m_chunks.end()) {
+        const Entry& e = it->second;
+        *value = e.light_value;
+        *address = e.light.words == 0 ? 0 : m_pages[e.light.page]->buffer.address + u64{e.light.base} * 4;
+    }
+}
+
 u32 WorldMeshes::cull(const Gpu& gpu, u32 slot, const WorldScene& scene, const Mat4& vp, Vec3 eye, bool ortho,
                       Vec3 forward, IVec3 anchor) {
     Slot& s = m_slots[slot];

@@ -97,7 +97,7 @@ pub struct VfIBox {
 // ===================================================================================== constants
 
 pub const VF_ABI_MAJOR: u32 = 0;
-pub const VF_ABI_MINOR: u32 = 6;
+pub const VF_ABI_MINOR: u32 = 7;
 
 pub const VF_OK: VfResult = 0;
 pub const VF_ERR_UNKNOWN: VfResult = 1;
@@ -214,6 +214,94 @@ pub struct VfSimTime {
     pub speed: f32,
     pub paused: u32,
     pub tick_rate: u32,
+}
+
+// ===================================================================================== entities in the world
+
+pub const VF_COMPONENT_TRANSFORM: &str = "core:transform";
+pub const VF_COMPONENT_VELOCITY: &str = "core:velocity";
+pub const VF_COMPONENT_MODEL: &str = "core:model";
+pub const VF_COMPONENT_ANIM: &str = "core:anim";
+pub const VF_COMPONENT_ATTACH: &str = "core:attach";
+pub const VF_COMPONENT_PERSISTENT: &str = "core:persistent";
+pub const VF_COMPONENT_AWAKE: &str = "core:awake";
+pub const VF_EVENT_CLIP: &str = "core:clip_event";
+pub const VF_NEAR_MAX_RADIUS: f32 = 256.0;
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct VfTransform {
+    pub pos: VfDVec3,
+    pub rot: VfVec3,
+    pub scale: f32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct VfVelocity {
+    pub linear: VfVec3,
+    pub turn: f32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct VfModelRef {
+    pub model: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct VfAnim {
+    pub clip: u32,
+    pub speed: f32,
+    pub fade: f32,
+    pub restart: u32,
+    pub playing: u32,
+    pub time: f32,
+    pub from: u32,
+    pub from_time: f32,
+    pub blend: f32,
+    pub finished: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct VfAttach {
+    pub to: u64,
+    pub bone: u32,
+    pub offset: VfVec3,
+    pub rot: VfVec3,
+    pub scale: f32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct VfPersistent {
+    pub number: u64,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct VfClipEvent {
+    pub who: u64,
+    pub name: u32,
+    pub clip: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct VfNearQuery {
+    pub center: VfDVec3,
+    pub radius: f32,
+    pub max: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct VfNearHit {
+    pub entity: u64,
+    pub distance: f32,
+    pub pad: u32,
 }
 
 // ===================================================================================== reflection
@@ -503,6 +591,21 @@ pub struct VfEngineApi {
     pub event_find: Option<unsafe extern "C" fn(E, VfStr, u32, *mut VfEventId) -> VfResult>,
     pub events_send: Option<unsafe extern "C" fn(Ctx, VfEventId, *const c_void, u32) -> VfResult>,
     pub events_read: Option<unsafe extern "C" fn(Ctx, VfEventId, *mut *const c_void, *mut u32) -> VfResult>,
+
+    // --- v0.7 ---
+    pub entities_near: Option<
+        unsafe extern "C" fn(
+            Ctx,
+            *const VfNearQuery,
+            u32,
+            *const VfComponentId,
+            u32,
+            *mut VfNearHit,
+            u32,
+            *mut u32,
+        ) -> VfResult,
+    >,
+    pub entities_by_number: Option<unsafe extern "C" fn(Ctx, *const u64, u32, *mut VfEntity) -> VfResult>,
 }
 
 // ===================================================================================== game API
@@ -689,10 +792,21 @@ pub mod layout {
                 event_register,
                 event_find,
                 events_send,
-                events_read
+                events_read,
+                entities_near,
+                entities_by_number
             }
         );
         s!(o, VfSimTime { tick, dt, speed, paused, tick_rate });
+        s!(o, VfTransform { pos, rot, scale });
+        s!(o, VfVelocity { linear, turn });
+        s!(o, VfModelRef { model });
+        s!(o, VfAnim { clip, speed, fade, restart, playing, time, from, from_time, blend, finished });
+        s!(o, VfAttach { to, bone, offset, rot, scale });
+        s!(o, VfPersistent { number });
+        s!(o, VfClipEvent { who, name, clip });
+        s!(o, VfNearQuery { center, radius, max });
+        s!(o, VfNearHit { entity, distance, pad });
         s!(o, VfGameApi { struct_size, abi_major, abi_minor, name, version, init, before_reload, shutdown });
 
         k!(o, VF_ABI_MAJOR, VF_ABI_MINOR);

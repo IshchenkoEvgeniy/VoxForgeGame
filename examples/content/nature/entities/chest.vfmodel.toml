@@ -1,0 +1,169 @@
+# VoxForge voxel model (docs/architecture/11-voxel-editor.md). The voxels are in voxels_file.
+format = "vfmodel"
+version = 3
+name = "chest"
+voxel_size = 0.0625
+next_part_id = 4
+active_part = 3
+next_bone_id = 3
+next_clip_id = 3
+voxels_file = "chest.vfmodel.bin"
+
+# index 0 is the empty voxel. Defaults: material = "diffuse", roughness = 0.8, emission = 0.0
+palette = [
+  { index = 1, color = "#f2f2f2", name = "white" },
+  { index = 2, color = "#bfbfbf", name = "light_gray" },
+  { index = 3, color = "#8c8c8c", name = "gray" },
+  { index = 4, color = "#595959", name = "dark_gray" },
+  { index = 5, color = "#333333", name = "charcoal" },
+  { index = 6, color = "#141414", name = "black" },
+  { index = 7, color = "#d63a2f", name = "red" },
+  { index = 8, color = "#8a1f1a", name = "dark_red" },
+  { index = 9, color = "#e8822a", name = "orange" },
+  { index = 10, color = "#f2d13d", name = "yellow" },
+  { index = 11, color = "#d9a02b", name = "gold", material = "metal", roughness = 0.3 },
+  { index = 12, color = "#8ccf3f", name = "lime" },
+  { index = 13, color = "#3e9c3a", name = "green" },
+  { index = 14, color = "#24592a", name = "dark_green" },
+  { index = 15, color = "#2a9d8f", name = "teal" },
+  { index = 16, color = "#4cc9e0", name = "cyan" },
+  { index = 17, color = "#7fb8f0", name = "sky" },
+  { index = 18, color = "#2f5fd0", name = "blue" },
+  { index = 19, color = "#1d2f73", name = "dark_blue" },
+  { index = 20, color = "#4b3ba8", name = "indigo" },
+  { index = 21, color = "#8044b8", name = "purple" },
+  { index = 22, color = "#c23fa6", name = "magenta" },
+  { index = 23, color = "#f09ab8", name = "pink" },
+  { index = 24, color = "#e8b48f", name = "skin" },
+  { index = 25, color = "#9c6b4a", name = "skin_dark" },
+  { index = 26, color = "#c9a878", name = "tan" },
+  { index = 27, color = "#7a4e2d", name = "brown" },
+  { index = 28, color = "#4a2e1a", name = "dark_brown" },
+  { index = 29, color = "#9e7044", name = "wood" },
+  { index = 30, color = "#7d7a73", name = "stone" },
+  { index = 31, color = "#dcc896", name = "sand" },
+  { index = 32, color = "#5e9b3a", name = "grass" },
+  { index = 33, color = "#59616b", name = "iron", material = "metal", roughness = 0.5 },
+  { index = 34, color = "#7fe8ff", name = "gem", material = "emissive", emission = 2.0 },
+  { index = 35, color = "#8a5630" },
+  { index = 36, color = "#5d3820" },
+  { index = 37, color = "#7c4d2b" },
+  { index = 38, color = "#85532e" },
+  { index = 39, color = "#8e5c37" },
+  { index = 40, color = "#966745" },
+  { index = 41, color = "#f2c84b" },
+  { index = 42, color = "#b97d1a" },
+  { index = 43, color = "#e0405a" },
+]
+
+[[parts]]
+id = 1
+name = "base"
+parent = 0
+offset = [0, 0, 0]
+visible = true
+locked = false
+voxels = 1536 # informative
+bone = 1
+
+[[parts]]
+id = 2
+name = "loot"
+parent = 1
+offset = [0, 0, 0]
+visible = true
+locked = false
+voxels = 862 # informative
+bone = 1
+
+[[parts]]
+id = 3
+name = "lid"
+parent = 1
+offset = [0, 0, 0]
+visible = true
+locked = false
+voxels = 926 # informative
+bone = 2
+
+[[bones]]
+id = 1
+name = "base"
+parent = 0
+head = [0.0, 0.0, 0.0]
+tail = [0.0, 8.0, 0.0]
+
+[[bones]]
+id = 2
+name = "lid"
+parent = 1
+head = [0.0, 10.0, -7.0]
+tail = [0.0, 14.0, 6.0]
+
+[[clips]]
+id = 1
+name = "open"
+fps = 24.0
+length = 40
+loop = "once"
+events = [
+  { frame = 6, name = "unlock" },
+  { frame = 14, name = "open" },
+]
+
+[[clips.tracks]]
+bone = 1
+channel = "scale"
+keys = [
+  { frame = 0, value = [1.0, 1.0, 1.0] },
+  { frame = 5, value = [1.05, 0.9, 1.05] },
+  { frame = 10, value = [0.97, 1.07, 0.97] },
+  { frame = 15, value = [1.02, 0.97, 1.02] },
+  { frame = 20, value = [1.0, 1.0, 1.0] },
+  { frame = 40, value = [1.0, 1.0, 1.0] },
+]
+
+[[clips.tracks]]
+bone = 2
+channel = "rotation"
+keys = [
+  { frame = 0, value = [0.0, 0.0, 0.0] },
+  { frame = 4, value = [0.0, 0.0, 0.0] },
+  { frame = 6, value = [-7.0, 0.0, 0.0] },
+  { frame = 8, value = [-2.0, 0.0, 0.0] },
+  { frame = 16, value = [-118.0, 0.0, 0.0] },
+  { frame = 21, value = [-100.0, 0.0, 0.0] },
+  { frame = 26, value = [-108.0, 0.0, 0.0] },
+  { frame = 40, value = [-106.0, 0.0, 0.0] },
+]
+
+[[clips]]
+id = 2
+name = "close"
+fps = 24.0
+length = 16
+loop = "once"
+events = [
+  { frame = 9, name = "shut" },
+]
+
+[[clips.tracks]]
+bone = 1
+channel = "scale"
+keys = [
+  { frame = 0, value = [1.0, 1.0, 1.0] },
+  { frame = 9, value = [1.0, 1.0, 1.0] },
+  { frame = 11, value = [1.04, 0.93, 1.04] },
+  { frame = 16, value = [1.0, 1.0, 1.0] },
+]
+
+[[clips.tracks]]
+bone = 2
+channel = "rotation"
+keys = [
+  { frame = 0, value = [-106.0, 0.0, 0.0] },
+  { frame = 9, value = [0.0, 0.0, 0.0], interp = "linear" },
+  { frame = 11, value = [-9.0, 0.0, 0.0] },
+  { frame = 14, value = [0.0, 0.0, 0.0] },
+  { frame = 16, value = [0.0, 0.0, 0.0] },
+]

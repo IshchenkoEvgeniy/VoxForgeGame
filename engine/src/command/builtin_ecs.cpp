@@ -260,6 +260,7 @@ VfResult world_hash(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* er
         h = ecs::hash_bytes(r->type.name.data(), r->type.name.size(), h);
         h = ecs::hash_value(r->type, r->data, h);
     }
+    h = e.entities.sleep.hash(h);
     h = e.voxels.world.hash(h);
     out.begin_object();
     out.key("tick");

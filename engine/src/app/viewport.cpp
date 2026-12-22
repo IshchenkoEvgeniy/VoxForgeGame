@@ -456,6 +456,7 @@ render::Scene viewport_scene(VfEngine& e, bool evaluate) {
         s.rect_y = e.view.rect_y;
         s.rect_w = e.view.rect_w;
         s.rect_h = e.view.rect_h;
+        show_entities(e, &s);
         return s;
     }
     model::Document* d = e.models.active();

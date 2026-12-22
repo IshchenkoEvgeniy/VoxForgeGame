@@ -197,7 +197,13 @@ bool VoxelWorld::take_changes(std::vector<ChunkChange>* out) {
 }
 
 u32 VoxelWorld::add_slot(std::unique_ptr<Chunk> chunk) {
+    constexpr usize kMaxArrivals = 1u << 16; // nobody looks (tools, tests)
     mark_changed(chunk->coord());
+    if (m_arrivals.size() < kMaxArrivals) {
+        m_arrivals.push_back(voxel::brick_key(chunk->coord()));
+    } else {
+        m_all_arrived = true;
+    }
     u32 slot = static_cast<u32>(m_slots.size());
     if (m_free.empty()) {
         m_slots.emplace_back();
@@ -207,6 +213,14 @@ u32 VoxelWorld::add_slot(std::unique_ptr<Chunk> chunk) {
     }
     m_slots[slot].chunk = std::move(chunk);
     return slot;
+}
+
+bool VoxelWorld::take_arrivals(std::vector<u64>* out) {
+    out->clear();
+    out->swap(m_arrivals);
+    std::sort(out->begin(), out->end());
+    out->erase(std::unique(out->begin(), out->end()), out->end());
+    return std::exchange(m_all_arrived, false);
 }
 
 bool VoxelWorld::remove_chunk(ChunkHandle h) {

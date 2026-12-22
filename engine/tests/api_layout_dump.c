@@ -194,6 +194,8 @@ int main(void) {
     F(VfEngineApi, event_find);
     F(VfEngineApi, events_send);
     F(VfEngineApi, events_read);
+    F(VfEngineApi, entities_near);
+    F(VfEngineApi, entities_by_number);
 
     S(VfSimTime);
     F(VfSimTime, tick);
@@ -201,6 +203,55 @@ int main(void) {
     F(VfSimTime, speed);
     F(VfSimTime, paused);
     F(VfSimTime, tick_rate);
+
+    S(VfTransform);
+    F(VfTransform, pos);
+    F(VfTransform, rot);
+    F(VfTransform, scale);
+
+    S(VfVelocity);
+    F(VfVelocity, linear);
+    F(VfVelocity, turn);
+
+    S(VfModelRef);
+    F(VfModelRef, model);
+
+    S(VfAnim);
+    F(VfAnim, clip);
+    F(VfAnim, speed);
+    F(VfAnim, fade);
+    F(VfAnim, restart);
+    F(VfAnim, playing);
+    F(VfAnim, time);
+    F(VfAnim, from);
+    F(VfAnim, from_time);
+    F(VfAnim, blend);
+    F(VfAnim, finished);
+
+    S(VfAttach);
+    F(VfAttach, to);
+    F(VfAttach, bone);
+    F(VfAttach, offset);
+    F(VfAttach, rot);
+    F(VfAttach, scale);
+
+    S(VfPersistent);
+    F(VfPersistent, number);
+
+    S(VfClipEvent);
+    F(VfClipEvent, who);
+    F(VfClipEvent, name);
+    F(VfClipEvent, clip);
+
+    S(VfNearQuery);
+    F(VfNearQuery, center);
+    F(VfNearQuery, radius);
+    F(VfNearQuery, max);
+
+    S(VfNearHit);
+    F(VfNearHit, entity);
+    F(VfNearHit, distance);
+    F(VfNearHit, pad);
 
     S(VfGameApi);
     F(VfGameApi, struct_size);

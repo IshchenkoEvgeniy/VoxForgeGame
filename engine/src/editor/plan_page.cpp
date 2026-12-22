@@ -463,7 +463,8 @@ void Editor::plan_canvas(VfEngine& e, f32 width, f32 height) {
     ImDrawList* dl = ImGui::GetWindowDrawList();
     dl->PushClipRect(at, end, true);
     dl->AddRectFilled(at, end, ImGui::GetColorU32(ImGuiCol_FrameBg, 0.45f));
-    const ImU32 line = ImGui::GetColorU32(ImGuiCol_Text, 0.55f), strong = IM_COL32(80, 170, 255, 255);
+    const ImU32 line = ImGui::GetColorU32(ImGuiCol_Text, 0.55f),
+                faint = ImGui::GetColorU32(ImGuiCol_Text, 0.12f), strong = IM_COL32(80, 170, 255, 255);
     ImFont* font = ImGui::GetFont();
     const f32 width1 = std::max(1.0f, 1.8f * z);
     for (const PlanUi::Frame& f : u.frames) {
@@ -484,8 +485,14 @@ void Editor::plan_canvas(VfEngine& e, f32 width, f32 height) {
                                      : ImVec2(right ? from.x + kCardW : from.x, from.y + kCardH / 2);
             const ImVec2 b = upright ? ImVec2(to.x + kCardW / 2, up ? to.y + kCardH : to.y)
                                      : ImVec2(right ? to.x : to.x + kCardW, to.y + kCardH / 2);
-            const bool lit = !u.selected.empty() && (c.id == u.selected || id == u.selected);
-            arrow(dl, {sx(a.x), sy(a.y)}, {sx(b.x), sy(b.y)}, upright, lit ? strong : line,
+            const bool lit = (!u.selected.empty() && (c.id == u.selected || id == u.selected)) ||
+                             (!u.hovered.empty() && (c.id == u.hovered || id == u.hovered));
+            // Between groups they cross the whole map: faint until one of their cards is asked about.
+            const bool far = p.find(id)->group != c.group;
+            arrow(dl, {sx(a.x), sy(a.y)}, {sx(b.x), sy(b.y)}, upright,
+                  lit   ? strong
+                  : far ? faint
+                        : line,
                   lit ? width1 * 1.6f : width1);
         }
     }

@@ -22,14 +22,15 @@ bool load_voxel_content(VfEngine& e, std::span<const std::string> packs) {
     }
     if (errors.empty() && world::load_voxel_types(loaded, &e.voxels.registry, &errors) &&
         worldgen::load_terrains(loaded, e.voxels.registry, &e.voxels.terrains, &errors) &&
-        e.voxels.blocks.load(loaded, e.voxels.registry, &errors)) {
+        e.voxels.blocks.load(loaded, e.voxels.registry, &errors) &&
+        e.entities.models.load(loaded, &e.jobs, &errors)) {
         for (const std::string& w : e.voxels.blocks.warnings()) {
             VF_WARN("content", "{}", w);
         }
         if (!packs.empty()) {
-            VF_INFO("content", "{} content pack(s): {} voxel types, {} states, {} terrains", packs.size(),
-                    e.voxels.registry.types().size(), e.voxels.registry.state_count(),
-                    e.voxels.terrains.size());
+            VF_INFO("content", "{} content pack(s): {} voxel types, {} states, {} terrains, {} entity models",
+                    packs.size(), e.voxels.registry.types().size(), e.voxels.registry.state_count(),
+                    e.voxels.terrains.size(), e.entities.models.all().size());
         }
         return true;
     }
@@ -50,6 +51,7 @@ void create_world(VfEngine& e, const worldgen::Terrain* terrain, u64 seed) {
     VoxelRuntime& v = e.voxels;
     v.streamer.set_generator(terrain, seed, e.jobs);
     v.world.clear();
+    e.entities.sleep.clear(); // they belong to the old world
     for (world::ChangeLog& log : v.logs) {
         log.clear();
     }
@@ -219,6 +221,7 @@ VfResult load_world(VfEngine& e, std::string_view dir, bool allow_missing, std::
     }
     v.streamer.set_generator(terrain, g.seed, e.jobs);
     v.world.clear();
+    e.entities.sleep.clear();
     for (world::ChangeLog& log : v.logs) {
         log.clear(); // changes of the old world
     }

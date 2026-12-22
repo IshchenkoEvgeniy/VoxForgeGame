@@ -460,6 +460,71 @@ void apply_clip(const Clip& c, f32 frame, Pose* pose) {
     }
 }
 
+Pose blend_pose(const Pose& a, const Pose& b, f32 t) {
+    if (t <= 0 || t >= 1) {
+        return t <= 0 ? a : b;
+    }
+    Pose out = b;
+    const auto mix = [&](u32 bone) {
+        const BonePose p = a.get(bone), q = b.get(bone);
+        BonePose r{bone};
+        for (usize i = 0; i < 3; ++i) {
+            r.location[i] = p.location[i] + (q.location[i] - p.location[i]) * t;
+            r.scale[i] = p.scale[i] + (q.scale[i] - p.scale[i]) * t;
+        }
+        r.rotation = q.rotation;
+        if (p.rotation != q.rotation) {
+            // The mixed axes made square again: close to the exact turn for what clips do.
+            const Affine x = rotation_matrix(p.rotation), y = rotation_matrix(q.rotation);
+            Vec3 axis[3];
+            for (usize c = 0; c < 3; ++c) {
+                for (usize k = 0; k < 3; ++k) {
+                    axis[c][k] = x.m[k][c] + (y.m[k][c] - x.m[k][c]) * t;
+                }
+            }
+            const auto dot = [](const Vec3& u, const Vec3& v) {
+                return u[0] * v[0] + u[1] * v[1] + u[2] * v[2];
+            };
+            const f32 l0 = std::sqrt(dot(axis[0], axis[0]));
+            if (l0 > 1e-3f) {
+                for (f32& v : axis[0]) {
+                    v /= l0;
+                }
+                const f32 along = dot(axis[1], axis[0]);
+                for (usize k = 0; k < 3; ++k) {
+                    axis[1][k] -= along * axis[0][k];
+                }
+                const f32 l1 = std::sqrt(dot(axis[1], axis[1]));
+                if (l1 > 1e-3f) {
+                    for (f32& v : axis[1]) {
+                        v /= l1;
+                    }
+                    axis[2] = {axis[0][1] * axis[1][2] - axis[0][2] * axis[1][1],
+                               axis[0][2] * axis[1][0] - axis[0][0] * axis[1][2],
+                               axis[0][0] * axis[1][1] - axis[0][1] * axis[1][0]};
+                    Affine m;
+                    for (usize c = 0; c < 3; ++c) {
+                        for (usize k = 0; k < 3; ++k) {
+                            m.m[k][c] = axis[c][k];
+                        }
+                    }
+                    r.rotation = rotation_angles(m, q.rotation);
+                }
+            }
+        }
+        out.set(r);
+    };
+    for (const BonePose& p : a.bones) {
+        mix(p.bone);
+    }
+    for (const BonePose& q : b.bones) {
+        if (!a.find(q.bone)) {
+            mix(q.bone);
+        }
+    }
+    return out;
+}
+
 void bone_matrices(const Rig& rig, const Pose& pose, std::vector<Affine>* out) {
     const usize n = rig.bones.size();
     out->assign(n, Affine{});

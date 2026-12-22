@@ -395,6 +395,11 @@ int run_loop(VfEngine& e) {
             if (!e.args.world.empty() && e.view.world) {
                 follow_camera(e);
             }
+            // Between two ticks the picture lies between their states.
+            e.view.tick_part =
+                e.paused || e.args.fast
+                    ? 1.0f
+                    : std::min(1.0f, static_cast<f32>(accumulator) / static_cast<f32>(tick_ns));
             render::Scene scene = viewport_scene(e, false);
             if (!e.renderer->frame(scene, e.editor ? &overlay : nullptr)) {
                 platform::sleep_ns(kRpcPollNs); // minimised: nothing to draw, don't spin
@@ -443,6 +448,7 @@ void run_tick(VfEngine& e) {
     e.events.begin_tick(e.tick); // events live two ticks
     apply_pending_commands(e);
     e.voxels.streamer.tick(e.voxels.world, e.jobs); // chunks come and go only here
+    begin_entity_tick(e);
     for (VfPhaseId phase : kPhases) {
         // Includes the sync point: structural changes of the phase become visible to the next one.
         e.systems.run_phase(e, phase, e.tick, e.dt);
@@ -509,6 +515,7 @@ int engine_run() {
             args.paused ? ", paused" : "");
 
     register_engine_resources(e);
+    register_entity_types(e);
     e.command_buffer.reset(&e.world, 0, true);
     e.jobs.start(args.threads != 0 ? args.threads : jobs::Pool::default_thread_count());
     update_time_resource(e);

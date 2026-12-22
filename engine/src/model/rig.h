@@ -173,6 +173,9 @@ f32 clip_frame(const Clip& c, f64 seconds);
 // Writes the keyed channels at `frame` into the pose; the other channels stay as they are.
 void apply_clip(const Clip& c, f32 frame, Pose* pose);
 
+// Between two poses: t = 0 is `a`, 1 is `b`; turns go the short way.
+Pose blend_pose(const Pose& a, const Pose& b, f32 t);
+
 // Matrices model space at rest -> posed model space, in the order of rig.bones.
 void bone_matrices(const Rig& rig, const Pose& pose, std::vector<Affine>* out);
 // The bone a part follows: its own, or that of the nearest parent that has one; 0: none.

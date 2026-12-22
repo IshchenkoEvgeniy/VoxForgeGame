@@ -2,6 +2,7 @@
 #include "test.h"
 
 #include <cstdio>
+#include <cstring>
 
 namespace vf::test {
 
@@ -20,7 +21,7 @@ void Runner::check(bool ok, const char* expr, const char* file, int line) {
 
 } // namespace vf::test
 
-int main() {
+int main(int argc, char** argv) {
     // Unbuffered: an assert (ours or flecs') aborts the process, and its message must not be lost.
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     std::setvbuf(stderr, nullptr, _IONBF, 0);
@@ -30,29 +31,44 @@ int main() {
     vf::log::init(config);
 
     vf::test::Runner t;
-    run_ecs_tests(t);
-    run_jobs_tests(t);
-    run_systems_tests(t);
-    run_events_tests(t);
-    run_voxel_tests(t);
-    run_model_tests(t);
-    run_file_tests(t);
-    run_mesh_tests(t);
-    run_ui_tests(t);
-    run_raycast_tests(t);
-    run_world_tests(t);
-    run_world_edit_tests(t);
-    run_world_view_tests(t);
-    run_world_save_tests(t);
-    run_worldgen_tests(t);
-    run_modifier_tests(t);
-    run_generate_tests(t);
-    run_mesh_file_tests(t);
-    run_rig_tests(t);
-    run_render_tests(t);
-    run_blocks_tests(t);
-    run_box_tests(t);
-    run_plan_tests(t);
+    const struct {
+        const char* name;
+        void (*run)(vf::test::Runner&);
+    } groups[] = {
+        {"ecs", run_ecs_tests},
+        {"jobs", run_jobs_tests},
+        {"systems", run_systems_tests},
+        {"events", run_events_tests},
+        {"voxel", run_voxel_tests},
+        {"model", run_model_tests},
+        {"file", run_file_tests},
+        {"mesh", run_mesh_tests},
+        {"ui", run_ui_tests},
+        {"raycast", run_raycast_tests},
+        {"world", run_world_tests},
+        {"world_edit", run_world_edit_tests},
+        {"world_view", run_world_view_tests},
+        {"world_save", run_world_save_tests},
+        {"worldgen", run_worldgen_tests},
+        {"modifier", run_modifier_tests},
+        {"generate", run_generate_tests},
+        {"mesh_file", run_mesh_file_tests},
+        {"rig", run_rig_tests},
+        {"render", run_render_tests},
+        {"blocks", run_blocks_tests},
+        {"box", run_box_tests},
+        {"plan", run_plan_tests},
+        {"entity", run_entity_tests},
+    };
+    for (const auto& g : groups) { // all, or the ones named on the command line
+        bool wanted = argc < 2;
+        for (int i = 1; i < argc; ++i) {
+            wanted = wanted || std::strcmp(argv[i], g.name) == 0;
+        }
+        if (wanted) {
+            g.run(t);
+        }
+    }
 
     vf::log::shutdown();
     std::printf("%d checks, %d failures\n", t.checks, t.failures);
