@@ -4,6 +4,7 @@
 #include "voxel/raycast.h"
 #include "voxel/volume.h"
 
+#include <algorithm>
 #include <cmath>
 #include <memory>
 #include <vector>
@@ -94,9 +95,45 @@ u32 mesh_of(const voxel::Volume& vol, IVec3 brick, mesh::Scratch* s, mesh::Brick
     return static_cast<u32>(m->quads.size());
 }
 
+// Which faces of a brick see each other: what the renderer walks along.
+void test_passages(vf::test::Runner& t) {
+    auto s = std::make_unique<vf::mesh::Scratch>();
+    vf::mesh::BrickMesh mesh;
+    const std::vector<u64> glass(1024, 0);
+    u8 open[6];
+    const auto fill = [&](auto&& solid) {
+        for (u32 y = 0; y < 34; ++y) {
+            for (u32 z = 0; z < 34; ++z) {
+                for (u32 x = 0; x < 34; ++x) {
+                    s->voxels[vf::mesh::padded_index(x, y, z)] = solid(x, y, z) ? u16{1} : u16{0};
+                }
+            }
+        }
+        vf::mesh::mesh_brick(s.get(), &mesh, glass.data());
+        vf::mesh::find_passages(*s, open);
+    };
+    const auto all = [&](u8 v) { return std::all_of(open, open + 6, [v](u8 o) { return o == v; }); };
+    fill([](u32, u32, u32) { return false; });
+    VF_CHECK(t, all(0x3F));
+    fill([](u32, u32, u32) { return true; });
+    VF_CHECK(t, all(0));
+    fill([](u32 x, u32, u32) { return x == 16; }); // a wall between -X and +X
+    VF_CHECK(t, open[0] == 0x3D && open[1] == 0x3E && open[2] == 0x3F);
+    fill([](u32 x, u32 y, u32 z) { return x == 16 && (y != 9 || z != 20); }); // with a hole
+    VF_CHECK(t, all(0x3F));
+    // A crooked tunnel from -X to +Y, and a hollow that touches nothing.
+    fill([](u32 x, u32 y, u32 z) {
+        return !((y == 5 && z == 7 && x <= 12) || (x == 12 && z == 7 && y >= 5) ||
+                 (x > 20 && x < 25 && y > 20 && y < 25 && z > 20 && z < 25));
+    });
+    VF_CHECK(t, open[1] == 0x06 && open[2] == 0x06 && open[0] == 0 && open[3] == 0 && open[4] == 0);
+}
+
 } // namespace
 
 void run_mesh_tests(test::Runner& t) {
+    t.begin("mesh: passages through a brick");
+    test_passages(t);
     t.begin("mesh: greedy brick mesher");
     auto s = std::make_unique<mesh::Scratch>();
     auto m = std::make_unique<mesh::BrickMesh>();

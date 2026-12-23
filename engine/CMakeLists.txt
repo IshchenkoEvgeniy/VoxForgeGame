@@ -65,6 +65,8 @@ add_library(vfengine_lib STATIC
     src/render/camera.cpp
     src/render/model_meshes.cpp
     src/render/world_meshes.cpp
+    src/render/far_land.cpp
+    src/render/occlusion.cpp
     src/render/entity_meshes.cpp
     src/render/world_textures.cpp
     src/ui/ui.cpp
@@ -85,6 +87,7 @@ add_library(vfengine_lib STATIC
     src/world/collision.cpp
     src/physics/body.cpp
     src/app/input.cpp
+    src/app/player_settings.cpp
     src/app/content_resources.cpp
     src/app/content_tables.cpp
     src/app/game_ui.cpp

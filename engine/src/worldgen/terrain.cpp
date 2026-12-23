@@ -5,6 +5,7 @@
 #include "voxel/volume.h"
 
 #include <algorithm>
+#include <cmath>
 #include <format>
 #include <map>
 #include <toml++/toml.hpp>
@@ -501,10 +502,10 @@ struct Climate {
     }
 };
 
-i32 biome_of(const Terrain& t, u64 seed, const Climate& c, i32 x, i32 z, i32 height) {
+i32 biome_in(const Terrain& t, u64 seed, i32 temperature, i32 moisture, i32 x, i32 z, i32 height) {
     const i32 n = noise2(mix(seed ^ kBorderSalt), x, z, 12); // an uneven border
     const i32 y = height + (n * 5 >> 16);
-    const i64 warm = c.at(0, x, z) + n / 24, wet = c.at(1, x, z) - n / 24;
+    const i64 warm = temperature + n / 24, wet = moisture - n / 24;
     i32 best = -1;
     i64 nearest = INT64_MAX;
     for (usize i = 0; i < t.biomes.size(); ++i) {
@@ -516,6 +517,68 @@ i32 biome_of(const Terrain& t, u64 seed, const Climate& c, i32 x, i32 z, i32 hei
         }
     }
     return best;
+}
+
+i32 biome_of(const Terrain& t, u64 seed, const Climate& c, i32 x, i32 z, i32 height) {
+    return biome_in(t, seed, c.at(0, x, z), c.at(1, x, z), x, z, height);
+}
+
+// What the ground shows on top: the same choice as layers() makes.
+VoxelState ground_state(const Terrain& t, u64 seed, i32 x, i32 z, i32 h, i32 id, bool steep) {
+    const std::vector<Terrain::Layer>* surface = &t.surface;
+    if (!t.peak.empty() && h > t.peak_from - 8 &&
+        h + (noise2(mix(seed ^ kPeakSalt), x, z, 12) * 8 >> 16) > t.peak_from) {
+        surface = &t.peak;
+    }
+    VoxelState cliff = t.cliff, top = world::kAir;
+    if (id >= 0) {
+        const Terrain::Biome& biome = t.biomes[static_cast<usize>(id)];
+        surface = biome.surface.empty() ? surface : &biome.surface;
+        cliff = biome.cliff != world::kAir ? biome.cliff : cliff;
+        for (usize i = 0; i < biome.patches.size() && top == world::kAir; ++i) {
+            const Terrain::Patch& p = biome.patches[i];
+            if (noise2(mix(seed ^ (kPatchSalt + i)), x, z, p.scale) > p.from) {
+                top = p.state;
+            }
+        }
+    }
+    return steep && cliff != world::kAir ? cliff
+           : top != world::kAir          ? top
+           : surface->empty()            ? t.rock
+                                         : surface->front().state;
+}
+
+// Small things are left out: nobody sees a boulder from half a kilometre.
+void look_from_afar(Structure* s) {
+    constexpr i32 kTall = 4;
+    std::map<std::pair<i32, i32>, std::pair<i32, VoxelState>> columns; // x, z: height, what is on top
+    for (const auto part : {&Structure::blocks, &Structure::soft}) {
+        for (const Structure::Run& r : s->*part) {
+            for (i32 i = 0; i < r.length; ++i) {
+                auto& top = columns[{r.x + i, r.z}];
+                if (r.y + 1 > top.first) {
+                    top = {r.y + 1, r.state};
+                }
+            }
+        }
+    }
+    std::map<VoxelState, i32> states;
+    i32 sum = 0;
+    for (const auto& [at, top] : columns) {
+        if (top.first >= kTall) {
+            ++s->area;
+            sum += top.first;
+            ++states[top.second];
+        }
+    }
+    s->height = s->area != 0 ? sum / s->area : 0;
+    i32 most = 0;
+    for (const auto& [state, count] : states) {
+        if (count > most) {
+            most = count;
+            s->top = state;
+        }
+    }
 }
 
 struct Build {
@@ -875,6 +938,11 @@ bool load_terrains(std::span<const world::ContentPack> packs, const world::Voxel
         }
     });
     loader.finish(&terrains);
+    for (Terrain& t : terrains) {
+        for (Structure& s : t.structures) {
+            look_from_afar(&s);
+        }
+    }
     if (errors->size() != before) {
         return false;
     }
@@ -900,6 +968,172 @@ i32 terrain_height(const Terrain& t, u64 seed, i32 x, i32 z) {
         }
     }
     return h;
+}
+
+void sample_far(const Terrain& t, u64 seed, i32 x0, i32 z0, i32 step, i32 side, world::FarCell* out) {
+    VF_PROFILE_SCOPE("far land");
+    // A wider square: crowns reach in from outside, and the slope needs the neighbours.
+    const i32 border = 1 + kStructureReach / 2 / step + (step < kStructureReach ? 1 : 0);
+    const i32 wide = side + 2 * border, count = wide * wide;
+    const i32 wx = x0 - border * step, wz = z0 - border * step, half = step / 2;
+    struct Cell {
+        i32 height;
+        i32 biome;
+        f32 area, tall; // of crowns; tall is a sum over the area
+        f32 largest;
+        VoxelState crown;
+    };
+    std::vector<Cell> cells(static_cast<usize>(count));
+    // The climate changes slowly: sampled wide apart, then interpolated.
+    const i32 spacing = std::max(step, 32), lattice = (wide * step) / spacing + 2;
+    std::vector<i32> climate[2];
+    if (!t.biomes.empty()) {
+        const u64 salts[2] = {mix(seed ^ kTemperatureSalt), mix(seed ^ kMoistureSalt)};
+        for (int f = 0; f < 2; ++f) {
+            climate[f].resize(static_cast<usize>(lattice * lattice));
+            for (i32 i = 0; i < lattice * lattice; ++i) {
+                climate[f][static_cast<usize>(i)] = fractal2(salts[f], wx + i % lattice * spacing,
+                                                             wz + i / lattice * spacing, t.climate_scale, 3);
+            }
+        }
+    }
+    const auto climate_at = [&](int f, i32 dx, i32 dz) {
+        const i32 cx = dx / spacing, cz = dz / spacing;
+        const i64 fx = dx % spacing, fz = dz % spacing;
+        const i32* v = climate[f].data() + cx + cz * lattice;
+        return static_cast<i32>(((v[0] * (spacing - fx) + v[1] * fx) * (spacing - fz) +
+                                 (v[lattice] * (spacing - fx) + v[lattice + 1] * fx) * fz) /
+                                (i64{spacing} * spacing));
+    };
+    for (i32 i = 0; i < count; ++i) {
+        const i32 dx = i % wide * step + half, dz = i / wide * step + half;
+        Cell& c = cells[static_cast<usize>(i)];
+        c = {terrain_height(t, seed, wx + dx, wz + dz), -1, 0, 0, 0, world::kAir};
+        if (!t.biomes.empty()) {
+            c.biome =
+                biome_in(t, seed, climate_at(0, dx, dz), climate_at(1, dx, dz), wx + dx, wz + dz, c.height);
+        }
+    }
+    const f32 cell_area = static_cast<f32>(step * step);
+    const u64 salt = mix(seed ^ kPlantSalt);
+    if (!t.structures.empty() && step < kStructureReach) { // every tree, as in plants()
+        for (i32 cz = floor_div(wz, t.grid); cz * t.grid < wz + wide * step; ++cz) {
+            for (i32 cx = floor_div(wx, t.grid); cx * t.grid < wx + wide * step; ++cx) {
+                const u64 h = hash3(salt, cx, 0, cz);
+                const u64 room = static_cast<u64>(t.grid - 1);
+                const i32 x = cx * t.grid + static_cast<i32>((h >> 16 & 0xFFFF) % room) - wx;
+                const i32 z = cz * t.grid + static_cast<i32>((h >> 32 & 0xFFFF) % room) - wz;
+                if (std::min(x, z) < 0 || std::max(x, z) >= wide * step) {
+                    continue;
+                }
+                const Cell& at = cells[static_cast<usize>(x / step + z / step * wide)];
+                if (at.biome < 0 || (t.fluid != world::kAir && at.height < t.fluid_level)) {
+                    continue;
+                }
+                u32 roll = static_cast<u32>(h % 1000);
+                const Structure* what = nullptr;
+                for (const Terrain::Plant& p : t.biomes[static_cast<usize>(at.biome)].plants) {
+                    if (roll < p.chance) {
+                        what = &t.structures[p.first + static_cast<u32>((h >> 48) % p.count)];
+                        break;
+                    }
+                    roll -= p.chance;
+                }
+                if (!what || what->area == 0) {
+                    continue;
+                }
+                const f32 r = std::sqrt(static_cast<f32>(what->area)) * 0.5f;
+                const f32 cell = static_cast<f32>(step), px = static_cast<f32>(x) + 0.5f,
+                          pz = static_cast<f32>(z) + 0.5f;
+                const f32 top = static_cast<f32>(at.height + what->height);
+                const auto first = [&](f32 p) { return std::max(0, static_cast<i32>((p - r) / cell)); };
+                const auto last = [&](f32 p) { return std::min(wide - 1, static_cast<i32>((p + r) / cell)); };
+                for (i32 k = first(pz); k <= last(pz); ++k) {
+                    for (i32 i = first(px); i <= last(px); ++i) {
+                        const auto overlap = [&](f32 p, i32 n) {
+                            const f32 lo = static_cast<f32>(n) * cell;
+                            return std::max(0.0f, std::min(p + r, lo + cell) - std::max(p - r, lo));
+                        };
+                        Cell& c = cells[static_cast<usize>(i + k * wide)];
+                        const f32 a = overlap(px, i) * overlap(pz, k);
+                        c.area += a;
+                        c.tall += a * std::max(0.0f, top - static_cast<f32>(c.height));
+                        if (a > c.largest) {
+                            c.largest = a;
+                            c.crown = what->top;
+                        }
+                    }
+                }
+            }
+        }
+    } else if (!t.structures.empty()) { // how much of the ground the trees of a biome hide
+        struct Growth {
+            f32 area = 0, tall = 0;
+            std::vector<std::pair<f32, VoxelState>> crowns; // sums of the area
+        };
+        std::vector<Growth> growth(t.biomes.size());
+        for (usize b = 0; b < t.biomes.size(); ++b) {
+            for (const Terrain::Plant& p : t.biomes[b].plants) {
+                for (u32 k = 0; k < p.count; ++k) {
+                    const Structure& s = t.structures[p.first + k];
+                    const f32 a = static_cast<f32>(p.chance) / 1000.0f / static_cast<f32>(p.count) *
+                                  static_cast<f32>(s.area) / static_cast<f32>(t.grid * t.grid);
+                    if (a > 0) {
+                        growth[b].area += a;
+                        growth[b].tall += a * static_cast<f32>(s.height);
+                        growth[b].crowns.emplace_back(growth[b].area, s.top);
+                    }
+                }
+            }
+        }
+        for (i32 i = 0; i < count; ++i) {
+            Cell& c = cells[static_cast<usize>(i)];
+            if (c.biome < 0 || (t.fluid != world::kAir && c.height < t.fluid_level)) {
+                continue;
+            }
+            const Growth& g = growth[static_cast<usize>(c.biome)];
+            if (g.crowns.empty()) {
+                continue;
+            }
+            const u64 h = hash3(salt, wx + i % wide * step, 1, wz + i / wide * step);
+            const f32 uneven = 0.75f + 0.5f * static_cast<f32>(h >> 40 & 255) / 255.0f;
+            c.area = g.area * cell_area * uneven;
+            c.tall = c.area * (g.tall / g.area) * uneven;
+            const f32 pick = static_cast<f32>(h & 0xFFFF) / 65536.0f * g.area;
+            c.crown = std::find_if(g.crowns.begin(), g.crowns.end() - 1, [&](const auto& x) {
+                          return pick < x.first;
+                      })->second;
+        }
+    }
+    constexpr f32 kStands = 0.4f; // covered more than that, the cell is as high as its trees
+    for (i32 z = 0; z < side; ++z) {
+        for (i32 x = 0; x < side; ++x) {
+            const Cell* c = &cells[static_cast<usize>(x + border + (z + border) * wide)];
+            world::FarCell& o = out[x + z * side];
+            const i64 dx = c[1].height - c[-1].height, dz = c[wide].height - c[-wide].height;
+            const i64 limit = 2 * i64{step} * t.cliff_slope;
+            const bool steep = t.cliff_slope > 0 && (dx * dx + dz * dz) * kOne * kOne > limit * limit;
+            o = {c->height, 0, 0, world::kAir, world::kAir};
+            if (t.fluid != world::kAir && c->height < t.fluid_level) {
+                o.ground = t.fluid_level;
+                o.state = t.fluid;
+                continue;
+            }
+            o.state =
+                ground_state(t, seed, x0 + x * step + half, z0 + z * step + half, c->height, c->biome, steep);
+            const f32 part = c->area / cell_area;
+            if (part <= 0 || steep) {
+                continue;
+            }
+            o.crown = c->crown;
+            if (part >= kStands) {
+                o.cover = 255;
+                o.tall = static_cast<u16>(std::clamp(c->tall / c->area, 0.0f, 255.0f));
+            } else {
+                o.cover = static_cast<u16>(part * 255.0f);
+            }
+        }
+    }
 }
 
 std::unique_ptr<world::Chunk> generate_chunk(const Terrain& t, u64 seed,

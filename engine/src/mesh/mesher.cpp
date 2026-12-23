@@ -223,4 +223,68 @@ void mesh_brick(Scratch* s, BrickMesh* out, const u64* glass) {
     }
 }
 
+void find_passages(const Scratch& s, u8 (&open)[6]) {
+    u32 air[32 * 32], seen[32 * 32] = {}; // [y][z]: bits over x
+    u32 any = 0, all = ~0u;
+    for (u32 y = 0; y < 32; ++y) {
+        for (u32 z = 0; z < 32; ++z) {
+            const u32 a = ~static_cast<u32>(s.solid[(y + 1) * kPadded + z + 1] >> 1);
+            air[y * 32 + z] = a;
+            any |= a;
+            all &= a;
+        }
+    }
+    std::memset(open, all == ~0u ? 0x3F : 0, sizeof(open));
+    if (any == 0 || all == ~0u) {
+        return;
+    }
+    struct Part {
+        u16 row;
+        u32 bits;
+    };
+    std::vector<Part> stack;
+    for (u32 start = 0; start < 32 * 32; ++start) {
+        const u32 sy = start >> 5, sz = start & 31;
+        const bool edge = sy == 0 || sy == 31 || sz == 0 || sz == 31;
+        for (;;) { // every open space that touches a face
+            const u32 seeds = air[start] & ~seen[start] & (edge ? ~0u : 0x80000001u);
+            if (seeds == 0) {
+                break;
+            }
+            u8 faces = 0;
+            stack.push_back({static_cast<u16>(start), seeds & (~seeds + 1)});
+            while (!stack.empty()) {
+                const Part p = stack.back();
+                stack.pop_back();
+                const u32 a = air[p.row];
+                u32 bits = p.bits & ~seen[p.row];
+                if (bits == 0) {
+                    continue;
+                }
+                for (u32 before = 0; before != bits;) {
+                    before = bits;
+                    bits |= (bits << 1 | bits >> 1) & a;
+                }
+                seen[p.row] |= bits;
+                const u32 y = p.row >> 5u, z = p.row & 31u;
+                faces |= static_cast<u8>((bits >> 31) << kPosX | (bits & 1) << kNegX);
+                const auto go = [&](bool inside, u32 row, u32 face) {
+                    if (!inside) {
+                        faces |= static_cast<u8>(1u << face);
+                    } else if (const u32 next = bits & air[row] & ~seen[row]; next != 0) {
+                        stack.push_back({static_cast<u16>(row), next});
+                    }
+                };
+                go(y < 31, p.row + 32u, kPosY);
+                go(y > 0, p.row - 32u, kNegY);
+                go(z < 31, p.row + 1u, kPosZ);
+                go(z > 0, p.row - 1u, kNegZ);
+            }
+            for (u32 f = 0; f < 6; ++f) {
+                open[f] |= (faces >> f & 1) != 0 ? faces : u8{0};
+            }
+        }
+    }
+}
+
 } // namespace vf::mesh

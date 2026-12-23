@@ -10,6 +10,7 @@
 #include "app/input.h"
 #include "app/launcher.h"
 #include "app/plan_doc.h"
+#include "app/player_settings.h"
 #include "app/resources.h"
 #include "app/stand.h"
 #include "app/systems.h"
@@ -86,6 +87,7 @@ struct VfEngine {
     vf::editor::Editor* editor = nullptr;
     vf::editor::LauncherWindow* launcher_window = nullptr; // --launcher with a window
     vf::UiRuntime ui;                                      // screens of the game (docs/architecture/10)
+    vf::PictureSettings picture;                           // of the player (view.settings)
     vf::ViewState view; // camera and overlays of the model viewport (window and screenshots)
 
     vf::u64 tick = 0;

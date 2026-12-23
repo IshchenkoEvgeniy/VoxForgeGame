@@ -36,15 +36,15 @@ struct VsOut {
 VsOut vs_main(uint vid : SV_VulkanVertexID, uint iid : SV_VulkanInstanceID) {
     WorldFrame* f = frame;
     const Item item = f.items[iid];
-    const uint at = (item.kind != 0 ? 0 : kOccupancyWords) + vid / 6 * 2;
+    const uint at = (item.kind != 0 ? 0 : kOccupancyWords) + vid / 4 * 2; // four corners a quad, joined by the index buffer
     const uint a = item.data[at], b = item.data[at + 1];
     const float3 p = float3(a & 31, (a >> 5) & 31, (a >> 10) & 31);
     VsOut o;
     o.item = iid;
     if (item.kind == 2) {
         const ModelQuad m = f.quads[b];
-        static const float2 kCorners[6] = { float2(0, 0), float2(1, 0), float2(1, 1), float2(0, 0), float2(1, 1), float2(0, 1) };
-        const float2 c = kCorners[vid % 6]; // down, right
+        static const float2 kCorners[4] = { float2(0, 0), float2(1, 0), float2(1, 1), float2(0, 1) };
+        const float2 c = kCorners[vid % 4]; // down, right
         o.local = p + m.corner + m.down * c.x + m.right * c.y;
         o.position = mul(f.view_proj, float4(o.local + float3(item.origin), 1.0));
         o.face = m.face;
@@ -53,14 +53,22 @@ VsOut vs_main(uint vid : SV_VulkanVertexID, uint iid : SV_VulkanInstanceID) {
         o.cell = int3(p);
         o.normal = normalize(cross(m.down, m.right));
         o.uv = m.uv + m.uv_down * c.x + m.uv_right * c.y;
+        // Far grass goes plant by plant, not along a line.
+        if (f.cracks.y > 0.0 && (f.states[m.state].light >> 25 & 1) != 0) {
+            const int3 at = int3(p) + item.origin;
+            const float part = 0.7 + 0.3 * float(hash(at + f.anchor.xyz, 5) & 255) / 255.0;
+            if (length(float3(at) + 0.5 - f.eye.xyz) > f.cracks.y * part) {
+                o.position = float4(0.0, 0.0, -1.0, 1.0); // all corners in one place: nothing to draw
+            }
+        }
         return o;
     }
     const float w = float(((a >> 15) & 31) + 1), h = float(((a >> 20) & 31) + 1);
     const uint face = (a >> 25) & 7, axis = face >> 1;
     const bool positive = (face & 1) == 0;
-    static const float2 kCcw[6] = { float2(0, 0), float2(1, 0), float2(1, 1), float2(0, 0), float2(1, 1), float2(0, 1) };
-    static const float2 kCw[6] = { float2(0, 0), float2(1, 1), float2(1, 0), float2(0, 0), float2(0, 1), float2(1, 1) };
-    const float2 uv = positive == kUVOutward[axis] ? kCcw[vid % 6] : kCw[vid % 6];
+    static const float2 kCcw[4] = { float2(0, 0), float2(1, 0), float2(1, 1), float2(0, 1) };
+    static const float2 kCw[4] = { float2(0, 0), float2(0, 1), float2(1, 1), float2(1, 0) };
+    const float2 uv = positive == kUVOutward[axis] ? kCcw[vid % 4] : kCw[vid % 4];
     o.layer = kNoLayer;
     o.cell = int3(0);
     o.normal = kNormal[face];
@@ -248,6 +256,102 @@ float4 fs_main(VsOut i) : SV_Target {
     const float3 d = normalize(away);
     c = lerp(c, sky(f, normalize(float3(d.x, max(d.y, 0.02), d.z))), haze(f, away));
     return float4(c, 1.0);
+}
+
+// The land beyond the chunks (render/far_land.h): cells as columns, a top and the walls that are seen.
+struct FarTile {
+    int3 origin; // relative to the anchor
+    int step;
+    uint* quads;
+    uint2 pad;
+};
+struct FarFrame {
+    FarTile* tiles;
+    uint2 pad;
+    int2 corner;
+    int2 pad2;
+    uint mask[288]; // 96 x 96 columns of chunks
+};
+struct FarPush {
+    WorldFrame* frame;
+    FarFrame* far;
+};
+[[vk::push_constant]] ConstantBuffer<FarPush> far_push;
+
+struct FarOut {
+    float4 position : SV_Position;
+    float3 at;
+    nointerpolation float3 normal : NORMAL;
+    nointerpolation float3 color : COLOR;
+};
+
+[shader("vertex")]
+FarOut vs_far(uint vid : SV_VulkanVertexID, uint iid : SV_VulkanInstanceID) {
+    WorldFrame* f = far_push.frame;
+    const FarTile t = far_push.far.tiles[iid];
+    const uint i = vid / 4 * 3;
+    const uint a = t.quads[i];
+    const int top = int(t.quads[i + 1]);
+    const uint c = t.quads[i + 2];
+    const uint face = (a >> 14) & 7, axis = face >> 1;
+    const bool positive = (face & 1) == 0;
+    static const float2 kCcw[4] = { float2(0, 0), float2(1, 0), float2(1, 1), float2(0, 1) };
+    static const float2 kCw[4] = { float2(0, 0), float2(0, 1), float2(1, 1), float2(1, 0) };
+    const float2 uv = positive == kUVOutward[axis] ? kCcw[vid % 4] : kCw[vid % 4];
+    const float step = float(t.step), down = float(a >> 17);
+    const float3 size = float3(step, axis == 1 ? 0.0 : down, step);
+    float3 p = float3(float(a & 127) * step, float(top) - size.y, float((a >> 7) & 127) * step);
+    p += (kU[axis] * uv.x + kV[axis] * uv.y + (positive && axis != 1 ? kNormal[face] : float3(0))) * size;
+    FarOut o;
+    o.at = p + float3(t.origin);
+    o.position = mul(f.view_proj, float4(o.at, 1.0));
+    o.normal = kNormal[face];
+    o.color = unpack(c).rgb;
+    return o;
+}
+
+[shader("fragment")]
+float4 fs_far(FarOut i) : SV_Target {
+    WorldFrame* f = far_push.frame;
+    FarFrame* far = far_push.far;
+    const int2 c = int2(floor(i.at.xz - i.normal.xz * 0.5)) - far.corner >> 5;
+    if (all(c >= 0) && all(c < 96)) {
+        const uint bit = uint(c.x + c.y * 96);
+        if (((far.mask[bit >> 5] >> (bit & 31)) & 1) != 0) {
+            discard; // the chunks themselves are there
+        }
+    }
+    const float3 ambient = lerp(float3(0.30, 0.28, 0.26), float3(0.46, 0.53, 0.64), i.normal.y * 0.5 + 0.5);
+    const float3 sun = float3(1.0, 0.93, 0.8) * 0.85 * saturate(dot(i.normal, f.sun.xyz));
+    const float3 away = i.at - f.eye.xyz;
+    const float3 d = normalize(away);
+    const float3 lit = i.color * (ambient + sun);
+    return float4(lerp(lit, sky(f, normalize(float3(d.x, max(d.y, 0.02), d.z))), haze(f, away)), 1.0);
+}
+
+// Boxes around chunks and tiles, only to ask whether any of their pixels would be seen (render/occlusion.h).
+struct HullBox {
+    float4 lo, hi;
+};
+struct HullPush {
+    WorldFrame* frame;
+    HullBox* boxes;
+};
+[[vk::push_constant]] ConstantBuffer<HullPush> hull_push;
+
+[shader("vertex")]
+float4 vs_hull(uint vid : SV_VulkanVertexID, uint iid : SV_VulkanInstanceID) : SV_Position {
+    static const uint kCorners[36] = { 0, 1, 3, 0, 3, 2, 4, 5, 7, 4, 7, 6, 0, 1, 5, 0, 5, 4,
+                                       2, 3, 7, 2, 7, 6, 0, 2, 6, 0, 6, 4, 1, 3, 7, 1, 7, 5 };
+    const uint c = kCorners[vid];
+    const HullBox b = hull_push.boxes[iid];
+    const float3 p = lerp(b.lo.xyz, b.hi.xyz, float3(c & 1, (c >> 1) & 1, c >> 2));
+    return mul(hull_push.frame.view_proj, float4(p, 1.0));
+}
+
+[shader("fragment")]
+float4 fs_hull() : SV_Target {
+    return float4(0.0);
 }
 
 struct SkyOut {

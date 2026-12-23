@@ -138,6 +138,7 @@ struct PipelineDesc {
     bool no_color = false;                // depth only
     bool add = false;                     // with blend: added, not mixed
     const char* vertex = "vs_main";
+    bool keep_color = false; // draws nothing: only for queries
 };
 
 } // namespace
@@ -178,7 +179,7 @@ bool Renderer::init_window(platform::Window* window, jobs::Pool* pool, bool vali
         return false;
     }
     m_surface = reinterpret_cast<VkSurfaceKHR>(surface);
-    if (!m_gpu.create_device(m_surface, error)) {
+    if (!m_gpu.create_device(m_surface, m_gpu_name, error)) {
         return false;
     }
     // The swapchain decides the colour format; pipelines are built for it.
@@ -187,8 +188,8 @@ bool Renderer::init_window(platform::Window* window, jobs::Pool* pool, bool vali
 
 bool Renderer::init_offscreen(jobs::Pool* pool, bool validation, std::string* error) {
     m_pool = pool;
-    return m_gpu.create_instance({}, validation, error) && m_gpu.create_device(VK_NULL_HANDLE, error) &&
-           init_common(error);
+    return m_gpu.create_instance({}, validation, error) &&
+           m_gpu.create_device(VK_NULL_HANDLE, m_gpu_name, error) && init_common(error);
 }
 
 bool Renderer::init_common(std::string* error) {
@@ -204,6 +205,19 @@ bool Renderer::init_common(std::string* error) {
             m_timestamp_period = 0;
         }
     }
+    if (!m_occlusion.init(m_gpu, error)) {
+        return false;
+    }
+    if (!m_quad_indices.create(m_gpu, usize{kMostQuads} * 6 * 4, VK_BUFFER_USAGE_INDEX_BUFFER_BIT, error)) {
+        return false;
+    }
+    u32* index = reinterpret_cast<u32*>(m_quad_indices.mapped);
+    for (u32 q = 0; q < kMostQuads; ++q) {
+        for (const u32 corner : {0u, 1u, 2u, 0u, 2u, 3u}) {
+            *index++ = q * 4 + corner;
+        }
+    }
+    m_quad_indices.flush(m_gpu, 0, m_quad_indices.size);
     return create_frames(error) && create_pipelines(error) && m_meshes.init(m_gpu, error) &&
            m_selection_meshes.init(m_gpu, error);
 }
@@ -260,9 +274,12 @@ bool Renderer::create_swapchain(std::string* error) {
                                   m_gpu.queue_family());
     builder.set_desired_format({VK_FORMAT_B8G8R8A8_SRGB, VK_COLOR_SPACE_SRGB_NONLINEAR_KHR})
         .add_fallback_format({VK_FORMAT_R8G8B8A8_SRGB, VK_COLOR_SPACE_SRGB_NONLINEAR_KHR})
-        .set_desired_present_mode(VK_PRESENT_MODE_FIFO_KHR) // vsync: the editor needs no more
+        .set_desired_present_mode(m_vsync ? VK_PRESENT_MODE_FIFO_KHR : VK_PRESENT_MODE_IMMEDIATE_KHR)
+        .add_fallback_present_mode(m_vsync ? VK_PRESENT_MODE_FIFO_KHR : VK_PRESENT_MODE_MAILBOX_KHR)
+        .add_fallback_present_mode(VK_PRESENT_MODE_FIFO_KHR) // always there
         .set_desired_extent(static_cast<u32>(w), static_cast<u32>(h))
-        .set_image_usage_flags(VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT)
+        .set_image_usage_flags(VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
+                               VK_IMAGE_USAGE_TRANSFER_DST_BIT)
         .set_old_swapchain(m_swapchain);
     auto sc = builder.build();
     if (!sc) {
@@ -290,6 +307,8 @@ bool Renderer::create_swapchain(std::string* error) {
         destroy_pipelines();
         destroy_image(&m_off_color); // offscreen images use the same format
         destroy_image(&m_off_depth);
+        destroy_image(&m_low_color);
+        destroy_image(&m_low_depth);
         return create_pipelines(error);
     }
     return true;
@@ -409,6 +428,9 @@ bool Renderer::create_pipelines(std::string* error) {
             att.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
             att.alphaBlendOp = VK_BLEND_OP_ADD;
         }
+        if (d.keep_color) {
+            att.colorWriteMask = 0;
+        }
         VkPipelineColorBlendStateCreateInfo cb{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
         cb.attachmentCount = d.no_color ? 0 : 1;
         cb.pAttachments = &att;
@@ -526,6 +548,25 @@ bool Renderer::create_pipelines(std::string* error) {
          "world"},
         {shaders::k_world,
          shaders::k_world_size,
+         {.module = VK_NULL_HANDLE,
+          .depth_test = true,
+          .depth_write = true,
+          .cull = true,
+          .fragment = "fs_far",
+          .vertex = "vs_far"},
+         &m_far_pipeline,
+         "far land"},
+        {shaders::k_world,
+         shaders::k_world_size,
+         {.module = VK_NULL_HANDLE,
+          .depth_test = true,
+          .fragment = "fs_hull",
+          .vertex = "vs_hull",
+          .keep_color = true},
+         &m_hull_pipeline,
+         "hulls"},
+        {shaders::k_world,
+         shaders::k_world_size,
          {.module = VK_NULL_HANDLE, .fragment = "fs_sky", .vertex = "vs_sky"},
          &m_sky_pipeline,
          "sky"},
@@ -576,10 +617,11 @@ bool Renderer::create_pipelines(std::string* error) {
 
 void Renderer::destroy_pipelines() {
     for (VkPipeline* p :
-         {&m_bg_pipeline, &m_model_pipeline, &m_grid_pipeline, &m_select_pipeline, &m_xray_pipeline,
-          &m_ghost_pipeline, &m_reference_pipeline, &m_studio_pipeline, &m_glass_pipeline, &m_floor_pipeline,
-          &m_shadow_pipeline, &m_glow_pipeline, &m_glow_add_pipeline, &m_blur_pipeline, &m_world_pipeline,
-          &m_sky_pipeline, &m_entity_pipelines.models, &m_entity_pipelines.shadows}) {
+         {&m_bg_pipeline,       &m_model_pipeline, &m_grid_pipeline,           &m_select_pipeline,
+          &m_xray_pipeline,     &m_ghost_pipeline, &m_reference_pipeline,      &m_studio_pipeline,
+          &m_glass_pipeline,    &m_floor_pipeline, &m_shadow_pipeline,         &m_glow_pipeline,
+          &m_glow_add_pipeline, &m_blur_pipeline,  &m_world_pipeline,          &m_far_pipeline,
+          &m_hull_pipeline,     &m_sky_pipeline,   &m_entity_pipelines.models, &m_entity_pipelines.shadows}) {
         if (*p != VK_NULL_HANDLE) {
             vkDestroyPipeline(m_gpu.device(), *p, nullptr);
             *p = VK_NULL_HANDLE;
@@ -1016,6 +1058,7 @@ void Renderer::record_scene(Frame& f, Scene& scene, VkImage color, VkImageView c
     }
 
     u32 world_draws = 0;
+    bool far = false;
     const bool sky = (scene.world.world || (game && scene.sky)) && !scene.transparent;
     if (scene.world.world || sky) {
         // Everything relative to a chunk corner near the eye: floats stay exact far from the origin.
@@ -1040,8 +1083,16 @@ void Renderer::record_scene(Frame& f, Scene& scene, VkImage color, VkImageView c
         const Mat4 winv = inverse(wvp);
         if (scene.world.world) {
             m_world.update(m_gpu, scene.world, eye_chunk, offscreen, *m_pool, frame - 1, completed);
+            m_occlusion.begin(m_gpu, static_cast<u32>(frame % kFramesInFlight), frame, weye, anchor,
+                              !offscreen && !scene.world.cut && !scene.camera.ortho && scale == 1.0f);
             world_draws = m_world.cull(m_gpu, static_cast<u32>(frame % kFramesInFlight), scene.world, wvp,
-                                       weye, scene.camera.ortho, f_dir, anchor);
+                                       weye, scene.camera.ortho, f_dir, anchor, m_occlusion);
+            // Not in a cut, a plan or a world among models.
+            const bool open = !scene.world.cut && !scene.camera.ortho && scale == 1.0f;
+            far = m_far.prepare(m_gpu, static_cast<u32>(frame % kFramesInFlight), scene.world.far,
+                                scene.world.epoch, open ? scene.world.far_distance : 0.0f, m_world, wvp, weye,
+                                anchor, offscreen, *m_pool, frame - 1, completed, m_occlusion);
+            m_occlusion.flush(m_gpu);
             m_entities.prepare(m_gpu, scene.entities, m_world, anchor,
                                static_cast<u32>(frame % kFramesInFlight), offscreen, *m_pool, frame - 1,
                                completed);
@@ -1057,12 +1108,17 @@ void Renderer::record_scene(Frame& f, Scene& scene, VkImage color, VkImageView c
         wf.sun[0] = std::sin(scene.light.sun_yaw) * sc, wf.sun[1] = std::sin(scene.light.sun_pitch);
         wf.sun[2] = std::cos(scene.light.sun_yaw) * sc;
         wf.fog[0] = scene.world.fog_end[0], wf.fog[1] = scene.world.fog_end[1];
+        if (far) { // the land goes on: only its own end is hidden
+            wf.forward[3] = std::max(wf.forward[3], scene.world.far_distance);
+            wf.fog[0] = scene.world.far_distance, wf.fog[1] = 1e6f;
+        }
         wf.anchor[0] = anchor.x, wf.anchor[1] = anchor.y, wf.anchor[2] = anchor.z;
         wf.anchor[3] = scene.world.cut ? scene.world.cut_y - anchor.y : 1 << 30;
         const IVec3 marked = scene.world.mark_at - anchor;
         wf.mark[0] = marked.x, wf.mark[1] = marked.y, wf.mark[2] = marked.z;
         wf.mark[3] = scene.world.mark ? 1 : 0;
         wf.cracks[0] = scene.world.cracks;
+        wf.cracks[1] = scene.world.plants;
         wf.options[0] = scene.ao ? 1u : 0u;
         wf.options[1] = m_world.texture_size();
         wf.options[2] = WorldLooks::layer_texels(m_world.texture_size());
@@ -1085,6 +1141,9 @@ void Renderer::record_scene(Frame& f, Scene& scene, VkImage color, VkImageView c
     if (m_timestamps != VK_NULL_HANDLE) {
         vkCmdResetQueryPool(cmd, m_timestamps, slot * 2, 2);
         vkCmdWriteTimestamp2(cmd, VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, m_timestamps, slot * 2);
+    }
+    if (scene.world.world) {
+        m_occlusion.reset(cmd);
     }
     m_stats.draws = 0;
     m_stats.quads_drawn = 0;
@@ -1165,18 +1224,36 @@ void Renderer::record_scene(Frame& f, Scene& scene, VkImage color, VkImageView c
             vkCmdDraw(cmd, 3, 1, 0, 0);
             m_stats.draws = 1;
         }
+        vkCmdBindIndexBuffer(cmd, m_quad_indices.buffer, 0, VK_INDEX_TYPE_UINT32);
         if (world_draws != 0) {
             vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_world_pipeline);
             const VkPhysicalDeviceLimits& limits = m_limits;
             const VkBuffer buffer = m_world.commands(slot);
             for (u32 first = 0; first < world_draws; first += limits.maxDrawIndirectCount) {
-                vkCmdDrawIndirect(cmd, buffer, u64{first} * sizeof(VkDrawIndirectCommand),
-                                  std::min(world_draws - first, limits.maxDrawIndirectCount),
-                                  sizeof(VkDrawIndirectCommand));
+                vkCmdDrawIndexedIndirect(cmd, buffer, u64{first} * sizeof(VkDrawIndexedIndirectCommand),
+                                         std::min(world_draws - first, limits.maxDrawIndirectCount),
+                                         sizeof(VkDrawIndexedIndirectCommand));
                 ++m_stats.draws;
             }
         }
+        if (far) { // after the chunks, which hide much of it
+            const u64 push[2] = {address, m_far.data(slot)};
+            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_far_pipeline);
+            vkCmdPushConstants(cmd, m_layout, kStages, 0, sizeof(push), push);
+            m_far.draw(cmd);
+            m_stats.draws += m_far.stats().drawn;
+        }
+        if (scene.world.world &&
+            m_occlusion.asked() != 0) { // the land alone hides: before anything that moves
+            const u64 push[2] = {address, m_occlusion.boxes()};
+            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_hull_pipeline);
+            vkCmdPushConstants(cmd, m_layout, kStages, 0, sizeof(push), push);
+            m_occlusion.draw(cmd);
+        }
+        m_stats.occlusion_asked = scene.world.world ? m_occlusion.asked() : 0;
+        m_stats.occlusion_hid = scene.world.world ? m_occlusion.hid() : 0;
         m_stats.quads_drawn = scene.world.world ? m_world.stats().quads_drawn : 0;
+        m_stats.quads_drawn += far ? m_far.stats().quads_drawn : 0;
         if (scene.world.world) {
             m_entities.draw(cmd, m_layout, kStages, m_entity_pipelines, address, slot);
             m_stats.draws += m_entities.stats().draws;
@@ -1249,6 +1326,7 @@ void Renderer::record_scene(Frame& f, Scene& scene, VkImage color, VkImageView c
     m_stats.frames = m_frame_count;
     m_stats.mesh = m_meshes.stats();
     m_stats.world = scene.world.world ? m_world.stats() : WorldStats{};
+    m_stats.far = far ? m_far.stats() : FarStats{};
     m_stats.entities = scene.world.world ? m_entities.stats() : EntityStats{};
     m_stats.cpu_ms = static_cast<f64>(platform::now_ns() - t0) / 1e6;
 }
@@ -1274,8 +1352,31 @@ void Renderer::record_overlay(Frame& f, const Overlay& overlay, VkImage color, V
     vkCmdEndRendering(f.cmd);
 }
 
+// The small picture over the whole of the window's image, which is ready for overlays then.
+static void record_stretch(VkCommandBuffer cmd, VkImage from, VkExtent2D from_size, VkImage to,
+                           VkExtent2D to_size) {
+    image_barrier(cmd, from, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                  VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+                  VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT, VK_PIPELINE_STAGE_2_BLIT_BIT,
+                  VK_ACCESS_2_TRANSFER_READ_BIT);
+    // The stage the semaphore of the image waits at comes first.
+    image_barrier(cmd, to, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED,
+                  VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, 0,
+                  VK_PIPELINE_STAGE_2_BLIT_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
+    VkImageBlit blit{};
+    blit.srcSubresource = blit.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+    blit.srcOffsets[1] = {static_cast<i32>(from_size.width), static_cast<i32>(from_size.height), 1};
+    blit.dstOffsets[1] = {static_cast<i32>(to_size.width), static_cast<i32>(to_size.height), 1};
+    vkCmdBlitImage(cmd, from, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, to, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                   1, &blit, VK_FILTER_LINEAR);
+    image_barrier(cmd, to, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                  VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_PIPELINE_STAGE_2_BLIT_BIT,
+                  VK_ACCESS_2_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+                  VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
+}
+
 bool Renderer::frame(Scene& scene, const Overlay* overlay, std::vector<u8>* capture_rgba) {
-    if (!m_gpu.ready() || !m_window) {
+    if (!m_gpu.ready() || !m_window || m_lost) {
         return false;
     }
     std::string error;
@@ -1298,6 +1399,14 @@ bool Renderer::frame(Scene& scene, const Overlay* overlay, std::vector<u8>* capt
             capture_rgba = nullptr;
         }
     }
+    // Panels of the editor keep the whole picture: their view is a part of it.
+    const VkExtent2D low{std::max(1u, static_cast<u32>(static_cast<f32>(m_extent.width) * m_scale + 0.5f)),
+                         std::max(1u, static_cast<u32>(static_cast<f32>(m_extent.height) * m_scale + 0.5f))};
+    bool small = m_scale < 1.0f && scene.world.world && scene.rect_w == 0;
+    if (small && !ensure_target(&m_low_color, &m_low_depth, low, &error)) {
+        VF_WARN("render", "scaled picture: {}", error);
+        small = false;
+    }
     Frame& f = begin_slot();
     const VkDevice dev = m_gpu.device();
     u32 image = 0;
@@ -1310,7 +1419,12 @@ bool Renderer::frame(Scene& scene, const Overlay* overlay, std::vector<u8>* capt
         VF_ERROR("render", "vkAcquireNextImageKHR: {}", vk_result_name(r));
         return false;
     }
-    record_scene(f, scene, m_images[image], m_views[image], m_depth, m_extent, false);
+    if (small) {
+        record_scene(f, scene, m_low_color.image, m_low_color.view, m_low_depth, low, false);
+        record_stretch(f.cmd, m_low_color.image, low, m_images[image], m_extent);
+    } else {
+        record_scene(f, scene, m_images[image], m_views[image], m_depth, m_extent, false);
+    }
     if (overlay && overlay->record) {
         record_overlay(f, *overlay, m_images[image], m_views[image], m_extent);
     }
@@ -1352,6 +1466,7 @@ bool Renderer::frame(Scene& scene, const Overlay* overlay, std::vector<u8>* capt
     submit.pSignalSemaphoreInfos = &signal;
     if ((r = vkQueueSubmit2(m_gpu.queue(), 1, &submit, f.done)) != VK_SUCCESS) {
         VF_ERROR("render", "vkQueueSubmit2: {}", vk_result_name(r));
+        m_lost = r == VK_ERROR_DEVICE_LOST;
         return false;
     }
     VkPresentInfoKHR present{VK_STRUCTURE_TYPE_PRESENT_INFO_KHR};
@@ -1381,6 +1496,22 @@ bool Renderer::frame(Scene& scene, const Overlay* overlay, std::vector<u8>* capt
     }
     m_last_present_ns = now;
     return true;
+}
+
+// A colour image that is copied from, and its depth.
+bool Renderer::ensure_target(Image* color, Image* depth, VkExtent2D extent, std::string* error) {
+    if (color->image != VK_NULL_HANDLE && depth->image != VK_NULL_HANDLE &&
+        color->extent.width == extent.width && color->extent.height == extent.height) {
+        return true;
+    }
+    vkDeviceWaitIdle(m_gpu.device());
+    destroy_image(color);
+    destroy_image(depth);
+    return create_image(color, m_color_format, extent,
+                        VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
+                        VK_IMAGE_ASPECT_COLOR_BIT, error) &&
+           create_image(depth, kDepthFormat, extent, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT,
+                        VK_IMAGE_ASPECT_DEPTH_BIT, error);
 }
 
 bool Renderer::ensure_readback(usize bytes, std::string* error) {
@@ -1414,8 +1545,8 @@ void Renderer::read_rgba(usize bytes, std::vector<u8>* rgba, bool alpha) {
 
 bool Renderer::render_offscreen(Scene& scene, u32 width, u32 height, std::vector<u8>* rgba,
                                 std::string* error, const Overlay* overlay) {
-    if (!m_gpu.ready()) {
-        *error = "the GPU is not ready";
+    if (!m_gpu.ready() || m_lost) {
+        *error = m_lost ? "the graphics card was lost" : "the GPU is not ready";
         return false;
     }
     if (width == 0 || height == 0 || width > kMaxOffscreenSize || height > kMaxOffscreenSize) {
@@ -1423,18 +1554,8 @@ bool Renderer::render_offscreen(Scene& scene, u32 width, u32 height, std::vector
         return false;
     }
     const VkExtent2D extent{width, height};
-    if (m_off_color.image == VK_NULL_HANDLE || m_off_color.extent.width != width ||
-        m_off_color.extent.height != height) {
-        vkDeviceWaitIdle(m_gpu.device());
-        destroy_image(&m_off_color);
-        destroy_image(&m_off_depth);
-        if (!create_image(&m_off_color, m_color_format, extent,
-                          VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
-                          VK_IMAGE_ASPECT_COLOR_BIT, error) ||
-            !create_image(&m_off_depth, kDepthFormat, extent, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT,
-                          VK_IMAGE_ASPECT_DEPTH_BIT, error)) {
-            return false;
-        }
+    if (!ensure_target(&m_off_color, &m_off_depth, extent, error)) {
+        return false;
     }
     const usize bytes = usize{width} * height * 4;
     if (!ensure_readback(bytes, error)) {
@@ -1486,6 +1607,9 @@ void Renderer::shutdown() {
     m_meshes.shutdown(m_gpu);
     m_selection_meshes.shutdown(m_gpu);
     m_world.shutdown(m_gpu);
+    m_far.shutdown(m_gpu);
+    m_quad_indices.destroy(m_gpu);
+    m_occlusion.shutdown(m_gpu);
     m_entities.shutdown(m_gpu);
     for (Pixels& x : m_pixels) {
         x.buffer.destroy(m_gpu);
@@ -1516,7 +1640,8 @@ void Renderer::shutdown() {
         f.instances.destroy(m_gpu);
         f = Frame{};
     }
-    for (Image* img : {&m_off_color, &m_off_depth, &m_shadow, &m_glow, &m_glow_depth}) {
+    for (Image* img :
+         {&m_off_color, &m_off_depth, &m_low_color, &m_low_depth, &m_shadow, &m_glow, &m_glow_depth}) {
         destroy_image(img);
     }
     for (HostBuffer* b : {&m_readback, &m_shadow_buffer, &m_glow_buffer[0], &m_glow_buffer[1]}) {

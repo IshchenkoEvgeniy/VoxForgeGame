@@ -34,7 +34,7 @@ public struct WorldFrame { // render/renderer.cpp
     public float4 fog;     // x: metres aside, y: metres up and down at which it hides everything; 0: none
     public uint4 options;  // x: AO, y: side of the pictures, z: texels per layer, w: 1 = cut open
     public int4 mark;      // xyz: the marked voxel, relative; w: 1 = there is one
-    public float4 cracks;  // x: 0 none .. 1 about to break
+    public float4 cracks;  // x: 0 none .. 1 about to break; y: metres at which plants are gone, 0: never
     public Item* items;
     public StateLook* states;
     public uint* texels;

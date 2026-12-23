@@ -48,7 +48,10 @@ class GameUi {
     GameUi& operator=(const GameUi&) = delete;
     ~GameUi();
 
-    [[nodiscard]] bool init(LoadPicture load, void* user, std::string* error);
+    // {{ keys('game:jump', x) }} in a screen: the keys of an action, read again when x changes.
+    using KeysText = std::string (*)(void* user, std::string_view action);
+
+    [[nodiscard]] bool init(LoadPicture load, KeysText keys, void* user, std::string* error);
     // A data model: <body data-model="name">, fields are its variables. `type` and `data` outlive this.
     [[nodiscard]] bool bind(const reflect::TypeInfo& type, const void* data, std::string* error);
     // A font file of the game (.ttf, .otf); screens name it by its family. Before open().
@@ -58,7 +61,7 @@ class GameUi {
     void show(std::string_view name, bool on);
 
     // Lays the screens out for a target of this size, after reading what changed in the data.
-    void update(u32 width, u32 height);
+    void update(u32 width, u32 height, f32 scale = 1.0f);
     void input(const UiInput& in);
     void leave(); // the mouse belongs to the game
     // A click in the middle of the element with this id.

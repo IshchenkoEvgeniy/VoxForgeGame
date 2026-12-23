@@ -20,7 +20,10 @@ namespace {
 constexpr u32 kPageWords = 16u << 20; // 64 MB
 constexpr u32 kMaxPages = 24;         // 1.5 GB
 constexpr i32 kSize = voxel::kBrickSize;
-constexpr u64 kLightBudgetNs = 2'000'000; // of a frame, for chunks that nobody has edited
+// Of a frame, for chunks that nobody has edited: a share of the last one, within these limits.
+constexpr u64 kLeastBudgetNs = 1'000'000, kMostBudgetNs = 4'000'000;
+constexpr u64 kPatienceNs = 400'000'000; // for neighbours that do not come
+constexpr i64 kMaxGrid = 1 << 19;        // cells
 
 const voxel::Brick* blocks_of(const world::VoxelWorld& w, IVec3 chunk) {
     const world::Chunk* c = w.resolve(w.find_chunk(chunk));
@@ -39,7 +42,7 @@ namespace {
 // Lists the faces of block models among the voxels of a padded chunk and takes them out: the mesher
 // sees only cubes.
 void take_models(u16* vox, const blocks::WorldBlocks& blocks, const u64* model, const u64* glass,
-                 std::vector<mesh::Quad>* out) {
+                 const u64* plant, std::vector<mesh::Quad>* out, std::vector<mesh::Quad>* plants) {
     constexpr i32 kStep[6] = {1, -1, 34 * 34, -34 * 34, 34, -34}; // mesh::Face
     const auto is_model = [model](u16 v) { return (model[v >> 6] >> (v & 63) & 1) != 0; };
     for (u32 y = 1; y <= 32; ++y) {
@@ -60,7 +63,7 @@ void take_models(u16* vox, const blocks::WorldBlocks& blocks, const u64* model, 
                             continue;
                         }
                     }
-                    out->push_back({cell, first + q});
+                    ((plant[v >> 6] >> (v & 63) & 1) != 0 ? plants : out)->push_back({cell, first + q});
                 }
             }
         }
@@ -134,6 +137,7 @@ void WorldMeshes::free_range(Range* r, u64 frame) {
 }
 
 void WorldMeshes::clear(u64 frame) {
+    ++m_revision;
     for (auto& [key, e] : m_chunks) {
         free_range(&e.range, frame);
         free_range(&e.lid, frame);
@@ -166,6 +170,9 @@ bool WorldMeshes::store(const Gpu& gpu, const u32* head, u32 head_words, const s
                 m_full = true;
                 return false;
             }
+            VkMemoryPropertyFlags where = 0;
+            vmaGetAllocationMemoryProperties(gpu.allocator(), page->buffer.allocation, &where);
+            m_stats.on_card = m_stats.on_card && (where & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) != 0;
             page->alloc.reset(kPageWords);
             m_pages.push_back(std::move(page));
         }
@@ -220,10 +227,34 @@ bool WorldMeshes::load_looks(const Gpu& gpu, const WorldScene& scene, u64 frame)
     m_states.flush(gpu, 0, state_bytes);
     m_texels.flush(gpu, 0, texel_bytes);
     m_texture_size = looks.size;
+    // The last mip of a picture is its average.
+    const u32 stride = WorldLooks::layer_texels(looks.size);
+    m_far_colors.assign(looks.states.size(), {});
+    for (usize s = 0; s < looks.states.size(); ++s) {
+        const StateLook& look = looks.states[s];
+        for (usize i = 0; i < 2; ++i) {
+            const u32 layer = look.face[i == 0 ? 2 : 0] & 0xFFFF;
+            m_far_colors[s][i] =
+                (layer == kNoLayer ? look.color : looks.texels[usize{layer + 1} * stride - 1]) & 0xFFFFFF;
+        }
+    }
+    std::vector<u8> known(looks.states.size(), 0);
+    for (const ModelQuad& q : looks.quads) { // of a block model: its first face up and its first one aside
+        const u32 i = q.face == 2 ? 0 : 1;
+        if (q.layer != kNoLayer && q.state < known.size() && (known[q.state] >> i & 1) == 0) {
+            const u32 c = looks.texels[usize{q.layer + 1} * stride - 1] & 0xFFFFFF;
+            known[q.state] |= static_cast<u8>(1u << i);
+            m_far_colors[q.state][i] = c;
+        }
+    }
     m_glass = see_through_states(*scene.registry);
     m_traits = world::light_traits(*scene.registry);
     m_blocks = scene.blocks;
     m_model.assign(m_glass.size(), 0);
+    m_plant.assign(m_glass.size(), 0);
+    for (usize s = 0; s < looks.states.size(); ++s) {
+        m_plant[s >> 6] |= u64{(looks.states[s].light & kLookPlant) != 0} << (s & 63);
+    }
     for (u32 s = 0; s < scene.registry->state_count(); ++s) {
         m_model[s >> 6] |= u64{scene.blocks->has_model(s)} << (s & 63);
     }
@@ -257,10 +288,10 @@ void WorldMeshes::update(const Gpu& gpu, const WorldScene& scene, IVec3 eye, boo
     if (everything) {
         clear(frame);
         for (const world::ChunkHandle h : w.sorted_chunks()) {
-            m_waiting.insert(voxel::brick_key(w.resolve(h)->coord()));
+            m_waiting.try_emplace(voxel::brick_key(w.resolve(h)->coord()));
         }
         m_changed.clear();
-        for (const u64 key : m_waiting) {
+        for (const auto& [key, wait] : m_waiting) {
             m_changed.push_back({key, world::VoxelWorld::kAllNear, world::VoxelWorld::kAllNear});
         }
     }
@@ -280,13 +311,24 @@ void WorldMeshes::update(const Gpu& gpu, const WorldScene& scene, IVec3 eye, boo
             free_range(&known->second.models, frame);
             free_range(&known->second.light, frame);
             m_chunks.erase(known);
+            ++m_revision;
+        }
+        if (!loaded) { // left behind: what is still there looks as it did
+            m_waiting.erase(key);
+            m_urgent.erase(key);
+            m_lid_changed.insert(voxel::brick_key(c + IVec3{0, -1, 0}));
+            continue;
         }
         for (i32 i = 0; i < 27; ++i) { // faces and AO look across the border
             const IVec3 n = c + IVec3{i % 3 - 1, i / 9 - 1, i / 3 % 3 - 1};
             const u64 k = voxel::brick_key(n);
-            if (w.find_chunk(n).valid() && (i == 13 || m_chunks.contains(k))) {
+            if (w.find_chunk(n).valid() && (i == 13 || m_chunks.contains(k) || m_waiting.contains(k))) {
                 if ((near >> i & 1) != 0) {
-                    (edit ? m_urgent : m_waiting).insert(k);
+                    if (edit) {
+                        m_urgent.insert(k);
+                    } else {
+                        m_waiting[k] = {t0, false, false};
+                    }
                 }
                 if ((reached >> i & 1) != 0) {
                     (edit ? m_dark_urgent : m_dark).insert(k);
@@ -297,16 +339,25 @@ void WorldMeshes::update(const Gpu& gpu, const WorldScene& scene, IVec3 eye, boo
         m_lid_changed.insert(voxel::brick_key(c + IVec3{0, -1, 0}));
     }
 
-    do {
+    const u64 budget = std::clamp((t0 - m_last_update) / 6, kLeastBudgetNs, kMostBudgetNs);
+    m_last_update = t0;
+    take_ready(w, eye, t0, all);
+    const usize batch = all ? usize{256} : usize{pool.thread_count()};
+    for (usize next = 0;;) {
         m_order.clear();
         take_nearest(m_urgent, eye, kChunksPerFrame);
-        take_nearest(m_waiting, eye, kChunksPerFrame);
+        while (m_order.size() < batch && next < m_ready.size()) {
+            m_order.push_back(m_ready[next++]);
+        }
+        if (m_order.empty()) {
+            break;
+        }
         m_jobs.clear();
         for (const u64 key : m_order) {
             if (m_urgent.erase(key) + m_waiting.erase(key) == 0) {
                 continue; // in both sets: already taken
             }
-            Job j{voxel::brick_from_key(key), key, {}};
+            Job j{voxel::brick_from_key(key), key, {}, {}};
             if (!w.find_chunk(j.chunk).valid()) {
                 continue;
             }
@@ -316,9 +367,16 @@ void WorldMeshes::update(const Gpu& gpu, const WorldScene& scene, IVec3 eye, boo
             m_jobs.push_back(j);
         }
         mesh_batch(gpu, scene, pool, frame);
-    } while (all && !(m_urgent.empty() && m_waiting.empty()));
+        if (!all && (!m_urgent.empty() || platform::now_ns() - t0 > budget)) {
+            break;
+        }
+    }
     update_lids(gpu, scene, pool, frame);
-    update_light(gpu, scene, eye, all, pool, frame);
+    // What the meshes have left of the time; every other frame gets some light in any case.
+    const u64 spent = platform::now_ns() - t0;
+    if (all || !m_dark_urgent.empty() || spent < budget || frame % 2 == 0) {
+        update_light(gpu, scene, eye, all, pool, frame, budget - std::min(spent, budget));
+    }
 
     m_stats.memory_bytes = m_stats.memory_used_bytes = 0;
     for (auto& p : m_pages) {
@@ -349,6 +407,7 @@ void WorldMeshes::mesh_batch(const Gpu& gpu, const WorldScene& /*scene*/, jobs::
     }
     if (m_details.size() < count) {
         m_details.resize(count);
+        m_plants.resize(count);
     }
     struct Ctx {
         WorldMeshes* self;
@@ -361,18 +420,24 @@ void WorldMeshes::mesh_batch(const Gpu& gpu, const WorldScene& /*scene*/, jobs::
             mesh::Scratch* s = c.self->m_scratch[begin / c.grain].get();
             for (u32 i = begin; i < end; ++i) {
                 mesh::BrickMesh* out = c.self->m_results[i].get();
+                std::memset(c.self->m_jobs[i].open, 0x3F, sizeof(Job::open));
                 if (!c.self->m_jobs[i].around[13]) { // only air
                     out->quads.clear();
                     c.self->m_details[i].clear();
+                    c.self->m_plants[i].clear();
                     continue;
                 }
                 mesh::gather(c.self->m_jobs[i].around, s);
                 c.self->m_details[i].clear();
+                c.self->m_plants[i].clear();
                 if (c.self->m_blocks->has_models()) {
                     take_models(s->voxels, *c.self->m_blocks, c.self->m_model.data(), c.self->m_glass.data(),
-                                &c.self->m_details[i]);
+                                c.self->m_plant.data(), &c.self->m_details[i], &c.self->m_plants[i]);
+                    c.self->m_details[i].insert(c.self->m_details[i].end(), c.self->m_plants[i].begin(),
+                                                c.self->m_plants[i].end());
                 }
                 mesh::mesh_brick(s, out, c.self->m_glass.data());
+                mesh::find_passages(*s, c.self->m_jobs[i].open);
             }
         },
         &ctx);
@@ -380,6 +445,7 @@ void WorldMeshes::mesh_batch(const Gpu& gpu, const WorldScene& /*scene*/, jobs::
         const mesh::BrickMesh& r = *m_results[i];
         Entry& e = m_chunks[m_jobs[i].key];
         e.chunk = m_jobs[i].chunk;
+        std::memcpy(e.open, m_jobs[i].open, sizeof(e.open));
         if (!e.lit) {
             m_dark.insert(m_jobs[i].key);
         }
@@ -387,6 +453,7 @@ void WorldMeshes::mesh_batch(const Gpu& gpu, const WorldScene& /*scene*/, jobs::
         e.model_quads = 0;
         if (!m_details[i].empty() && store(gpu, nullptr, 0, m_details[i], &e.models)) {
             e.model_quads = static_cast<u32>(m_details[i].size());
+            e.plant_quads = static_cast<u32>(m_plants[i].size());
         }
         free_range(&e.range, frame);
         if (r.empty() || !store(gpu, r.occupancy, mesh::kOccupancyWords, r.quads, &e.range)) {
@@ -396,6 +463,7 @@ void WorldMeshes::mesh_batch(const Gpu& gpu, const WorldScene& /*scene*/, jobs::
         std::memcpy(e.face_count, r.face_count, sizeof(e.face_count));
     }
     m_stats.meshed += count;
+    m_revision += count != 0 ? 1 : 0;
 }
 
 void WorldMeshes::update_lids(const Gpu& gpu, const WorldScene& scene, jobs::Pool& pool, u64 frame) {
@@ -461,6 +529,141 @@ void WorldMeshes::update_lids(const Gpu& gpu, const WorldScene& scene, jobs::Poo
         Entry& e = m_chunks[j.key];
         if (!j.quads.empty() && store(gpu, nullptr, 0, j.quads, &e.lid)) {
             e.lid_quads = static_cast<u32>(j.quads.size());
+        }
+    }
+}
+
+// Waiting chunks that may be meshed now, nearest first.
+void WorldMeshes::take_ready(const world::VoxelWorld& w, IVec3 eye, u64 now, bool all) {
+    m_ready.clear();
+    for (auto& [key, wait] : m_waiting) {
+        if (!all && !wait.counted) {
+            wait.counted = wait.complete = true;
+            const IVec3 c = voxel::brick_from_key(key);
+            for (i32 i = 0; i < 27 && wait.complete; ++i) {
+                wait.complete = w.find_chunk(c + IVec3{i % 3 - 1, i / 9 - 1, i / 3 % 3 - 1}).valid();
+            }
+        }
+        if (all || wait.complete || now - wait.since > kPatienceNs) {
+            m_ready.push_back(key);
+        }
+    }
+    const auto far = [&](u64 k) {
+        const IVec3 d = voxel::brick_from_key(k) - eye;
+        return i64{d.x} * d.x + i64{d.y} * d.y + i64{d.z} * d.z;
+    };
+    const auto nearer = [&](u64 a, u64 b) {
+        const i64 x = far(a), y = far(b);
+        return x != y ? x < y : a < b;
+    };
+    constexpr usize kMost = 512; // more never fit into a frame
+    if (!all && m_ready.size() > kMost) {
+        std::nth_element(m_ready.begin(), m_ready.begin() + kMost, m_ready.end(), nearer);
+        m_ready.resize(kMost);
+    }
+    std::sort(m_ready.begin(), m_ready.end(), nearer);
+}
+
+void WorldMeshes::build_grid() {
+    if (m_grid_revision == m_revision) {
+        return;
+    }
+    m_grid_revision = m_revision;
+    IVec3 lo{INT32_MAX, INT32_MAX, INT32_MAX}, hi{INT32_MIN, INT32_MIN, INT32_MIN};
+    m_stats.chunks = m_stats.models = 0;
+    m_stats.quads = 0;
+    for (const auto& [key, e] : m_chunks) {
+        const IVec3 c = voxel::brick_from_key(key);
+        lo = {std::min(lo.x, c.x), std::min(lo.y, c.y), std::min(lo.z, c.z)};
+        hi = {std::max(hi.x, c.x), std::max(hi.y, c.y), std::max(hi.z, c.z)};
+        m_stats.chunks += e.drawn() ? 1 : 0;
+        for (const u32 n : e.face_count) {
+            m_stats.quads += e.range.words != 0 ? n : 0;
+        }
+        m_stats.quads += e.model_quads;
+        m_stats.models += e.model_quads;
+    }
+    m_grid.clear();
+    m_grid_size = {};
+    if (m_chunks.empty()) {
+        return;
+    }
+    const i64 x = i64{hi.x} - lo.x + 1, y = i64{hi.y} - lo.y + 1, z = i64{hi.z} - lo.z + 1;
+    if (x > kMaxGrid || y > kMaxGrid || z > kMaxGrid || x * y > kMaxGrid || x * y * z > kMaxGrid) {
+        return; // places far apart: walked without
+    }
+    m_grid_low = lo;
+    m_grid_size = {static_cast<i32>(x), static_cast<i32>(y), static_cast<i32>(z)};
+    m_grid.assign(static_cast<usize>(x * y * z), nullptr);
+    for (const auto& [key, e] : m_chunks) {
+        const IVec3 c = voxel::brick_from_key(key) - lo;
+        m_grid[static_cast<usize>(c.x + m_grid_size.x * (c.z + m_grid_size.z * c.y))] = &e;
+    }
+}
+
+// What the eye can reach through open voxels, never turning back: a straight line does not either. So
+// caves without a way to them and valleys behind closed ground are not drawn. Every step leads away from
+// the eye, a chunk is entered from all sides before it is left.
+void WorldMeshes::walk(const Vec4 (&planes)[5], IVec3 eye, IVec3 anchor) {
+    m_seen.clear();
+    m_sees_beyond = false;
+    const IVec3 size = m_grid_size;
+    const auto index = [&](IVec3 c) { return static_cast<u32>(c.x + size.x * (c.z + size.z * c.y)); };
+    const auto in_view = [&](IVec3 c) {
+        const IVec3 o =
+            IVec3{(c.x + m_grid_low.x) * kSize, (c.y + m_grid_low.y) * kSize, (c.z + m_grid_low.z) * kSize} -
+            anchor;
+        const Vec3 lo{static_cast<f32>(o.x), static_cast<f32>(o.y), static_cast<f32>(o.z)};
+        return std::none_of(std::begin(planes), std::end(planes), [&](const Vec4& p) {
+            return p.x * (lo.x + (p.x > 0 ? static_cast<f32>(kSize) : 0)) +
+                       p.y * (lo.y + (p.y > 0 ? static_cast<f32>(kSize) : 0)) +
+                       p.z * (lo.z + (p.z > 0 ? static_cast<f32>(kSize) : 0)) + p.w <
+                   0;
+        });
+    };
+    m_entered.assign(m_grid.size(), 0);
+    m_walk.clear();
+    const IVec3 from = eye - m_grid_low;
+    m_walk.push_back(index(from));
+    m_entered[index(from)] = 0x40; // the eye is inside: every side is open
+    for (usize i = 0; i < m_walk.size(); ++i) {
+        const u32 at = m_walk[i];
+        const i32 row = static_cast<i32>(at) / size.x;
+        const IVec3 c{static_cast<i32>(at) % size.x, row / size.z, row % size.z};
+        const Entry* e = m_grid[at];
+        u32 out = 0x3F;
+        if (!e) {
+            m_sees_beyond = true; // not there yet
+        } else {
+            if (e->drawn()) {
+                m_seen.push_back(e);
+            }
+            if (m_entered[at] != 0x40) {
+                out = 0;
+                for (u32 f = 0; f < 6; ++f) {
+                    out |= (m_entered[at] >> f & 1) != 0 ? e->open[f] : 0u;
+                }
+            }
+        }
+        const i32 side[3] = {c.x - from.x, c.y - from.y, c.z - from.z};
+        for (u32 f = 0; f < 6; ++f) {
+            const i32 step = (f & 1) == 0 ? 1 : -1;
+            if ((out >> f & 1) == 0 || side[f >> 1] * step < 0) {
+                continue;
+            }
+            const IVec3 n = c + IVec3{f >> 1 == 0 ? step : 0, f >> 1 == 1 ? step : 0, f >> 1 == 2 ? step : 0};
+            if (n.x < 0 || n.y < 0 || n.z < 0 || n.x >= size.x || n.y >= size.y || n.z >= size.z) {
+                m_sees_beyond = true;
+                continue;
+            }
+            const u32 to = index(n);
+            if (m_entered[to] == 0) {
+                if (!in_view(n)) {
+                    continue;
+                }
+                m_walk.push_back(to);
+            }
+            m_entered[to] |= static_cast<u8>(1u << (f ^ 1));
         }
     }
 }
@@ -550,6 +753,10 @@ void WorldMeshes::update_roofs(const WorldScene& scene, jobs::Pool& pool) {
         if (same) {
             continue;
         }
+        if (!scene.world->find_chunk(c).valid()) { // left behind, no hole in the roof
+            m_roofs.erase(old);
+            continue;
+        }
         // Below, only where the sky of a changed column was open or is now, and within reach of it.
         i32 lowest = 32, x0 = 32, x1 = -1, z0 = 32, z1 = -1;
         for (i32 q = 0; q < 1024; ++q) {
@@ -631,7 +838,7 @@ void WorldMeshes::light_chunk(LightJob& job, LightWork& work) const {
 }
 
 void WorldMeshes::update_light(const Gpu& gpu, const WorldScene& scene, IVec3 eye, bool all, jobs::Pool& pool,
-                               u64 frame) {
+                               u64 frame, u64 budget) {
     const u64 t0 = platform::now_ns();
     const world::VoxelWorld& w = *scene.world;
     do {
@@ -644,7 +851,7 @@ void WorldMeshes::update_light(const Gpu& gpu, const WorldScene& scene, IVec3 ey
         std::erase_if(m_dark, useless);
         std::erase_if(m_dark_urgent, useless);
         // One chunk per thread at a time: edits first and all of them, the rest while there is time.
-        const usize batch = all ? usize{kLightPerFrame} * 4 : pool.thread_count();
+        const usize batch = all ? usize{kLightPerFrame} * 4 : std::max<usize>(2, pool.thread_count() / 2);
         take_nearest(m_dark_urgent, eye, batch);
         take_nearest(m_dark, eye, batch);
         m_light_jobs.resize(std::max(m_light_jobs.size(), m_order.size()));
@@ -691,8 +898,8 @@ void WorldMeshes::update_light(const Gpu& gpu, const WorldScene& scene, IVec3 ey
             }
         }
         m_stats.lit += count;
-    } while (all || (m_stats.lit < kLightPerFrame &&
-                     (!m_dark_urgent.empty() || platform::now_ns() - t0 < kLightBudgetNs)));
+    } while (all ||
+             (m_stats.lit < kLightPerFrame && (!m_dark_urgent.empty() || platform::now_ns() - t0 < budget)));
     m_stats.dark = static_cast<u32>(m_dark_urgent.size() + m_dark.size());
 }
 
@@ -708,9 +915,9 @@ void WorldMeshes::light_of(IVec3 chunk, u64* address, u32* value) const {
 }
 
 u32 WorldMeshes::cull(const Gpu& gpu, u32 slot, const WorldScene& scene, const Mat4& vp, Vec3 eye, bool ortho,
-                      Vec3 forward, IVec3 anchor) {
+                      Vec3 forward, IVec3 anchor, Occlusion& occlusion) {
     Slot& s = m_slots[slot];
-    const usize items = m_chunks.size() * 3 + 1, commands = m_chunks.size() * 5 + 1;
+    const usize items = m_chunks.size() * 3 + 1, commands = m_chunks.size() * 8 + 1;
     std::string error;
     if (s.items.size < items * sizeof(Item)) { // the slot's previous frame is done
         s.items.destroy(gpu);
@@ -719,9 +926,9 @@ u32 WorldMeshes::cull(const Gpu& gpu, u32 slot, const WorldScene& scene, const M
             return 0;
         }
     }
-    if (s.commands.size < commands * sizeof(VkDrawIndirectCommand)) {
+    if (s.commands.size < commands * sizeof(VkDrawIndexedIndirectCommand)) {
         s.commands.destroy(gpu);
-        if (!s.commands.create(gpu, commands * 2 * sizeof(VkDrawIndirectCommand),
+        if (!s.commands.create(gpu, commands * 2 * sizeof(VkDrawIndexedIndirectCommand),
                                VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT, &error)) {
             VF_ERROR("render", "draw list of the world: {}", error);
             return 0;
@@ -740,79 +947,126 @@ u32 WorldMeshes::cull(const Gpu& gpu, u32 slot, const WorldScene& scene, const M
     m_items.resize(items);
     m_commands.resize(commands);
     Item* item = m_items.data();
-    VkDrawIndirectCommand* cmd = m_commands.data();
+    VkDrawIndexedIndirectCommand* cmd = m_commands.data();
     u32 item_count = 0, cmd_count = 0;
-    m_stats.chunks = m_stats.visible = m_stats.models = 0;
-    m_stats.quads = m_stats.quads_drawn = 0;
+    build_grid();
+    m_stats.visible = 0;
+    m_stats.quads_drawn = 0;
     constexpr f32 kEdge = static_cast<f32>(kSize);
-    for (const auto& [key, e] : m_chunks) {
-        if (!e.drawn()) {
-            continue;
+    const auto chunk_of = [&](f32 v, i32 a) {
+        return static_cast<i32>(std::floor(v / kEdge)) + (a >> voxel::kBrickShift);
+    };
+    const IVec3 at_chunk{chunk_of(eye.x, anchor.x), chunk_of(eye.y, anchor.y), chunk_of(eye.z, anchor.z)};
+    const IVec3 in_grid = at_chunk - m_grid_low;
+    if (!ortho && !scene.cut && in_grid.x >= 0 && in_grid.y >= 0 && in_grid.z >= 0 &&
+        in_grid.x < m_grid_size.x && in_grid.y < m_grid_size.y && in_grid.z < m_grid_size.z) {
+        walk(planes, at_chunk, anchor);
+    } else {
+        m_sees_beyond = true;
+        m_seen.clear();
+        for (const auto& [key, e] : m_chunks) {
+            if (e.drawn()) {
+                m_seen.push_back(&e);
+            }
         }
-        ++m_stats.chunks;
-        for (const u32 n : e.face_count) {
-            m_stats.quads += e.range.words != 0 ? n : 0;
-        }
-        m_stats.quads += e.model_quads;
-        m_stats.models += e.model_quads;
-        const i32 bottom = e.chunk.y * kSize;
-        if (scene.cut && bottom >= scene.cut_y) {
-            continue;
-        }
-        const IVec3 o = IVec3{e.chunk.x * kSize, bottom, e.chunk.z * kSize} - anchor;
+    }
+    std::erase_if(m_seen, [&](const Entry* e) {
+        const IVec3 o = IVec3{e->chunk.x * kSize, e->chunk.y * kSize, e->chunk.z * kSize} - anchor;
         const Vec3 lo{static_cast<f32>(o.x), static_cast<f32>(o.y), static_cast<f32>(o.z)};
+        const Vec3 hi{lo.x + kEdge, lo.y + kEdge, lo.z + kEdge};
         const bool outside = std::any_of(std::begin(planes), std::end(planes), [&](const Vec4& p) {
-            return p.x * (lo.x + (p.x > 0 ? kEdge : 0)) + p.y * (lo.y + (p.y > 0 ? kEdge : 0)) +
-                       p.z * (lo.z + (p.z > 0 ? kEdge : 0)) + p.w <
+            return p.x * (p.x > 0 ? hi.x : lo.x) + p.y * (p.y > 0 ? hi.y : lo.y) +
+                       p.z * (p.z > 0 ? hi.z : lo.z) + p.w <
                    0;
         });
-        if (outside) {
-            continue;
-        }
-        ++m_stats.visible;
-        const auto draw = [&](const Range& r, u32 kind, u32 first, u32 count) {
-            const u32 begin = first * 6;
-            if (cmd_count > 0 && cmd[cmd_count - 1].firstInstance == item_count &&
-                cmd[cmd_count - 1].firstVertex + cmd[cmd_count - 1].vertexCount == begin) {
-                cmd[cmd_count - 1].vertexCount += count * 6;
-            } else {
-                const auto address = [&](const Range& x) {
-                    return x.words == 0 ? u64{0} : m_pages[x.page]->buffer.address + u64{x.base} * 4;
-                };
-                Item it{{o.x, o.y, o.z}, kind, address(r), address(e.light), e.light_value, {}};
-                std::memcpy(&item[item_count], &it, sizeof(it));
-                cmd[cmd_count++] = {count * 6, 1, begin, item_count};
+        return outside || occlusion.hidden(voxel::brick_key(e->chunk), lo, hi);
+    });
+    // Blocks first, nearest first: what stands behind them costs nothing. Then the models, which the card
+    // cannot sort out as early.
+    for (const bool models : {false, true}) {
+        for (const Entry* entry : m_seen) {
+            const Entry& e = *entry;
+            if (models && e.model_quads == 0) {
+                continue;
             }
-            m_stats.quads_drawn += count;
-        };
-        const u32 before = cmd_count;
-        for (u32 f = 0; f < 6 && e.range.words != 0;
-             ++f) { // faces that look away from the camera are left out
-            const u32 a = f >> 1;
-            const f32 at = a == 0 ? eye.x : a == 1 ? eye.y : eye.z;
-            const f32 min = a == 0 ? lo.x : a == 1 ? lo.y : lo.z;
-            const f32 dir = a == 0 ? forward.x : a == 1 ? forward.y : forward.z;
-            const bool seen = ortho          ? ((f & 1) == 0 ? dir < 0 : dir > 0)
-                              : (f & 1) == 0 ? at > min
-                                             : at < min + kEdge;
-            if (seen && e.face_count[f] != 0) {
-                draw(e.range, 0, e.face_start[f], e.face_count[f]);
+            const i32 bottom = e.chunk.y * kSize;
+            if (scene.cut && bottom >= scene.cut_y) {
+                continue;
             }
-        }
-        item_count += cmd_count != before ? 1 : 0;
-        if (e.lid_quads != 0) {
-            draw(e.lid, 1, 0, e.lid_quads);
-            ++item_count;
-        }
-        if (e.model_quads != 0) {
-            draw(e.models, 2, 0, e.model_quads);
-            ++item_count;
+            const IVec3 o = IVec3{e.chunk.x * kSize, bottom, e.chunk.z * kSize} - anchor;
+            const Vec3 lo{static_cast<f32>(o.x), static_cast<f32>(o.y), static_cast<f32>(o.z)};
+            const bool outside = std::any_of(std::begin(planes), std::end(planes), [&](const Vec4& p) {
+                return p.x * (lo.x + (p.x > 0 ? kEdge : 0)) + p.y * (lo.y + (p.y > 0 ? kEdge : 0)) +
+                           p.z * (lo.z + (p.z > 0 ? kEdge : 0)) + p.w <
+                       0;
+            });
+            if (outside) {
+                continue;
+            }
+            m_stats.visible += models ? 0 : 1;
+            const auto draw = [&](const Range& r, u32 kind, u32 first, u32 count) {
+                const i32 begin = static_cast<i32>(first * 4);
+                if (cmd_count > 0 && cmd[cmd_count - 1].firstInstance == item_count &&
+                    cmd[cmd_count - 1].indexCount / 6 + count <= kMostQuads &&
+                    cmd[cmd_count - 1].vertexOffset +
+                            static_cast<i32>(cmd[cmd_count - 1].indexCount / 6 * 4) ==
+                        begin) {
+                    cmd[cmd_count - 1].indexCount += count * 6;
+                } else {
+                    const auto address = [&](const Range& x) {
+                        return x.words == 0 ? u64{0} : m_pages[x.page]->buffer.address + u64{x.base} * 4;
+                    };
+                    Item it{{o.x, o.y, o.z}, kind, address(r), address(e.light), e.light_value, {}};
+                    std::memcpy(&item[item_count], &it, sizeof(it));
+                    cmd[cmd_count++] = {count * 6, 1, 0, begin, item_count};
+                }
+                m_stats.quads_drawn += count;
+            };
+            if (models) {
+                u32 count = e.model_quads;
+                if (scene.plants > 0) {
+                    const auto gap = [](f32 at, f32 low) {
+                        return std::max({low - at, at - low - kEdge, 0.0f});
+                    };
+                    const Vec3 d{gap(eye.x, lo.x), gap(eye.y, lo.y), gap(eye.z, lo.z)};
+                    if (d.x * d.x + d.y * d.y + d.z * d.z > scene.plants * scene.plants) {
+                        count -= e.plant_quads;
+                    }
+                }
+                if (count == 0) {
+                    continue;
+                }
+                for (u32 first = 0; first < count; first += kMostQuads) { // a chunk full of stairs has more
+                    draw(e.models, 2, first, std::min(count - first, kMostQuads));
+                }
+                ++item_count;
+                continue;
+            }
+            const u32 before = cmd_count;
+            for (u32 f = 0; f < 6 && e.range.words != 0;
+                 ++f) { // faces that look away from the camera are left out
+                const u32 a = f >> 1;
+                const f32 at = a == 0 ? eye.x : a == 1 ? eye.y : eye.z;
+                const f32 min = a == 0 ? lo.x : a == 1 ? lo.y : lo.z;
+                const f32 dir = a == 0 ? forward.x : a == 1 ? forward.y : forward.z;
+                const bool seen = ortho          ? ((f & 1) == 0 ? dir < 0 : dir > 0)
+                                  : (f & 1) == 0 ? at > min
+                                                 : at < min + kEdge;
+                if (seen && e.face_count[f] != 0) {
+                    draw(e.range, 0, e.face_start[f], e.face_count[f]);
+                }
+            }
+            item_count += cmd_count != before ? 1 : 0;
+            if (e.lid_quads != 0) {
+                draw(e.lid, 1, 0, e.lid_quads);
+                ++item_count;
+            }
         }
     }
     std::memcpy(s.items.mapped, item, item_count * sizeof(Item));
-    std::memcpy(s.commands.mapped, cmd, cmd_count * sizeof(VkDrawIndirectCommand));
+    std::memcpy(s.commands.mapped, cmd, cmd_count * sizeof(VkDrawIndexedIndirectCommand));
     s.items.flush(gpu, 0, item_count * sizeof(Item));
-    s.commands.flush(gpu, 0, cmd_count * sizeof(VkDrawIndirectCommand));
+    s.commands.flush(gpu, 0, cmd_count * sizeof(VkDrawIndexedIndirectCommand));
     return cmd_count;
 }
 

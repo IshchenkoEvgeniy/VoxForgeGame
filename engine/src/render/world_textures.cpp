@@ -153,6 +153,11 @@ WorldLooks build_looks(const world::VoxelRegistry& registry, const blocks::World
         if ((t.flags & world::kVoxelOpaque) == 0) {
             look.light |= 1u << 24;
         }
+        // Grass, flowers, vines: walked through, gone at a touch, no lamps and no ladders.
+        if ((t.flags & (world::kVoxelSolid | world::kVoxelFluid | world::kVoxelClimbable)) == 0 &&
+            t.hardness <= 0.2f && (t.light[0] | t.light[1] | t.light[2]) == 0) {
+            look.light |= kLookPlant;
+        }
         // The value of the axis property in each state: the last property changes fastest.
         u32 step = 1, count = 0;
         const std::vector<std::string>* values = nullptr;

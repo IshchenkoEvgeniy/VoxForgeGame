@@ -9,6 +9,7 @@
 #include "worldgen/terrain.h"
 
 #include <algorithm>
+#include <format>
 #include <string>
 #include <vector>
 
@@ -370,6 +371,51 @@ plants = [{ structures = ["core:bush"], chance = 5 }]
                     has_error(bad, "unknown structure 'core:bush'"));
 }
 
+// The land far away is the land one walks to: the same heights, trees where chunks put them.
+void test_far_land(vf::test::Runner& t) {
+    std::string tree = "[tree]\nblocks = { \"core:granite\" = [";
+    for (i32 i = 0; i < 40; ++i) { // 5 x 5 x 8
+        tree += std::format("{}-2, {}, {}, 5", i != 0 ? ", " : "", i / 5, i % 5 - 2);
+    }
+    const Content c(R"([c]
+rock = "core:granite"
+height = { base = 40, amplitude = 20, scale = 200 }
+grid = 8
+[[c.biomes]]
+name = "wood"
+climate = [0, 0]
+plants = [{ structures = ["core:tree"], chance = 500 }]
+)",
+                    (tree + "] }\n").c_str());
+    VF_CHECK(t, c.ok);
+    if (!c.ok) {
+        return;
+    }
+    const Terrain& land = c.get("core:c");
+    VF_CHECK(t, land.structures[0].area == 25 && land.structures[0].height == 8);
+    constexpr i32 kSide = 16;
+    for (const i32 step : {4, 8, 16, 32}) {
+        std::vector<world::FarCell> a(kSide * kSide), b(kSide * kSide);
+        sample_far(land, 7, -3 * step, 5 * step, step, kSide, a.data());
+        sample_far(land, 7, -2 * step, 5 * step, step, kSide, b.data()); // one cell further
+        u32 crowns = 0;
+        for (i32 z = 0; z < kSide; ++z) {
+            for (i32 x = 0; x < kSide; ++x) {
+                const world::FarCell& f = a[static_cast<usize>(x + z * kSide)];
+                const i32 wx = (x - 3) * step + step / 2, wz = (z + 5) * step + step / 2;
+                VF_CHECK(t, f.ground == terrain_height(land, 7, wx, wz) && f.state != kAir);
+                crowns += f.cover != 0 ? 1 : 0;
+                if (x > 0) { // tiles agree about the cells between them
+                    const world::FarCell& g = b[static_cast<usize>(x - 1 + z * kSide)];
+                    VF_CHECK(t, f.ground == g.ground && std::abs(f.tall - g.tall) <= 1 &&
+                                    std::abs(f.cover - g.cover) <= 1);
+                }
+            }
+        }
+        VF_CHECK(t, crowns > kSide);
+    }
+}
+
 void test_streaming_threads(vf::test::Runner& t) {
     const Content c;
     std::vector<u64> expected;
@@ -502,6 +548,8 @@ void run_worldgen_tests(vf::test::Runner& t) {
     test_mountains(t);
     t.begin("worldgen: biomes and structures");
     test_biomes(t);
+    t.begin("worldgen: far land");
+    test_far_land(t);
     t.begin("worldgen: streaming threads");
     test_streaming_threads(t);
     t.begin("worldgen: streaming");

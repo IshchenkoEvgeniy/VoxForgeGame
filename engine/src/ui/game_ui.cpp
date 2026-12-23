@@ -217,6 +217,8 @@ struct GameUi::Impl {
     std::vector<Model> models;
     std::vector<Screen> screens;
     std::vector<UiCommand> commands;
+    KeysText keys = nullptr;
+    void* user = nullptr;
     Rml::Vector2f mouse;
     bool inside = false, moved = false; // the mouse: over the screens, to be told again
     bool held[3] = {};
@@ -325,7 +327,9 @@ GameUi::~GameUi() {
     }
 }
 
-bool GameUi::init(LoadPicture load, void* user, std::string* error) {
+bool GameUi::init(LoadPicture load, KeysText keys, void* user, std::string* error) {
+    m->keys = keys;
+    m->user = user;
     m->renderer.set_loader(load, user);
     Rml::SetRenderInterface(&m->renderer);
     Rml::SetFileInterface(&m->files);
@@ -363,6 +367,11 @@ bool GameUi::bind(const reflect::TypeInfo& type, const void* data, std::string* 
                         [this](Rml::DataModelHandle, Rml::Event&, const Rml::VariantList& a) { m->run(a); });
     c.BindEventCallback(
         "run_held", [this](Rml::DataModelHandle, Rml::Event&, const Rml::VariantList& a) { m->run_held(a); });
+    if (m->models.empty()) { // all models share the functions
+        c.RegisterTransformFunc("keys", [this](const Rml::VariantList& a) {
+            return Rml::Variant(a.empty() ? Rml::String() : m->keys(m->user, a[0].Get<Rml::String>()));
+        });
+    }
     const u8* bytes = static_cast<const u8*>(data);
     m->models.push_back({&type, bytes, std::vector<u8>(bytes, bytes + type.size), c.GetModelHandle()});
     return true;
@@ -409,7 +418,7 @@ void GameUi::show(std::string_view name, bool on) {
     }
 }
 
-void GameUi::update(u32 width, u32 height) {
+void GameUi::update(u32 width, u32 height, f32 scale) {
     for (Impl::Model& d : m->models) {
         if (std::memcmp(d.seen.data(), d.data, d.seen.size()) == 0) {
             continue;
@@ -430,7 +439,8 @@ void GameUi::update(u32 width, u32 height) {
         m->moved = true;
     }
     m->context->SetDimensions({static_cast<int>(width), static_cast<int>(height)});
-    m->context->SetDensityIndependentPixelRatio(std::max(0.5f, static_cast<f32>(height) / kDesignHeight));
+    m->context->SetDensityIndependentPixelRatio(
+        std::max(0.5f, static_cast<f32>(height) / kDesignHeight * scale));
     m->context->Update();
     if (std::exchange(m->moved, false) && m->inside) {
         m->context->ProcessMouseMove(static_cast<int>(m->mouse.x), static_cast<int>(m->mouse.y), 0);

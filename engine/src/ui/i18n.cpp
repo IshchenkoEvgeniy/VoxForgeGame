@@ -10,6 +10,19 @@ struct Entry {
 
 // English source text -> Russian. Keep sorted by area; a missing entry shows the English text.
 constexpr Entry kRussian[] = {
+    // Keys and buttons (platform::button_name)
+    {"Space", "Пробел"},
+    {"MouseLeft", "ЛКМ"},
+    {"MouseRight", "ПКМ"},
+    {"MouseMiddle", "СКМ"},
+    {"Mouse4", "Мышь 4"},
+    {"Mouse5", "Мышь 5"},
+    {"WheelUp", "Колесо вверх"},
+    {"WheelDown", "Колесо вниз"},
+    {"Arrow Left", "Стрелка влево"},
+    {"Arrow Right", "Стрелка вправо"},
+    {"Arrow Up", "Стрелка вверх"},
+    {"Arrow Down", "Стрелка вниз"},
     // The launcher
     {"Show", "Показать"},
     {"Open##launcher", "Открыть##launcher"},

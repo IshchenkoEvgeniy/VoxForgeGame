@@ -5,6 +5,7 @@
 
 #include <VkBootstrap.h>
 #include <string>
+#include <string_view>
 #include <vector>
 
 // Vulkan instance, device and allocator (docs/architecture/05-rendering.md, ADR-004, ADR-033).
@@ -32,7 +33,8 @@ class Gpu {
     // Step 1: instance (with the window system's extensions, or none for offscreen use).
     bool create_instance(const std::vector<const char*>& extensions, bool validation, std::string* error);
     // Step 2: device; with `surface` the chosen queue must present to it.
-    bool create_device(VkSurfaceKHR surface, std::string* error);
+    // `name`: a part of the name of the card to take; empty: the best one.
+    bool create_device(VkSurfaceKHR surface, std::string_view name, std::string* error);
     void destroy();
 
     bool ready() const { return m_device != VK_NULL_HANDLE; }

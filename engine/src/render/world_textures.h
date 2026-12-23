@@ -27,6 +27,7 @@ struct StateLook { // shaders/world.slang, keep in sync
 };
 static_assert(sizeof(StateLook) == 32);
 constexpr u32 kNoLayer = 0xFFFF;
+constexpr u32 kLookPlant = 1u << 25; // of StateLook::light: thin and in nobody's way, may be left out far off
 constexpr u32 kLookTurns = 1u << 24; // the picture may be turned per voxel
 constexpr u32 kLookSwap = 2u << 24;  // lies on its side: a log along X or Z
 

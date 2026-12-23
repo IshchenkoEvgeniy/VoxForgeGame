@@ -4,10 +4,12 @@
 #include "command/commands.h"
 #include "core/log.h"
 #include "platform/platform.h"
+#include "ui/i18n.h"
 
 #include <algorithm>
 #include <format>
 #include <toml++/toml.hpp>
+#include <utility>
 #include <yyjson.h>
 
 namespace vf {
@@ -259,20 +261,94 @@ void InputRuntime::load_toml(std::string_view text, std::string_view source,
     }
 }
 
+static void run_quiet(VfEngine& e, std::string_view source, const std::string command, const std::string args,
+                      std::string_view of) { // copies: the command may reload the game
+    yyjson_doc* doc = args.empty() ? nullptr : yyjson_read(args.data(), args.size(), 0);
+    JsonWriter out;
+    std::string error;
+    if (execute_command(e, source, command, doc ? yyjson_doc_get_root(doc) : nullptr, out, &error) != VF_OK) {
+        VF_WARN("input", "'{}' of {} failed: {}", command, of, error);
+    }
+    yyjson_doc_free(doc);
+}
+
 void press_action(VfEngine& e, usize index, std::string_view source) {
     InputAction& pressed = e.input.action(index);
     pressed.tapped = true;
     if (pressed.command.empty()) {
         return;
     }
-    const std::string command = pressed.command, args = pressed.command_args; // it may reload the game
-    yyjson_doc* doc = args.empty() ? nullptr : yyjson_read(args.data(), args.size(), 0);
-    JsonWriter out;
-    std::string error;
-    if (execute_command(e, source, command, doc ? yyjson_doc_get_root(doc) : nullptr, out, &error) != VF_OK) {
-        VF_WARN("input", "'{}' of an action failed: {}", command, error);
+    run_quiet(e, source, pressed.command, pressed.command_args, "an action");
+}
+
+bool actions_meet(const InputAction& a, const InputAction& b) {
+    if (a.modes.empty() || b.modes.empty()) {
+        return true;
     }
-    yyjson_doc_free(doc);
+    return std::ranges::any_of(
+        a.modes, [&](const std::string& m) { return std::ranges::find(b.modes, m) != b.modes.end(); });
+}
+
+std::vector<std::string> take_keys(InputRuntime& in, const InputAction& a) {
+    std::vector<std::string> lost;
+    for (usize i = 0; i < in.actions().size(); ++i) {
+        InputAction& b = in.action(i);
+        if (&b != &a && b.kind == VF_ACTION_BUTTON && actions_meet(a, b) &&
+            std::erase_if(b.keys, [&](platform::Button k) {
+                return std::ranges::find(a.keys, k) != a.keys.end();
+            }) != 0) {
+            lost.push_back(b.name);
+        }
+    }
+    return lost;
+}
+
+std::string keys_text(const InputRuntime& in, std::string_view action) {
+    static const ui::Translator words;
+    const auto a = std::ranges::find(in.actions(), action, &InputAction::name);
+    std::string out;
+    if (a != in.actions().end()) {
+        for (const platform::Button b : a->keys) {
+            const auto key = static_cast<platform::Key>(b);
+            const bool arrow = key == platform::Key::Left || key == platform::Key::Right ||
+                               key == platform::Key::Up || key == platform::Key::Down;
+            const std::string name = std::string(arrow ? "Arrow " : "") + platform::button_name(b);
+            out += (out.empty() ? "" : " / ") + std::string(words.tr(name.c_str()));
+        }
+    }
+    return out;
+}
+
+void end_capture(VfEngine& e) {
+    const KeyCapture done = std::exchange(e.input.capture, {});
+    if (!done.command.empty()) {
+        run_quiet(e, "user", done.command, done.command_args, "input.capture");
+    }
+}
+
+bool capture_key(VfEngine& e, const platform::WindowEvents& ev) {
+    InputRuntime& in = e.input;
+    if (in.capture.action.empty()) {
+        return false;
+    }
+    InputAction* a = in.find(in.capture.action);
+    if (!a || ev.pressed.has(static_cast<platform::Button>(platform::Key::Escape))) {
+        end_capture(e);
+        return true;
+    }
+    for (platform::Button b = 1; b < platform::kButtonMouseMove; ++b) {
+        if (ev.pressed.has(b)) {
+            a->keys = {b};
+            take_keys(in, *a);
+            std::string path, error;
+            if (!save_player_keys(e, &path, &error)) {
+                VF_WARN("input", "{}: {}", path, error);
+            }
+            end_capture(e);
+            break;
+        }
+    }
+    return true;
 }
 
 bool feed_window(VfEngine& e, const platform::WindowEvents& ev) {

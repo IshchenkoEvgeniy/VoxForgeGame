@@ -154,7 +154,7 @@ void screens(Runner& t) {
     VF_CHECK(t, reflect::type_from_desc(desc, &info, &error) == VF_OK);
     Data data{{3, 0, 64, 0}, strings::intern("Кирка"), 0.5f};
     ui::GameUi ui;
-    VF_CHECK(t, ui.init(nullptr, nullptr, &error));
+    VF_CHECK(t, ui.init(nullptr, nullptr, nullptr, &error));
     VF_CHECK(t, ui.bind(info, &data, &error));
     put(t, "ui/fonts/broken.ttf", "no font");
     const std::string font = std::string(kDir) + "/ui/fonts/broken.ttf";

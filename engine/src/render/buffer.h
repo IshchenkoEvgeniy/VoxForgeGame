@@ -11,6 +11,8 @@ namespace vf::render {
 
 // A persistently mapped buffer the shaders read through its device address (buffer device
 // address, no descriptor sets). VMA prefers device-local memory the CPU can write (ReBAR).
+constexpr u32 kMostQuads = 1u << 18; // of one indexed draw: what the index buffer of the renderer holds
+
 struct HostBuffer {
     VkBuffer buffer = VK_NULL_HANDLE;
     VmaAllocation allocation = VK_NULL_HANDLE;

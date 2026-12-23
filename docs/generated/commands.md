@@ -70,6 +70,7 @@
 | [`gpu.info`](#gpuinfo) | query | engine | The GPU in use (a discrete one is preferred): name, type, driver, Vulkan version, validation layers. Headless, the first call starts an offscreen GPU device. |
 | [`input.action`](#inputaction) | command | engine | Does what a key would do, without a keyboard: taps a button action, holds it (hold true, later false) or moves a motion. The game sees it in the next tick. An error if the mode on top does not hear the action. |
 | [`input.bind`](#inputbind) | control | engine | Changes the keys of an action; without keys back to the defaults. In a window the choice is saved for the player; headless it lasts until the end. |
+| [`input.capture`](#inputcapture) | control | engine | The next key or mouse button pressed in the window becomes the key of the action and is taken away from the others; Escape keeps the old one. Then the command 'then' runs, for the screen that asked. input.bind for the same action answers too. Lasts until the answer. |
 | [`input.list`](#inputlist) | query | engine | Actions of the game: keys, modes they are heard in, whether they are down now. |
 | [`launcher.list`](#launcherlist) | query | engine | What the launcher of the project can start (the game, the editor, tests) and how each is doing: idle, running, done, failed, stopped. |
 | [`launcher.log`](#launcherlog) | query | engine | The last lines an item of the launcher has written. |
@@ -179,6 +180,7 @@
 | [`resource.get`](#resourceget) | query | engine | Reads a resource as JSON; with schema=true also returns its JSON Schema. |
 | [`resource.list`](#resourcelist) | query | engine | Lists world resources (engine and game singletons). |
 | [`resource.reload`](#resourcereload) | command | engine | Reads resources/*.toml and the tables of the game (content.list) again: tune numbers of the game while it runs. All or nothing; fields that the files do not name keep their values. |
+| [`resource.save`](#resourcesave) | control | engine | Keeps a resource of the game for this player on this computer, for settings: a game in a window reads it at the next start, over the values of the content. Headless nothing is written. |
 | [`resource.set`](#resourceset) | command | engine | Changes fields of a game resource (partial update, validated against its schema). Journaled. |
 | [`shape.list`](#shapelist) | query | engine | Shape templates of block families: stairs, fence, door, ... with their states, parameters (in 1/16 of a block) and tags. With `shape`: one of them, also its neighbour rules and material slots. |
 | [`shape.load`](#shapeload) | command | engine | Adds a shape template from a .vfshape.toml file, or replaces the one of the same name; open families that use it are rebuilt. |
@@ -201,6 +203,7 @@
 | [`view.pick`](#viewpick) | query | engine | The voxel under a pixel of the viewport (x, y from the top-left; the viewport is the window, or 1280x720 headless, or width x height) or along a ray (origin, direction in model voxels): voxel, the face normal it was hit through, place (the empty cell in front of that face, where a new voxel would go), part and colour (of the world after view.world show: its state). Hidden parts and voxels outside view.clip are skipped. |
 | [`view.render`](#viewrender) | query | engine | Renders a model to a file with materials and light (shading default studio), fitted to the picture. .png: one picture; `views` directions around the model and `frames` moments of `clip` make a sprite sheet (a row per direction, a column per frame, one scale). .gif: plays `clip` (at its speed, or `frames` in total) and/or turns the model (turntable; the default without a clip). `yaw` and `pitch` (degrees) replace those of `view`. The viewport does not change; view.screenshot shows the viewport itself. |
 | [`view.screenshot`](#viewscreenshot) | query | engine | Renders the active model (or the world after view.world show) offscreen (works headless) to a PNG file: view=current (the viewport camera; default), a named view fitted to the model (front, back, right, left, top, bottom, three_quarter, three_quarter_back) or turntable4 (front, right, back, left from 30 degrees above, tiled 2x2). width/height per view (default 512); grid overrides the overlay. The viewport camera is not moved. window=true instead captures the editor window as it looks (viewport and interface panels; windowed engine only). |
+| [`view.settings`](#viewsettings) | control | engine | The picture as this computer can draw it: vsync, fullscreen, max_fps (0: no limit), scale (the world is drawn smaller and stretched, the interface stays sharp; the window only), plants (metres at which grass and flowers are gone, 0: never), far (metres of simplified land beyond the loaded chunks, 0: none), ao (soft shadows in corners), ui_scale (of the game's screens). Only the view changes. Without params returns the current values. |
 | [`view.timeline`](#viewtimeline) | control | engine | What the viewport shows of the animation: clip (id or name; 0: none) at frame (fractions between frames), play (runs in real time), pose (false: the parts at rest), onion [before, after, step]: ghosts of nearby frames. Giving a clip or a frame turns pose on. view.screenshot and view.pick see the same. Without params returns the current state. |
 | [`view.world`](#viewworld) | control | engine | Shows the voxel world in the viewport instead of the active model (the window without --editor starts so). show; cut: a height, voxels at it and above are hidden and the cut stone gets a dark lid (false: off); fly: free flight (Tab in the window: WASD, Q, E, right button to look). The world has a camera of its own: view.camera moves the one that is shown, frame=true fits it to the first source of interest or to the loaded chunks. view.screenshot and view.pick follow. Only the view changes. follow: the camera hangs behind the eye of an entity with core:look, distance metres away or nearer if a block is in the way. Without params returns the current state. |
 | [`world.biome`](#worldbiome) | query | engine | The biome at 'pos' (y does not matter) and the height of the ground there; with 'find': of the nearest place with that biome. Nothing has to be loaded. |
@@ -903,6 +906,20 @@ Changes the keys of an action; without keys back to the defaults. In a window th
 |---|---|---|---|
 | `action` | string | **обязателен** |  |
 | `keys` | array of string | — | W, Space, Shift, MouseLeft, WheelUp...; [] = no key |
+| `like` | string | — | the keys that this action has now |
+| `take` | boolean | — | take the keys away from actions that are heard together with this one |
+
+## `input.capture`
+
+The next key or mouse button pressed in the window becomes the key of the action and is taken away from the others; Escape keeps the old one. Then the command 'then' runs, for the screen that asked. input.bind for the same action answers too. Lasts until the answer.
+
+Вид: control · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `action` | string | **обязателен** |  |
+| `args` | object | — | of that command |
+| `then` | string | — | a command to run afterwards |
 
 ## `input.list`
 
@@ -2258,6 +2275,16 @@ Reads resources/*.toml and the tables of the game (content.list) again: tune num
 
 Без параметров.
 
+## `resource.save`
+
+Keeps a resource of the game for this player on this computer, for settings: a game in a window reads it at the next start, over the values of the content. Headless nothing is written.
+
+Вид: control · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `name` | string | **обязателен** | mygame:settings |
+
 ## `resource.set`
 
 Changes fields of a game resource (partial update, validated against its schema). Journaled.
@@ -2526,6 +2553,23 @@ Renders the active model (or the world after view.world show) offscreen (works h
 | `view` | "current" / "turntable4" / "front" / "back" / "right" / "left" / "top" / "bottom" / "three_quarter" / "three_quarter_back" | — |  |
 | `width` | integer 16..4096 | `512` |  |
 | `window` | boolean | `false` |  |
+
+## `view.settings`
+
+The picture as this computer can draw it: vsync, fullscreen, max_fps (0: no limit), scale (the world is drawn smaller and stretched, the interface stays sharp; the window only), plants (metres at which grass and flowers are gone, 0: never), far (metres of simplified land beyond the loaded chunks, 0: none), ao (soft shadows in corners), ui_scale (of the game's screens). Only the view changes. Without params returns the current values.
+
+Вид: control · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `ao` | boolean | — |  |
+| `far` | number 0..8000 | — |  |
+| `fullscreen` | boolean | — |  |
+| `max_fps` | integer 0..1000 | — |  |
+| `plants` | number 0..4096 | — |  |
+| `scale` | number 0.25..1 | — |  |
+| `ui_scale` | number 0.5..2 | — |  |
+| `vsync` | boolean | — |  |
 
 ## `view.timeline`
 

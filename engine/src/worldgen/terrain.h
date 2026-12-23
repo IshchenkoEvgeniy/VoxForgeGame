@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/types.h"
+#include "world/far_cell.h"
 #include "world/voxel_content.h"
 #include "world/voxel_world.h"
 
@@ -30,6 +31,9 @@ struct Structure {
     std::vector<Run> blocks; // fill open voxels
     std::vector<Run> soft;   // then these, where nothing stands: leaves never cut a neighbour's trunk
     i32 foot = 1;            // the ground this far from the middle must be about level
+    // Seen from far away, all worked out when the recipes are read: a block of `top` on a square of `area`.
+    i32 area = 0, height = 0;
+    world::VoxelState top = world::kAir;
 };
 // Structures reach at most this far to the sides and below, so a chunk asks only a narrow strip around it.
 constexpr i32 kStructureReach = 16, kStructureHeight = 64;
@@ -107,6 +111,11 @@ i32 terrain_height(const Terrain& t, u64 seed, i32 x, i32 z);
 
 // Index into t.biomes, -1: none.
 i32 biome_at(const Terrain& t, u64 seed, i32 x, i32 z);
+
+// The land as seen from far away: side * side cells of `step` voxels, X fastest, the first one with its
+// corner at x, z. Trees stand where chunks put them while cells are small; wider ones know only how dense
+// they are. Thread-safe.
+void sample_far(const Terrain& t, u64 seed, i32 x, i32 z, i32 step, i32 side, world::FarCell* out);
 
 // Thread-safe. The chunk is not marked as unsaved: it can always be made again.
 std::unique_ptr<world::Chunk> generate_chunk(const Terrain& t, u64 seed,

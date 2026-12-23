@@ -203,6 +203,64 @@ VfResult view_camera(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* e
     return VF_OK;
 }
 
+// ---- view.settings ----
+
+VfResult view_settings(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* error) {
+    PictureSettings s = e.picture;
+    bool ao = e.view.ao;
+    u64 fps = s.max_fps;
+    const auto number = [&](const char* key, f32 min, f32 max, f32* to) {
+        yyjson_val* v = params::get(p, key);
+        if (!v) {
+            return true;
+        }
+        const f64 x = yyjson_is_num(v) ? yyjson_get_num(v) : -1.0;
+        if (!(x >= static_cast<f64>(min) && x <= static_cast<f64>(max))) {
+            *error = std::format("'{}' must be a number {}..{}", key, min, max);
+            return false;
+        }
+        *to = static_cast<f32>(x);
+        return true;
+    };
+    if (!params::check_keys(p, {"vsync", "fullscreen", "max_fps", "scale", "plants", "far", "ao", "ui_scale"},
+                            error) ||
+        !params::get_bool(p, "vsync", s.vsync, &s.vsync, error) ||
+        !params::get_bool(p, "fullscreen", s.fullscreen, &s.fullscreen, error) ||
+        !params::get_u64(p, "max_fps", fps, 0, 1000, &fps, error) ||
+        !number("scale", 0.25f, 1.0f, &s.scale) || !number("plants", 0.0f, 4096.0f, &s.plants) ||
+        !number("far", 0.0f, 8000.0f, &s.far) || !params::get_bool(p, "ao", ao, &ao, error) ||
+        !number("ui_scale", 0.5f, 2.0f, &s.ui_scale)) {
+        return VF_ERR_INVALID_ARG;
+    }
+    if (fps != 0 && fps < 10) {
+        *error = "'max_fps' must be 0 (no limit) or 10..1000";
+        return VF_ERR_INVALID_ARG;
+    }
+    s.max_fps = static_cast<u32>(fps);
+    e.picture = s;
+    e.view.ao = ao;
+    apply_picture_settings(e);
+    out.begin_object();
+    out.key("vsync");
+    out.boolean(s.vsync);
+    out.key("fullscreen");
+    out.boolean(s.fullscreen);
+    out.key("max_fps");
+    out.u64(s.max_fps);
+    out.key("scale");
+    out.f64(static_cast<f64>(s.scale));
+    out.key("plants");
+    out.f64(static_cast<f64>(s.plants));
+    out.key("far");
+    out.f64(static_cast<f64>(s.far));
+    out.key("ao");
+    out.boolean(ao);
+    out.key("ui_scale");
+    out.f64(static_cast<f64>(s.ui_scale));
+    out.end_object();
+    return VF_OK;
+}
+
 // ---- view.options / view.clip ----
 
 VfResult view_options(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* error) {
@@ -909,6 +967,30 @@ VfResult profiler_frame_stats(VfEngine& e, yyjson_val* p, JsonWriter& out, std::
     out.f64(static_cast<f64>(s.world.memory_bytes) / (1024.0 * 1024.0));
     out.key("memory_used_mb");
     out.f64(static_cast<f64>(s.world.memory_used_bytes) / (1024.0 * 1024.0));
+    out.key("on_card");
+    out.boolean(s.world.on_card);
+    out.end_object();
+    out.key("occlusion");
+    out.begin_object();
+    out.key("asked");
+    out.u64(s.occlusion_asked);
+    out.key("hidden");
+    out.u64(s.occlusion_hid);
+    out.end_object();
+    out.key("far");
+    out.begin_object();
+    out.key("tiles");
+    out.u64(s.far.tiles);
+    out.key("drawn");
+    out.u64(s.far.drawn);
+    out.key("pending");
+    out.u64(s.far.pending);
+    out.key("quads");
+    out.u64(s.far.quads);
+    out.key("quads_drawn");
+    out.u64(s.far.quads_drawn);
+    out.key("build_ms");
+    out.f64(s.far.build_ms);
     out.end_object();
     out.end_object();
     return VF_OK;
@@ -927,6 +1009,7 @@ render::Renderer* get_renderer(VfEngine& e, std::string* error) {
     }
     if (!e.renderer) {
         e.renderer = new render::Renderer();
+        e.renderer->prefer_gpu(e.args.gpu);
         std::string why;
         if (!e.renderer->init_offscreen(&e.jobs, kValidation, &why)) {
             delete e.renderer;
@@ -1023,6 +1106,14 @@ void register_view_commands(VfEngine& e) {
          R"({"type":"object","properties":{"grid":{"type":"boolean"},"ao":{"type":"boolean"},"xray":{"type":"boolean"},"selection":{"type":"boolean"},"local":{"type":"array","items":{"type":["integer","string"]}},)" VF_V_LIGHTING
          R"(},"additionalProperties":false})",
          view_options},
+        {"view.settings", CmdKind::Control, VF_CMD_FLAG_AI_EXPOSED,
+         "The picture as this computer can draw it: vsync, fullscreen, max_fps (0: no limit), scale (the "
+         "world is drawn smaller and stretched, the interface stays sharp; the window only), plants (metres "
+         "at which grass and flowers are gone, 0: never), far (metres of simplified land beyond the loaded "
+         "chunks, 0: none), ao (soft shadows in corners), ui_scale (of the "
+         "game's screens). Only the view changes. Without params returns the current values.",
+         R"({"type":"object","properties":{"vsync":{"type":"boolean"},"fullscreen":{"type":"boolean"},"max_fps":{"type":"integer","minimum":0,"maximum":1000},"scale":{"type":"number","minimum":0.25,"maximum":1},"plants":{"type":"number","minimum":0,"maximum":4096},"far":{"type":"number","minimum":0,"maximum":8000},"ao":{"type":"boolean"},"ui_scale":{"type":"number","minimum":0.5,"maximum":2}},"additionalProperties":false})",
+         view_settings},
         {"view.timeline", CmdKind::Control, VF_CMD_FLAG_AI_EXPOSED,
          "What the viewport shows of the animation: clip (id or name; 0: none) at frame "
          "(fractions between "
@@ -1076,8 +1167,7 @@ void register_view_commands(VfEngine& e) {
          "would go), part and colour (of the world after view.world show: its state). Hidden "
          "parts and "
          "voxels outside view.clip are skipped.",
-         R"({"type":"object","properties":{"x":{"type":"number"},"y":{"type":"number"},"width":{"type":"integer","minimum":1},"height":{"type":"integer","minimum":1},"origin":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3},"direction":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3}},"additionalProperties":false})",
-         view_pick},
+         R"({"type":"object","properties":{"x":{"type":"number"},"y":{"type":"number"},"width":{"type":"integer","minimum":1},"height":{"type":"integer","minimum":1},"origin":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3},"direction":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3}},"additionalProperties":false})", view_pick},
         {"view.screenshot", CmdKind::Query, VF_CMD_FLAG_AI_EXPOSED,
          "Renders the active model (or the world after view.world show) offscreen (works "
          "headless) to a PNG "

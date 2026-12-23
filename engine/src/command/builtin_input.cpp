@@ -5,6 +5,7 @@
 #include "core/strings.h"
 
 #include <cmath>
+#include <cstdlib>
 #include <format>
 #include <yyjson.h>
 
@@ -34,19 +35,6 @@ InputAction* find_action(VfEngine& e, yyjson_val* p, std::string* error) {
     return a;
 }
 
-// Both can be heard at the same time.
-bool meet(const InputAction& a, const InputAction& b) {
-    if (a.modes.empty() || b.modes.empty()) {
-        return true;
-    }
-    for (const std::string& m : a.modes) {
-        if (std::find(b.modes.begin(), b.modes.end(), m) != b.modes.end()) {
-            return true;
-        }
-    }
-    return false;
-}
-
 void write_shared(JsonWriter& out, const VfEngine& e, const InputAction& a) {
     out.key("shares_keys_with");
     out.begin_array();
@@ -54,7 +42,7 @@ void write_shared(JsonWriter& out, const VfEngine& e, const InputAction& a) {
         const bool same = std::any_of(a.keys.begin(), a.keys.end(), [&](platform::Button k) {
             return std::find(b.keys.begin(), b.keys.end(), k) != b.keys.end();
         });
-        if (&a != &b && same && meet(a, b)) {
+        if (&a != &b && same && actions_meet(a, b)) {
             out.string(b.name);
         }
     }
@@ -153,7 +141,9 @@ VfResult input_action(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* 
 }
 
 VfResult input_bind(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* error) {
-    if (!check_keys(p, {"action", "keys"}, error)) {
+    bool take = false;
+    if (!check_keys(p, {"action", "keys", "like", "take"}, error) ||
+        !params::get_bool(p, "take", false, &take, error)) {
         return VF_ERR_INVALID_ARG;
     }
     InputAction* a = find_action(e, p, error);
@@ -161,6 +151,18 @@ VfResult input_bind(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* er
         return VF_ERR_NOT_FOUND;
     }
     std::vector<platform::Button> keys = a->defaults;
+    if (params::get(p, "like")) {
+        std::string_view like;
+        if (!params::get_str(p, "like", &like, error, true)) {
+            return VF_ERR_INVALID_ARG;
+        }
+        const InputAction* other = e.input.find(like);
+        if (!other || other->kind != a->kind) {
+            *error = std::format("no action '{}' of the same kind (see input.list)", like);
+            return VF_ERR_NOT_FOUND;
+        }
+        keys = other->keys;
+    }
     if (yyjson_val* list = params::get(p, "keys")) {
         if (!yyjson_is_arr(list) || yyjson_arr_size(list) > InputRuntime::kMaxKeys) {
             *error = "'keys' must be an array of up to 8 names";
@@ -183,6 +185,7 @@ VfResult input_bind(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* er
         }
     }
     a->keys = std::move(keys);
+    const std::vector<std::string> lost = take ? take_keys(e.input, *a) : std::vector<std::string>();
     std::string path;
     const bool saved = e.window && !e.editor; // headless runs do not touch the player's settings
     if (saved && !save_player_keys(e, &path, error)) {
@@ -191,11 +194,69 @@ VfResult input_bind(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* er
     out.begin_object();
     write_keys(out, "keys", a->keys);
     write_shared(out, e, *a);
+    out.key("taken_from");
+    out.begin_array();
+    for (const std::string& name : lost) {
+        out.string(name);
+    }
+    out.end_array();
     out.key("saved");
     if (saved) {
         out.string(path);
     } else {
         out.boolean(false);
+    }
+    out.end_object();
+    if (e.input.capture.action == a->name) {
+        end_capture(e); // answered without a keyboard
+    }
+    return VF_OK;
+}
+
+VfResult input_capture(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* error) {
+    std::string_view then;
+    if (!check_keys(p, {"action", "then", "args"}, error) ||
+        !params::get_str(p, "then", &then, error, false)) {
+        return VF_ERR_INVALID_ARG;
+    }
+    const InputAction* a = find_action(e, p, error);
+    if (!a) {
+        return VF_ERR_NOT_FOUND;
+    }
+    yyjson_val* args = params::get(p, "args");
+    if (a->kind != VF_ACTION_BUTTON || (args && !yyjson_is_obj(args))) {
+        *error = "'action' must be a button action, 'args' an object";
+        return VF_ERR_INVALID_ARG;
+    }
+    KeyCapture c{a->name, std::string(then), {}};
+    if (args) {
+        char* text = yyjson_val_write(args, 0, nullptr);
+        c.command_args = text ? text : "";
+        std::free(text);
+    }
+    e.input.capture = std::move(c);
+    out.begin_object();
+    out.key("waiting");
+    out.string(a->name);
+    out.end_object();
+    return VF_OK;
+}
+
+VfResult resource_save(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* error) {
+    std::string_view name;
+    if (!check_keys(p, {"name"}, error) || !params::get_str(p, "name", &name, error, true)) {
+        return VF_ERR_INVALID_ARG;
+    }
+    std::string path;
+    if (!save_player_resource(e, name, &path, error)) {
+        return VF_ERR_NOT_FOUND;
+    }
+    out.begin_object();
+    out.key("saved");
+    if (path.empty()) {
+        out.boolean(false);
+    } else {
+        out.string(path);
     }
     out.end_object();
     return VF_OK;
@@ -405,8 +466,15 @@ void register_input_commands(VfEngine& e) {
         {"input.bind", CmdKind::Control, VF_CMD_FLAG_AI_EXPOSED,
          "Changes the keys of an action; without keys back to the defaults. In a window the choice is saved "
          "for the player; headless it lasts until the end.",
-         R"({"type":"object","properties":{"action":{"type":"string"},"keys":{"type":"array","items":{"type":"string"},"maxItems":8,"description":"W, Space, Shift, MouseLeft, WheelUp...; [] = no key"}},"required":["action"],"additionalProperties":false})",
+         R"({"type":"object","properties":{"action":{"type":"string"},"keys":{"type":"array","items":{"type":"string"},"maxItems":8,"description":"W, Space, Shift, MouseLeft, WheelUp...; [] = no key"},"like":{"type":"string","description":"the keys that this action has now"},"take":{"type":"boolean","description":"take the keys away from actions that are heard together with this one"}},"required":["action"],"additionalProperties":false})",
          input_bind},
+        {"input.capture", CmdKind::Control, VF_CMD_FLAG_AI_EXPOSED,
+         "The next key or mouse button pressed in the window becomes the key of the action and is taken away "
+         "from the others; Escape keeps the old one. Then the command 'then' runs, for the screen that "
+         "asked. "
+         "input.bind for the same action answers too. Lasts until the answer.",
+         R"({"type":"object","properties":{"action":{"type":"string"},"then":{"type":"string","description":"a command to run afterwards"},"args":{"type":"object","description":"of that command"}},"required":["action"],"additionalProperties":false})",
+         input_capture},
         {"mode.list", CmdKind::Query, VF_CMD_FLAG_AI_EXPOSED,
          "Modes of the game and the stack of them, bottom first: the one on top hears the actions.",
          kNoParams, mode_list},
@@ -417,6 +485,11 @@ void register_input_commands(VfEngine& e) {
         {"mode.switch", CmdKind::Command, VF_CMD_FLAG_AI_EXPOSED,
          "Replaces the whole stack by one mode; an empty name: no mode, the window is a viewer.", kMode,
          mode_switch},
+        {"resource.save", CmdKind::Control, VF_CMD_FLAG_AI_EXPOSED,
+         "Keeps a resource of the game for this player on this computer, for settings: a game in a window "
+         "reads it at the next start, over the values of the content. Headless nothing is written.",
+         R"({"type":"object","properties":{"name":{"type":"string","description":"mygame:settings"}},"required":["name"],"additionalProperties":false})",
+         resource_save},
         {"resource.reload", CmdKind::Command, VF_CMD_FLAG_AI_EXPOSED,
          "Reads resources/*.toml and the tables of the game (content.list) again: tune numbers of the game "
          "while it runs. All or "

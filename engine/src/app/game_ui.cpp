@@ -154,7 +154,12 @@ bool load_game_ui(VfEngine& e, std::string* error) {
         }
     }
     auto ui = std::make_unique<ui::GameUi>();
-    if (!ui->init(load_picture, &e, error)) {
+    if (!ui->init(
+            load_picture,
+            [](void* user, std::string_view action) {
+                return keys_text(static_cast<VfEngine*>(user)->input, action);
+            },
+            &e, error)) {
         return false;
     }
     for (const ResourceEntry* r : e.resources.all()) {
@@ -197,7 +202,7 @@ void update_game_ui(VfEngine& e, u32 width, u32 height) {
     }
     u.width = width;
     u.height = height;
-    u.ui->update(width, height);
+    u.ui->update(width, height, e.picture.ui_scale);
 }
 
 void feed_game_ui(VfEngine& e, const platform::WindowEvents& ev) {

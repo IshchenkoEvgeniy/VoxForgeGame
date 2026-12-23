@@ -6,9 +6,12 @@
 #include "model/image.h"
 #include "render/buffer.h"
 #include "render/camera.h"
+#include "render/far_land.h"
+#include "render/occlusion.h"
 #include "world/light.h"
 #include "world/voxel_world.h"
 
+#include <array>
 #include <memory>
 #include <string>
 #include <unordered_map>
@@ -45,6 +48,9 @@ struct WorldScene {
     bool mark = false; // a frame around this voxel, and cracks (0..1) in it
     IVec3 mark_at{};
     f32 cracks = 0;
+    FarSource far;        // the land beyond the loaded chunks
+    f32 far_distance = 0; // metres; 0: none, then the fog closes at fog_end
+    f32 plants = 0;       // metres at which plants (kLookPlant) are gone; 0: never
     f32 fog_end[2] =
         {}; // metres aside and up: from there on only the sky, over the edge of the world; 0: none
 };
@@ -60,6 +66,7 @@ struct WorldStats {
     u64 quads = 0, quads_drawn = 0;
     f64 mesh_ms = 0; // last frame: finding changes, meshing, upload
     u64 memory_bytes = 0, memory_used_bytes = 0;
+    bool on_card = true; // the meshes lie in the memory of the graphics card
 };
 
 // Faces of the layer below the cut that the voxels above hide: the lid of cut stone. Greedy quads as
@@ -78,7 +85,7 @@ class WorldMeshes {
     // Fills the draw list of a frame slot. Positions are relative to `anchor`, like `view_proj`.
     // Returns the number of indirect commands.
     u32 cull(const Gpu& gpu, u32 slot, const WorldScene& scene, const Mat4& view_proj, Vec3 eye, bool ortho,
-             Vec3 forward, IVec3 anchor);
+             Vec3 forward, IVec3 anchor, Occlusion& occlusion);
     VkBuffer commands(u32 slot) const { return m_slots[slot].commands.buffer; }
     VkDeviceAddress items(u32 slot) const { return m_slots[slot].items.address; }
     VkDeviceAddress states() const { return m_states.address; }
@@ -88,6 +95,20 @@ class WorldMeshes {
     void light_of(IVec3 chunk, u64* address, u32* value) const;
     u32 texture_size() const { return m_texture_size; }
     const WorldStats& stats() const { return m_stats; }
+    // For the far land: the average colour of a voxel, RGB8 sRGB; which chunks are meshed, and a number that
+    // changes when others are.
+    u32 far_color(world::VoxelState s, bool top) const {
+        return s < m_far_colors.size() ? m_far_colors[s][top ? 0 : 1] : 0x808080u;
+    }
+    bool meshed(IVec3 chunk) const { return m_chunks.contains(voxel::brick_key(chunk)); }
+    template <typename F> void each_chunk(F&& f) const {
+        for (const auto& [key, e] : m_chunks) {
+            f(voxel::brick_from_key(key));
+        }
+    }
+    u64 revision() const { return m_revision; }
+    // After cull(): there is a way for the eye out of the loaded chunks. False: deep in a cave.
+    bool sees_beyond() const { return m_sees_beyond; }
 
   private:
     struct Range {
@@ -101,9 +122,11 @@ class WorldMeshes {
         u32 lid_quads = 0;
         Range models;
         u32 model_quads = 0;
+        u32 plant_quads = 0; // the last ones of them: left out far away
         Range light;
         u16 light_value = 15; // everywhere, without a range
         bool lit = false;
+        u8 open[6] = {0x3F, 0x3F, 0x3F, 0x3F, 0x3F, 0x3F}; // mesh::find_passages
         bool drawn() const { return range.words != 0 || model_quads != 0 || lid_quads != 0; }
     };
     struct Page {
@@ -123,6 +146,7 @@ class WorldMeshes {
         IVec3 chunk;
         u64 key;
         const voxel::Brick* around[27];
+        u8 open[6];
     };
     struct LidJob {
         u64 key;
@@ -159,15 +183,33 @@ class WorldMeshes {
     void mesh_batch(const Gpu& gpu, const WorldScene& scene, jobs::Pool& pool, u64 frame);
     void update_roofs(const WorldScene& scene, jobs::Pool& pool);
     void update_light(const Gpu& gpu, const WorldScene& scene, IVec3 eye, bool all, jobs::Pool& pool,
-                      u64 frame);
+                      u64 frame, u64 budget);
     void light_chunk(LightJob& job, LightWork& work) const;
+    void take_ready(const world::VoxelWorld& w, IVec3 eye, u64 now, bool all);
+    void build_grid();
+    void walk(const Vec4 (&planes)[5], IVec3 eye, IVec3 anchor);
     void take_nearest(const std::unordered_set<u64>& from, IVec3 eye, usize want);
     void update_lids(const Gpu& gpu, const WorldScene& scene, jobs::Pool& pool, u64 frame);
 
     std::vector<std::unique_ptr<Page>> m_pages;
     std::unordered_map<u64, Entry> m_chunks; // every chunk that has been meshed
     std::unordered_set<u64> m_urgent;        // edited: before everything else
-    std::unordered_set<u64> m_waiting;
+    // New chunks and those next to them. Every chunk that arrives changes 26 others: they are meshed when
+    // all their neighbours are there, or when nothing has come for a while (the edge of the world).
+    struct Wait {
+        u64 since = 0; // ns
+        bool counted = false, complete = false;
+    };
+    std::unordered_map<u64, Wait> m_waiting;
+    u64 m_last_update = 0; // ns
+    // The chunks as a box, for walking from one to the next.
+    std::vector<const Entry*> m_grid;
+    IVec3 m_grid_low{}, m_grid_size{};
+    u64 m_grid_revision = ~0ull;
+    std::vector<u8> m_entered; // by grid cell: faces that sight comes in through
+    std::vector<u32> m_walk;
+    std::vector<const Entry*> m_seen; // nearest first
+    bool m_sees_beyond = true;
     std::unordered_set<u64> m_lid_changed;
     std::unordered_set<u64> m_dark_urgent, m_dark;
     std::unordered_map<u64, std::unique_ptr<Roof>> m_roofs; // of loaded chunks that hold light back
@@ -176,7 +218,9 @@ class WorldMeshes {
     i32 m_cut_y = 0;
     const world::VoxelWorld* m_world = nullptr;
     u32 m_epoch = 0;
-    bool m_full = false; // no GPU memory left: said once
+    bool m_full = false;                          // no GPU memory left: said once
+    std::vector<std::array<u32, 2>> m_far_colors; // by state: top, side
+    u64 m_revision = 0;
 
     HostBuffer m_states, m_texels, m_quads;
     struct Retired {
@@ -193,14 +237,15 @@ class WorldMeshes {
 
     // Reused between frames.
     std::vector<world::VoxelWorld::ChunkChange> m_changed;
-    std::vector<u64> m_order;
+    std::vector<u64> m_order, m_ready;
     std::vector<Job> m_jobs;
     std::vector<LidJob> m_lids;
     std::vector<std::unique_ptr<mesh::BrickMesh>> m_results;
     std::vector<std::unique_ptr<mesh::Scratch>> m_scratch;
-    std::vector<std::vector<mesh::Quad>> m_details; // block models, by job
+    std::vector<std::vector<mesh::Quad>> m_details, m_plants; // block models, by job
+    std::vector<u64> m_plant;                                 // bit per state: kLookPlant
     std::vector<Item> m_items;
-    std::vector<VkDrawIndirectCommand> m_commands;
+    std::vector<VkDrawIndexedIndirectCommand> m_commands;
     std::vector<LightJob> m_light_jobs;
     std::vector<std::unique_ptr<LightWork>> m_light_work;
 };

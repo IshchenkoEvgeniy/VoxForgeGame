@@ -67,5 +67,8 @@ void gather(const voxel::Brick* const (&around)[27], Scratch* scratch);
 // set = see-through: what stands behind glass keeps its faces, glass has none towards any voxel,
 // and it casts no AO. nullptr: everything is opaque.
 void mesh_brick(Scratch* scratch, BrickMesh* out, const u64* glass = nullptr);
+// After mesh_brick with `glass`: which faces of the brick see each other through its open voxels.
+// open[f] has a bit per face that can be reached from face f. Never too few.
+void find_passages(const Scratch& scratch, u8 (&open)[6]);
 
 } // namespace vf::mesh

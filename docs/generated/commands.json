@@ -1856,6 +1856,44 @@
             },
             "maxItems": 8,
             "type": "array"
+          },
+          "like": {
+            "description": "the keys that this action has now",
+            "type": "string"
+          },
+          "take": {
+            "description": "take the keys away from actions that are heard together with this one",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "action"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "The next key or mouse button pressed in the window becomes the key of the action and is taken away from the others; Escape keeps the old one. Then the command 'then' runs, for the screen that asked. input.bind for the same action answers too. Lasts until the answer.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "control",
+      "name": "input.capture",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "type": "string"
+          },
+          "args": {
+            "description": "of that command",
+            "type": "object"
+          },
+          "then": {
+            "description": "a command to run afterwards",
+            "type": "string"
           }
         },
         "required": [
@@ -6364,6 +6402,29 @@
     },
     {
       "cost": "cheap",
+      "doc": "Keeps a resource of the game for this player on this computer, for settings: a game in a window reads it at the next start, over the values of the content. Headless nothing is written.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "control",
+      "name": "resource.save",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "description": "mygame:settings",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
       "doc": "Changes fields of a game resource (partial update, validated against its schema). Journaled.",
       "flags": [
         "ai_exposed",
@@ -7148,6 +7209,56 @@
         "required": [
           "path"
         ],
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "The picture as this computer can draw it: vsync, fullscreen, max_fps (0: no limit), scale (the world is drawn smaller and stretched, the interface stays sharp; the window only), plants (metres at which grass and flowers are gone, 0: never), far (metres of simplified land beyond the loaded chunks, 0: none), ao (soft shadows in corners), ui_scale (of the game's screens). Only the view changes. Without params returns the current values.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "control",
+      "name": "view.settings",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "ao": {
+            "type": "boolean"
+          },
+          "far": {
+            "maximum": 8000,
+            "minimum": 0,
+            "type": "number"
+          },
+          "fullscreen": {
+            "type": "boolean"
+          },
+          "max_fps": {
+            "maximum": 1000,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "plants": {
+            "maximum": 4096,
+            "minimum": 0,
+            "type": "number"
+          },
+          "scale": {
+            "maximum": 1,
+            "minimum": 0.25,
+            "type": "number"
+          },
+          "ui_scale": {
+            "maximum": 2,
+            "minimum": 0.5,
+            "type": "number"
+          },
+          "vsync": {
+            "type": "boolean"
+          }
+        },
         "type": "object"
       }
     },

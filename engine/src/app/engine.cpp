@@ -353,6 +353,7 @@ int run_loop(VfEngine& e) {
     u64 title_time = start;
     u64 title_tick = 0;
     u64 title_frames = 0;
+    u64 frame_due = 0; // the next one, with a limit of frames
 
     while (!e.quit) {
         if (platform::interrupt_requested()) {
@@ -378,9 +379,12 @@ int run_loop(VfEngine& e) {
                     VF_INFO("engine", "launcher closed");
                     break;
                 }
-            } else if (!e.input.stack().empty()) { // the game plays: the viewer keeps its hands off
-                feed_game_ui(e, events);
-                const bool escape = feed_window(e, events);
+            } else if (!e.input.stack().empty()) {    // the game plays: the viewer keeps its hands off
+                bool escape = capture_key(e, events); // the player chooses a key: nobody else hears it
+                if (!escape) {
+                    feed_game_ui(e, events);
+                    escape = feed_window(e, events);
+                }
                 for (u32 i = 0; i < events.key_count; ++i) {
                     events.quit_requested |= !escape && events.keys[i].key == platform::Key::Escape;
                 }
@@ -409,6 +413,9 @@ int run_loop(VfEngine& e) {
         if (rpc_on) {
             rpc::process_requests(e, e.rpc, kMaxRpcRequestsPerFrame); // between ticks
             update_time_resource(e);
+        }
+        if (e.input.paused()) {
+            apply_pending_commands(e); // no tick comes to do it: menus of the game would not answer
         }
 
         const u64 tick_ns = static_cast<u64>(1e9 / (static_cast<double>(e.args.tick_rate) * e.speed));
@@ -465,6 +472,18 @@ int run_loop(VfEngine& e) {
             render::Scene scene = viewport_scene(e, false);
             if (!e.renderer->frame(scene, overlay.record ? &overlay : nullptr)) {
                 platform::sleep_ns(kRpcPollNs); // minimised: nothing to draw, don't spin
+                if (e.renderer->lost()) {
+                    VF_ERROR("render", "the graphics card was lost ({}): the window closes",
+                             e.renderer->info().device_name);
+                    e.quit = true;
+                }
+            }
+            if (e.picture.max_fps != 0 && !e.editor && !e.launcher_window) {
+                const u64 frame_ns = 1'000'000'000ull / e.picture.max_fps, done = platform::now_ns();
+                if (done < frame_due) {
+                    platform::sleep_ns(frame_due - done);
+                }
+                frame_due = std::max(frame_due + frame_ns, done); // a slow frame is not caught up with
             }
             const u64 t = platform::now_ns();
             if (!e.launcher_window && t - title_time >= 500'000'000ull) {
@@ -601,6 +620,7 @@ int engine_run() {
         }
         if (e.window) {
             e.renderer = new render::Renderer();
+            e.renderer->prefer_gpu(args.gpu);
             if (!e.renderer->init_window(e.window, &e.jobs, kGpuValidation, &error)) {
                 VF_ERROR("render", "{}. The windowed engine needs Vulkan 1.3; use --headless without a GPU",
                          error);
@@ -625,6 +645,9 @@ int engine_run() {
         exit_code = 2;
     }
     load_player_keys(e);
+    if (exit_code == 0) {
+        load_player_resources(e);
+    }
     // RPC starts after the game is loaded, so the first cmd.list already sees game commands.
     if (exit_code == 0 && !start_rpc(e, &error)) {
         VF_ERROR("rpc", "cannot start RPC server: {}", error);

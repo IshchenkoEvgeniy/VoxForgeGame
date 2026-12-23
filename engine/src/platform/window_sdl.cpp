@@ -396,6 +396,12 @@ bool window_file_dialog_result(Window* w, u32* tag, std::string* path) {
     return true;
 }
 
+void window_set_fullscreen(Window* w, bool on) {
+    if (((SDL_GetWindowFlags(w->window) & SDL_WINDOW_FULLSCREEN) != 0) != on) {
+        SDL_SetWindowFullscreen(w->window, on);
+    }
+}
+
 void window_set_title(Window* w, const char* title) {
     SDL_SetWindowTitle(w->window, title);
 }

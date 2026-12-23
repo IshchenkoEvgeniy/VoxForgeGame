@@ -34,6 +34,12 @@ struct GameMode {
     bool declared = false;
 };
 
+// The next key or button of the window becomes the key of an action (input.capture). Escape keeps the old
+// one.
+struct KeyCapture {
+    std::string action, command, command_args; // the command runs when it is over
+};
+
 class InputRuntime {
   public:
     static constexpr usize kMaxActions = 256, kMaxModes = 64, kMaxKeys = 8;
@@ -66,7 +72,8 @@ class InputRuntime {
     void load_toml(std::string_view text, std::string_view source, std::vector<std::string>* warnings);
 
     const std::vector<VfActionState>& states() const { return m_states; }
-    void publish(); // start of a tick
+    void publish();     // start of a tick
+    KeyCapture capture; // action empty: no
 
   private:
     bool any(u32 flag) const;
@@ -75,6 +82,14 @@ class InputRuntime {
     std::vector<std::string> m_stack;
     std::vector<VfActionState> m_states;
 };
+
+bool capture_key(VfEngine& e, const platform::WindowEvents& ev); // true: waits, the input is used up
+void end_capture(VfEngine& e);
+bool actions_meet(const InputAction& a, const InputAction& b); // both can be heard at the same time
+// Takes the keys of `a` away from what is heard together with it. Returns who lost one.
+std::vector<std::string> take_keys(InputRuntime& in, const InputAction& a);
+// "Space", "LMB / F": for the screens of the game, in the language of the player.
+std::string keys_text(const InputRuntime& in, std::string_view action);
 
 // An action goes down: remembered for the tick, its command runs now.
 void press_action(VfEngine& e, usize index, std::string_view source);

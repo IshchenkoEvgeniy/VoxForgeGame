@@ -99,6 +99,8 @@ struct FrameStats {
     u64 quads_drawn = 0; // last frame: quads in those draws (after face-group culling)
     MeshStats mesh;      // the model's meshes
     WorldStats world;
+    FarStats far;
+    u32 occlusion_asked = 0, occlusion_hid = 0; // chunks and tiles
     EntityStats entities;
 };
 
@@ -122,6 +124,14 @@ class Renderer {
     // Renders the scene into a width × height image and reads it back as RGBA8 (sRGB), top row first.
     bool render_offscreen(Scene& scene, u32 width, u32 height, std::vector<u8>* rgba, std::string* error,
                           const Overlay* overlay = nullptr);
+    bool lost() const { return m_lost; } // the driver gave the card up: nothing can be drawn any more
+    void prefer_gpu(std::string_view name) { m_gpu_name = name; } // before init_*
+    void set_vsync(bool on) {
+        m_swapchain_dirty |= on != m_vsync;
+        m_vsync = on;
+    }
+    // The world in the window is drawn this much smaller (0.25..1) and stretched; overlays are not.
+    void set_scale(f32 scale) { m_scale = scale; }
     // The window changed size: the swapchain is rebuilt before the next frame.
     void resized() { m_swapchain_dirty = true; }
 
@@ -202,7 +212,14 @@ class Renderer {
     Image m_depth;
     bool m_swapchain_dirty = false;
 
+    std::string m_gpu_name;
+    bool m_lost = false;
+    bool m_vsync = true;
+    f32 m_scale = 1.0f;
+    Image m_low_color, m_low_depth; // of the scaled world
+
     Image m_off_color, m_off_depth; // offscreen target, kept between screenshots
+    [[nodiscard]] bool ensure_target(Image* color, Image* depth, VkExtent2D extent, std::string* error);
     HostBuffer m_readback;
 
     Frame m_frames[kFramesInFlight];
@@ -244,6 +261,11 @@ class Renderer {
     EntityMeshes::Pipelines m_entity_pipelines;
     EntityMeshes m_entities;
     WorldMeshes m_world;
+    FarLand m_far;
+    Occlusion m_occlusion;
+    VkPipeline m_hull_pipeline = VK_NULL_HANDLE;
+    HostBuffer m_quad_indices; // 0 1 2 0 2 3, 4 5 6 ...: quads with four corners
+    VkPipeline m_far_pipeline = VK_NULL_HANDLE;
     ModelMeshes m_meshes;
     ModelMeshes m_selection_meshes; // the selection mask (Scene::selection)
     FrameStats m_stats;

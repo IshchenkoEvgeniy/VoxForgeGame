@@ -172,6 +172,7 @@ void window_destroy(Window* window);
 void window_poll(Window* window, WindowEvents* out);
 // Hides the cursor and keeps it in the window: only motion counts. Let go while another window is active.
 void window_capture_mouse(Window* window, bool on);
+void window_set_fullscreen(Window* window, bool on); // the whole screen, without changing its mode
 void window_set_title(Window* window, const char* title);
 void window_pixel_size(Window* window, int* width, int* height); // drawable size; 0 when minimised
 

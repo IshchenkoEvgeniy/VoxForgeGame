@@ -104,10 +104,14 @@ bool Gpu::create_instance(const std::vector<const char*>& extensions, bool valid
     return true;
 }
 
-bool Gpu::create_device(VkSurfaceKHR surface, std::string* error) {
+bool Gpu::create_device(VkSurfaceKHR surface, std::string_view name, std::string* error) {
     VkPhysicalDeviceVulkan13Features f13{};
     f13.dynamicRendering = VK_TRUE;
     f13.synchronization2 = VK_TRUE;
+    // What the compiled shaders declare as capabilities. NVIDIA draws without asking, an AMD card is lost.
+    f13.shaderDemoteToHelperInvocation = VK_TRUE; // discard
+    VkPhysicalDeviceVulkan11Features f11{};
+    f11.shaderDrawParameters = VK_TRUE;
     VkPhysicalDeviceVulkan12Features f12{};
     f12.bufferDeviceAddress = VK_TRUE;
     f12.descriptorIndexing = VK_TRUE;
@@ -119,11 +123,12 @@ bool Gpu::create_device(VkSurfaceKHR surface, std::string* error) {
     VkPhysicalDeviceFeatures f10{};
     f10.multiDrawIndirect = VK_TRUE;         // the whole world in one call
     f10.drawIndirectFirstInstance = VK_TRUE; // which chunk a draw belongs to
-    f10.shaderInt64 = VK_FALSE;
+    f10.shaderInt64 = VK_TRUE;               // pointers compared with null
     selector.set_minimum_version(1, 3)
         .set_required_features(f10)
         .set_required_features_13(f13)
         .set_required_features_12(f12)
+        .set_required_features_11(f11)
         .prefer_gpu_device_type(vkb::PreferredDeviceType::discrete)
         .allow_any_gpu_device_type(true);
     if (surface != VK_NULL_HANDLE) {
@@ -131,12 +136,31 @@ bool Gpu::create_device(VkSurfaceKHR surface, std::string* error) {
     } else {
         selector.defer_surface_initialization().require_present(false);
     }
-    auto phys = selector.select();
-    if (!phys) {
+    auto found = selector.select_devices(); // the best first
+    if (!found) {
         *error = std::format(
             "no GPU with Vulkan 1.3, dynamic rendering, synchronization2, buffer device address and "
             "descriptor indexing: {}",
-            phys.error().message());
+            found.error().message());
+        return false;
+    }
+    const auto lower = [](std::string_view s) {
+        std::string out(s);
+        for (char& c : out) {
+            c = c >= 'A' && c <= 'Z' ? static_cast<char>(c + 32) : c;
+        }
+        return out;
+    };
+    const vkb::PhysicalDevice* phys = nullptr;
+    std::string names;
+    for (const vkb::PhysicalDevice& d : *found) {
+        names += (names.empty() ? "" : ", ") + d.name;
+        if (!phys && lower(d.name).find(lower(name)) != std::string::npos) {
+            phys = &d;
+        }
+    }
+    if (!phys) {
+        *error = std::format("no graphics card with '{}' in its name; there are: {}", name, names);
         return false;
     }
     vkb::DeviceBuilder device_builder(*phys);
