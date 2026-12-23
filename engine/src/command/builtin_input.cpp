@@ -2,6 +2,7 @@
 #include "app/engine.h"
 #include "command/commands.h"
 #include "command/params.h"
+#include "core/strings.h"
 
 #include <cmath>
 #include <format>
@@ -287,12 +288,23 @@ VfResult mode_switch(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* e
     return VF_OK;
 }
 
+void write_kinds(VfEngine& e, JsonWriter& out) {
+    out.key("content");
+    out.begin_object();
+    for (const ContentTable& t : e.content.all()) {
+        out.key(t.kind);
+        out.u64(t.names.size());
+    }
+    out.end_object();
+}
+
 VfResult resource_reload(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* error) {
     if (!check_keys(p, {}, error)) {
         return VF_ERR_INVALID_ARG;
     }
     std::vector<std::string> names;
-    if (!load_content_resources(e, error, &names)) {
+    // The tables first: they change nothing if a file is wrong.
+    if (!load_content_tables(e, error) || !load_content_resources(e, error, &names)) {
         return VF_ERR_VALIDATION;
     }
     out.begin_object();
@@ -302,8 +314,65 @@ VfResult resource_reload(VfEngine& e, yyjson_val* p, JsonWriter& out, std::strin
         out.string(n);
     }
     out.end_array();
+    write_kinds(e, out);
     out.end_object();
     return VF_OK;
+}
+
+VfResult content_list(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* error) {
+    if (!check_keys(p, {"kind"}, error)) {
+        return VF_ERR_INVALID_ARG;
+    }
+    std::string_view kind;
+    if (!yyjson_obj_get(p, "kind")) {
+        out.begin_object();
+        write_kinds(e, out);
+        out.end_object();
+        return VF_OK;
+    }
+    if (!params::get_str(p, "kind", &kind, error, true)) {
+        return VF_ERR_INVALID_ARG;
+    }
+    const ContentTable* t = e.content.find(kind);
+    if (!t) {
+        *error = std::format("the game has no content '{}', see content.list without arguments", kind);
+        return VF_ERR_NOT_FOUND;
+    }
+    out.begin_object();
+    out.key("kind");
+    out.string(t->kind);
+    out.key("names");
+    out.begin_array();
+    for (const VfStringId n : t->names) {
+        out.string(strings::get(n));
+    }
+    out.end_array();
+    out.key("row");
+    reflect::write_json_schema(t->type, out);
+    out.end_object();
+    return VF_OK;
+}
+
+VfResult content_get(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* error) {
+    std::string_view kind, name;
+    if (!check_keys(p, {"kind", "name"}, error) || !params::get_str(p, "kind", &kind, error, true) ||
+        !params::get_str(p, "name", &name, error, true)) {
+        return VF_ERR_INVALID_ARG;
+    }
+    const ContentTable* t = e.content.find(kind);
+    for (usize i = 0; t && i < t->names.size(); ++i) {
+        if (strings::get(t->names[i]) == name) {
+            out.begin_object();
+            out.key("name");
+            out.string(name);
+            out.key("value");
+            reflect::encode_json(t->type, t->row(i), out);
+            out.end_object();
+            return VF_OK;
+        }
+    }
+    *error = std::format("no '{}' in '{}', see content.list", name, kind);
+    return VF_ERR_NOT_FOUND;
 }
 
 constexpr const char* kNoParams = R"({"type":"object","properties":{},"additionalProperties":false})";
@@ -314,6 +383,16 @@ constexpr const char* kMode =
 
 void register_input_commands(VfEngine& e) {
     const NativeCommandDesc list[] = {
+        {"content.list", CmdKind::Query, VF_CMD_FLAG_AI_EXPOSED,
+         "Tables of the game that content packs fill (<pack>/<kind>/*.toml): the kinds and how many rows "
+         "each has; "
+         "with kind the names of its rows and the schema of a row.",
+         R"({"type":"object","properties":{"kind":{"type":"string","description":"items"}},"additionalProperties":false})",
+         content_list},
+        {"content.get", CmdKind::Query, VF_CMD_FLAG_AI_EXPOSED,
+         "One row of a table of the game, with defaults.",
+         R"({"type":"object","properties":{"kind":{"type":"string","description":"items"},"name":{"type":"string","description":"pack:name, see content.list"}},"required":["kind","name"],"additionalProperties":false})",
+         content_get},
         {"input.list", CmdKind::Query, VF_CMD_FLAG_AI_EXPOSED,
          "Actions of the game: keys, modes they are heard in, whether they are down now.", kNoParams,
          input_list},
@@ -339,7 +418,8 @@ void register_input_commands(VfEngine& e) {
          "Replaces the whole stack by one mode; an empty name: no mode, the window is a viewer.", kMode,
          mode_switch},
         {"resource.reload", CmdKind::Command, VF_CMD_FLAG_AI_EXPOSED,
-         "Reads resources/*.toml of the content packs again: tune numbers of the game while it runs. All or "
+         "Reads resources/*.toml and the tables of the game (content.list) again: tune numbers of the game "
+         "while it runs. All or "
          "nothing; fields that the files do not name keep their values.",
          kNoParams, resource_reload},
     };

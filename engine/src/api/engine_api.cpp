@@ -897,6 +897,41 @@ VfResult api_input_read(VfSystemCtx* ctx, const VfActionState** out_actions, uin
     return VF_OK;
 }
 
+// ---- tables of the game ----
+
+VfResult api_content_schema_register(VfEngine* e, VfStr kind, const VfTypeDesc* desc) {
+    if (!e || !desc) {
+        return fail(VF_ERR_INVALID_ARG, "content_schema_register: engine and desc must not be NULL");
+    }
+    if (!e->registration_open) {
+        return fail(VF_ERR_WRONG_PHASE, "content_schema_register: only inside VfGameApi::init");
+    }
+    std::string error;
+    const VfResult r = e->content.define(to_view(kind), *desc, &error);
+    return r == VF_OK ? VF_OK : fail(r, "content_schema_register: " + error);
+}
+
+VfResult api_content_rows(VfEngine* e, VfStr kind, uint32_t expected_size, const void** out_rows,
+                          const VfStringId** out_names, uint32_t* out_count) {
+    if (!e || !out_rows || !out_names || !out_count) {
+        return fail(VF_ERR_INVALID_ARG, "content_rows: arguments must not be NULL");
+    }
+    const ContentTable* t = e->content.find(to_view(kind));
+    if (!t) {
+        return fail(VF_ERR_NOT_FOUND, "content_rows: the game declared no content '" +
+                                          std::string(to_view(kind)) + "' (app.content in Game::init)");
+    }
+    if (t->type.size != expected_size) {
+        return fail(VF_ERR_SCHEMA_MISMATCH, "content_rows: a row of '" + t->kind + "' has size " +
+                                                std::to_string(t->type.size) + ", caller expects " +
+                                                std::to_string(expected_size));
+    }
+    *out_rows = t->data.data();
+    *out_names = t->names.data();
+    *out_count = static_cast<uint32_t>(t->names.size());
+    return VF_OK;
+}
+
 // ---- commands ----
 
 VfResult api_command_register(VfEngine* e, const VfCommandDesc* desc) {
@@ -1124,6 +1159,10 @@ VfEngineApi make_api() {
     a.mode_define = api_mode_define;
     a.action_register = api_action_register;
     a.input_read = api_input_read;
+
+    // v0.11
+    a.content_schema_register = api_content_schema_register;
+    a.content_rows = api_content_rows;
     return a;
 }
 

@@ -210,3 +210,37 @@ FetchContent_Declare(noto_sans
 )
 FetchContent_MakeAvailable(noto_sans)
 set(VF_FONT_NOTO_SANS ${noto_sans_SOURCE_DIR}/NotoSans-Regular.ttf CACHE INTERNAL "")
+
+# ---- FreeType: glyphs of the game interface (FreeType License; ADR-064) ---------------------------
+# Only what RmlUi needs: no compression libraries, no HarfBuzz.
+set(FT_DISABLE_ZLIB ON CACHE BOOL "" FORCE)
+set(FT_DISABLE_BZIP2 ON CACHE BOOL "" FORCE)
+set(FT_DISABLE_PNG ON CACHE BOOL "" FORCE)
+set(FT_DISABLE_HARFBUZZ ON CACHE BOOL "" FORCE)
+set(FT_DISABLE_BROTLI ON CACHE BOOL "" FORCE)
+set(SKIP_INSTALL_ALL ON)
+FetchContent_Declare(freetype
+    URL https://github.com/freetype/freetype/archive/refs/tags/VER-2-15-0.tar.gz
+    URL_HASH SHA256=87c7f1f8699b91e89f773f7dcfa505b044e1dae67f62a55d4e29c3afdcac4fb8
+    SYSTEM
+    EXCLUDE_FROM_ALL
+)
+
+# ---- RmlUi: interface of games, screens in files like HTML and CSS (MIT; ADR-008, ADR-064) --------
+FetchContent_Declare(rmlui
+    URL https://github.com/mikke89/RmlUi/archive/refs/tags/6.3.tar.gz
+    URL_HASH SHA256=d977298bb6147610e5984d5db85ddf284020d655a8713913f6982074f1dbdede
+    SOURCE_SUBDIR do-not-build
+    SYSTEM
+)
+FetchContent_MakeAvailable(freetype rmlui)
+unset(SKIP_INSTALL_ALL)
+file(GLOB_RECURSE vf_rmlui_sources CONFIGURE_DEPENDS ${rmlui_SOURCE_DIR}/Source/Core/*.cpp)
+add_library(vf_rmlui STATIC ${vf_rmlui_sources})
+target_include_directories(vf_rmlui SYSTEM PUBLIC ${rmlui_SOURCE_DIR}/Include)
+target_compile_definitions(vf_rmlui PUBLIC RMLUI_STATIC_LIB PRIVATE RMLUI_FONT_ENGINE_FREETYPE)
+target_link_libraries(vf_rmlui PRIVATE freetype)
+if(MSVC)
+    target_compile_options(vf_rmlui PRIVATE /W0 /utf-8 /EHs-c- /MP)
+    target_compile_definitions(vf_rmlui PUBLIC _HAS_EXCEPTIONS=0 PRIVATE _CRT_SECURE_NO_WARNINGS NOMINMAX)
+endif()

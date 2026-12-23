@@ -93,6 +93,9 @@ boolean, hollow, thicken, smooth, noise, twist, bend, taper, recolor: правк
 {entity | pos, dir} — на что смотрит, `physics.shape {state}` — коробки блока. Из Rust: `vf::Body`, `vf::Look`, `ctx.rays`. Тела друг друга не толкают.
 Ввод и режимы (ADR-058): `input.list`, `input.action {action, hold | motion}` (сыграть без клавиатуры), `input.bind`; `mode.list/push/pop/switch`.
 Из Rust: `app.mode`, `app.action`, `ctx.input()`, `.mode("…")` у системы. Числа игры — `<пак>/resources/*.toml`, `resource.reload`.
+Таблицы игры (ADR-063): `content.list {kind}`, `content.get {kind, name}` — строки `<пак>/<вид>/*.toml`; из Rust `app.content`, `ctx.content`.
+Экраны игры (ADR-064): `<пак>/ui/*.rml`, `ui.read` (что на экране, текстом), `ui.click {id, button, shift}`, `ui.hover`, `ui.reload`; картинка с
+интерфейсом — `view.screenshot {ui: true}`. Любой блок — модель `block:<тип>`.
 Камера за героем — `view.world {follow, distance, fov, bob}`; `distance: 0` — вид из глаз: вместо героя видны руки, сущность с
 `core:view_model {of}` (ADR-059). Флаг тела 256 — «осторожно»: не сходит с края. Команда при запуске — `vfhost --start "adventure.start"`.
 План проекта (ADR-055): `plan.open/new`, `plan.info` (кратко), `plan.get` (карточки целиком), `plan.next` (что делать сейчас),

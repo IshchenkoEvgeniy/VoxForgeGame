@@ -1,43 +1,16 @@
 // Values of the game's resources from content packs: numbers of a mechanic are data, not code
 // (docs/architecture/08-persistence-content.md, "Числа игры").
 #include "app/engine.h"
+#include "app/toml_json.h"
 #include "app/voxels.h"
 #include "core/log.h"
 
 #include <algorithm>
 #include <format>
-#include <toml++/toml.hpp>
 #include <yyjson.h>
 
 namespace vf {
 namespace {
-
-void write_json(JsonWriter& out, const toml::node& n) {
-    if (const toml::table* t = n.as_table()) {
-        out.begin_object();
-        for (const auto& [key, value] : *t) {
-            out.key(key.str());
-            write_json(out, value);
-        }
-        out.end_object();
-    } else if (const toml::array* a = n.as_array()) {
-        out.begin_array();
-        for (const toml::node& value : *a) {
-            write_json(out, value);
-        }
-        out.end_array();
-    } else if (const auto* s = n.as_string()) {
-        out.string(s->get());
-    } else if (const auto* i = n.as_integer()) {
-        out.i64(i->get());
-    } else if (const auto* f = n.as_floating_point()) {
-        out.f64(f->get());
-    } else if (const auto* b = n.as_boolean()) {
-        out.boolean(b->get());
-    } else {
-        out.null(); // dates: the schema refuses them
-    }
-}
 
 struct Loaded {
     ResourceEntry* resource;

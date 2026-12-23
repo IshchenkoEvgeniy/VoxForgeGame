@@ -32,6 +32,9 @@ struct ContentPack {
     std::vector<std::string> textures; // names of textures/*.png without the extension, sorted
 };
 
+// The *.toml files of a folder in name order; `folder` ends with a slash. No folder: no files.
+[[nodiscard]] bool read_content_folder(const std::string& folder, std::vector<ContentFile>* out,
+                                       std::string* error);
 // Reads a pack folder. Files are taken in name order.
 [[nodiscard]] bool read_content_pack(std::string_view dir, ContentPack* out, std::string* error);
 

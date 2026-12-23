@@ -379,6 +379,7 @@ int run_loop(VfEngine& e) {
                     break;
                 }
             } else if (!e.input.stack().empty()) { // the game plays: the viewer keeps its hands off
+                feed_game_ui(e, events);
                 const bool escape = feed_window(e, events);
                 for (u32 i = 0; i < events.key_count; ++i) {
                     events.quit_requested |= !escape && events.keys[i].key == platform::Key::Escape;
@@ -447,6 +448,9 @@ int run_loop(VfEngine& e) {
                 e.launcher_window->frame(e);
                 overlay = e.launcher_window->overlay();
                 platform::sleep_ns(kLauncherFrameNs); // the GPU belongs to what it started
+            } else if (e.ui.ui && e.renderer->width() != 0 && e.renderer->height() != 0) {
+                update_game_ui(e, e.renderer->width(), e.renderer->height());
+                overlay = e.ui.ui->overlay(*e.renderer); // before the scene: it may render pictures
             }
             model::Document* shown = e.models.active();
             e.modifiers.update(shown ? &shown->model : nullptr, shown ? shown->id : 0, e.jobs);
@@ -459,7 +463,7 @@ int run_loop(VfEngine& e) {
                     ? 1.0f
                     : std::min(1.0f, static_cast<f32>(accumulator) / static_cast<f32>(tick_ns));
             render::Scene scene = viewport_scene(e, false);
-            if (!e.renderer->frame(scene, e.editor || e.launcher_window ? &overlay : nullptr)) {
+            if (!e.renderer->frame(scene, overlay.record ? &overlay : nullptr)) {
                 platform::sleep_ns(kRpcPollNs); // minimised: nothing to draw, don't spin
             }
             const u64 t = platform::now_ns();
@@ -612,8 +616,12 @@ int engine_run() {
             exit_code = 2;
         }
     }
-    if (exit_code == 0 && !load_content_resources(e, &error)) {
+    if (exit_code == 0 && (!load_content_resources(e, &error) || !load_content_tables(e, &error))) {
         VF_ERROR("content", "{}", error);
+        exit_code = 2;
+    }
+    if (exit_code == 0 && !args.editor && !load_game_ui(e, &error)) {
+        VF_ERROR("ui", "{}", error);
         exit_code = 2;
     }
     load_player_keys(e);
@@ -661,6 +669,7 @@ int engine_run() {
         delete e.launcher_window;
         e.launcher_window = nullptr;
     }
+    unload_game_ui(e);
     delete e.renderer; // before the window: the swapchain and surface belong to it
     e.renderer = nullptr;
     if (e.window) {

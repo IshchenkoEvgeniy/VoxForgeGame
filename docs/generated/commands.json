@@ -989,6 +989,54 @@
     },
     {
       "cost": "cheap",
+      "doc": "One row of a table of the game, with defaults.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "query",
+      "name": "content.get",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "description": "items",
+            "type": "string"
+          },
+          "name": {
+            "description": "pack:name, see content.list",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "name"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Tables of the game that content packs fill (<pack>/<kind>/*.toml): the kinds and how many rows each has; with kind the names of its rows and the schema of a row.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "query",
+      "name": "content.list",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "description": "items",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
       "doc": "Lists component types (engine and game) with size, tag flag and live entity count; with schema=true also their JSON Schema.",
       "flags": [
         "ai_exposed"
@@ -6301,7 +6349,7 @@
     },
     {
       "cost": "cheap",
-      "doc": "Reads resources/*.toml of the content packs again: tune numbers of the game while it runs. All or nothing; fields that the files do not name keep their values.",
+      "doc": "Reads resources/*.toml and the tables of the game (content.list) again: tune numbers of the game while it runs. All or nothing; fields that the files do not name keep their values.",
       "flags": [
         "ai_exposed"
       ],
@@ -6519,6 +6567,98 @@
       ],
       "kind": "query",
       "name": "systems.list",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Clicks in the middle of an element of a screen, as with the mouse, and runs what it asks for. An error if it is not visible or something lies over it.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "command",
+      "name": "ui.click",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "button": {
+            "enum": [
+              "left",
+              "right",
+              "middle"
+            ],
+            "type": "string"
+          },
+          "id": {
+            "description": "see ui.read",
+            "type": "string"
+          },
+          "shift": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Puts the mouse over an element of a screen: hints appear.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "command",
+      "name": "ui.hover",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "description": "see ui.read",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "The screens of the game as text: what is visible now, each element with an id or a text, its place in pixels. Works without a window.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "query",
+      "name": "ui.read",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "description": "only this element",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Reads <pack>/ui again: change how the screens look while the game runs.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "command",
+      "name": "ui.reload",
       "owner": "engine",
       "params": {
         "additionalProperties": false,
@@ -6973,6 +7113,11 @@
           },
           "path": {
             "type": "string"
+          },
+          "ui": {
+            "default": false,
+            "description": "with the screens of the game",
+            "type": "boolean"
           },
           "view": {
             "enum": [

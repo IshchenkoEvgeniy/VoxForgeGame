@@ -109,9 +109,11 @@ bool GameModule::call_init(VfEngine& engine, Loaded& module, bool is_reload, std
     api::set_last_error("");
     engine.registration_open = true;
     engine.input.begin_registration();
+    engine.content.begin_registration();
     const VfResult r = module.api->init(&engine, api::engine_api(), is_reload);
     engine.registration_open = false;
     engine.input.end_registration();
+    engine.content.end_registration();
     if (r != VF_OK) {
         engine.systems.remove_owner(kOwnerGame, engine.world);
         engine.commands.remove_owner(kOwnerGame);
@@ -159,6 +161,12 @@ bool GameModule::reload(VfEngine& engine, std::string* error) {
     }
     m_current = next;
     ++m_reload_count;
+    if (std::string why; !load_content_tables(engine, &why)) { // the shape of a row may have changed
+        VF_ERROR("content", "{}", why);
+    }
+    if (std::string why; !engine.args.editor && !load_game_ui(engine, &why)) { // its resources may have moved
+        VF_ERROR("ui", "{}", why);
+    }
     VF_INFO("game", "game '{}' reloaded (#{}, {:.1f} ms)", m_name, m_reload_count,
             static_cast<double>(platform::now_ns() - t0) / 1e6);
     return true;

@@ -1,6 +1,7 @@
 #include "app/voxels.h"
 
 #include "app/engine.h"
+#include "blocks/block_voxels.h"
 #include "core/assert.h"
 #include "core/log.h"
 #include "platform/platform.h"
@@ -31,6 +32,17 @@ bool load_voxel_content(VfEngine& e, std::span<const std::string> packs) {
             VF_INFO("content", "{} content pack(s): {} voxel types, {} states, {} terrains, {} entity models",
                     packs.size(), e.voxels.registry.types().size(), e.voxels.registry.state_count(),
                     e.voxels.terrains.size(), e.entities.models.all().size());
+        }
+        // Every block is also a model: on the ground, in a hand, as an icon.
+        std::map<std::string, model::Image> images;
+        for (const world::VoxelType& t : e.voxels.registry.types()) {
+            std::string error;
+            if (t.default_state != 0 &&
+                !e.entities.models.add("block:" + t.name, blocks::block_voxels(t, e.voxels.blocks, &images),
+                                       &e.jobs, &error)) {
+                VF_ERROR("content", "{}", error);
+                return false;
+            }
         }
         return true;
     }

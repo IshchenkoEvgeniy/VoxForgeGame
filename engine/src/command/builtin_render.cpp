@@ -535,6 +535,30 @@ VfResult model_icons(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* e
     return VF_OK;
 }
 
+} // namespace
+
+bool viewcmd::render_icon(render::Renderer& r, model::Model& m, u32 side, std::vector<u8>* rgba,
+                          std::string* error) {
+    Look look;
+    look.transparent = true;
+    look.light.shadows = false; // a small picture: the shape must read, not the light
+    look.width = look.height = side;
+    look.samples = 3;
+    look.camera.ortho = true;
+    look.camera.set_view(OrbitCamera::View::ThreeQuarter, false);
+    // A key of its own every time: another model may have had it before.
+    render::Scene scene = scene_of(m, kIconDoc + 0x1000'0000u + static_cast<u32>(r.stats().frames), look);
+    const Moment rest = moment_of(m, nullptr, 0);
+    scene.instances = rest.instances;
+    std::vector<Vec3> points;
+    add_corners(m, rest, &points);
+    scene.camera = look.camera;
+    fit(&scene.camera, points, 1.0f, true);
+    return draw(r, scene, look, rgba, error);
+}
+
+namespace {
+
 // ---- model.check ----
 
 VfResult model_check(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* error) {

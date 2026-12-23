@@ -200,6 +200,7 @@ int main(void) {
     F(VfEngineApi, mode_define);
     F(VfEngineApi, action_register);
     F(VfEngineApi, input_read);
+    F(VfEngineApi, content_rows);
 
     S(VfSimTime);
     F(VfSimTime, tick);

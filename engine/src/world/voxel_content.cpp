@@ -602,6 +602,24 @@ class Loader {
 
 } // namespace
 
+bool read_content_folder(const std::string& folder, std::vector<ContentFile>* out, std::string* error) {
+    std::vector<std::string> names = platform::dir_list(folder);
+    std::sort(names.begin(), names.end());
+    for (const std::string& name : names) {
+        if (!name.ends_with(".toml")) {
+            continue;
+        }
+        ContentFile f;
+        f.path = folder + name;
+        if (!platform::file_read_all(f.path, &f.text, kMaxContentFile, error)) {
+            *error = std::format("{}: {}", f.path, *error);
+            return false;
+        }
+        out->push_back(std::move(f));
+    }
+    return true;
+}
+
 bool read_content_pack(std::string_view dir, ContentPack* out, std::string* error) {
     const std::string base(dir);
     ContentPack pack;
@@ -616,19 +634,8 @@ bool read_content_pack(std::string_view dir, ContentPack* out, std::string* erro
                                                                          {"/worldgen/", &pack.worldgen},
                                                                          {"/resources/", &pack.resources}};
     for (const auto& [folder, files] : folders) {
-        std::vector<std::string> names = platform::dir_list(base + folder);
-        std::sort(names.begin(), names.end());
-        for (const std::string& name : names) {
-            if (!name.ends_with(".toml")) {
-                continue;
-            }
-            ContentFile f;
-            f.path = base + folder + name;
-            if (!platform::file_read_all(f.path, &f.text, kMaxContentFile, error)) {
-                *error = std::format("{}: {}", f.path, *error);
-                return false;
-            }
-            files->push_back(std::move(f));
+        if (!read_content_folder(base + folder, files, error)) {
+            return false;
         }
     }
     for (const std::string& name : platform::dir_list(base + "/textures")) {

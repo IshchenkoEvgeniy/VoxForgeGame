@@ -15,6 +15,7 @@
 //!     /// How many times.
 //!     #[vf(default = 1)]
 //!     pub times: u32,
+//!     #[vf(registry = "items")]              // the text names a row there (content tables)
 //!     #[vf(renamed_from = "loud")]           // migration hint for saved/hot-reloaded data
 //!     pub shout: bool,
 //! }
@@ -36,6 +37,7 @@ struct Field {
     docs: Vec<String>,
     default: Option<String>,
     renamed_from: Option<String>,
+    registry: Option<String>,
 }
 
 #[derive(Default)]
@@ -45,6 +47,7 @@ struct Attrs {
     name: Option<String>,
     default: Option<String>,
     renamed_from: Option<String>,
+    registry: Option<String>,
 }
 
 fn expand(input: TokenStream) -> Result<String, String> {
@@ -145,8 +148,16 @@ fn parse_vf_args(group: &Group, attrs: &mut Attrs) -> Result<(), String> {
                 attrs.renamed_from =
                     Some(string_literal(&value).ok_or("#[vf(renamed_from = \"...\")] expects a string")?)
             }
+            "registry" => {
+                attrs.registry =
+                    Some(string_literal(&value).ok_or("#[vf(registry = \"...\")] expects a string")?)
+            }
             "default" => attrs.default = Some(value),
-            _ => return Err(format!("#[vf(...)]: unknown key `{key}` (known: name, default, renamed_from)")),
+            _ => {
+                return Err(format!(
+                    "#[vf(...)]: unknown key `{key}` (known: name, default, registry, renamed_from)"
+                ));
+            }
         }
     }
     Ok(())
@@ -192,6 +203,7 @@ fn parse_fields(struct_name: &str, body: &Group) -> Result<Vec<Field>, String> {
             docs: attrs.docs,
             default: attrs.default,
             renamed_from: attrs.renamed_from,
+            registry: attrs.registry,
         });
     }
     Ok(fields)
@@ -254,6 +266,10 @@ fn generate(name: &str, attrs: &Attrs, fields: &[Field]) -> String {
             Some(r) => format!("::vf::sys::VfStr::from_str(\"{r}\")"),
             None => "::vf::sys::VfStr::EMPTY".to_owned(),
         };
+        let registry = match &f.registry {
+            Some(r) => format!("::vf::sys::VfStr::from_str(\"{r}\")"),
+            None => "::vf::sys::VfStr::EMPTY".to_owned(),
+        };
         descs.push_str(&format!(
             "::vf::sys::VfFieldDesc {{
                 name: ::vf::sys::VfStr::from_str(\"{fname}\"),
@@ -262,7 +278,7 @@ fn generate(name: &str, attrs: &Attrs, fields: &[Field]) -> String {
                 array_len: <{ty} as ::vf::schema::FieldType>::LEN,
                 flags: 0,
                 doc: ::vf::sys::VfStr::from_str(\"{doc}\"),
-                registry_name: ::vf::sys::VfStr::EMPTY,
+                registry_name: {registry},
                 renamed_from: {renamed},
                 nested: ::core::ptr::null(),
                 default_value: {default_ptr},

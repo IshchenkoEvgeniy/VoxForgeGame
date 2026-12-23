@@ -2,9 +2,11 @@
 
 #include "app/args.h"
 #include "app/boxes.h"
+#include "app/content_tables.h"
 #include "app/entities.h"
 #include "app/events.h"
 #include "app/game_module.h"
+#include "app/game_ui.h"
 #include "app/input.h"
 #include "app/launcher.h"
 #include "app/plan_doc.h"
@@ -56,6 +58,7 @@ struct VfEngine {
     vf::LaunchArgs args;
     vf::SystemRegistry systems;
     vf::ResourceRegistry resources;
+    vf::ContentTables content; // rows of the game from its packs: items, recipes (docs/architecture/08)
     vf::EventRegistry events;
     vf::ecs::World world;
     vf::ecs::CommandBuffer command_buffer; // commands: direct mode (main thread, between ticks)
@@ -82,6 +85,7 @@ struct VfEngine {
     // --editor with a window: the editor interface (panels around the viewport, phase 3 E2).
     vf::editor::Editor* editor = nullptr;
     vf::editor::LauncherWindow* launcher_window = nullptr; // --launcher with a window
+    vf::UiRuntime ui;                                      // screens of the game (docs/architecture/10)
     vf::ViewState view; // camera and overlays of the model viewport (window and screenshots)
 
     vf::u64 tick = 0;

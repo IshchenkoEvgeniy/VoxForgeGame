@@ -641,6 +641,7 @@ void register_builtin_commands(VfEngine& e) {
     register_entity_commands(e);
     register_physics_commands(e);
     register_input_commands(e);
+    register_ui_commands(e);
     register_model_commands(e);
     register_modifier_commands(e);
     register_generate_commands(e);

@@ -115,6 +115,25 @@ when = { north = true }   # элемент показывается в зави�
   конвертеры. Импорт из Blockbench (`.bbmodel`, Java JSON) — команда `box.open`.
 - Модели сущностей и предметов: glTF (скелетные) и .vox (воксельные).
 
+### Таблицы игры (`items/`, `recipes/`…)
+
+✅ ADR-063. Игра объявляет вид контента и строку таблицы — обычную структуру со схемой; движок читает `<пак>/<вид>/*.toml`:
+```rust
+#[derive(Clone, Copy, vf::Schema)] #[repr(C)] #[vf(name = "mygame:item")]
+pub struct Item { pub name: StringId, #[vf(default = 64)] pub stack: u32, #[vf(registry = "voxel_types")] pub places: StringId }
+impl vf::Content for Item { const KIND: &'static str = "items"; }
+// init: app.content::<Item>()?;   система: ctx.content::<Item>()?.get(id)
+```
+```toml
+[stone]            # имя строки — "пак:stone"
+name = "Камень"
+places = "stone"   # без пака — из своего
+```
+- **Ссылки проверяются.** `registry` поля — `voxel_types`, `entity_models` или другой вид таблицы. Ошибка называет файл, строку и поле.
+- **Всё или ничего.** При ошибке остаются прежние таблицы. `resource.reload` перечитывает их на ходу. Порядок строк — по имени.
+- **Команды:** `content.list {kind}` — виды, имена и схема строки, `content.get {kind, name}` — строка.
+- Каждый блок ещё и **модель сущности** `block:<тип>`: 16 вокселей на сторону, вид как в мире. Её берут предмет на земле и иконка.
+
 ### Числа игры (`resources/`)
 
 ✅ ADR-058. `<пак>/resources/*.toml` задаёт значения ресурсов игры, чтобы скорость ходьбы была данными, а не кодом:

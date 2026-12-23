@@ -38,6 +38,8 @@
 | [`box.undo`](#boxundo) | command | engine | Undoes the last change of the box model. |
 | [`cmd.describe`](#cmddescribe) | query | engine | Full description of one command: doc, flags, cost and the JSON Schema of its params. |
 | [`cmd.list`](#cmdlist) | query | engine | Lists all commands and queries (engine and game) with one-line docs, sorted by name. |
+| [`content.get`](#contentget) | query | engine | One row of a table of the game, with defaults. |
+| [`content.list`](#contentlist) | query | engine | Tables of the game that content packs fill (<pack>/<kind>/*.toml): the kinds and how many rows each has; with kind the names of its rows and the schema of a row. |
 | [`ecs.components`](#ecscomponents) | query | engine | Lists component types (engine and game) with size, tag flag and live entity count; with schema=true also their JSON Schema. |
 | [`ecs.query`](#ecsquery) | query | engine | Finds entities that have all `with` and none of `without` components, sorted by id. Returns `total` and a page (offset/limit) with the values of `fields` (default: all components). |
 | [`engine.shutdown`](#engineshutdown) | control | engine | Stops the engine after the current request (clean shutdown, logs flushed). |
@@ -176,7 +178,7 @@
 | [`profiler.tick_stats`](#profilertick_stats) | query | engine | Wall-clock tick durations since the last reset (the last 4096 ticks at most): mean, p50, p99 and max in ms. reset=true starts a new window after reading. Profiling only: logic never sees wall time. |
 | [`resource.get`](#resourceget) | query | engine | Reads a resource as JSON; with schema=true also returns its JSON Schema. |
 | [`resource.list`](#resourcelist) | query | engine | Lists world resources (engine and game singletons). |
-| [`resource.reload`](#resourcereload) | command | engine | Reads resources/*.toml of the content packs again: tune numbers of the game while it runs. All or nothing; fields that the files do not name keep their values. |
+| [`resource.reload`](#resourcereload) | command | engine | Reads resources/*.toml and the tables of the game (content.list) again: tune numbers of the game while it runs. All or nothing; fields that the files do not name keep their values. |
 | [`resource.set`](#resourceset) | command | engine | Changes fields of a game resource (partial update, validated against its schema). Journaled. |
 | [`shape.list`](#shapelist) | query | engine | Shape templates of block families: stairs, fence, door, ... with their states, parameters (in 1/16 of a block) and tags. With `shape`: one of them, also its neighbour rules and material slots. |
 | [`shape.load`](#shapeload) | command | engine | Adds a shape template from a .vfshape.toml file, or replaces the one of the same name; open families that use it are rebuilt. |
@@ -187,6 +189,10 @@
 | [`sim.status`](#simstatus) | query | engine | Simulation state: tick, paused, speed, tick rate. |
 | [`sim.step`](#simstep) | control | engine | Pauses the simulation and runs exactly `ticks` ticks now; returns when they are done. |
 | [`systems.list`](#systemslist) | query | engine | Registered systems in execution order: phase, order, period, owner, component terms and declared resources. |
+| [`ui.click`](#uiclick) | command | engine | Clicks in the middle of an element of a screen, as with the mouse, and runs what it asks for. An error if it is not visible or something lies over it. |
+| [`ui.hover`](#uihover) | command | engine | Puts the mouse over an element of a screen: hints appear. |
+| [`ui.read`](#uiread) | query | engine | The screens of the game as text: what is visible now, each element with an id or a text, its place in pixels. Works without a window. |
+| [`ui.reload`](#uireload) | command | engine | Reads <pack>/ui again: change how the screens look while the game runs. |
 | [`view.ascii_slice`](#viewascii_slice) | query | engine | One layer of the world as text, a character per voxel: '.' air, ' ' not loaded, the legend explains the rest. Axis y (default) is the top view, z the front view, x the right view. Another channel shows its values. Default region: all loaded chunks. |
 | [`view.camera`](#viewcamera) | control | engine | Reads or moves the viewport camera (orbit camera, Blender-style; units are model voxels, Y up, the model faces +Z). view: front\|back\|right\|left\|top\|bottom\|three_quarter\|three_quarter_back sets the direction; frame=true fits the active model; target, yaw and pitch (degrees; yaw 0 looks at the front, pitch > 0 from above), distance and ortho set the rest. Returns the camera. The viewport fits each model once when it is first shown. |
 | [`view.clip`](#viewclip) | control | engine | Section view: shows only voxels inside a box (min, max: model voxels, inclusive) or one layer (axis x\|y\|z, default y, and layer), so the inside of a model can be seen and picked; off=true shows everything. Only the view changes, never the model. Without params returns the current clip. |
@@ -556,6 +562,27 @@ Lists all commands and queries (engine and game) with one-line docs, sorted by n
 |---|---|---|---|
 | `full` | boolean | `false` | also return flags and the params JSON Schema of each command |
 | `prefix` | string | — | only names starting with this, e.g. "sim." |
+
+## `content.get`
+
+One row of a table of the game, with defaults.
+
+Вид: query · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `kind` | string | **обязателен** | items |
+| `name` | string | **обязателен** | pack:name, see content.list |
+
+## `content.list`
+
+Tables of the game that content packs fill (<pack>/<kind>/*.toml): the kinds and how many rows each has; with kind the names of its rows and the schema of a row.
+
+Вид: query · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `kind` | string | — | items |
 
 ## `ecs.components`
 
@@ -2224,7 +2251,7 @@ Lists world resources (engine and game singletons).
 
 ## `resource.reload`
 
-Reads resources/*.toml of the content packs again: tune numbers of the game while it runs. All or nothing; fields that the files do not name keep their values.
+Reads resources/*.toml and the tables of the game (content.list) again: tune numbers of the game while it runs. All or nothing; fields that the files do not name keep their values.
 
 Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
 
@@ -2322,6 +2349,46 @@ Pauses the simulation and runs exactly `ticks` ticks now; returns when they are 
 Registered systems in execution order: phase, order, period, owner, component terms and declared resources.
 
 Вид: query · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+Без параметров.
+
+## `ui.click`
+
+Clicks in the middle of an element of a screen, as with the mouse, and runs what it asks for. An error if it is not visible or something lies over it.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `button` | "left" / "right" / "middle" | — |  |
+| `id` | string | **обязателен** | see ui.read |
+| `shift` | boolean | — |  |
+
+## `ui.hover`
+
+Puts the mouse over an element of a screen: hints appear.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `id` | string | **обязателен** | see ui.read |
+
+## `ui.read`
+
+The screens of the game as text: what is visible now, each element with an id or a text, its place in pixels. Works without a window.
+
+Вид: query · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `id` | string | — | only this element |
+
+## `ui.reload`
+
+Reads <pack>/ui again: change how the screens look while the game runs.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
 
 Без параметров.
 
@@ -2454,6 +2521,7 @@ Renders the active model (or the world after view.world show) offscreen (works h
 | `grid` | boolean | — |  |
 | `height` | integer 16..4096 | `512` |  |
 | `path` | string | **обязателен** |  |
+| `ui` | boolean | `false` | with the screens of the game |
 | `view` | "current" / "turntable4" / "front" / "back" / "right" / "left" / "top" / "bottom" / "three_quarter" / "three_quarter_back" | — |  |
 | `width` | integer 16..4096 | `512` |  |
 | `window` | boolean | `false` |  |

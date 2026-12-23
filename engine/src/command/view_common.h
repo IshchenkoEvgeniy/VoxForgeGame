@@ -4,11 +4,15 @@
 #include "render/lighting.h"
 
 #include <string>
+#include <vector>
 #include <yyjson.h>
 
 struct VfEngine;
 namespace vf::render {
 class Renderer;
+}
+namespace vf::model {
+struct Model;
 }
 
 namespace vf::viewcmd {
@@ -18,6 +22,8 @@ render::Renderer* get_renderer(VfEngine& e, std::string* error);
 // Parameters shading, sun [yaw, pitch] (degrees), shadows, glow; absent ones keep their values.
 bool get_lighting(yyjson_val* p, render::Lighting* light, std::string* error);
 const char* shading_name(render::Shading s);
+// A model as a square icon with a clear background (builtin_render.cpp).
+bool render_icon(render::Renderer& r, model::Model& m, u32 side, std::vector<u8>* rgba, std::string* error);
 
 } // namespace vf::viewcmd
 

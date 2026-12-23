@@ -1247,6 +1247,27 @@ void Renderer::record_scene(Frame& f, Scene& scene, VkImage color, VkImageView c
     m_stats.cpu_ms = static_cast<f64>(platform::now_ns() - t0) / 1e6;
 }
 
+void Renderer::record_overlay(Frame& f, const Overlay& overlay, VkImage color, VkImageView view,
+                              VkExtent2D extent) {
+    VkRenderingAttachmentInfo ca{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
+    ca.imageView = view;
+    ca.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    ca.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+    ca.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+    VkRenderingInfo ri{VK_STRUCTURE_TYPE_RENDERING_INFO};
+    ri.renderArea = {{0, 0}, extent};
+    ri.layerCount = 1;
+    ri.colorAttachmentCount = 1;
+    ri.pColorAttachments = &ca;
+    image_barrier(f.cmd, color, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                  VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+                  VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+                  VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
+    vkCmdBeginRendering(f.cmd, &ri);
+    overlay.record(f.cmd, overlay.user);
+    vkCmdEndRendering(f.cmd);
+}
+
 bool Renderer::frame(Scene& scene, const Overlay* overlay, std::vector<u8>* capture_rgba) {
     if (!m_gpu.ready() || !m_window) {
         return false;
@@ -1285,24 +1306,7 @@ bool Renderer::frame(Scene& scene, const Overlay* overlay, std::vector<u8>* capt
     }
     record_scene(f, scene, m_images[image], m_views[image], m_depth, m_extent, false);
     if (overlay && overlay->record) {
-        VkRenderingAttachmentInfo ca{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
-        ca.imageView = m_views[image];
-        ca.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-        ca.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
-        ca.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
-        VkRenderingInfo ri{VK_STRUCTURE_TYPE_RENDERING_INFO};
-        ri.renderArea = {{0, 0}, m_extent};
-        ri.layerCount = 1;
-        ri.colorAttachmentCount = 1;
-        ri.pColorAttachments = &ca;
-        image_barrier(f.cmd, m_images[image], VK_IMAGE_ASPECT_COLOR_BIT,
-                      VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-                      VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
-                      VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
-                      VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
-        vkCmdBeginRendering(f.cmd, &ri);
-        overlay->record(f.cmd, overlay->user);
-        vkCmdEndRendering(f.cmd);
+        record_overlay(f, *overlay, m_images[image], m_views[image], m_extent);
     }
     if (capture_rgba) {
         image_barrier(f.cmd, m_images[image], VK_IMAGE_ASPECT_COLOR_BIT,
@@ -1403,7 +1407,7 @@ void Renderer::read_rgba(usize bytes, std::vector<u8>* rgba, bool alpha) {
 }
 
 bool Renderer::render_offscreen(Scene& scene, u32 width, u32 height, std::vector<u8>* rgba,
-                                std::string* error) {
+                                std::string* error, const Overlay* overlay) {
     if (!m_gpu.ready()) {
         *error = "the GPU is not ready";
         return false;
@@ -1432,6 +1436,9 @@ bool Renderer::render_offscreen(Scene& scene, u32 width, u32 height, std::vector
     }
     Frame& f = begin_slot();
     record_scene(f, scene, m_off_color.image, m_off_color.view, m_off_depth, extent, true);
+    if (overlay && overlay->record) {
+        record_overlay(f, *overlay, m_off_color.image, m_off_color.view, extent);
+    }
     image_barrier(f.cmd, m_off_color.image, VK_IMAGE_ASPECT_COLOR_BIT,
                   VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
                   VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,

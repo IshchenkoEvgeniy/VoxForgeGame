@@ -1192,6 +1192,7 @@ void Editor::about_window() {
     ImGui::BulletText("Dear ImGui %s (MIT)", IMGUI_VERSION);
     ImGui::BulletText("SDL 3 (zlib), Vulkan-Headers, volk, VMA, vk-bootstrap (MIT / Apache-2.0)");
     ImGui::BulletText("flecs, yyjson, toml++, zstd, stb (MIT / BSD / public domain)");
+    ImGui::BulletText("RmlUi (MIT), FreeType (FreeType License)");
     ImGui::BulletText("Noto Sans (SIL Open Font License 1.1)");
     ImGui::End();
 }

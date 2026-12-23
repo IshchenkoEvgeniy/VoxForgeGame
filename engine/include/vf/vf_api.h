@@ -20,7 +20,7 @@
 #include <stdint.h>
 
 #define VF_ABI_MAJOR 0u
-#define VF_ABI_MINOR 10u
+#define VF_ABI_MINOR 11u
 
 #if defined(_WIN32)
 #define VF_DLL_EXPORT __declspec(dllexport)
@@ -137,7 +137,7 @@ typedef struct VfFieldDesc {
     uint32_t array_len; /* 1 for scalars, N for fixed arrays                        */
     uint32_t flags;
     VfStr doc;
-    VfStr registry_name;       /* for VF_FIELD_REGISTRY_ID, e.g. "items"                   */
+    VfStr registry_name;       /* v0.11: a string that names a row there, see content_rows */
     VfStr renamed_from;        /* optional previous name, for migration                    */
     const VfTypeDesc* nested;  /* for VF_FIELD_STRUCT                                      */
     const void* default_value; /* optional pointer to array_len elements; NULL = zero      */
@@ -719,6 +719,15 @@ typedef struct VfEngineApi {
     VfResult (*action_register)(VfEngine* e, const VfActionDesc* desc);
     /* Every action as it is in this tick, valid until the call returns. */
     VfResult (*input_read)(VfSystemCtx* ctx, const VfActionState** out_actions, uint32_t* out_count);
+
+    /* --- v0.11: tables of the game ---
+     * content_schema_register (inside init) declares a kind: the engine reads <pack>/<kind>/ (toml files), a
+     * table [name] per row, after init and on resource.reload. A string field with registry_name must name a
+     * row of that kind, or of "voxel_types", "entity_models"; "name" alone means the same pack.
+     * content_rows: all rows, sorted by name ("pack:name"), one after another. Valid until the call of
+     * the system or command returns; rows never change during a tick. */
+    VfResult (*content_rows)(VfEngine* e, VfStr kind, uint32_t expected_size, const void** out_rows,
+                             const VfStringId** out_names, uint32_t* out_count);
 } VfEngineApi;
 
 /* ===================================================================================== */

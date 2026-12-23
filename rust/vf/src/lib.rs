@@ -23,6 +23,7 @@
 extern crate self as vf; // the derive macros name this crate
 
 pub mod command;
+pub mod content;
 pub mod ecs;
 mod engine;
 pub mod entity;
@@ -39,6 +40,7 @@ mod system;
 pub mod voxel;
 
 pub use command::{CmdCtx, Command, CommandKind, JsonOut};
+pub use content::{Content, Rows};
 pub use ecs::{Bundle, Component, Entity};
 pub use entity::{
     Anim, Attach, Awake, Body, ClipEvent, Look, ModelRef, NearHit, NearQuery, Persistent, RAY_BLOCKS,

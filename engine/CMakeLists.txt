@@ -53,6 +53,7 @@ add_library(vfengine_lib STATIC
     src/blocks/family.cpp
     src/blocks/rules.cpp
     src/blocks/world_blocks.cpp
+    src/blocks/block_voxels.cpp
     src/blocks/bench.cpp
     src/blocks/box_model.cpp
     src/plan/plan.cpp
@@ -67,6 +68,8 @@ add_library(vfengine_lib STATIC
     src/render/entity_meshes.cpp
     src/render/world_textures.cpp
     src/ui/ui.cpp
+    src/ui/game_ui.cpp
+    src/ui/game_ui_render.cpp
     src/ui/i18n.cpp
     src/app/args.cpp
     src/app/engine.cpp
@@ -83,6 +86,9 @@ add_library(vfengine_lib STATIC
     src/physics/body.cpp
     src/app/input.cpp
     src/app/content_resources.cpp
+    src/app/content_tables.cpp
+    src/app/game_ui.cpp
+    src/command/builtin_ui.cpp
     src/app/physics.cpp
     src/command/builtin_physics.cpp
     src/command/builtin_input.cpp
@@ -136,8 +142,8 @@ target_include_directories(vfengine_lib
            ${CMAKE_CURRENT_SOURCE_DIR}/src
 )
 target_compile_definitions(vfengine_lib PUBLIC VF_ENGINE_BUILD WIN32_LEAN_AND_MEAN NOMINMAX)
-target_link_libraries(vfengine_lib PUBLIC SDL3::SDL3-static Tracy::TracyClient yyjson vf_flecs vf_zstd vf_tomlpp vf_vulkan vf_stb vf_cgltf vf_imgui)
-vf_add_shaders(vfengine_lib DIR ${CMAKE_CURRENT_SOURCE_DIR}/shaders SOURCES background.slang model.slang world.slang entity.slang grid.slang reference.slang glow.slang blur.slang imgui.slang)
+target_link_libraries(vfengine_lib PUBLIC SDL3::SDL3-static Tracy::TracyClient yyjson vf_flecs vf_zstd vf_tomlpp vf_vulkan vf_stb vf_cgltf vf_imgui vf_rmlui)
+vf_add_shaders(vfengine_lib DIR ${CMAKE_CURRENT_SOURCE_DIR}/shaders SOURCES background.slang model.slang world.slang entity.slang grid.slang reference.slang glow.slang blur.slang imgui.slang ui.slang)
 vf_embed_binary(vfengine_lib NAME noto_sans FILE ${VF_FONT_NOTO_SANS} NAMESPACE vf::fonts)
 # Shape templates of block families (src/blocks/presets.cpp).
 set(VF_SHAPE_DIR ${PROJECT_SOURCE_DIR}/assets/editor/presets/shapes)
@@ -157,7 +163,7 @@ add_executable(vf_engine_tests tests/engine_tests.cpp tests/ecs_tests.cpp tests/
     tests/ui_tests.cpp tests/world_tests.cpp tests/world_edit_tests.cpp tests/world_view_tests.cpp tests/world_save_tests.cpp
     tests/worldgen_tests.cpp tests/modifier_tests.cpp tests/generate_tests.cpp tests/mesh_file_tests.cpp tests/rig_tests.cpp tests/render_tests.cpp tests/blocks_tests.cpp
     tests/box_tests.cpp tests/plan_tests.cpp tests/launcher_tests.cpp tests/entity_tests.cpp
-    tests/physics_tests.cpp)
+    tests/physics_tests.cpp tests/game_ui_tests.cpp)
 target_link_libraries(vf_engine_tests PRIVATE vfengine_lib)
 vf_set_compile_options(vf_engine_tests)
 

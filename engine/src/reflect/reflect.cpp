@@ -489,6 +489,7 @@ VfResult type_from_desc(const VfTypeDesc& desc, TypeInfo* out, std::string* erro
         f.name = std::string(to_view(fd.name));
         f.doc = std::string(to_view(fd.doc));
         f.renamed_from = std::string(to_view(fd.renamed_from));
+        f.registry = std::string(to_view(fd.registry_name));
         f.type = fd.type;
         f.offset = fd.offset;
         f.array_len = fd.array_len == 0 ? 1 : fd.array_len;

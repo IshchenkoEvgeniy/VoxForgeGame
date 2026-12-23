@@ -20,7 +20,8 @@ struct FieldInfo {
     std::string name;
     std::string doc;
     std::string renamed_from;
-    u32 type = 0; // VF_FIELD_*
+    std::string registry; // the text names a row of this registry (content tables check it)
+    u32 type = 0;         // VF_FIELD_*
     u32 offset = 0;
     u32 array_len = 1;
     u32 elem_size = 0;

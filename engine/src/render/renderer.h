@@ -120,7 +120,8 @@ class Renderer {
     // width() x height(), top row first; the call then waits for the GPU.
     bool frame(Scene& scene, const Overlay* overlay = nullptr, std::vector<u8>* capture_rgba = nullptr);
     // Renders the scene into a width × height image and reads it back as RGBA8 (sRGB), top row first.
-    bool render_offscreen(Scene& scene, u32 width, u32 height, std::vector<u8>* rgba, std::string* error);
+    bool render_offscreen(Scene& scene, u32 width, u32 height, std::vector<u8>* rgba, std::string* error,
+                          const Overlay* overlay = nullptr);
     // The window changed size: the swapchain is rebuilt before the next frame.
     void resized() { m_swapchain_dirty = true; }
 
@@ -182,6 +183,7 @@ class Renderer {
                     bool ghosts = false);
     void record_shadow(VkCommandBuffer cmd, const ModelPass& pass, const Scene& scene);
     void record_glow(VkCommandBuffer cmd, const ModelPass& pass, const Scene& scene, VkExtent2D size);
+    void record_overlay(Frame& f, const Overlay& overlay, VkImage color, VkImageView view, VkExtent2D extent);
     void record_scene(Frame& f, Scene& scene, VkImage color, VkImageView color_view, const Image& depth,
                       VkExtent2D extent, bool offscreen);
 
