@@ -728,6 +728,15 @@ std::vector<Case> cases() {
                  vf::worldgen::generate_chunk(*t, 1, b.e.voxels.channels, {i % 16, i / 128, i / 16 % 8});
              b.changes += c->channel(vf::world::kBlocks) != nullptr;
          }},
+        {"world.generate_forest", "one chunk with biomes, trees and flowers; one thread", 2.0,
+         [](Bench& b) { bench_world(b); }, [](Bench& b, u64) { return b.changes > 0; },
+         [](Bench& b) {
+             const int i = static_cast<int>(b.iteration % 256);
+             const vf::worldgen::Terrain* t = b.e.voxels.find_terrain("core:woods");
+             const auto c =
+                 vf::worldgen::generate_chunk(*t, 1, b.e.voxels.channels, {i % 16, i / 128 - 1, i / 16 % 8});
+             b.changes += c->channel(vf::world::kBlocks) != nullptr;
+         }},
         {"world.generate_mountains", "one chunk of a recipe with mountains, peaks and cliffs; one thread",
          2.0, [](Bench& b) { bench_world(b); }, [](Bench& b, u64) { return b.changes > 0; },
          [](Bench& b) {

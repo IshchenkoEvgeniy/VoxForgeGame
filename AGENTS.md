@@ -66,7 +66,7 @@ ECS (фаза 2): `ecs.components`, `ecs.query`, `entity.inspect/spawn/set/remov
 `systems.list`, события `events.list/read/send`.
 Воксельный мир (фаза 4): паки типов — `vfhost --content <папка>` (можно несколько раз); `world.create_chunks` (без
 загруженных чанков правки невозможны), `world.fill_box/set_voxels`, `world.get_voxels/find_voxels/raycast/stats/voxel_types`,
-`view.ascii_slice`; сохранения вокселей (без сущностей и ресурсов) — `world.save/load/save_status`; область — `box: [[min],[max]]`, max не включается. Рельеф из паков (`worldgen/*.toml`): `world.terrains`, `world.create {terrain, seed}`, `world.generate {box}`;
+`view.ascii_slice`; сохранения вокселей (без сущностей и ресурсов) — `world.save/load/save_status`; область — `box: [[min],[max]]`, max не включается. Рельеф из паков (`worldgen/*.toml`): `world.terrains`, `world.create {terrain, seed}`, биомы и деревья — там же и в `structures/*.toml` (ADR-066), `world.biome {pos, find}`, `world.generate {box}`;
 стриминг: `world.interest.set/remove` ({entity} — за сущностью, край мира в тумане), `world.stream_status`. Из Rust: `ctx.voxels()`, `ctx.voxels_mut()`,
 `app.channel`, `app.on_voxel_change`.
 Модели (фаза 3, E0): `model.new/list/close`, `model.palette.*`, `model.part.*`, правка

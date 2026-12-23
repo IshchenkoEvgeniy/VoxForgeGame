@@ -23,3 +23,22 @@ peaks = { from = 120, surface = [{ state = "core:lamp", depth = 2 }] }
 cliffs = { state = "core:granite", slope = 130 }
 caves = { scale = 64, width = 6 }
 veins = [{ state = "core:basalt", radius = [2, 5], per_chunk = 2, y = [-1024, 60] }]
+
+[woods] # biomes with trees and flowers
+rock = "core:granite"
+height = { base = 0, amplitude = 24, scale = 128, octaves = 3 }
+surface = [{ state = "core:basalt", depth = 2 }]
+caves = { scale = 48, width = 8 }
+climate = { scale = 200 }
+grid = 6
+[[woods.biomes]]
+name = "wood"
+climate = [-20, 0]
+plants = [{ structures = ["core:tree"], chance = 600 }]
+cover = [{ state = "core:lamp[lit=true]", chance = 100 }]
+[[woods.biomes]]
+name = "waste"
+climate = [20, 0]
+surface = [{ state = "core:granite", depth = 1 }]
+patches = [{ state = "core:lamp[level=3]", scale = 16, from = 30 }]
+cover = [{ state = "core:lamp[level=1]", top = "core:lamp[level=2]", chance = 100, clumps = 12 }]

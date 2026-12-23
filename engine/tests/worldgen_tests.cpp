@@ -25,7 +25,7 @@ struct Content {
     std::vector<std::string> errors;
     bool ok = false;
 
-    explicit Content(const char* worldgen_text = nullptr) {
+    explicit Content(const char* worldgen_text = nullptr, const char* structures_text = nullptr) {
         ContentPack pack;
         std::string error;
         if (!read_content_pack("engine/tests/content/core", &pack, &error)) {
@@ -34,6 +34,9 @@ struct Content {
         }
         if (worldgen_text) {
             pack.worldgen = {{"w.toml", worldgen_text}};
+        }
+        if (structures_text) {
+            pack.structures = {{"s.toml", structures_text}};
         }
         const ContentPack packs[] = {std::move(pack)};
         ok =
@@ -72,7 +75,7 @@ void test_noise(vf::test::Runner& t) {
 
 void test_recipes(vf::test::Runner& t) {
     const Content good;
-    VF_CHECK(t, good.ok && good.terrains.size() == 3 && good.terrains[1].name == "core:flat");
+    VF_CHECK(t, good.ok && good.terrains.size() == 4 && good.terrains[1].name == "core:flat");
     VF_CHECK(t, good.get("core:hills").fingerprint != good.get("core:flat").fingerprint);
 
     const Content bad(R"([a]
@@ -262,6 +265,111 @@ u64 loaded_hash(const VoxelWorld& w) {
     return h;
 }
 
+void test_biomes(vf::test::Runner& t) {
+    const Content c;
+    VF_CHECK(t, c.ok);
+    if (!c.ok) {
+        return;
+    }
+    const Terrain& land = c.get("core:woods");
+    const ChannelRegistry channels;
+    std::string error;
+    const auto state = [&](const char* name) {
+        VoxelState s = 0;
+        VF_CHECK(t, c.registry.find_state(name, &s, &error));
+        return s;
+    };
+    const VoxelState log = state("core:log"), grass = state("core:lamp[lit=true]"),
+                     patch = state("core:lamp[level=3]"), reed = state("core:lamp[level=1]"),
+                     reed_top = state("core:lamp[level=2]");
+    VoxelWorld a(channels), b(channels);
+    constexpr i32 kSide = 8;
+    bool ok = true;
+    for (i32 i = 0; i < kSide * kSide * 4; ++i) {
+        const auto at = [](i32 k) {
+            return IVec3{k % kSide - 4, k / (kSide * kSide) - 2, k / kSide % kSide - 4};
+        };
+        ok = ok && a.insert_chunk(generate_chunk(land, 5, channels, at(i)));
+        ok = ok && b.insert_chunk(generate_chunk(land, 5, channels, at(kSide * kSide * 4 - 1 - i)));
+    }
+    VF_CHECK(t, ok && a.hash() == b.hash());
+    const auto get = [&](i32 x, i32 y, i32 z) {
+        u32 v = 0;
+        (void)a.get({x, y, z}, kBlocks, &v);
+        return v;
+    };
+    u32 trees = 0, broken = 0, across = 0, flowers = 0, patches = 0, reeds = 0, wrong = 0, seen[2] = {};
+    for (i32 z = -120; z < 120; ++z) {
+        for (i32 x = -120; x < 120; ++x) {
+            const i32 h = terrain_height(land, 5, x, z), id = biome_at(land, 5, x, z);
+            const u32 v = get(x, h, z), ground = get(x, h - 1, z);
+            ++seen[id];
+            patches += ground == patch;
+            wrong += ground == patch && id != 1;
+            flowers += v == grass;
+            wrong += v == grass && (id != 0 || ground == kAir);
+            reeds += v == reed;
+            wrong += (v == reed) != (get(x, h + 1, z) == reed_top) || (v == reed && id != 1);
+            // On a slope a trunk stands in the ground by up to three voxels.
+            i32 y = h;
+            if (v != log || ground == log) {
+                continue;
+            }
+            ++trees;
+            while (get(x, y + 1, z) == log) {
+                ++y;
+            }
+            across += (x - 3) >> 5 != (x + 3) >> 5 || h >> 5 != (y + 1) >> 5;
+            for (i32 dx = -3; dx <= 3; ++dx) {
+                // Another trunk or the hill may stand there, air may not.
+                broken += get(x + dx, y + 1, z) == kAir;
+            }
+            wrong += id != 0;
+        }
+    }
+    VF_CHECK(t, trees > 200 && across > 20 && broken == 0);
+    VF_CHECK(t, flowers > 100 && reeds > 50 && patches > 100 && wrong == 0);
+    VF_CHECK(t, seen[0] > 5000 && seen[1] > 5000);
+
+    // Another tree is another land: a save must notice.
+    const Content other(nullptr, "[tree]\nblocks = { \"core:log\" = [0, 0, 0, 1] }\n");
+    VF_CHECK(t, other.ok && other.get("core:woods").fingerprint != land.fingerprint);
+    // Lands may share biomes.
+    const Content shared(R"([a]
+rock = "core:granite"
+height = { base = 1 }
+biomes = "core:b"
+[b]
+rock = "core:granite"
+height = { base = 1 }
+[[b.biomes]]
+name = "wood"
+climate = [0, 0]
+plants = [{ structures = ["core:tree"], chance = 5 }]
+[c]
+rock = "core:granite"
+height = { base = 1 }
+biomes = "core:b"
+)");
+    VF_CHECK(t, shared.ok && shared.get("core:a").biomes.size() == 1 &&
+                    shared.get("core:c").structures.size() == 1);
+    const Content nobody("[a]\nrock = \"core:granite\"\nheight = { base = 1 }\nbiomes = \"core:x\"\n");
+    VF_CHECK(t, !nobody.ok && has_error(nobody, "w.toml:4: 'biomes' names no terrain with its own biomes"));
+
+    const Content bad(R"([a]
+rock = "core:granite"
+height = { base = 1 }
+[[a.biomes]]
+name = "x"
+climate = [0, 300]
+plants = [{ structures = ["core:bush"], chance = 5 }]
+)",
+                      "[tree]\nblocks = { \"core:log\" = [30, 0, 0, 1], \"core:nothing\" = [0, 0, 0, 1] }\n");
+    VF_CHECK(t, !bad.ok && has_error(bad, "s.toml:2: 'core:log' expects [x, y, z, length") &&
+                    has_error(bad, "core:nothing") && has_error(bad, "'climate' expects") &&
+                    has_error(bad, "unknown structure 'core:bush'"));
+}
+
 void test_streaming_threads(vf::test::Runner& t) {
     const Content c;
     std::vector<u64> expected;
@@ -392,6 +500,8 @@ void run_worldgen_tests(vf::test::Runner& t) {
     test_terrain(t);
     t.begin("worldgen: mountains");
     test_mountains(t);
+    t.begin("worldgen: biomes and structures");
+    test_biomes(t);
     t.begin("worldgen: streaming threads");
     test_streaming_threads(t);
     t.begin("worldgen: streaming");

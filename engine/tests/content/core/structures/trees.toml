@@ -1,0 +1,4 @@
+# A trunk of five and a crown 7 wide, for the engine tests.
+[[tree]]
+blocks = { "core:log" = [0, 0, 0, 1,  0, 1, 0, 1,  0, 2, 0, 1,  0, 3, 0, 1,  0, 4, 0, 1] }
+soft = { "core:lamp" = [-3, 5, 0, 7,  -1, 4, 0, 3,  0, 5, -1, 1,  0, 5, 1, 1] }

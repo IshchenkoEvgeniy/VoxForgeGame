@@ -7249,6 +7249,36 @@
     },
     {
       "cost": "cheap",
+      "doc": "The biome at 'pos' (y does not matter) and the height of the ground there; with 'find': of the nearest place with that biome. Nothing has to be loaded.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "query",
+      "name": "world.biome",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "find": {
+            "type": "string"
+          },
+          "pos": {
+            "items": {
+              "type": "integer"
+            },
+            "maxItems": 3,
+            "minItems": 3,
+            "type": "array"
+          }
+        },
+        "required": [
+          "pos"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
       "doc": "Replaces the voxel world by a new one: empty, filled on demand by a terrain (world.generate, world.interest.set). Without 'terrain' nothing is generated. Unsaved voxels are lost.",
       "flags": [
         "ai_exposed",

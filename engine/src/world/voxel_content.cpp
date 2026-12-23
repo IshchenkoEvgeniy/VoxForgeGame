@@ -632,6 +632,7 @@ bool read_content_pack(std::string_view dir, ContentPack* out, std::string* erro
     const std::pair<const char*, std::vector<ContentFile>*> folders[] = {{"/voxels/", &pack.voxels},
                                                                          {"/models/", &pack.models},
                                                                          {"/worldgen/", &pack.worldgen},
+                                                                         {"/structures/", &pack.structures},
                                                                          {"/resources/", &pack.resources}};
     for (const auto& [folder, files] : folders) {
         if (!read_content_folder(base + folder, files, error)) {

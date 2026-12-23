@@ -10,8 +10,8 @@ L3. Зависит от `core/`, `voxel/`, `world/` и `jobs/`. К тику, к�
 
 ## API
 - шум — `core/noise.h`: `noise2`, `noise3`, `fractal2` — целочисленный градиентный шум, `hash3`.
-- `terrain.h`: `Terrain`, `load_terrains` (`<пак>/worldgen/*.toml`), `generate_chunk`,
-  `terrain_height`.
+- `terrain.h`: `Terrain`, `load_terrains` (`<пак>/worldgen/*.toml`, структуры — `<пак>/structures/*.toml`), `generate_chunk`,
+  `terrain_height`, `biome_at`.
 - `streamer.h`: `Streamer` — источники интереса, `tick`, `load_box`.
 
 ## Инварианты
@@ -24,11 +24,13 @@ L3. Зависит от `core/`, `voxel/`, `world/` и `jobs/`. К тику, к�
 4. Работа за тик ограничена константами `k...PerTick`, число нужных чанков — `kMaxWanted`.
 5. Изменённый чанк не выбрасывается, а откладывается (`VoxelWorld::park_chunk`).
 6. Задачи не читают реестр каналов движка: его может менять hot reload.
+7. Структуры чанк перебирает по абсолютным клеткам: сначала `blocks` всех, потом `soft` всех. Другой порядок даст разные деревья по две
+   стороны границы. Проверку пещеры под корнем (`in_cave`) меняйте вместе с `caves`.
 
 ## Горячие пути
 | Функция | Частота | Бенчмарк |
 |---|---|---|
-| `generate_chunk` | фон, до 32 чанков за тик | `world.generate_chunk`, `world.generate_mountains` |
+| `generate_chunk` | фон, до 32 чанков за тик | `world.generate_chunk`, `world.generate_mountains`, `world.generate_forest` |
 | `Streamer::tick` | каждый тик, главный поток | `world.stream_idle`, `world.stream_move` |
 
 ## Потоки и владение данными
@@ -40,4 +42,4 @@ L3. Зависит от `core/`, `voxel/`, `world/` и `jobs/`. К тику, к�
 Rust-игры пока не поддерживаются.
 
 ## Ссылки
-Главы 04 и 06, ADR-040, ADR-043, ADR-062.
+Главы 04 и 06, ADR-040, ADR-043, ADR-062, ADR-066.

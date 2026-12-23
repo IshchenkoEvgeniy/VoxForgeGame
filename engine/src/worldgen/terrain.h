@@ -4,6 +4,7 @@
 #include "world/voxel_content.h"
 #include "world/voxel_world.h"
 
+#include <array>
 #include <memory>
 #include <span>
 #include <string>
@@ -18,6 +19,20 @@ namespace vf::worldgen {
 
 // Part of the fingerprint: raise it when the same recipe starts to give other terrain.
 constexpr u32 kTerrainVersion = 1;
+
+// Voxels around the spot they stand on (y = 0 is the first open voxel above the ground): a tree, a boulder.
+struct Structure {
+    struct Run { // `length` voxels along X
+        i8 x, y, z;
+        u8 length;
+        world::VoxelState state;
+    };
+    std::vector<Run> blocks; // fill open voxels
+    std::vector<Run> soft;   // then these, where nothing stands: leaves never cut a neighbour's trunk
+    i32 foot = 1;            // the ground this far from the middle must be about level
+};
+// Structures reach at most this far to the sides and below, so a chunk asks only a narrow strip around it.
+constexpr i32 kStructureReach = 16, kStructureHeight = 64;
 
 struct Terrain {
     std::string name; // "core:hills"
@@ -48,6 +63,36 @@ struct Terrain {
     i32 cave_scale = 0;  // 0: no caves
     i32 cave_width = 0;  // 16.16
     std::vector<Vein> veins;
+    struct Patch { // instead of the top layer where a noise is above `from` (16.16)
+        world::VoxelState state;
+        i32 scale, from;
+    };
+    struct Plant { // one of structures[first, first + count)
+        u32 first, count;
+        u32 chance; // of 1000 cells of the grid
+    };
+    struct Cover { // a voxel on the ground
+        world::VoxelState state;
+        world::VoxelState top; // above it; air: nothing
+        u32 chance;            // of 1000 columns
+        i32 clumps;            // 0: anywhere, otherwise only in spots of about this size
+    };
+    // What the land looks like in a climate. Of the biomes whose heights fit, the one with the nearest
+    // climate is taken; where none fits, the surface of the terrain stays.
+    struct Biome {
+        std::string name;
+        i32 temperature = 0, moisture = 0; // 16.16, like the noise
+        i32 min_y = 0, max_y = 0;          // of the ground, max exclusive
+        std::vector<Layer> surface;
+        world::VoxelState cliff = world::kAir; // air: that of the terrain
+        std::vector<Patch> patches;            // the first that fits
+        std::vector<Plant> plants;
+        std::vector<Cover> cover;
+    };
+    std::vector<Biome> biomes;
+    i32 climate_scale = 512;
+    i32 grid = 6; // at most one structure starts in a cell of this many voxels
+    std::vector<Structure> structures;
     u64 fingerprint = 0; // of the recipe with state names: tells whether a save fits
 };
 
@@ -59,6 +104,9 @@ struct Terrain {
 // Height of the ground: the first open voxel above it.
 // It may rise above base + amplitude only by mountain_amplitude.
 i32 terrain_height(const Terrain& t, u64 seed, i32 x, i32 z);
+
+// Index into t.biomes, -1: none.
+i32 biome_at(const Terrain& t, u64 seed, i32 x, i32 z);
 
 // Thread-safe. The chunk is not marked as unsaved: it can always be made again.
 std::unique_ptr<world::Chunk> generate_chunk(const Terrain& t, u64 seed,

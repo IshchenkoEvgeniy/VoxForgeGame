@@ -13,7 +13,7 @@
 namespace vf {
 namespace {
 
-constexpr std::string_view kEngineFolders[] = {"voxels",   "models",    "textures", "worldgen",
+constexpr std::string_view kEngineFolders[] = {"voxels",   "models",    "textures", "worldgen", "structures",
                                                "entities", "resources", "families", "ui"};
 
 struct Row {

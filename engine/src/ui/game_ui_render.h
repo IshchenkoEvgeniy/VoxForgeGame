@@ -33,7 +33,7 @@ class UiRenderer final : public Rml::RenderInterface {
     void SetScissorRegion(Rml::Rectanglei region) override { m_region = region; }
     void SetTransform(const Rml::Matrix4f* transform) override;
 
-    static constexpr u32 kIconSide = 96; // of pictures that the host makes
+    static constexpr u32 kIconSide = 96;      // of pictures that the host makes
     static constexpr u32 kPortraitSide = 288; // of a model that wears something, shown larger
 
   private:
