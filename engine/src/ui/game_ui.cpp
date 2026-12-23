@@ -219,6 +219,17 @@ struct GameUi::Impl {
     std::vector<UiCommand> commands;
     Rml::Vector2f mouse;
     bool inside = false, moved = false; // the mouse: over the screens, to be told again
+    bool held[3] = {};
+
+    // run_held(button, 'game.do', ...): only while that button is down, for things drawn over with the mouse.
+    void run_held(const Rml::VariantList& a) {
+        const int button = a.empty() ? -1 : a[0].Get<int>(-1);
+        if (button < 0 || button > 2) {
+            VF_WARN("ui", "run_held() takes a button, 0..2, and then what run() takes");
+        } else if (held[button]) {
+            run(Rml::VariantList(a.begin() + 1, a.end()));
+        }
+    }
 
     void run(const Rml::VariantList& a) {
         if (a.empty() || a.size() % 2 == 0) {
@@ -350,9 +361,22 @@ bool GameUi::bind(const reflect::TypeInfo& type, const void* data, std::string* 
     }
     c.BindEventCallback("run",
                         [this](Rml::DataModelHandle, Rml::Event&, const Rml::VariantList& a) { m->run(a); });
+    c.BindEventCallback(
+        "run_held", [this](Rml::DataModelHandle, Rml::Event&, const Rml::VariantList& a) { m->run_held(a); });
     const u8* bytes = static_cast<const u8*>(data);
     m->models.push_back({&type, bytes, std::vector<u8>(bytes, bytes + type.size), c.GetModelHandle()});
     return true;
+}
+
+bool GameUi::add_font(const std::string& path, std::string* error) {
+    std::vector<std::string> complaints;
+    m->system.complaints = &complaints;
+    const bool ok = Rml::LoadFontFace(path);
+    m->system.complaints = nullptr;
+    if (!ok) {
+        *error = std::format("{}: {}", path, complaints.empty() ? "is no font" : complaints.front());
+    }
+    return ok;
 }
 
 bool GameUi::open(std::string_view name, const std::string& path, std::string* error) {
@@ -442,6 +466,7 @@ void GameUi::input(const UiInput& in) {
         if (!in.held[i]) {
             m->context->ProcessMouseButtonUp(i, keys); // no event if it was not down
         }
+        m->held[i] = in.held[i];
     }
     if (in.wheel != 0) {
         m->context->ProcessMouseWheel(-in.wheel, keys);
@@ -450,6 +475,7 @@ void GameUi::input(const UiInput& in) {
 
 void GameUi::leave() {
     m->inside = false;
+    std::ranges::fill(m->held, false);
     m->context->ProcessMouseLeave();
 }
 

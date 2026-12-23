@@ -17,6 +17,7 @@ struct Push {
     float2 offset;
     float2 screen; // pixels
     uint2 size;    // of the picture
+    uint sharp;    // 1: texels stay squares at any size, only their edges are smoothed
 };
 [[vk::push_constant]] Push push;
 
@@ -50,7 +51,12 @@ float4 texel(int2 at) {
 float4 fs_main(VsOut i) : SV_Target {
     float4 c = i.color;
     if (push.size.x != 0) {
-        float2 at = i.uv * float2(push.size) - 0.5;
+        float2 at = i.uv * float2(push.size);
+        if (push.sharp != 0) {
+            float2 edge = floor(at + 0.5);
+            at = edge + clamp((at - edge) / clamp(fwidth(at), 1e-4, 1.0), -0.5, 0.5);
+        }
+        at -= 0.5;
         int2 base = int2(floor(at));
         float2 f = at - floor(at);
         c *= lerp(lerp(texel(base), texel(base + int2(1, 0)), f.x),

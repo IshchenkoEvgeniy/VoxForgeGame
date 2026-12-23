@@ -8,6 +8,7 @@
 #include "platform/platform.h"
 
 #include <algorithm>
+#include <charconv>
 #include <format>
 #include <toml++/toml.hpp>
 #include <yyjson.h>
@@ -15,18 +16,56 @@
 namespace vf {
 namespace {
 
+// "hair/long,beard/full;skin=e0b090,coat=553322": what a core:variant says, written down.
+void dress(const entity::EntityModel& m, std::string_view text, model::Model* copy) {
+    const usize half = text.find(';');
+    const auto each = [](std::string_view list, auto&& use) {
+        while (!list.empty()) {
+            const usize end = std::min(list.find(','), list.size());
+            use(list.substr(0, end));
+            list.remove_prefix(std::min(end + 1, list.size()));
+        }
+    };
+    std::vector<std::string_view> shown;
+    each(text.substr(0, half), [&](std::string_view o) { shown.push_back(o); });
+    std::erase_if(copy->parts, [&](const model::Part& p) {
+        return !p.option.empty() && std::ranges::find(shown, p.option) == shown.end();
+    });
+    each(half == text.npos ? "" : text.substr(half + 1), [&](std::string_view tint) {
+        const usize eq = tint.find('=');
+        u32 rgb = 0;
+        if (eq == tint.npos ||
+            std::from_chars(tint.data() + eq + 1, tint.data() + tint.size(), rgb, 16).ec != std::errc()) {
+            return;
+        }
+        const entity::ColorSlot* slot = m.slot(strings::intern(tint.substr(0, eq)));
+        for (const u32 i : slot ? slot->entries : std::vector<u32>()) {
+            const u32 c = entity::tinted(m.model.palette[slot->entries.front()], m.model.palette[i], rgb);
+            model::PaletteEntry& to = copy->palette[i];
+            to.r = static_cast<u8>(c >> 16);
+            to.g = static_cast<u8>(c >> 8);
+            to.b = static_cast<u8>(c);
+        }
+    });
+}
+
+// "model:<entity model>", and after a ';' what it wears.
 bool load_picture(void* user, std::string_view source, u32* width, u32* height, std::vector<u8>* rgba) {
     VfEngine& e = *static_cast<VfEngine*>(user);
     constexpr std::string_view kModel = "model:";
-    const entity::EntityModel* m = source.starts_with(kModel)
-                                       ? e.entities.models.find(strings::intern(source.substr(kModel.size())))
-                                       : nullptr;
+    std::string_view name = source.starts_with(kModel) ? source.substr(kModel.size()) : std::string_view();
+    const usize worn = name.find(';');
+    const entity::EntityModel* m =
+        name.empty() ? nullptr : e.entities.models.find(strings::intern(name.substr(0, worn)));
     std::string error;
     render::Renderer* r = m ? viewcmd::get_renderer(e, &error) : nullptr;
     if (!r) {
         return false;
     }
     model::Model copy = m->model;
+    if (worn != name.npos) {
+        dress(*m, name.substr(worn + 1), &copy);
+    }
     *height = *width; // the side the interface asked for
     if (!viewcmd::render_icon(*r, copy, *width, rgba, &error)) {
         VF_WARN("ui", "{}: {}", source, error);
@@ -78,6 +117,7 @@ bool load_game_ui(VfEngine& e, std::string* error) {
     };
     std::vector<File> files;
     std::vector<UiRuntime::Screen> screens;
+    std::vector<std::string> fonts;
     for (const std::string& dir : e.args.content) {
         const std::string list = dir + "/ui/screens.toml";
         if (!platform::file_exists(list)) {
@@ -86,6 +126,11 @@ bool load_game_ui(VfEngine& e, std::string* error) {
         world::ContentPack pack;
         if (!world::read_content_pack(dir, &pack, error)) {
             return false;
+        }
+        for (const std::string& f : platform::dir_list(dir + "/ui/fonts")) {
+            if (f.ends_with(".ttf") || f.ends_with(".otf")) {
+                fonts.push_back(dir + "/ui/fonts/" + f);
+            }
         }
         const toml::parse_result manifest = toml::parse(pack.manifest.text);
         const std::string name = manifest ? manifest.table()["name"].value_or(std::string()) : std::string();
@@ -114,6 +159,12 @@ bool load_game_ui(VfEngine& e, std::string* error) {
     }
     for (const ResourceEntry* r : e.resources.all()) {
         if (!r->type.name.starts_with("core:") && !ui->bind(r->type, r->data, error)) {
+            return false;
+        }
+    }
+    std::ranges::sort(fonts);
+    for (const std::string& f : fonts) {
+        if (!ui->add_font(f, error)) {
             return false;
         }
     }

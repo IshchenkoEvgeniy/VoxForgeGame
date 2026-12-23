@@ -141,7 +141,8 @@ void screens(Runner& t) {
         </style></head><body data-model="demo:data">
         <div id="name">{{name}}</div><div id="part">{{part}}</div><div id="hidden">no</div>
         <div class="slot" data-for="c, i : count" data-attr-id="'slot_' + i"
-            data-event-mousedown="run('bag.press', 'slot', i, 'button', ev.button, 'half', 0.5, 'who', name, 'shift', ev.shift_key)">
+            data-event-mousedown="run('bag.press', 'slot', i, 'button', ev.button, 'half', 0.5, 'who', name, 'shift', ev.shift_key)"
+            data-event-mouseover="run_held(1, 'bag.spread', 'slot', i)">
             <span data-if="c &gt; 0">{{c}}</span><div class="hint">hint</div></div>
         <div id="under" data-event-click="run('under')"/><div id="over"/>
         </body></rml>)rml");
@@ -155,6 +156,9 @@ void screens(Runner& t) {
     ui::GameUi ui;
     VF_CHECK(t, ui.init(nullptr, nullptr, &error));
     VF_CHECK(t, ui.bind(info, &data, &error));
+    put(t, "ui/fonts/broken.ttf", "no font");
+    const std::string font = std::string(kDir) + "/ui/fonts/broken.ttf";
+    VF_CHECK(t, !ui.add_font(font, &error) && error.find("broken.ttf") != std::string::npos);
     const std::string dir = std::string(kDir) + "/ui/";
     VF_CHECK(t, !ui.open("none", dir + "none.rml", &error) && error.find("none.rml") != std::string::npos);
     VF_CHECK(t, !ui.open("bad", dir + "bad.rml", &error) && error.find("nothing") != std::string::npos);
@@ -192,6 +196,21 @@ void screens(Runner& t) {
     VF_CHECK(t, ui.click("under", 0, false, &error)); // its middle is covered, its corner is not
     asked = ui.take_commands();
     VF_CHECK(t, asked.size() == 1 && asked[0].name == "under" && asked[0].args_json == "{}");
+
+    // Drawn over with the right button down: every slot on the way, once the button is up none.
+    const auto over = [&](const char* id, bool down) {
+        const ui::UiItem at = *find(ui.items(), id);
+        ui::UiInput in;
+        in.x = at.x + 35;
+        in.y = at.y + 5;
+        in.held[1] = down;
+        ui.input(in);
+        return ui.take_commands();
+    };
+    VF_CHECK(t, over("slot_0", false).empty() && over("slot_1", true).empty());
+    asked = over("slot_2", true);
+    VF_CHECK(t, asked.size() == 1 && asked[0].name == "bag.spread" && asked[0].args_json == R"({"slot":2})");
+    VF_CHECK(t, over("slot_3", false).size() == 1 && over("slot_2", false).empty());
 
     data.count[1] = 7;
     ui.update(1280, 720);

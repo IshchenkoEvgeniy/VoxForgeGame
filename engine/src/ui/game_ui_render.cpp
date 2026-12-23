@@ -16,6 +16,7 @@ struct Push { // shaders/ui.slang
     VkDeviceAddress vertices, indices, texels;
     f32 offset[2], screen[2];
     u32 size[2];
+    u32 sharp;
 };
 static_assert(sizeof(Push) <= 128);
 static_assert(sizeof(Rml::Vertex) == 20);
@@ -68,7 +69,7 @@ Rml::TextureHandle UiRenderer::LoadTexture(Rml::Vector2i& size, const Rml::Strin
     Picture p;
     if (source.starts_with("model:")) {
         p.source = source; // made when it is drawn
-        p.width = p.height = kIconSide;
+        p.width = p.height = source.find(';') == source.npos ? kIconSide : kPortraitSide;
     } else {
         model::Image image;
         std::string error;
@@ -81,6 +82,7 @@ Rml::TextureHandle UiRenderer::LoadTexture(Rml::Vector2i& size, const Rml::Strin
         p.rgba.resize(image.pixels.size() * 4);
         std::memcpy(p.rgba.data(), image.pixels.data(), p.rgba.size());
         premultiply(&p.rgba);
+        p.sharp = true;
     }
     size = {static_cast<int>(p.width), static_cast<int>(p.height)};
     m_pictures.emplace(m_next, std::move(p));
@@ -216,6 +218,7 @@ void UiRenderer::record(VkCommandBuffer cmd) {
             p.texels = picture->second.buffer.address;
             p.size[0] = picture->second.width;
             p.size[1] = picture->second.height;
+            p.sharp = picture->second.sharp ? 1 : 0;
         }
         vkCmdPushConstants(cmd, m_layout, kStages, 0, sizeof(p), &p);
         vkCmdDraw(cmd, m.count, 1, 0, 0);

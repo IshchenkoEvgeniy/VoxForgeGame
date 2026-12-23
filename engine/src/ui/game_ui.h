@@ -51,6 +51,8 @@ class GameUi {
     [[nodiscard]] bool init(LoadPicture load, void* user, std::string* error);
     // A data model: <body data-model="name">, fields are its variables. `type` and `data` outlive this.
     [[nodiscard]] bool bind(const reflect::TypeInfo& type, const void* data, std::string* error);
+    // A font file of the game (.ttf, .otf); screens name it by its family. Before open().
+    [[nodiscard]] bool add_font(const std::string& path, std::string* error);
     // Everything RmlUi complains about in the file is an error.
     [[nodiscard]] bool open(std::string_view name, const std::string& path, std::string* error);
     void show(std::string_view name, bool on);

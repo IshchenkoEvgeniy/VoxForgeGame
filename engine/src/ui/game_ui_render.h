@@ -34,6 +34,7 @@ class UiRenderer final : public Rml::RenderInterface {
     void SetTransform(const Rml::Matrix4f* transform) override;
 
     static constexpr u32 kIconSide = 96; // of pictures that the host makes
+    static constexpr u32 kPortraitSide = 288; // of a model that wears something, shown larger
 
   private:
     struct Mesh {
@@ -48,6 +49,7 @@ class UiRenderer final : public Rml::RenderInterface {
         render::HostBuffer buffer;
         u32 width = 0, height = 0;
         bool failed = false;
+        bool sharp = false; // a file: pixel art keeps its squares
     };
     struct Draw {
         u64 mesh, picture;
