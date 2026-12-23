@@ -24,8 +24,6 @@ struct ContentPack;
 // simulation needs their clips (events, ends) also without a window.
 namespace vf::entity {
 
-constexpr f32 kMetresPerVoxel = 1.0f / 16.0f;
-
 struct ClipInfo {
     VfStringId name = 0;
     const model::Clip* clip = nullptr;
@@ -38,20 +36,33 @@ struct ClipInfo {
     std::vector<Event> events; // by time
 };
 
+// A colour of the palette that core:variant can replace: "hair", and "hair.1", "hair.2" are its shades.
+struct ColorSlot {
+    VfStringId name = 0;
+    std::vector<u32> entries; // palette indices, the colour itself first
+};
+
 struct EntityModel {
     std::string name; // "pack:name"
     VfStringId id = 0;
     std::string path;
     model::Model model; // evaluated
     std::vector<ClipInfo> clips;
-    std::vector<VfStringId> bones;    // names, as rig.bones
-    std::vector<u32> part_bone;       // by part: index into rig.bones, ~0u: none
+    std::vector<VfStringId> bones;   // names, as rig.bones
+    std::vector<u32> part_bone;      // by part: index into rig.bones, ~0u: none
+    std::vector<VfStringId> options; // by part: core:variant must name it, 0: always shown
+    std::vector<ColorSlot> slots;
+    f32 metres = 1.0f / 16.0f;        // size of a voxel
     u32 first_part = 0;               // number of its first part among those of all models
     f32 radius = 0, footprint = 0.3f; // metres: around the origin; of the shadow
 
     const ClipInfo* clip(VfStringId clip) const;
     u32 bone(VfStringId name) const; // index, ~0u: none
+    const ColorSlot* slot(VfStringId name) const;
 };
+
+// The colour `shade` of a slot when its colour becomes `rgb` (0xRRGGBB): as much lighter or darker as before.
+u32 tinted(const model::PaletteEntry& color, const model::PaletteEntry& shade, u32 rgb);
 
 class ModelLibrary {
   public:

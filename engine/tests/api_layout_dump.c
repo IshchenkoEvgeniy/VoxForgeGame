@@ -270,6 +270,10 @@ int main(void) {
     F(VfLook, yaw);
     F(VfLook, pitch);
     F(VfLook, eye);
+    S(VfVariant);
+    F(VfVariant, show);
+    F(VfVariant, slot);
+    F(VfVariant, rgb);
     S(VfViewModel);
     F(VfViewModel, of);
 

@@ -635,7 +635,7 @@ bool parse_meta(const toml::table& root, Reader& r, Model* m, u32* active_part, 
         }
         if (!r.keys(*t,
                     {"id", "name", "parent", "offset", "visible", "locked", "voxels", "next_modifier_id",
-                     "modifiers", "bone", "pivot"},
+                     "modifiers", "bone", "pivot", "option"},
                     "a part")) {
             return false;
         }
@@ -644,7 +644,7 @@ bool parse_meta(const toml::table& root, Reader& r, Model* m, u32* active_part, 
         if (!r.integer(*t, "id", 1, static_cast<i64>(m->next_part_id) - 1, &id, true) ||
             !r.str(*t, "name", &p.name, true) || !r.integer(*t, "parent", 0, 0xFFFF'FFFFll, &parent, false) ||
             !r.vec3(*t, "offset", &p.offset) || !r.boolean(*t, "visible", &p.visible) ||
-            !r.boolean(*t, "locked", &p.locked) ||
+            !r.boolean(*t, "locked", &p.locked) || !r.str(*t, "option", &p.option, false) ||
             !r.integer(*t, "voxels", 0, i64{1} << 62, &voxels, false) ||
             !r.integer(*t, "bone", 0, 0xFFFF'FFFFll, &bone, false) || !float3(*t, "pivot", r, &p.pivot)) {
             return false; // an id at or above next_part_id is reported by the range check
@@ -800,6 +800,9 @@ std::string model_to_toml(const Model& m, u32 active_part, std::string_view bin_
         }
         if (p.has_pivot) {
             s += "pivot = " + vec_str(p.pivot) + "\n";
+        }
+        if (!p.option.empty()) {
+            s += "option = " + quote(p.option) + "\n";
         }
         if (p.next_modifier_id != 1) {
             s += std::format("next_modifier_id = {}\n", p.next_modifier_id);

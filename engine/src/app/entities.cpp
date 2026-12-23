@@ -346,6 +346,18 @@ void register_entity_types(VfEngine& e) {
     add(describe(VF_COMPONENT_MODEL, sizeof(VfModelRef), alignof(VfModelRef), 0, model,
                  "The voxel model that is drawn."),
         &r.model);
+    std::vector<VfFieldDesc> variant = {
+        field("show", VF_FIELD_STRING_ID, offsetof(VfVariant, show),
+              "options of parts, \"hair/braids\"; see entity.models"),
+        field("slot", VF_FIELD_STRING_ID, offsetof(VfVariant, slot),
+              "colours of the palette to replace, \"hair\": its shades follow"),
+        field("rgb", VF_FIELD_U32, offsetof(VfVariant, rgb), "0xRRGGBB, by the index of slot")};
+    variant[0].array_len = VF_VARIANT_SHOW;
+    variant[1].array_len = variant[2].array_len = VF_VARIANT_TINTS;
+    add(describe(VF_COMPONENT_VARIANT, sizeof(VfVariant), alignof(VfVariant), 0, variant,
+                 "Which parts and colours of its model the entity shows. Without it: the model as in its "
+                 "file."),
+        &r.variant);
     const std::vector<VfFieldDesc> anim = {
         field("clip", VF_FIELD_STRING_ID, offsetof(VfAnim, clip), "wanted clip; empty: the model at rest"),
         field("speed", VF_FIELD_F32, offsetof(VfAnim, speed), "", &kOne),

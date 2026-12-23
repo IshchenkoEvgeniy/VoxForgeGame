@@ -13,7 +13,7 @@ struct Brick { // render/entity_meshes.cpp, one per instance and brick
     uint light_value;
     uint palette;     // first colour of the model
     int3 chunk;       // corner of that chunk relative to the anchor
-    uint pad;
+    uint layer;       // render::EntityPart::layer
 };
 struct Shadow { // render/entity_meshes.h: a square of the ground
     float3 corner;
@@ -63,7 +63,11 @@ VsOut vs_main(uint vid : SV_VulkanVertexID, uint iid : SV_VulkanInstanceID) {
     o.local = p + kU[axis] * (uv.x * w) + kV[axis] * (uv.y * h) + (positive ? kNormal[face] : float3(0));
     const float4 rest = float4(o.local + float3(k.origin), 1.0);
     o.at = float3(dot(k.row[0], rest), dot(k.row[1], rest), dot(k.row[2], rest));
-    o.position = mul(push.frame.view_proj, float4(o.at, 1.0));
+    // Eyes on a face, a shirt on a chest: both have a face at the same place. The higher layer comes a hair
+    // nearer to the eye, along the line of sight, so that nothing moves in the picture.
+    const float4 eye = push.frame.eye;
+    const float3 nearer = eye.w != 0 ? -push.frame.forward.xyz * 20.0 : eye.xyz - o.at;
+    o.position = mul(push.frame.view_proj, float4(o.at + nearer * (float(k.layer) * 4e-6), 1.0));
     const float3 c0 = cross(k.row[1].xyz, k.row[2].xyz), c1 = cross(k.row[2].xyz, k.row[0].xyz),
                  c2 = cross(k.row[0].xyz, k.row[1].xyz);
     const float3 n = kNormal[face];

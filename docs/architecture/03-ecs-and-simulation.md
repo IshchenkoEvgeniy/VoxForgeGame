@@ -54,7 +54,7 @@ flecs, все значения переносятся по именам поле
 ### Сущности в мире
 
 Общее для всех игр держит движок (ADR-056): эти компоненты уже зарегистрированы, имена `core:*` игре закрыты.
-Rust-типы — `vf::Transform`, `Velocity`, `ModelRef`, `Anim`, `Attach`, `Persistent`, `Awake`.
+Rust-типы — `vf::Transform`, `Velocity`, `ModelRef`, `Variant`, `Anim`, `Attach`, `Persistent`, `Awake`.
 
 | Компонент | Что делает движок |
 |---|---|
@@ -64,6 +64,7 @@ Rust-типы — `vf::Transform`, `Velocity`, `ModelRef`, `Anim`, `Attach`, `Pe
 | `core:view_model` | руки от первого лица: модель у глаз, видна вместо хозяина (`of`), пока камера смотрит из его головы |
 | `core:look` | куда смотрит: поворот, наклон, высота глаз; для камеры `view.world {follow}` и луча `physics.raycast` |
 | `core:model` | модель `"пак:имя"` из `<пак>/entities/*.vfmodel.toml` |
+| `core:variant` | какие варианты частей (`option`) показать и в какие цвета покрасить; без него — как в файле модели (ADR-061) |
 | `core:anim` | игра пишет `clip`, `speed`, `fade`, `restart`; движок ведёт время и переход (`core:animate`) |
 | `core:attach` | предмет на конце кости другой сущности |
 | `core:persistent` | номер на всю жизнь; сущность — часть мира |

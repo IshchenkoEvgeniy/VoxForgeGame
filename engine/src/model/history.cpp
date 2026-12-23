@@ -55,7 +55,7 @@ ModelMeta capture_meta(const Document& d) {
     m.parts.reserve(d.model.parts.size());
     for (const Part& p : d.model.parts) {
         m.parts.push_back({p.id, p.name, p.parent, p.offset, p.visible, p.locked, p.modifiers,
-                           p.next_modifier_id, p.bone, p.has_pivot, p.pivot});
+                           p.next_modifier_id, p.bone, p.has_pivot, p.pivot, p.option});
     }
     m.rig = d.model.rig;
     m.references = d.model.references;
@@ -89,6 +89,7 @@ void restore_meta(Document& d, const ModelMeta& meta) {
         p.bone = pm.bone;
         p.has_pivot = pm.has_pivot;
         p.pivot = pm.pivot;
+        p.option = pm.option;
         parts.push_back(std::move(p));
     }
     m.parts = std::move(parts);

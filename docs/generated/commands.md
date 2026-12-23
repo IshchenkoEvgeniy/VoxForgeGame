@@ -45,7 +45,7 @@
 | [`entity.destroy`](#entitydestroy) | command | engine | Destroys entities; ids that are not alive are counted, not errors. |
 | [`entity.find`](#entityfind) | query | engine | The entity with a number (core:persistent): its id, or the chunk it sleeps in while that is not loaded. |
 | [`entity.inspect`](#entityinspect) | query | engine | All components of one entity with their values (tags as true). |
-| [`entity.models`](#entitymodels) | query | engine | Models for core:model (<pack>/entities/*.vfmodel.toml) with size, bones for core:attach and clips for core:anim. |
+| [`entity.models`](#entitymodels) | query | engine | Models for core:model (<pack>/entities/*.vfmodel.toml) with size, bones for core:attach, clips for core:anim, options and colours for core:variant. |
 | [`entity.near`](#entitynear) | query | engine | Entities with core:transform around a point, nearest first, with their distance, position and model. |
 | [`entity.remove`](#entityremove) | command | engine | Removes components from an entity. |
 | [`entity.set`](#entityset) | command | engine | Adds components to an entity or changes fields of existing ones (partial update). |
@@ -131,7 +131,7 @@
 | [`model.part.list`](#modelpartlist) | query | engine | Parts with flags, offsets, voxel counts and bounds. |
 | [`model.part.remove`](#modelpartremove) | command | engine | Removes a part with its voxels; its children move to its parent. The last part cannot be removed. |
 | [`model.part.separate`](#modelpartseparate) | command | engine | Moves the selected voxels out of their part into a new part at the same place (Blender P); the new part becomes active and keeps the selection. |
-| [`model.part.set`](#modelpartset) | command | engine | Changes a part: name, parent (0 = root), offset, visible, locked (locked parts refuse edits), active, bone (it follows this bone; 0: its parent's), pivot (the point it turns and scales about, part coordinates; null: none). |
+| [`model.part.set`](#modelpartset) | command | engine | Changes a part: name, parent (0 = root), offset, visible, locked (locked parts refuse edits), active, bone (it follows this bone; 0: its parent's), pivot (the point it turns and scales about, part coordinates; null: none), option ("hair/braids": in the world only entities whose core:variant names it show the part; "": all do). |
 | [`model.part.transform`](#modelparttransform) | command | engine | Bakes a transform into a part's voxels: mirror, then scale, then rotate by `degrees` around `axis` (right-hand rule). Quarter turns and mirrors at scale 1 are exact; other angles and scales resample with the nearest voxel (`exact` in the result). center: auto (the part's pivot, else the joint of its bone, else the centre of its bounds), bounds, cursor (view.cursor) or a point. |
 | [`model.paste`](#modelpaste) | command | engine | Pastes the clipboard into a part at `at` (default: where it was copied from), maps colours to the palette and selects the pasted voxels. |
 | [`model.pose.get`](#modelposeget) | query | engine | The pose the viewport shows: bones out of rest, and where every joint is. |
@@ -629,7 +629,7 @@ All components of one entity with their values (tags as true).
 
 ## `entity.models`
 
-Models for core:model (<pack>/entities/*.vfmodel.toml) with size, bones for core:attach and clips for core:anim.
+Models for core:model (<pack>/entities/*.vfmodel.toml) with size, bones for core:attach, clips for core:anim, options and colours for core:variant.
 
 Вид: query · владелец: engine · стоимость: cheap · флаги: ai_exposed
 
@@ -1676,7 +1676,7 @@ Moves the selected voxels out of their part into a new part at the same place (B
 
 ## `model.part.set`
 
-Changes a part: name, parent (0 = root), offset, visible, locked (locked parts refuse edits), active, bone (it follows this bone; 0: its parent's), pivot (the point it turns and scales about, part coordinates; null: none).
+Changes a part: name, parent (0 = root), offset, visible, locked (locked parts refuse edits), active, bone (it follows this bone; 0: its parent's), pivot (the point it turns and scales about, part coordinates; null: none), option ("hair/braids": in the world only entities whose core:variant names it show the part; "": all do).
 
 Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
 
@@ -1688,6 +1688,7 @@ Changes a part: name, parent (0 = root), offset, visible, locked (locked parts r
 | `model` | integer ≥ 1 | — | model id (default: the active model) |
 | `name` | string | — |  |
 | `offset` | array of integer | — | translation in voxels |
+| `option` | string | — |  |
 | `parent` | any | — |  |
 | `part` | any | **обязателен** |  |
 | `pivot` | any | — |  |

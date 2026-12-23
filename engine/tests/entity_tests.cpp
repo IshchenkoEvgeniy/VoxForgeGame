@@ -344,6 +344,119 @@ void picture(Runner& t) {
     VF_CHECK(t, s.entities.parts.size() == 1);
 }
 
+// One model, many looks: options of parts, colours, the size of a voxel (ADR-061).
+void looks(Runner& t) {
+    t.begin("entity: each shows its own parts and colours of one model");
+    World w;
+    std::string error;
+    model::Model m = model::Model::make_default("person");
+    m.voxel_size = 1.0f / 32.0f;
+    m.palette.resize(1);
+    const auto color = [&](const char* name, u8 r, u8 g, u8 b) {
+        model::PaletteEntry c;
+        c.name = name, c.r = r, c.g = g, c.b = b, c.a = 255;
+        m.palette.push_back(c);
+    };
+    color("hair", 100, 50, 0);
+    color("hair.1", 50, 25, 10);
+    color("skin", 200, 150, 100);
+    color("lonely.1", 1, 2, 3); // a shade of nothing
+    m.parts[0].volume.fill_box({{-4, 0, -4}, {3, 63, 3}}, 3);
+    const auto part = [&](const char* name, bool visible) {
+        model::Part p;
+        p.id = m.next_part_id++;
+        p.name = p.option = name;
+        p.visible = visible;
+        p.volume.fill_box({{-4, 60, -4}, {3, 65, 3}}, 1);
+        m.parts.push_back(std::move(p));
+    };
+    part("hair/long", true);
+    part("hair/short", false);
+    VF_CHECK(t, w.e.entities.models.add("t:person", std::move(m), nullptr, &error));
+    const entity::EntityModel& p = *w.e.entities.models.find(strings::intern("t:person"));
+    VF_CHECK(t, (p.slots.size() == 2 && p.slot(strings::intern("hair"))->entries == std::vector<u32>{1, 2}));
+    VF_CHECK(t, !p.slot(strings::intern("lonely")) && !p.slot(0) && p.radius > 2 && p.radius < 4);
+
+    const VfModelRef ref{p.id};
+    VfVariant red{};
+    red.show[3] = strings::intern("hair/short"); // the order and gaps do not matter
+    red.show[9] = strings::intern("hair/unknown");
+    red.slot[0] = strings::intern("hair"), red.rgb[0] = 0xC80A14;
+    red.slot[1] = strings::intern("nothing"), red.rgb[1] = 0xFFFFFF;
+    VfVariant bald{};
+    const VfEntity ids[4] = {w.spawn({0, 0, 0}), w.spawn({1, 0, 0}), w.spawn({2, 0, 0}), w.spawn({3, 0, 0})};
+    for (const VfEntity id : ids) {
+        w.set(id, w.e.entities.model, ref);
+    }
+    w.set(ids[1], w.e.entities.variant, red);
+    w.set(ids[2], w.e.entities.variant, red);
+    w.set(ids[3], w.e.entities.variant, bald);
+    w.tick();
+    const auto draw = [&] {
+        render::Scene s;
+        s.camera.target = {2, 1, 0};
+        s.camera.distance = 6;
+        show_entities(w.e, &s);
+        return s;
+    };
+    render::Scene s = draw();
+    const auto at = [&](f64 x) { // parts of the entity that stands there
+        std::vector<render::EntityPart> out;
+        for (const render::EntityPart& q : s.entities.parts) {
+            if (std::abs(static_cast<f64>(q.to.m[0][3]) + s.entities.origin.x - x) < 0.1) {
+                out.push_back(q);
+            }
+        }
+        return out;
+    };
+    const auto rgb = [&](const render::EntityPart& q, u32 index) {
+        return s.entities.palette[(q.palette + index) * 2] & 0xFFFFFFu; // 0xBBGGRR
+    };
+    const auto plain = at(0), one = at(1), two = at(2), none = at(3);
+    VF_CHECK(t, plain.size() == 2 && one.size() == 2 && two.size() == 2 && none.size() == 1);
+    if (plain.size() == 2 && one.size() == 2 && two.size() == 2 && none.size() == 1) {
+        VF_CHECK(t, plain[1].source == 1 && one[1].source == 2 && one[1].layer > one[0].layer);
+        VF_CHECK(t, one[0].palette == two[0].palette && one[0].palette != plain[0].palette);
+        VF_CHECK(t, none[0].palette == plain[0].palette && none[0].source == 0);
+        VF_CHECK(t, rgb(plain[1], 1) == 0x003264u && rgb(one[1], 1) == 0x140AC8u);
+        VF_CHECK(t, rgb(one[1], 2) == 0x1E0564u); // half as light; blue was 0: the difference is added
+        VF_CHECK(t, rgb(one[0], 3) == rgb(plain[0], 3));
+        VF_CHECK(t, std::abs(plain[0].to.m[1][1] - 1.0f / 32.0f) < 1e-6f);
+    }
+    const usize size = s.entities.palette.size();
+    const u32 revision = s.entities.palette_revision;
+    s = draw();
+    VF_CHECK(t, s.entities.palette.size() == size && s.entities.palette_revision == revision);
+
+    t.begin("entity: an item keeps its size in the hand of a finer model");
+    model::Model tool = model::Model::make_default("tool"); // 1/16
+    tool.parts[0].volume.fill_box({{0, 0, 0}, {1, 1, 1}}, 1);
+    VF_CHECK(t, w.e.entities.models.add("t:tool", std::move(tool), nullptr, &error));
+    const VfEntity item = w.spawn({});
+    w.set(item, w.e.entities.model, VfModelRef{strings::intern("t:tool")});
+    w.set(item, w.e.entities.attach, VfAttach{ids[0], 0, {0, 1.5f, 0}, {}, 1});
+    s = draw();
+    bool found = false;
+    for (const render::EntityPart& q : s.entities.parts) {
+        found = found || (std::abs(q.to.m[1][1] - 1.0f / 16.0f) < 1e-6f &&
+                          std::abs(static_cast<f64>(q.to.m[1][3]) + s.entities.origin.y - 1.5) < 1e-4);
+    }
+    VF_CHECK(t, found);
+
+    t.begin("entity: thousands of looks do not pile up");
+    usize most = 0;
+    for (u32 i = 0; i < 9000; ++i) {
+        red.rgb[0] = i;
+        w.set(ids[1], w.e.entities.variant, red);
+        if (i % 3000 == 0 || i > 8100) {
+            most = std::max(most, draw().entities.palette.size());
+        } else {
+            (void)draw();
+        }
+    }
+    VF_CHECK(t, most <= (8192 + 16) * 10 && draw().entities.palette_revision > revision);
+}
+
 void walking(Runner& t) {
     t.begin("entity: many walk alike on any number of threads");
     u64 hashes[3] = {};
@@ -385,5 +498,6 @@ void run_entity_tests(vf::test::Runner& t) {
     sleeping(t);
     clips(t);
     picture(t);
+    looks(t);
     walking(t);
 }

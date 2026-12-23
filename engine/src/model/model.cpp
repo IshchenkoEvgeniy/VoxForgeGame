@@ -251,6 +251,14 @@ u64 Model::hash() const {
             }
         }
     }
+    for (const Part& p : parts) { // the same for models without options
+        if (!p.option.empty()) {
+            h = mix(h, p.id);
+            for (const char c : p.option) {
+                h = mix(h, static_cast<u8>(c));
+            }
+        }
+    }
     if (!rig.empty()) {
         h = rig.hash(h);
     }

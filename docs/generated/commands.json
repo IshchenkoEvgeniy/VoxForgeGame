@@ -1162,7 +1162,7 @@
     },
     {
       "cost": "cheap",
-      "doc": "Models for core:model (<pack>/entities/*.vfmodel.toml) with size, bones for core:attach and clips for core:anim.",
+      "doc": "Models for core:model (<pack>/entities/*.vfmodel.toml) with size, bones for core:attach, clips for core:anim, options and colours for core:variant.",
       "flags": [
         "ai_exposed"
       ],
@@ -4466,7 +4466,7 @@
     },
     {
       "cost": "cheap",
-      "doc": "Changes a part: name, parent (0 = root), offset, visible, locked (locked parts refuse edits), active, bone (it follows this bone; 0: its parent's), pivot (the point it turns and scales about, part coordinates; null: none).",
+      "doc": "Changes a part: name, parent (0 = root), offset, visible, locked (locked parts refuse edits), active, bone (it follows this bone; 0: its parent's), pivot (the point it turns and scales about, part coordinates; null: none), option (\"hair/braids\": in the world only entities whose core:variant names it show the part; \"\": all do).",
       "flags": [
         "ai_exposed"
       ],
@@ -4504,6 +4504,9 @@
             "maxItems": 3,
             "minItems": 3,
             "type": "array"
+          },
+          "option": {
+            "type": "string"
           },
           "parent": {
             "type": [

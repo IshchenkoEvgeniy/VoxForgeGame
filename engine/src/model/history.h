@@ -29,6 +29,7 @@ struct PartMeta {
     u32 bone = 0;
     bool has_pivot = false;
     Vec3 pivot{};
+    std::string option;
     friend bool operator==(const PartMeta&, const PartMeta&) = default;
 };
 struct ModelMeta {

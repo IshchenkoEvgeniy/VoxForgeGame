@@ -27,7 +27,7 @@ struct EntityView; // app/entity_view.cpp: meshes and colours of the models for 
 struct EntityRuntime {
     // Component ids; 0 until register_entity_types.
     VfComponentId transform = 0, previous = 0, velocity = 0, model = 0, anim = 0, attach = 0, persistent = 0,
-                  awake = 0, body = 0, look = 0, view_model = 0;
+                  awake = 0, body = 0, look = 0, view_model = 0, variant = 0;
     VfEventId clip_event = 0;
     u32 q_transform = 0, q_moved = 0, q_new = 0, q_numbers = 0, q_attached = 0, q_drawn = 0;
 

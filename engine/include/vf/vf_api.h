@@ -20,7 +20,7 @@
 #include <stdint.h>
 
 #define VF_ABI_MAJOR 0u
-#define VF_ABI_MINOR 9u
+#define VF_ABI_MINOR 10u
 
 #if defined(_WIN32)
 #define VF_DLL_EXPORT __declspec(dllexport)
@@ -369,6 +369,19 @@ typedef struct VfVelocity {
 typedef struct VfModelRef {
     VfStringId model;
 } VfModelRef;
+
+/* Which parts and colours of its model the entity shows (v0.10, ADR-061). Without it: the model as in the
+ * file. With it a part that has an `option` is shown only if `show` names that option; parts without one
+ * are always there. A colour of the palette is named by its slot, "hair"; "hair.1", "hair.2" are its
+ * shades and keep their distance to it. Names the model does not have are skipped. */
+#define VF_COMPONENT_VARIANT "core:variant"
+#define VF_VARIANT_SHOW      24u
+#define VF_VARIANT_TINTS     12u
+typedef struct VfVariant {
+    VfStringId show[VF_VARIANT_SHOW];  /* options, "hair/braids"; empty ones are skipped     */
+    VfStringId slot[VF_VARIANT_TINTS]; /* colours to replace; empty ones are skipped         */
+    uint32_t rgb[VF_VARIANT_TINTS];    /* 0xRRGGBB, by the index of slot                     */
+} VfVariant;
 
 /* Plays clips of the model. The game writes the first four fields, the engine the others. */
 #define VF_COMPONENT_ANIM "core:anim"
