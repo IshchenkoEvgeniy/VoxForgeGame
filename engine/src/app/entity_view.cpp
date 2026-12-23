@@ -252,7 +252,12 @@ class Poser {
                 s->from.bones.clear();
                 f32 old_at = 0;
                 if (old) {
-                    old_at = model::clip_frame(*old->clip, static_cast<f64>(a->from_time));
+                    f32 time = a->from_time;
+                    if (old->repeats) { // between ticks too; one that plays once may have ended
+                        time -= back * std::max(0.0f, a->speed);
+                        time = time >= 0 ? time : time + old->period;
+                    }
+                    old_at = model::clip_frame(*old->clip, static_cast<f64>(std::max(0.0f, time)));
                     model::apply_clip(*old->clip, old_at, &s->from);
                 }
                 const f32 smooth = blend * blend * (3 - 2 * blend);

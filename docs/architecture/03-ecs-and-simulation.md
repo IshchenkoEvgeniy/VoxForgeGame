@@ -65,7 +65,7 @@ Rust-типы — `vf::Transform`, `Velocity`, `ModelRef`, `Variant`, `Anim`, `A
 | `core:look` | куда смотрит: поворот, наклон, высота глаз; для камеры `view.world {follow}` и луча `physics.raycast` |
 | `core:model` | модель `"пак:имя"` из `<пак>/entities/*.vfmodel.toml` |
 | `core:variant` | какие варианты частей (`option`) показать и в какие цвета покрасить; без него — как в файле модели (ADR-061) |
-| `core:anim` | игра пишет `clip`, `speed`, `fade`, `restart`; движок ведёт время и переход (`core:animate`) |
+| `core:anim` | игра пишет `clip`, `speed`, `fade`, `restart`; движок ведёт время и переход (`core:animate`); клип, к которому вернулись посреди перехода, продолжается с того же места |
 | `core:attach` | предмет на конце кости другой сущности |
 | `core:persistent` | номер на всю жизнь; сущность — часть мира |
 | `core:awake` | не засыпает и не исчезает вместе с чанком (герой) |

@@ -89,7 +89,19 @@ class ModelLibrary {
 // `m` nullptr: an unknown model, only the choice of the clip is taken over.
 template <class F> void advance(VfAnim& a, const EntityModel* m, f32 dt, F&& event) {
     bool start = false;
-    if (a.clip != a.playing || a.restart != 0) {
+    const ClipInfo* back = m && a.restart == 0 && a.blend < 1 && a.clip == a.from && a.clip != a.playing
+                               ? m->clip(a.clip)
+                               : nullptr;
+    if (back && back->repeats) { // changed its mind halfway: the same way back, no jump in the pose
+        a.from = a.playing;
+        a.playing = a.clip;
+        const f32 time = a.time;
+        a.time = a.from_time;
+        a.from_time = time;
+        a.finished = 0;
+        a.blend = a.fade > 0 ? 1 - a.blend + dt / a.fade : 1.0f;
+        a.blend = a.blend < 1 ? a.blend : 1.0f;
+    } else if (a.clip != a.playing || a.restart != 0) {
         const bool first = a.playing == 0 && a.from == 0; // just spawned: nothing to fade from
         if (a.blend >= 0.5f) { // otherwise the older clip is still what one sees: keep fading from it
             a.from = a.playing;

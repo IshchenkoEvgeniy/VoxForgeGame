@@ -280,6 +280,13 @@ void clips(Runner& t) {
     VF_CHECK(t, strings::get(a.from) == "walk");
     (void)play(m, a, "sway", 8, 0.1f);
     VF_CHECK(t, a.blend == 1);
+    // Back before the change was over: the same mix of the same two clips, walked the other way.
+    (void)play(m, a, "walk", 4, 0.1f);
+    const f32 share = a.blend, walked = a.time;
+    (void)play(m, a, "sway", 1, 0.1f);
+    VF_CHECK(t, strings::get(a.playing) == "sway" && strings::get(a.from) == "walk");
+    VF_CHECK(t, std::abs(a.blend - (1 - share + 0.2f)) < 1e-5f);
+    VF_CHECK(t, std::abs(a.from_time - (walked + 0.1f)) < 1e-5f);
     model::Pose p, q;
     p.set({1, {0, 0, 0}, {0, 350, 0}, {1, 1, 1}});
     q.set({1, {4, 0, 0}, {0, 10, 0}, {1, 1, 1}});
