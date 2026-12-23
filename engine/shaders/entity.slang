@@ -64,10 +64,11 @@ VsOut vs_main(uint vid : SV_VulkanVertexID, uint iid : SV_VulkanInstanceID) {
     const float4 rest = float4(o.local + float3(k.origin), 1.0);
     o.at = float3(dot(k.row[0], rest), dot(k.row[1], rest), dot(k.row[2], rest));
     // Eyes on a face, a shirt on a chest: both have a face at the same place. The higher layer comes a hair
-    // nearer to the eye, along the line of sight, so that nothing moves in the picture.
+    // nearer to the eye, along the line of sight, so that nothing moves in the picture. A share of the distance for
+    // the precision of the depth, and 0.1 mm for that of the positions: hands are half a metre away.
     const float4 eye = push.frame.eye;
     const float3 nearer = eye.w != 0 ? -push.frame.forward.xyz * 20.0 : eye.xyz - o.at;
-    o.position = mul(push.frame.view_proj, float4(o.at + nearer * (float(k.layer) * 4e-6), 1.0));
+    o.position = mul(push.frame.view_proj, float4(o.at + nearer * (float(k.layer) * (4e-6 + 1e-4 / max(length(nearer), 0.01))), 1.0));
     const float3 c0 = cross(k.row[1].xyz, k.row[2].xyz), c1 = cross(k.row[2].xyz, k.row[0].xyz),
                  c2 = cross(k.row[0].xyz, k.row[1].xyz);
     const float3 n = kNormal[face];

@@ -69,7 +69,7 @@ VsOut vs_main(uint vid : SV_VulkanVertexID) { // includes firstVertex (the face 
     // Of two parts with a face at the same place the later one is seen, as in the world (entity.slang).
     const float4 eye = push.frame.eye;
     const float3 nearer = eye.w != 0 ? -push.frame.camera_forward.xyz * 200.0 : eye.xyz - posed;
-    o.position = mul(push.frame.view_proj, float4(posed + nearer * (max(-m.tint.w, 0.0) * 4e-6), 1.0));
+    o.position = mul(push.frame.view_proj, float4(posed + nearer * (max(-m.tint.w, 0.0) * (4e-6 + 5e-4 / max(length(nearer), 0.1))), 1.0));
     o.posed = posed;
     // Normals go through the cofactors: right for any scale.
     const float3 c0 = cross(m.row[1].xyz, m.row[2].xyz), c1 = cross(m.row[2].xyz, m.row[0].xyz),
