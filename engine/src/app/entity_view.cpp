@@ -23,7 +23,8 @@ using model::Affine;
 
 constexpr f32 kFarthest = 192, kShadowsTo = 64; // metres
 constexpr usize kMaxDrawn = 8192;               // the nearest ones
-constexpr f64 kJump = 4;                        // metres in a tick: not walked, appears there
+constexpr f32 kHandScale = 0.3f;
+constexpr f64 kJump = 4; // metres in a tick: not walked, appears there
 
 const EntityView& view_of(EntityRuntime& r) {
     if (!r.view) {
@@ -76,7 +77,7 @@ class Poser {
         : m_e(e), m_r(e.entities), m_transform(*e.world.component(m_r.transform)),
           m_previous(*e.world.component(m_r.previous)), m_model(*e.world.component(m_r.model)),
           m_anim(*e.world.component(m_r.anim)), m_attach(*e.world.component(m_r.attach)),
-          m_part(e.view.tick_part) {}
+          m_view_model(*e.world.component(m_r.view_model)), m_part(e.view.tick_part) {}
 
     VfTransform between(const VfTransform& t, const VfTransform* p) const {
         if (!p || m_part >= 1) {
@@ -116,6 +117,15 @@ class Poser {
             out.pos = holder.pos;
             out.to = holder.to * hand * grip;
             out.ok = true;
+            return out;
+        }
+        if (m_e.world.has(id, m_view_model)) {
+            // Small and near instead of large and far: the same picture, but it does not reach into walls.
+            const render::Vec3 eye = m_e.view.camera.eye();
+            out.pos = {static_cast<f64>(eye.x), static_cast<f64>(eye.y), static_cast<f64>(eye.z)};
+            out.to = model::rotation_matrix({-m_e.view.eye_pitch, m_e.view.eye_yaw, 0}) *
+                     scaled(kHandScale * entity::kMetresPerVoxel);
+            out.ok = m_e.view.first_person;
             return out;
         }
         const auto* t = static_cast<const VfTransform*>(m_e.world.get(id, m_transform));
@@ -188,7 +198,7 @@ class Poser {
 
     const VfEngine& m_e;
     const EntityRuntime& m_r;
-    const ecs::ComponentEntry &m_transform, &m_previous, &m_model, &m_anim, &m_attach;
+    const ecs::ComponentEntry &m_transform, &m_previous, &m_model, &m_anim, &m_attach, &m_view_model;
     f32 m_part;
 };
 
@@ -198,6 +208,7 @@ struct Drawn {
     f32 distance; // squared
     u32 first;    // of its parts in the scene
     bool held;
+    bool hands; // at the eye
     Place at;
 };
 
@@ -250,6 +261,24 @@ void add_shadow(const VfEngine& e, const Drawn& d, render::EntityScene* s) {
 
 constexpr f32 kOwnHead = 0.7f; // nearer to the eye it follows, the camera sees the model from within
 
+struct Root {
+    VfEntity id;
+    bool hands;
+};
+
+// Who carries it in the end, and whether that are the hands of the first person.
+Root root_of(const VfEngine& e, VfEntity id) {
+    const ecs::ComponentEntry& attach = *e.world.component(e.entities.attach);
+    for (int depth = 0; depth < 8; ++depth) {
+        const auto* a = static_cast<const VfAttach*>(e.world.get(id, attach));
+        if (!a || !e.world.alive(a->to)) {
+            break;
+        }
+        id = a->to;
+    }
+    return {id, e.world.has(id, *e.world.component(e.entities.view_model))};
+}
+
 void show_entities(VfEngine& e, render::Scene* scene) {
     EntityRuntime& r = e.entities;
     if (r.transform == 0 || r.models.all().empty()) {
@@ -261,19 +290,29 @@ void show_entities(VfEngine& e, render::Scene* scene) {
                 static_cast<i32>(std::floor(eye.z))};
     const Poser poser(e);
     std::vector<Drawn> list;
+    const auto shows_hands = [&](VfEntity id) {
+        const auto* v = static_cast<const VfViewModel*>(e.world.get(id, *e.world.component(r.view_model)));
+        return e.view.first_person && v && v->of == e.view.follow;
+    };
     e.world.query_each(r.q_drawn, [&](const VfEntity* ids, u32 count, void* const* columns) {
         const auto* models = static_cast<const VfModelRef*>(columns[0]);
         const auto* at = static_cast<const VfTransform*>(columns[1]);
         const auto* attach = static_cast<const VfAttach*>(columns[4]);
+        const auto* hands = static_cast<const VfViewModel*>(columns[5]);
         for (u32 i = 0; i < count; ++i) {
             const EntityModel* m = r.models.find(models[i].model);
             const bool held = attach && e.world.alive(attach[i].to);
-            const bool inside = ids[i] == e.view.follow && scene->camera.distance < kOwnHead;
-            if (!m || (!at && !held) || inside) {
+            if (!m) {
+                continue;
+            }
+            const Root root = held || hands ? root_of(e, ids[i]) : Root{ids[i], false};
+            if (root.hands
+                    ? !shows_hands(root.id)
+                    : (!at && !held) || (root.id == e.view.follow && scene->camera.distance < kOwnHead)) {
                 continue;
             }
             f32 distance = 0;
-            if (!held) { // a held one goes with its holder, wherever that is
+            if (!held && !root.hands) { // a held one goes with its holder, wherever that is
                 const f32 x = static_cast<f32>(at[i].pos.x - static_cast<f64>(eye.x)),
                           y = static_cast<f32>(at[i].pos.y - static_cast<f64>(eye.y)),
                           z = static_cast<f32>(at[i].pos.z - static_cast<f64>(eye.z));
@@ -285,7 +324,7 @@ void show_entities(VfEngine& e, render::Scene* scene) {
                     continue;
                 }
             }
-            list.push_back({ids[i], m, distance, 0, held, {}});
+            list.push_back({ids[i], m, distance, 0, held, root.hands, {}});
         }
     });
     if (list.empty()) {
@@ -330,7 +369,8 @@ void show_entities(VfEngine& e, render::Scene* scene) {
                 to.m[0][3] += static_cast<f32>(p.x - static_cast<f64>(o.x));
                 to.m[1][3] += static_cast<f32>(p.y - static_cast<f64>(o.y));
                 to.m[2][3] += static_cast<f32>(p.z - static_cast<f64>(o.z));
-                const IVec3 cell{static_cast<i32>(std::floor(p.x)), static_cast<i32>(std::floor(p.y + 0.5)),
+                const IVec3 cell{static_cast<i32>(std::floor(p.x)),
+                                 static_cast<i32>(std::floor(d.hands ? p.y : p.y + 0.5)),
                                  static_cast<i32>(std::floor(p.z))};
                 for (u32 k = 0; k < d.model->model.parts.size(); ++k) {
                     render::EntityPart& out = w.scene->parts[d.first + k];
@@ -348,7 +388,7 @@ void show_entities(VfEngine& e, render::Scene* scene) {
         &work);
     std::erase_if(s.parts, [](const render::EntityPart& p) { return p.source == ~0u; });
     for (const Drawn& d : list) {
-        if (d.at.ok && !d.held && d.distance < kShadowsTo * kShadowsTo) {
+        if (d.at.ok && !d.held && !d.hands && d.distance < kShadowsTo * kShadowsTo) {
             add_shadow(e, d, &s);
         }
     }

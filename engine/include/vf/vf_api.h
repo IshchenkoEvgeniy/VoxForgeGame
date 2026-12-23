@@ -20,7 +20,7 @@
 #include <stdint.h>
 
 #define VF_ABI_MAJOR 0u
-#define VF_ABI_MINOR 8u
+#define VF_ABI_MINOR 9u
 
 #if defined(_WIN32)
 #define VF_DLL_EXPORT __declspec(dllexport)
@@ -414,14 +414,15 @@ typedef struct VfPersistent {
 #define VF_BODY_CEILING   0x04u
 #define VF_BODY_CLIMB     0x08u /* at a climbable block: no gravity, sinks at most at climb */
 #define VF_BODY_FLUID     0x10u
-#define VF_BODY_WAITING   0x20u /* its chunk is not loaded: it does not move                */
+#define VF_BODY_WAITING   0x20u  /* its chunk is not loaded: it does not move                */
+#define VF_BODY_CAREFUL   0x100u /* set by the game, kept: does not walk off an edge higher than step */
 typedef struct VfBody {
     float width;    /* metres; default 0.6                                                */
     float height;   /* default 1.8                                                        */
     float step;     /* height it walks up without a jump; default 0.6                     */
     float gravity;  /* metres per second squared; default 24                              */
     float climb;    /* fastest way down at a ladder, m/s; 0: does not climb; default 3    */
-    uint32_t flags; /* engine: VF_BODY_*                                                  */
+    uint32_t flags; /* engine: VF_BODY_*, except VF_BODY_CAREFUL                          */
     float landed;   /* engine: speed it hit the ground with in this tick, 0 otherwise     */
 } VfBody;
 
@@ -432,6 +433,13 @@ typedef struct VfLook {
     float pitch; /* degrees, up is positive                                               */
     float eye;   /* metres above the feet; default 1.6                                    */
 } VfLook;
+
+/* Hands of the first person: the model is drawn only while the camera looks out of the eyes of `of`
+ * (view.world follow), and then instead of it. The origin of the model is the eye, +Z looks ahead. */
+#define VF_COMPONENT_VIEW_MODEL "core:view_model"
+typedef struct VfViewModel {
+    VfEntity of;
+} VfViewModel;
 
 /* An animation reached one of the events of its clip ("step", "hit"). */
 #define VF_EVENT_CLIP "core:clip_event"
@@ -648,6 +656,7 @@ typedef struct VfEngineApi {
     void (*parallel_for)(VfSystemCtx* ctx, uint32_t count, uint32_t grain, VfParallelForFn fn, void* user);
 
     /* --- modes --- */
+    /* Never implemented; mode_define took its place. */
     VfResult (*mode_register)(VfEngine* e, VfStr name, VfStr camera, VfStr input_context,
                               VfStr render_preset);
 

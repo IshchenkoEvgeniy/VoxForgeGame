@@ -2,7 +2,9 @@
 #include "app/engine.h"
 #include "app/physics.h"
 #include "command/commands.h"
+#include "core/strings.h"
 #include "physics/body.h"
+#include "render/renderer.h"
 #include "test.h"
 
 #include <algorithm>
@@ -210,6 +212,27 @@ void shapes(Runner& t) {
     w.run(&m, {}, 60);
     VF_CHECK(t, m.pos.y == 0);
 
+    t.begin("physics: a careful body stays on the edge, but walks down a step");
+    w.body = {0.6f, 1.8f, 0.6f, 24, 3, 0, 0};
+    w.fill({{-24, 0, -24}, {-20, 1, -20}}, "nature:stone");
+    m = at(-22, 2, -22);
+    w.run(&m, {}, 2);
+    for (const VfVec3 dir : {VfVec3{3, 0, 0}, VfVec3{3, 0, 3}, VfVec3{-3, 0, 1}, VfVec3{0, 0, -3}}) {
+        m.flags |= VF_BODY_CAREFUL;
+        w.run(&m, dir, 60);
+        VF_CHECK(t, m.pos.y == 2 && (m.flags & VF_BODY_GROUND) != 0 && (m.flags & VF_BODY_CAREFUL) != 0);
+    }
+    VF_CHECK(t, m.pos.z < -24 && m.pos.z > -24.31); // as far out as the feet still hold
+    m.flags &= ~VF_BODY_CAREFUL;
+    w.run(&m, {0, 0, -3}, 40);
+    VF_CHECK(t, m.pos.y == 0);
+    w.fill({{-24, 0, -15}, {-22, 0, -15}}, "nature:oak_slab");
+    m = at(-23, 0.5, -14.5);
+    w.run(&m, {}, 2);
+    m.flags |= VF_BODY_CAREFUL;
+    w.run(&m, {0, 0, 3}, 30);
+    VF_CHECK(t, m.pos.y == 0 && m.pos.z > -12);
+
     t.begin("physics: a chunk that is not loaded holds");
     m = at(100.5, 10, 0.5);
     m.vel = {1, -5, 0};
@@ -354,6 +377,83 @@ bool call(VfEngine& e, const char* command, const std::string& json) {
     return r == VF_OK;
 }
 
+// The camera of view.world {follow}: hands instead of the own model, never inside a block.
+void camera(Runner& t) {
+    t.begin("camera: first person shows the hands and what they hold, third person the hero");
+    World w;
+    VfEngine& e = w.e;
+    const EntityRuntime& r = e.entities;
+    std::string error;
+    for (const char* name : {"t:hero", "t:hands", "t:item"}) {
+        model::Model m = model::Model::make_default(name);
+        m.parts[0].volume.fill_box({{-2, 0, -2}, {1, 3, 1}}, 1);
+        VF_CHECK(t, e.entities.models.add(name, std::move(m), nullptr, &error));
+    }
+    VfEntity ids[4] = {}; // hero, hands, an item in the hands, an item of the hero
+    e.world.create(4, ids);
+    const auto set = [&](VfEntity id, VfComponentId c, const void* v) {
+        e.world.set(id, *e.world.component(c), v);
+    };
+    const char* models[4] = {"t:hero", "t:hands", "t:item", "t:item"};
+    for (int i = 0; i < 4; ++i) {
+        const VfModelRef m{strings::intern(models[i])};
+        set(ids[i], r.model, &m);
+    }
+    VfTransform at{{0.5, 0, 0.5}, {}, 1};
+    VfLook look{0, 0, 1.6f};
+    set(ids[0], r.transform, &at);
+    set(ids[0], r.look, &look);
+    set(ids[0], r.body, &w.body);
+    const VfViewModel of{ids[0]};
+    set(ids[1], r.view_model, &of);
+    for (int i = 0; i < 2; ++i) {
+        VfAttach a{};
+        a.to = ids[1 - i];
+        a.scale = 1;
+        set(ids[2 + i], r.attach, &a);
+    }
+    const auto follow = [&](const char* more) {
+        return call(e, "view.world", "{\"show\":true,\"follow\":" + std::to_string(ids[0]) + more + "}");
+    };
+    const u32 first = e.entities.models.find(strings::intern("t:hero"))->first_part;
+    const auto shown = [&] {
+        u32 seen = 0; // bits: hero, hands, item
+        for (const render::EntityPart& p : viewport_scene(e).entities.parts) {
+            seen += 1u << ((p.source - first) * 4);
+        }
+        return seen;
+    };
+    VF_CHECK(t, follow(R"(,"distance":4,"fov":70)"));
+    VF_CHECK(t, shown() == 0x101 && std::abs(e.view.camera.fov_y - 1.2217f) < 1e-3f);
+    VF_CHECK(t, follow(R"(,"distance":0)") && shown() == 0x110);
+    const render::Vec3 eye = e.view.camera.eye();
+    VF_CHECK(t, std::abs(eye.y - 1.6f) < 1e-4f && std::abs(eye.z - 0.5f) < 1e-4f);
+
+    t.begin("camera: a wall, a corner and a low ceiling bring it nearer");
+    VF_CHECK(t, follow(R"(,"distance":4)"));
+    w.fill({{-3, 0, -2}, {3, 4, -2}}, "nature:stone"); // behind the back
+    w.fill({{-2, 0, -3}, {-2, 4, 3}}, "nature:stone");
+    w.fill({{-3, 3, -3}, {3, 3, 3}}, "nature:stone");
+    bool outside = true;
+    f32 nearest = 100;
+    for (int yaw = 0; yaw < 360; yaw += 5) {
+        for (int pitch = -85; pitch <= 85; pitch += 10) {
+            look = {static_cast<f32>(yaw), static_cast<f32>(pitch), 1.6f};
+            set(ids[0], r.look, &look);
+            e.view.follow_before = look;
+            (void)viewport_scene(e);
+            const render::Vec3 c = e.view.camera.eye();
+            const VfDVec3 low{static_cast<f64>(c.x), static_cast<f64>(c.y) - 0.06, static_cast<f64>(c.z)};
+            physics::Cells cells = w.cells();
+            outside = outside && !physics::overlaps(cells, low, 0.12f, 0.12f);
+            nearest = std::min(nearest, e.view.camera.distance);
+        }
+    }
+    VF_CHECK(t, outside && nearest < 2);
+    VF_CHECK(t,
+             call(e, "view.world", R"({"follow":false})") && std::abs(e.view.camera.fov_y - 0.698f) < 1e-3f);
+}
+
 void input(Runner& t) {
     t.begin("input: keys and commands feed the same actions, a menu takes them");
     using platform::Key;
@@ -431,5 +531,6 @@ void run_physics_tests(vf::test::Runner& t) {
     shapes(t);
     never_stuck(t);
     rays(t);
+    camera(t);
     input(t);
 }

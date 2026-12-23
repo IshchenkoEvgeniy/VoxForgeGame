@@ -435,6 +435,38 @@ ViewportHit viewport_pick(const VfEngine& e, render::Vec3 origin, render::Vec3 d
     return best;
 }
 
+constexpr f32 kHeadRoom = 0.7f; // metres: nearer than this behind the eye one would see the head from within
+
+bool viewport_in_head(const VfEngine& e) {
+    return e.view.follow != 0 && e.view.follow_distance < kHeadRoom;
+}
+
+void viewport_follow_tick(VfEngine& e) {
+    ViewState& v = e.view;
+    const EntityRuntime& r = e.entities;
+    v.walked_before = v.walked;
+    v.stride_before = v.stride;
+    if (v.follow == 0 || !e.world.alive(v.follow)) {
+        return;
+    }
+    const auto get = [&](VfComponentId c) { return e.world.get(v.follow, *e.world.component(c)); };
+    if (const auto* l = static_cast<const VfLook*>(get(r.look))) {
+        v.follow_before = *l;
+    }
+    const auto* t = static_cast<const VfTransform*>(get(r.transform));
+    const auto* before = static_cast<const VfTransform*>(get(r.previous)); // same layout as core:previous
+    const auto* body = static_cast<const VfBody*>(get(r.body));
+    f32 way = 0;
+    if (t && before && body && (body->flags & VF_BODY_GROUND) != 0) {
+        way = static_cast<f32>(std::hypot(t->pos.x - before->pos.x, t->pos.z - before->pos.z));
+        way = way < 1 ? way : 0.0f; // further than that nobody walks in a tick
+    }
+    constexpr f32 kFullSpeed = 4.0f, kEase = 6.0f;
+    const f32 wanted = e.dt > 0 ? std::min(1.0f, way / e.dt / kFullSpeed) : 0.0f;
+    v.stride += std::clamp(wanted - v.stride, -kEase * e.dt, kEase * e.dt);
+    v.walked += way;
+}
+
 namespace {
 
 // Behind the eye of the followed entity, as far as the blocks let it.
@@ -448,8 +480,10 @@ void follow_entity(VfEngine& e) {
     const bool alive = e.world.alive(id);
     const auto* t = alive ? static_cast<const VfTransform*>(get(r.transform)) : nullptr;
     const auto* l = alive ? static_cast<const VfLook*>(get(r.look)) : nullptr;
+    e.view.first_person = false;
     if (!t || !l) {
         e.view.follow = 0;
+        e.view.camera.fov_y = render::OrbitCamera{}.fov_y;
         return;
     }
     const auto* before = static_cast<const VfTransform*>(get(r.previous)); // same layout as core:previous
@@ -459,26 +493,54 @@ void follow_entity(VfEngine& e) {
     const VfLook& was = e.view.follow_before;
     const f32 turn = std::remainder(l->yaw - was.yaw, 360.0f);
     const f32 yaw = was.yaw + turn * part, pitch = was.pitch + (l->pitch - was.pitch) * part;
-    const VfDVec3 eye{from.pos.x + (t->pos.x - from.pos.x) * k,
-                      from.pos.y + (t->pos.y - from.pos.y) * k + static_cast<f64>(l->eye),
-                      from.pos.z + (t->pos.z - from.pos.z) * k};
+    VfDVec3 eye{from.pos.x + (t->pos.x - from.pos.x) * k,
+                from.pos.y + (t->pos.y - from.pos.y) * k +
+                    static_cast<f64>(was.eye + (l->eye - was.eye) * part),
+                from.pos.z + (t->pos.z - from.pos.z) * k};
     constexpr f32 kRadians = 3.14159265f / 180.0f, kWall = 0.2f, kNearest = 0.05f;
     render::OrbitCamera& cam = e.view.camera;
     cam.ortho = false;
     cam.yaw = yaw * kRadians + 3.14159265f;
     cam.pitch = -pitch * kRadians;
-    f32 distance = std::max(e.view.follow_distance, kNearest);
-    const VfVec3 ahead = look_direction(yaw, pitch);
-    VfRayQuery q{};
-    q.origin = eye;
-    q.dir = {-ahead.x, -ahead.y, -ahead.z};
-    q.max = distance + kWall;
-    q.flags = VF_RAY_BLOCKS;
-    VfRayHit hit;
+    cam.fov_y = e.view.follow_fov * kRadians;
+    const VfVec3 ahead = look_direction(yaw, pitch), up = look_direction(yaw, pitch + 90);
+    const VfVec3 right{-std::cos(yaw * kRadians), 0, std::sin(yaw * kRadians)};
+    if (viewport_in_head(e)) {
+        e.view.first_person = true;
+        e.view.eye_yaw = yaw;
+        e.view.eye_pitch = pitch;
+        constexpr f32 kStep = 1.5f; // metres from one foot to the other
+        const f32 way = e.view.walked_before + (e.view.walked - e.view.walked_before) * part;
+        const f32 much = e.view.bob * (e.view.stride_before + (e.view.stride - e.view.stride_before) * part);
+        const f32 phase = std::fmod(way, 2 * kStep) / kStep * 3.14159265f;
+        const f64 side = static_cast<f64>(0.03f * much * std::sin(phase));
+        eye.x += static_cast<f64>(right.x) * side;
+        eye.y -= static_cast<f64>(0.025f * much * (1 - std::cos(2 * phase)));
+        eye.z += static_cast<f64>(right.z) * side;
+        cam.distance = kNearest;
+        cam.target = {static_cast<f32>(eye.x) + ahead.x * kNearest,
+                      static_cast<f32>(eye.y) + ahead.y * kNearest,
+                      static_cast<f32>(eye.z) + ahead.z * kNearest};
+        return;
+    }
+    f32 distance = e.view.follow_distance;
     if (std::abs(eye.x) < static_cast<f64>(voxel::kCoordLimit) &&
         std::abs(eye.y) < static_cast<f64>(voxel::kCoordLimit) &&
-        std::abs(eye.z) < static_cast<f64>(voxel::kCoordLimit) && cast_ray(e, q, &hit)) {
-        distance = std::clamp(hit.distance - kWall, kNearest, distance);
+        std::abs(eye.z) < static_cast<f64>(voxel::kCoordLimit)) {
+        // To the camera and to four corners around it: past the edge of a block one would see into it.
+        const f32 full = distance;
+        constexpr f32 kCorners[5][2] = {{0, 0}, {1, 1}, {1, -1}, {-1, 1}, {-1, -1}};
+        for (const f32* c : kCorners) {
+            const f32 x = c[0] * kWall, y = c[1] * kWall;
+            const VfVec3 to{right.x * x + up.x * y - ahead.x * full, up.y * y - ahead.y * full,
+                            right.z * x + up.z * y - ahead.z * full};
+            const f32 length = std::sqrt(to.x * to.x + to.y * to.y + to.z * to.z);
+            const VfRayQuery q{eye, to, length * (full + kWall) / full, 0, VF_RAY_BLOCKS, 0};
+            VfRayHit hit;
+            if (cast_ray(e, q, &hit)) {
+                distance = std::min(distance, std::max(hit.distance * full / length - kWall, kNearest));
+            }
+        }
     }
     cam.distance = distance;
     cam.target = {static_cast<f32>(eye.x), static_cast<f32>(eye.y), static_cast<f32>(eye.z)};

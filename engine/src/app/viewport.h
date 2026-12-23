@@ -71,8 +71,14 @@ struct ViewState {
     // The camera hangs behind the eye of an entity with core:look (its transform, body and look).
     u64 follow = 0; // VfEntity
     f32 follow_distance = 4.0f;
-    VfLook follow_before{}; // at the start of the tick, for a smooth picture
-    u64 input_ns = 0;       // of the last viewport_input
+    VfLook follow_before{};     // at the start of the tick, for a smooth picture
+    f32 follow_fov = 60.0f;     // degrees, vertical
+    f32 bob = 0;                // 0..1: how much the first person sways while walking
+    f32 walked = 0, stride = 0; // metres on the ground; 0..1: standing to walking
+    f32 walked_before = 0, stride_before = 0;
+    bool first_person = false;      // set with every scene: the camera is in the head of `follow`
+    f32 eye_yaw = 0, eye_pitch = 0; // of that picture, degrees
+    u64 input_ns = 0;               // of the last viewport_input
     // The 3D view inside the window (pixels): the whole window, or the central area of the editor
     // panels (set every frame by the editor). w = 0: not known yet (headless: kHeadless* size).
     i32 rect_x = 0, rect_y = 0;
@@ -94,6 +100,10 @@ void viewport_input(VfEngine& e, const platform::WindowEvents& ev, f32 viewport_
 // `evaluate`: bring the results of modifiers up to date first; the window's own frames pass false
 // (VfEngine::modifiers does it in the background).
 render::Scene viewport_scene(VfEngine& e, bool evaluate = true);
+// Start of a tick: keeps where the followed entity looks and how far it walked.
+void viewport_follow_tick(VfEngine& e);
+// The camera stands at the eye (view.world distance 0), not behind it.
+bool viewport_in_head(const VfEngine& e);
 // Fits the camera to the active model's visible voxels (or the origin if it is empty).
 void viewport_frame_model(VfEngine& e);
 

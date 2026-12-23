@@ -199,6 +199,14 @@ impl Body {
     pub fn in_fluid(&self) -> bool {
         self.flags & sys::VF_BODY_FLUID != 0
     }
+    /// The game asks for it: the body does not walk off an edge higher than `step` (sneaking).
+    pub fn set_careful(&mut self, on: bool) {
+        if on {
+            self.flags |= sys::VF_BODY_CAREFUL;
+        } else {
+            self.flags &= !sys::VF_BODY_CAREFUL;
+        }
+    }
     /// Its chunk is not loaded: it does not move.
     pub fn waiting(&self) -> bool {
         self.flags & sys::VF_BODY_WAITING != 0
@@ -218,6 +226,16 @@ pub struct Look {
     pub eye: f32,
 }
 engine_component!(Look, VfLook, VF_COMPONENT_LOOK);
+
+/// Hands of the first person: drawn instead of `of` while the camera looks out of its eyes. The origin
+/// of the model is the eye, +Z looks ahead. Needs a [`ModelRef`], no [`Transform`].
+#[derive(Clone, Copy, Debug, Default, vf::Schema)]
+#[repr(C)]
+#[vf(name = "core:view_model")]
+pub struct ViewModel {
+    pub of: Entity,
+}
+engine_component!(ViewModel, VfViewModel, VF_COMPONENT_VIEW_MODEL);
 
 impl Default for Look {
     fn default() -> Self {
@@ -241,6 +259,10 @@ impl Look {
         }
     }
 }
+
+/// Flags of a [`RayQuery`]: what the ray meets.
+pub const RAY_BLOCKS: u32 = sys::VF_RAY_BLOCKS;
+pub const RAY_ENTITIES: u32 = sys::VF_RAY_ENTITIES;
 
 /// A ray of [`SysCtx::rays`]; `max` up to 256 m.
 pub type RayQuery = sys::VfRayQuery;

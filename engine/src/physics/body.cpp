@@ -80,6 +80,25 @@ bool blocked(f64 made, f64 way) {
     return std::abs(made - way) > kEps;
 }
 
+// The part of `way` along one axis after which something is still under the feet, a step down at most.
+f64 to_edge(Cells& cells, const VfBody& body, const f64 pos[3], u32 axis, f64 way) {
+    const f64 reach = -(static_cast<f64>(body.step) + 0.01);
+    const auto stands = [&](f64 part) {
+        f64 p[3] = {pos[0], pos[1], pos[2]};
+        p[axis] += way * part;
+        return blocked(sweep(cells, body, p, 1, reach), reach);
+    };
+    if (way == 0 || stands(1) || !stands(0)) {
+        return way;
+    }
+    f64 good = 0, bad = 1;
+    for (int i = 0; i < 10; ++i) {
+        const f64 mid = (good + bad) * 0.5;
+        (stands(mid) ? good : bad) = mid;
+    }
+    return way * good;
+}
+
 } // namespace
 
 bool Cells::state(IVec3 p, u32* out) {
@@ -105,7 +124,7 @@ void move_body(Cells& cells, const VfBody& body, f32 dt, Move* m) {
     f64 pos[3] = {m->pos.x, m->pos.y, m->pos.z};
     f64 vel[3] = {static_cast<f64>(m->vel.x), static_cast<f64>(m->vel.y), static_cast<f64>(m->vel.z)};
     const u32 before = m->flags;
-    m->flags = 0;
+    m->flags = before & VF_BODY_CAREFUL;
     m->landed = 0;
     u32 s = 0;
     for (u32 a = 0; a < 3; ++a) {
@@ -115,7 +134,7 @@ void move_body(Cells& cells, const VfBody& body, f32 dt, Move* m) {
         }
     }
     if (!cells.state({cell(pos[0]), cell(pos[1]), cell(pos[2])}, &s)) {
-        m->flags = VF_BODY_WAITING; // the ground is not there yet
+        m->flags |= VF_BODY_WAITING; // the ground is not there yet
         return;
     }
     const f64 h = static_cast<f64>(body.height), t = static_cast<f64>(dt);
@@ -137,7 +156,7 @@ void move_body(Cells& cells, const VfBody& body, f32 dt, Move* m) {
         fall = (fall + vel[1]) * 0.5;
     }
     const auto limit = [](f64 v) { return std::clamp(v, -kMaxMove, kMaxMove); };
-    const f64 way[3] = {limit(vel[0] * t), limit(fall * t), limit(vel[2] * t)};
+    f64 way[3] = {limit(vel[0] * t), limit(fall * t), limit(vel[2] * t)};
 
     const f64 made_y = sweep(cells, body, pos, 1, way[1]);
     if (blocked(made_y, way[1])) {
@@ -151,6 +170,17 @@ void move_body(Cells& cells, const VfBody& body, f32 dt, Move* m) {
     }
 
     const u32 first = std::abs(way[0]) >= std::abs(way[2]) ? 0u : 2u, second = 2 - first;
+    if ((before & VF_BODY_CAREFUL) != 0 && (m->flags & VF_BODY_GROUND) != 0) {
+        f64 p[3] = {pos[0], pos[1], pos[2]};
+        for (const u32 a : {first, second}) {
+            const f64 kept = to_edge(cells, body, p, a, way[a]);
+            if (kept != way[a]) {
+                way[a] = kept;
+                vel[a] = 0;
+            }
+            p[a] += way[a];
+        }
+    }
     const f64 start[3] = {pos[0], pos[1], pos[2]};
     f64 made[3] = {};
     made[first] = sweep(cells, body, pos, first, way[first]);

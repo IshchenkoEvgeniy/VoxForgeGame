@@ -69,6 +69,10 @@
 | [`input.action`](#inputaction) | command | engine | Does what a key would do, without a keyboard: taps a button action, holds it (hold true, later false) or moves a motion. The game sees it in the next tick. An error if the mode on top does not hear the action. |
 | [`input.bind`](#inputbind) | control | engine | Changes the keys of an action; without keys back to the defaults. In a window the choice is saved for the player; headless it lasts until the end. |
 | [`input.list`](#inputlist) | query | engine | Actions of the game: keys, modes they are heard in, whether they are down now. |
+| [`launcher.list`](#launcherlist) | query | engine | What the launcher of the project can start (the game, the editor, tests) and how each is doing: idle, running, done, failed, stopped. |
+| [`launcher.log`](#launcherlog) | query | engine | The last lines an item of the launcher has written. |
+| [`launcher.run`](#launcherrun) | control | engine | Starts an item of the launcher and returns at once: ask launcher.list or launcher.log how it goes. Only what the file of the launcher lists can be started. |
+| [`launcher.stop`](#launcherstop) | control | engine | Stops an item. A window is asked to close and may ask about unsaved work; force ends it at once with everything it started, unsaved work is lost. |
 | [`log.read`](#logread) | query | engine | Reads recent log records (newest `limit` matching, oldest first). Poll with since_seq = previous next_seq. |
 | [`mem.stats`](#memstats) | query | engine | Live bytes and allocations per memory tag. |
 | [`mode.list`](#modelist) | query | engine | Modes of the game and the stack of them, bottom first: the one on top hears the actions. |
@@ -879,6 +883,46 @@ Actions of the game: keys, modes they are heard in, whether they are down now.
 Вид: query · владелец: engine · стоимость: cheap · флаги: ai_exposed
 
 Без параметров.
+
+## `launcher.list`
+
+What the launcher of the project can start (the game, the editor, tests) and how each is doing: idle, running, done, failed, stopped.
+
+Вид: query · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+Без параметров.
+
+## `launcher.log`
+
+The last lines an item of the launcher has written.
+
+Вид: query · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `id` | string | **обязателен** |  |
+| `lines` | integer 1..2000 | `60` |  |
+
+## `launcher.run`
+
+Starts an item of the launcher and returns at once: ask launcher.list or launcher.log how it goes. Only what the file of the launcher lists can be started.
+
+Вид: control · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `id` | string | **обязателен** |  |
+
+## `launcher.stop`
+
+Stops an item. A window is asked to close and may ask about unsaved work; force ends it at once with everything it started, unsaved work is lost.
+
+Вид: control · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `force` | boolean | `false` |  |
+| `id` | string | **обязателен** |  |
 
 ## `log.read`
 
@@ -2435,10 +2479,12 @@ Shows the voxel world in the viewport instead of the active model (the window wi
 
 | Параметр | Тип | По умолчанию | Описание |
 |---|---|---|---|
+| `bob` | number 0..1 | `0` | how much the first person sways while walking |
 | `cut` | any | — |  |
-| `distance` | number 0..64 | `4` |  |
+| `distance` | number 0..64 | `4` | under 0.7: first person, core:view_model instead of the own model |
 | `fly` | boolean | — |  |
 | `follow` | any | — | entity, or false |
+| `fov` | number 20..120 | `60` | degrees, vertical; of the following camera |
 | `show` | boolean | — |  |
 
 ## `world.create`

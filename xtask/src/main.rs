@@ -25,6 +25,8 @@ usage: cargo xtask <command> [options] [-- <vfhost args>]
 commands:
   build        build the engine (CMake + Rust workspace) and the attached game
   run          build, then start the engine with the game
+  launcher     window with buttons for the game, the editor, the plan, tests: what the project lists in
+               launcher.vflaunch.toml (of the game; with --no-game of the engine)
   watch        build, start the engine and rebuild the game on every source change (hot reload)
   test         engine checks (cargo test, check-api, engine scenarios, docs/generated) and checks
                with the game (smoke/hot reload/determinism, RPC over TCP, game scenarios)
@@ -42,6 +44,7 @@ options:
   --game-dir <path>              game repository (default: $VF_GAME_DIR, else ../VoxColony if present)
   --no-game                      engine only: no game is built, run or tested
   --game-only                    test/scenario/dump-api: only the game's part (used by game repos)
+  --copy                         run: from a copy of vfhost, so that the engine can be rebuilt meanwhile
   --headless                     run without a window (run/watch)
   --perf                         scenario: fail on [perf] tick-time limits (test does it on the 4-thread run)
 ";
@@ -89,6 +92,7 @@ struct Opts {
     no_game: bool,
     game_only: bool,
     headless: bool,
+    copy: bool,
     /// scenario: fail on [perf] tick-time limits.
     perf: bool,
     passthrough: Vec<String>,
@@ -120,6 +124,7 @@ fn main() -> ExitCode {
     let result = match cmd.as_str() {
         "build" => build(&opts),
         "run" => run(&opts),
+        "launcher" => launcher(&opts),
         "watch" => watch(&opts),
         "test" => test(&opts),
         "check-api" => check_api(),
@@ -150,6 +155,7 @@ fn parse_opts(args: &[String]) -> Result<Opts, String> {
         no_game: false,
         game_only: false,
         headless: false,
+        copy: false,
         perf: false,
         passthrough: vec![],
         positional: vec![],
@@ -170,6 +176,7 @@ fn parse_opts(args: &[String]) -> Result<Opts, String> {
             "--no-game" => o.no_game = true,
             "--game-only" => o.game_only = true,
             "--headless" => o.headless = true,
+            "--copy" => o.copy = true,
             "--perf" => o.perf = true,
             "--" => {
                 o.passthrough = args[i + 1..].to_vec();
@@ -310,7 +317,11 @@ fn content_packs(game: &Path) -> Vec<PathBuf> {
 }
 
 fn host_command(o: &Opts) -> Result<Command, String> {
-    let mut cmd = Command::new(host_exe(o.config));
+    host_command_of(o, &host_exe(o.config))
+}
+
+fn host_command_of(o: &Opts, exe: &Path) -> Result<Command, String> {
+    let mut cmd = Command::new(exe);
     match &o.game_dir {
         Some(g) => {
             cmd.current_dir(g).arg("--game").arg(game_dll(o.config, g)?);
@@ -332,7 +343,143 @@ fn host_command(o: &Opts) -> Result<Command, String> {
 fn run(o: &Opts) -> R {
     build(o)?;
     step("run");
-    exec(&mut host_command(o)?, "vfhost")
+    if !o.copy {
+        return exec(&mut host_command(o)?, "vfhost");
+    }
+    // A slot whose files cannot be replaced belongs to a window that is still open.
+    let exe = (0..16)
+        .find_map(|n| copy_host(o.config, &format!("window-{n}")).ok())
+        .ok_or("cannot copy vfhost to target/launcher")?;
+    exec(&mut host_command_of(o, &exe)?, "vfhost")
+}
+
+/// A running program cannot be overwritten, so windows that stay open while the engine is being
+/// rebuilt run from copies: target/launcher/<slot>/.
+fn copy_host(c: Config, slot: &str) -> Result<PathBuf, String> {
+    let from = host_exe(c);
+    let dir = root().join("target/launcher").join(slot);
+    fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    for name in ["vfhost.exe", "vfengine.dll"] {
+        let to = dir.join(name);
+        fs::copy(from.with_file_name(name), &to).map_err(|e| format!("{}: {e}", to.display()))?;
+    }
+    Ok(dir.join("vfhost.exe"))
+}
+
+/// Starts a program that inherits no handles and has no console. `Command` passes on every inheritable
+/// handle whatever its stdio, so a window that outlives this command would keep the pipe of the caller
+/// open: `cargo xtask launcher | tail` would never end.
+#[cfg(windows)]
+fn start_detached(exe: &Path, args: &[String], dir: &Path) -> R {
+    use std::ffi::c_void;
+    use std::os::windows::ffi::OsStrExt;
+    #[repr(C)]
+    struct StartupInfo {
+        cb: u32,
+        names: [*const u16; 3],
+        sizes_and_flags: [u32; 8],
+        show: u16,
+        reserved_size: u16,
+        pointers: [*const c_void; 4],
+    }
+    #[repr(C)]
+    struct ProcessInfo {
+        process: *mut c_void,
+        thread: *mut c_void,
+        ids: [u32; 2],
+    }
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn CreateProcessW(
+            app: *const u16,
+            line: *mut u16,
+            process_security: *const c_void,
+            thread_security: *const c_void,
+            inherit: i32,
+            flags: u32,
+            env: *const c_void,
+            dir: *const u16,
+            startup: *const StartupInfo,
+            info: *mut ProcessInfo,
+        ) -> i32;
+        fn WaitForSingleObject(handle: *mut c_void, ms: u32) -> u32;
+        fn GetExitCodeProcess(handle: *mut c_void, code: *mut u32) -> i32;
+        fn CloseHandle(handle: *mut c_void) -> i32;
+    }
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let wide = |s: &std::ffi::OsStr| s.encode_wide().chain([0]).collect::<Vec<u16>>();
+    if args.iter().any(|a| a.contains('"') || a.ends_with('\\')) {
+        return Err("launcher arguments cannot contain quotes or end with a backslash".into());
+    }
+    let mut line = format!("\"{}\"", exe.display());
+    for a in args {
+        line += &format!(" \"{a}\"");
+    }
+    let (app, mut line, dir) = (wide(exe.as_os_str()), wide(line.as_ref()), wide(dir.as_os_str()));
+    let startup = StartupInfo {
+        cb: size_of::<StartupInfo>() as u32,
+        names: [std::ptr::null(); 3],
+        sizes_and_flags: [0; 8],
+        show: 0,
+        reserved_size: 0,
+        pointers: [std::ptr::null(); 4],
+    };
+    let mut info = ProcessInfo { process: std::ptr::null_mut(), thread: std::ptr::null_mut(), ids: [0; 2] };
+    let null = std::ptr::null();
+    // SAFETY: the strings end with 0 and outlive the call, both structures have the layout of
+    // STARTUPINFOW and PROCESS_INFORMATION, and the two handles it returns are closed once.
+    unsafe {
+        if CreateProcessW(
+            app.as_ptr(),
+            line.as_mut_ptr(),
+            null,
+            null,
+            0,
+            CREATE_NO_WINDOW,
+            null,
+            dir.as_ptr(),
+            &startup,
+            &mut info,
+        ) == 0
+        {
+            return Err(format!("cannot start {}: {}", exe.display(), std::io::Error::last_os_error()));
+        }
+        // A mistake in the file ends it at once; otherwise it goes on without this console.
+        let mut code = 0;
+        if WaitForSingleObject(info.process, 1500) == 0 {
+            GetExitCodeProcess(info.process, &mut code);
+        }
+        CloseHandle(info.thread);
+        CloseHandle(info.process);
+        if code == 0 {
+            Ok(())
+        } else {
+            Err(format!("the launcher ended with code {code}, see logs/launcher"))
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn start_detached(exe: &Path, args: &[String], dir: &Path) -> R {
+    Command::new(exe).args(args).current_dir(dir).spawn().map(|_| ()).map_err(|e| e.to_string())
+}
+
+fn launcher(o: &Opts) -> R {
+    let dir = o.game_dir.clone().unwrap_or_else(root);
+    let file = dir.join("launcher.vflaunch.toml");
+    if !file.is_file() {
+        return Err(format!("{} not found", file.display()));
+    }
+    build_cpp(o.config, None)?;
+    let slot = if o.game_dir.is_some() { "game" } else { "engine" };
+    let exe = copy_host(o.config, slot).map_err(|e| format!("is the launcher open already? {e}"))?;
+    step("launcher");
+    // Its own rpc file and logs: .vf/rpc.json and logs/latest.jsonl belong to what it starts.
+    let mut args: Vec<String> =
+        ["--rpc-file", ".vf/launcher.json", "--log-dir", "logs/launcher"].map(String::from).into();
+    args.extend(["--launcher".into(), file.display().to_string()]);
+    args.extend(o.passthrough.iter().cloned());
+    start_detached(&exe, &args, &dir)
 }
 
 // ------------------------------------------------------------------------------------------ watch
