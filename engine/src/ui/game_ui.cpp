@@ -12,6 +12,7 @@
 #include <RmlUi/Core.h>
 #include <RmlUi/Core/DataVariable.h>
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <embed/noto_sans.h>
 #include <format>
@@ -248,6 +249,26 @@ struct GameUi::Impl {
         commands.push_back({a[0].Get<Rml::String>(), json.str()});
     }
 
+    // run_slide(min, max, step, 'game.do', ...): the command gets 'value', the place of the mouse along the
+    // element. For mousedown and drag; the element only shows the data, so a late answer never moves it back
+    // and forth.
+    void run_slide(Rml::Event& event, const Rml::VariantList& a) {
+        Rml::Element* e = event.GetCurrentElement();
+        const f32 min = a.size() < 4 ? 0.0f : a[0].Get<f32>(0), max = a.size() < 4 ? 0.0f : a[1].Get<f32>(0),
+                  step = a.size() < 4 ? 0.0f : a[2].Get<f32>(0);
+        if (!e || !(max > min) || !(step > 0)) {
+            VF_WARN("ui", "run_slide() takes min, max, step and then what run() takes");
+            return;
+        }
+        const f32 width = e->GetBox().GetSize(Rml::BoxArea::Border).x;
+        const f32 at = event.GetParameter<f32>("mouse_x", 0) - e->GetAbsoluteOffset(Rml::BoxArea::Border).x;
+        const f32 part = width > 0 ? std::clamp(at / width, 0.0f, 1.0f) : 0.0f;
+        Rml::VariantList list(a.begin() + 3, a.end());
+        list.emplace_back(Rml::String("value"));
+        list.emplace_back(std::min(min + std::round(part * (max - min) / step) * step, max));
+        run(list);
+    }
+
     Rml::Element* find(std::string_view id) const {
         for (auto it = screens.rbegin(); it != screens.rend(); ++it) {
             Rml::Element* e =
@@ -367,6 +388,9 @@ bool GameUi::bind(const reflect::TypeInfo& type, const void* data, std::string* 
                         [this](Rml::DataModelHandle, Rml::Event&, const Rml::VariantList& a) { m->run(a); });
     c.BindEventCallback(
         "run_held", [this](Rml::DataModelHandle, Rml::Event&, const Rml::VariantList& a) { m->run_held(a); });
+    c.BindEventCallback("run_slide", [this](Rml::DataModelHandle, Rml::Event& e, const Rml::VariantList& a) {
+        m->run_slide(e, a);
+    });
     if (m->models.empty()) { // all models share the functions
         c.RegisterTransformFunc("keys", [this](const Rml::VariantList& a) {
             return Rml::Variant(a.empty() ? Rml::String() : m->keys(m->user, a[0].Get<Rml::String>()));
