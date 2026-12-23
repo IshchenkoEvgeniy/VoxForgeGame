@@ -464,21 +464,78 @@ fn start_detached(exe: &Path, args: &[String], dir: &Path) -> R {
     Command::new(exe).args(args).current_dir(dir).spawn().map(|_| ()).map_err(|e| e.to_string())
 }
 
+/// Brings the launcher window with this title to the front; false: there is none.
+#[cfg(windows)]
+fn show_window(title: &str) -> bool {
+    use std::ffi::c_void;
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn FindWindowW(class: *const u16, title: *const u16) -> *mut c_void;
+        fn IsIconic(window: *mut c_void) -> i32;
+        fn ShowWindow(window: *mut c_void, how: i32) -> i32;
+        fn SetForegroundWindow(window: *mut c_void) -> i32;
+    }
+    const SW_RESTORE: i32 = 9;
+    let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
+    // The class of SDL windows: a folder of the same name open in Explorer is not the launcher.
+    let (class, title) = (wide("SDL_app"), wide(title));
+    // SAFETY: both strings end with 0 and outlive the calls; a window that is gone makes them fail.
+    unsafe {
+        let window = FindWindowW(class.as_ptr(), title.as_ptr());
+        if window.is_null() {
+            return false;
+        }
+        if IsIconic(window) != 0 {
+            ShowWindow(window, SW_RESTORE);
+        }
+        SetForegroundWindow(window);
+        true
+    }
+}
+
+#[cfg(not(windows))]
+fn show_window(_title: &str) -> bool {
+    false
+}
+
+/// The window opens at once from the last build: its buttons build what they start. Only a checkout
+/// that was never built waits, and one whose engine is too old for the file.
 fn launcher(o: &Opts) -> R {
     let dir = o.game_dir.clone().unwrap_or_else(root);
     let file = dir.join("launcher.vflaunch.toml");
     if !file.is_file() {
         return Err(format!("{} not found", file.display()));
     }
-    build_cpp(o.config, None)?;
+    let mut fresh = false;
+    if !host_exe(o.config).with_file_name("vfengine.dll").is_file() || !host_exe(o.config).is_file() {
+        build_cpp(o.config, None)?;
+        fresh = true;
+    }
     let slot = if o.game_dir.is_some() { "game" } else { "engine" };
-    let exe = copy_host(o.config, slot).map_err(|e| format!("is the launcher open already? {e}"))?;
+    let exe = match copy_host(o.config, slot) {
+        Ok(exe) => exe,
+        Err(e) => {
+            let text = fs::read_to_string(&file).unwrap_or_default();
+            let title = text.lines().find_map(|l| l.strip_prefix("title = \"")?.split('"').next());
+            if title.is_some_and(show_window) {
+                println!("the launcher is open already");
+                return Ok(());
+            }
+            return Err(format!("is the launcher open already? {e}"));
+        }
+    };
     step("launcher");
     // Its own rpc file and logs: .vf/rpc.json and logs/latest.jsonl belong to what it starts.
     let mut args: Vec<String> =
         ["--rpc-file", ".vf/launcher.json", "--log-dir", "logs/launcher"].map(String::from).into();
     args.extend(["--launcher".into(), file.display().to_string()]);
     args.extend(o.passthrough.iter().cloned());
+    let started = start_detached(&exe, &args, &dir);
+    if started.is_ok() || fresh {
+        return started;
+    }
+    build_cpp(o.config, None)?;
+    copy_host(o.config, slot)?;
     start_detached(&exe, &args, &dir)
 }
 
