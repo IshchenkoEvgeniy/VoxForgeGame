@@ -155,6 +155,22 @@ void file_tests_(test::Runner& t) {
         "8, 8] }\n"
         "faces = { all = { texture = \"#main\" } }\nwhen = { north = true }\n";
     VF_CHECK(t, parse_box_model(doc, path, &back, &warnings, &error) && back.elements[1].angles[1] == 45);
+    // `turns`: the boxes of the other sides are those of "north" around the middle of the block.
+    VF_CHECK(t, parse_box_model("turns = \"facing\"\n[[element]]\nfrom = [1, 0, 12]\nto = [3, 16, 16]\n"
+                                "rotation = { angles = [30, 0, 0], origin = [2, 4, 14] }\n",
+                                path, &back, &warnings, &error) &&
+                    back.turns == "facing" &&
+                    box_model_to_toml(back, path).find("turns = \"facing\"") != std::string::npos);
+    for (const auto& [side, x, z] : {std::tuple{"north", 2.0f, 14.0f},
+                                     {"west", 14.0f, 14.0f},
+                                     {"south", 14.0f, 2.0f},
+                                     {"east", 2.0f, 2.0f}}) {
+        const model::Vec3 p =
+            element_matrix(turned_to(back.elements[0], side)).point(turned_to(back.elements[0], side).origin);
+        VF_CHECK(t, std::abs(p[0] - x) < 1e-3f && std::abs(p[1] - 4) < 1e-3f && std::abs(p[2] - z) < 1e-3f);
+    }
+    VF_CHECK(t, !parse_box_model("turns = \"facing\"\n[[element]]\nrotation = { angles = [0, 0, 45] }\n",
+                                 path, &back, &warnings, &error));
     VF_CHECK(t, !parse_box_model("[[element]]\nfrom = [6, 0, 6]\nto = [1, 24, 10]\n", path, &back, &warnings,
                                  &error) &&
                     error.find("torch.toml") != std::string::npos);

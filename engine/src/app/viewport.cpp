@@ -568,6 +568,7 @@ render::Scene viewport_scene(VfEngine& e, bool evaluate) {
         s.world.world = &e.voxels.world;
         s.world.registry = &e.voxels.registry;
         s.world.blocks = &e.voxels.blocks;
+        s.world.background = true; // the content of the engine is loaded once
         s.world.cut = e.view.cut;
         s.world.cut_y = e.view.cut_y;
         if (e.view.follow != 0) {
@@ -585,15 +586,16 @@ render::Scene viewport_scene(VfEngine& e, bool evaluate) {
         s.world.plants = e.picture.plants;
         if (const worldgen::Terrain* t = e.voxels.streamer.terrain(); t && e.picture.far > 0) {
             s.world.far_distance = e.picture.far;
-            s.world.far = {
-                t, e.voxels.streamer.seed(),
-                [](const void* land, u64 seed, i32 x, i32 z, i32 step, i32 side, world::FarCell* out) {
-                    worldgen::sample_far(*static_cast<const worldgen::Terrain*>(land), seed, x, z, step, side,
-                                         out);
-                },
-                [](const void* land, u64 seed, i32 x, i32 z) {
-                    return worldgen::terrain_height(*static_cast<const worldgen::Terrain*>(land), seed, x, z);
-                }};
+            s.world.far = {t, e.voxels.streamer.seed(),
+                           [](const void* land, u64 seed, i32 x, i32 z, i32 step, i32 side,
+                              world::FarCell* out, std::vector<world::FarTree>* trees) {
+                               worldgen::sample_far(*static_cast<const worldgen::Terrain*>(land), seed, x, z,
+                                                    step, side, out, trees);
+                           },
+                           [](const void* land, u64 seed, i32 x, i32 z) {
+                               return worldgen::terrain_height(*static_cast<const worldgen::Terrain*>(land),
+                                                               seed, x, z);
+                           }};
         }
         s.grid = false;
         s.ao = e.view.ao;

@@ -78,6 +78,42 @@ i32 noise3(u64 seed, i32 x, i32 y, i32 z, i32 scale) {
     return std::clamp(lerp(plane(0), plane(1), cy.fade), -kOne, kOne);
 }
 
+void noise3_grid(u64 seed, const i32 (&from)[3], const i32 (&step)[3], i32 n, i32 scale, i32* out) {
+    Cell cells[3][kMaxGrid];
+    for (i32 a = 0; a < 3; ++a) {
+        for (i32 i = 0; i < n; ++i) {
+            cells[a][i] = cell_of(from[a] + i * step[a], scale);
+        }
+    }
+    for (i32 y = 0; y < n; ++y) {
+        const Cell& cy = cells[1][y];
+        for (i32 z = 0; z < n; ++z) {
+            const Cell& cz = cells[2][z];
+            u64 h[2][2][2]; // of the corners [y][z][x], kept while x stays in a cell
+            for (i32 x = 0; x < n; ++x) {
+                const Cell& cx = cells[0][x];
+                if (x == 0 || cx.index != cells[0][x - 1].index) {
+                    const bool next = x > 0 && cx.index == cells[0][x - 1].index + 1;
+                    for (i32 i = 0; i < 4; ++i) {
+                        u64* pair = h[i >> 1][i & 1];
+                        const i32 iy = cy.index + (i >> 1), iz = cz.index + (i & 1);
+                        pair[0] = next ? pair[1] : hash3(seed, cx.index, iy, iz);
+                        pair[1] = hash3(seed, cx.index + 1, iy, iz);
+                    }
+                }
+                const auto corner = [&](i32 dx, i32 dy, i32 dz) {
+                    return dot3(h[dy][dz][dx], cx.frac - dx * kOne, cy.frac - dy * kOne, cz.frac - dz * kOne);
+                };
+                const auto plane = [&](i32 dy) {
+                    return lerp(lerp(corner(0, dy, 0), corner(1, dy, 0), cx.fade),
+                                lerp(corner(0, dy, 1), corner(1, dy, 1), cx.fade), cz.fade);
+                };
+                *out++ = std::clamp(lerp(plane(0), plane(1), cy.fade), -kOne, kOne);
+            }
+        }
+    }
+}
+
 i32 fractal2(u64 seed, i32 x, i32 z, i32 scale, u32 octaves) {
     i64 sum = 0, weight = 0;
     for (u32 o = 0; o < octaves && scale >= 2; ++o, scale /= 2) {

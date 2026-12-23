@@ -74,7 +74,11 @@ VsOut vs_main(uint vid : SV_VulkanVertexID, uint iid : SV_VulkanInstanceID) {
     o.normal = kNormal[face];
     o.uv = float2(0);
     o.local = p + kU[axis] * (uv.x * w) + kV[axis] * (uv.y * h) + (positive ? kNormal[face] : float3(0));
-    o.position = mul(f.view_proj, float4(o.local + float3(item.origin), 1.0));
+    // Quads of different sizes share no corners, and the sky shone through between them as single pixels:
+    // every quad is drawn a third of a pixel larger to all sides.
+    const float3 place = o.local + float3(item.origin);
+    const float more = length(place - f.eye.xyz) * 0.0004;
+    o.position = mul(f.view_proj, float4(place + (kU[axis] * (uv.x * 2.0 - 1.0) + kV[axis] * (uv.y * 2.0 - 1.0)) * more, 1.0));
     o.face = face;
     o.state = b & 0xFFFF;
     return o;
@@ -290,21 +294,21 @@ FarOut vs_far(uint vid : SV_VulkanVertexID, uint iid : SV_VulkanInstanceID) {
     WorldFrame* f = far_push.frame;
     const FarTile t = far_push.far.tiles[iid];
     const uint i = vid / 4 * 3;
-    const uint a = t.quads[i];
-    const int top = int(t.quads[i + 1]);
-    const uint c = t.quads[i + 2];
-    const uint face = (a >> 14) & 7, axis = face >> 1;
+    const uint a = t.quads[i], b = t.quads[i + 1], c = t.quads[i + 2]; // render/far_land.h, Quad
+    const uint face = (a >> 24) & 7, axis = face >> 1;
     const bool positive = (face & 1) == 0;
     static const float2 kCcw[4] = { float2(0, 0), float2(1, 0), float2(1, 1), float2(0, 1) };
     static const float2 kCw[4] = { float2(0, 0), float2(0, 1), float2(1, 1), float2(1, 0) };
     const float2 uv = positive == kUVOutward[axis] ? kCcw[vid % 4] : kCw[vid % 4];
-    const float step = float(t.step), down = float(a >> 17);
-    const float3 size = float3(step, axis == 1 ? 0.0 : down, step);
-    float3 p = float3(float(a & 127) * step, float(top) - size.y, float((a >> 7) & 127) * step);
-    p += (kU[axis] * uv.x + kV[axis] * uv.y + (positive && axis != 1 ? kNormal[face] : float3(0))) * size;
+    const float2 size = float2(float(a >> 27 | (c >> 24) << 5), float(b >> 16));
+    float3 p = float3(float(int(a & 4095) - 32), float(int(b << 16) >> 16), float(int((a >> 12) & 4095) - 32));
+    p += kU[axis] * uv.x * size.x + kV[axis] * uv.y * size.y;
     FarOut o;
     o.at = p + float3(t.origin);
-    o.position = mul(f.view_proj, float4(o.at, 1.0));
+    // Joined faces share no corners: a bit larger, as in vs_main.
+    const float more = length(o.at - f.eye.xyz) * 0.0004;
+    const float3 wide = o.at + (kU[axis] * (uv.x * 2.0 - 1.0) + kV[axis] * (uv.y * 2.0 - 1.0)) * more;
+    o.position = mul(f.view_proj, float4(wide, 1.0));
     o.normal = kNormal[face];
     o.color = unpack(c).rgb;
     return o;

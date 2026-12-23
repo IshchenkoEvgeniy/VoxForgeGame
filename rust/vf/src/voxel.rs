@@ -118,6 +118,8 @@ pub struct VoxelInfo {
     pub hardness: f32,
     pub solid: bool,
     pub fluid: bool,
+    /// `world.use` switches it: a door, a hatch.
+    pub usable: bool,
 }
 
 /// What kinds of blocks these states are (one boundary call).
@@ -136,6 +138,7 @@ pub fn info(states: &[u32]) -> Result<Vec<VoxelInfo>> {
             hardness: v.hardness,
             solid: v.flags & sys::VF_VOXEL_SOLID != 0,
             fluid: v.flags & sys::VF_VOXEL_FLUID != 0,
+            usable: v.flags & sys::VF_VOXEL_USE != 0,
         })
         .collect())
 }

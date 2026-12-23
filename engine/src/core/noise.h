@@ -26,6 +26,10 @@ constexpr i32 floor_div(i32 a, i32 b) {
 // Smooth noise with cells of `scale` voxels (>= 2), clamped to [-kOne, kOne]; 0 at cell corners.
 i32 noise2(u64 seed, i32 x, i32 z, i32 scale);
 i32 noise3(u64 seed, i32 x, i32 y, i32 z, i32 scale);
+// noise3 at n^3 points from + i * step, x fastest, then z, then y; several times faster than one by one while
+// the points are denser than the cells. n <= kMaxGrid.
+constexpr i32 kMaxGrid = 33;
+void noise3_grid(u64 seed, const i32 (&from)[3], const i32 (&step)[3], i32 n, i32 scale, i32* out);
 // `octaves` layers, each with half the scale and half the weight of the previous one.
 i32 fractal2(u64 seed, i32 x, i32 z, i32 scale, u32 octaves);
 

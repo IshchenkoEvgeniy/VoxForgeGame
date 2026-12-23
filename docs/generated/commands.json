@@ -7999,6 +7999,35 @@
     },
     {
       "cost": "cheap",
+      "doc": "Uses a block the way a hand would: opens or closes a door (both halves), a gate, a hatch. What it switches is 'interact' of the type in voxels/*.toml. Returns the new state.",
+      "flags": [
+        "ai_exposed",
+        "dev_only",
+        "cheat"
+      ],
+      "kind": "command",
+      "name": "world.use",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "pos": {
+            "items": {
+              "type": "integer"
+            },
+            "maxItems": 3,
+            "minItems": 3,
+            "type": "array"
+          }
+        },
+        "required": [
+          "pos"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
       "doc": "Voxel types of the loaded content packs with their properties, flags and slice symbols.",
       "flags": [
         "ai_exposed"

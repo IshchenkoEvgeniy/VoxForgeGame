@@ -225,6 +225,7 @@
 | [`world.stats`](#worldstats) | query | engine | Loaded chunks and their bounds, memory, non-air voxels, edit counters and the voxel channels. |
 | [`world.stream_status`](#worldstream_status) | query | engine | Terrain and seed of the world, sources of interest, loaded, parked (edited, out of interest) and requested chunks. idle: every wanted chunk is loaded. |
 | [`world.terrains`](#worldterrains) | query | engine | Terrains of the loaded content packs (<pack>/worldgen/*.toml). |
+| [`world.use`](#worlduse) | command | engine | Uses a block the way a hand would: opens or closes a door (both halves), a gate, a hatch. What it switches is 'interact' of the type in voxels/*.toml. Returns the new state. |
 | [`world.voxel_types`](#worldvoxel_types) | query | engine | Voxel types of the loaded content packs with their properties, flags and slice symbols. |
 
 ## `bench.ascii_slice`
@@ -2804,6 +2805,16 @@ Terrains of the loaded content packs (<pack>/worldgen/*.toml).
 Вид: query · владелец: engine · стоимость: cheap · флаги: ai_exposed
 
 Без параметров.
+
+## `world.use`
+
+Uses a block the way a hand would: opens or closes a door (both halves), a gate, a hatch. What it switches is 'interact' of the type in voxels/*.toml. Returns the new state.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed, dev_only, cheat
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `pos` | array of integer | **обязателен** |  |
 
 ## `world.voxel_types`
 

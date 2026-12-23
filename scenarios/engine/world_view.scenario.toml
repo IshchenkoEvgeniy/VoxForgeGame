@@ -46,6 +46,27 @@ cmd = "world.find_voxels"
 args = { type = "nature:oak_door" }
 expect = { count = 2 }
 
+# A hand opens it by either half; stone has nothing to open.
+[[step]]
+cmd = "world.use"
+args = { pos = [0, 41, 4] }
+expect = { changed = 2, state = "nature:oak_door[facing=east,half=upper,hinge=left,open=true]" }
+
+[[step]]
+cmd = "world.get_voxels"
+args = { box = [[0, 40, 4], [1, 41, 5]] }
+expect = { voxels = [{ state = "nature:oak_door[facing=east,half=lower,hinge=left,open=true]" }] }
+
+[[step]]
+cmd = "world.use"
+args = { pos = [0, 40, 4] }
+expect = { changed = 2 }
+
+[[step]]
+cmd = "world.use"
+args = { pos = [4, 40, 0] }
+expect_error = "nothing to switch"
+
 [[step]]
 cmd = "world.set_voxels"
 args = { voxels = [{ pos = [0, 40, 4], state = "core:air" }] }

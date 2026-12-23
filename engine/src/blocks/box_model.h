@@ -38,6 +38,8 @@ struct BoxElement {
     BoxFace faces[6];                      // by Dir
     std::vector<Condition> when;
     f32 wind = 0; // 0..1: sways in the wind
+    // The shape for bodies and rays: with such a box in a state its other boxes only show. It needs no faces.
+    bool solid = false;
 };
 
 struct BoxTexture {
@@ -52,6 +54,8 @@ struct BoxModel {
     i32 texture_size[2] = {16, 16}; // of new textures, pixels
     bool material_rotates = false;
     i32 collision_height = 0;
+    // A property with sides of the world: the boxes are drawn for "north", the rest are turns of them.
+    std::string turns;
     std::vector<BoxTexture> textures;
     std::vector<BoxElement> elements;
 
@@ -92,6 +96,8 @@ struct FaceGrid {
 };
 FaceGrid face_grid(const BoxElement& e, u8 face, i32 texture_width, i32 texture_height);
 bool shown_in(const BoxElement& e, std::span<const std::pair<std::string, std::string>> state);
+// The element of a model with `turns` for the block that faces `side`.
+BoxElement turned_to(const BoxElement& e, std::string_view side);
 
 // ---- pixels ----
 

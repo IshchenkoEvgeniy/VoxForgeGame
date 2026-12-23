@@ -6,6 +6,7 @@
 #include "render/math3d.h"
 #include "world/far_cell.h"
 
+#include <array>
 #include <memory>
 #include <unordered_map>
 #include <vector>
@@ -25,8 +26,8 @@ class WorldMeshes;
 struct FarSource {              // of worldgen, which render does not know
     const void* land = nullptr; // nullptr: the world has no recipe
     u64 seed = 0;
-    void (*sample)(const void* land, u64 seed, i32 x, i32 z, i32 step, i32 side,
-                   world::FarCell* out) = nullptr;
+    void (*sample)(const void* land, u64 seed, i32 x, i32 z, i32 step, i32 side, world::FarCell* out,
+                   std::vector<world::FarTree>* trees) = nullptr;
     i32 (*height)(const void* land, u64 seed, i32 x, i32 z) = nullptr;
     bool operator==(const FarSource&) const = default;
 };
@@ -39,16 +40,17 @@ struct FarStats {
     f64 build_ms = 0; // last frame
 };
 
+using FarColors = std::vector<std::array<u32, 2>>; // by state: top, side; RGB8 sRGB
+
 class FarLand {
   public:
     static constexpr i32 kCells = 64; // along a side of a tile
-    static constexpr i32 kStep = 4;   // voxels per cell of the finest tiles; doubles with every level
-    static constexpr i32 kLevels = 4;
-    static constexpr u32 kTilesPerFrame = 3, kTilesAtFirst = 12; // until there is a horizon
+    static constexpr i32 kStep = 2;   // voxels per cell of the finest tiles; doubles with every level
+    static constexpr i32 kLevels = 5;
 
     void shutdown(const Gpu& gpu);
-    // Picks what to draw, builds some of what is missing (`all`: everything) and fills the data of the slot.
-    // Positions are relative to `anchor`. False: nothing to draw.
+    // Picks what to draw, has what is missing built in the background (`all`: at once) and fills the data of
+    // the slot. Positions are relative to `anchor`. False: nothing to draw.
     bool prepare(const Gpu& gpu, u32 slot, const FarSource& source, u32 epoch, f32 distance,
                  const WorldMeshes& world, const Mat4& view_proj, Vec3 eye, IVec3 anchor, bool all,
                  jobs::Pool& pool, u64 frame, u64 completed, Occlusion& occlusion);
@@ -59,10 +61,11 @@ class FarLand {
 
   private:
     struct Quad {  // shaders/world.slang, vs_far
-        u32 place; // x:7 | z:7 | face:3 | down:15
-        i32 top;
-        u32 color; // RGB8, sRGB
+        u32 place; // x:12 | z:12 | face:3 | low bits of a:5; x and z from kReach voxels before the tile on
+        u32 rise;  // y:16 (signed) | b:16
+        u32 color; // RGB8, sRGB | high bits of a:8
     };
+    static constexpr i32 kReach = 32; // crowns hang over the edge
     static_assert(sizeof(Quad) == 12);
     struct Tile {
         i32 level = 0, x = 0, z = 0; // in tiles of the level
@@ -76,13 +79,21 @@ class FarLand {
         HostBuffer buffer;
         RangeAllocator alloc;
     };
-    struct Build {
+    struct Want {
         u64 key;
         i32 level, x, z;
         f32 away;
+    };
+    struct Build {
+        u64 key;
+        i32 level, x, z;
         std::vector<Quad> quads;
         i32 low, high;
         u32 count[5];
+        // What a background job needs.
+        FarSource source;
+        std::shared_ptr<const FarColors> colors;
+        u64 handle = 0;
     };
     struct TileData { // shaders/world.slang, FarTile
         i32 origin[3];
@@ -103,7 +114,8 @@ class FarLand {
                static_cast<u64>(z & 0x3FFFFFFF);
     }
     bool visit(i32 level, i32 x, i32 z, f32 distance, u64 frame);
-    void build(Build* b, const WorldMeshes& world) const;
+    static void build(Build* b);
+    void drop_builds();
     bool store(const Gpu& gpu, const Build& b, u64 frame);
     void clear(u64 frame);
     bool covered(const Tile& t, IVec3 anchor) const; // chunks stand everywhere on it
@@ -113,7 +125,10 @@ class FarLand {
     u32 m_epoch = 0;
     std::unordered_map<u64, Tile> m_tiles;
     std::vector<std::unique_ptr<Page>> m_pages;
-    std::vector<Build> m_wanted;
+    std::vector<Want> m_wanted;
+    std::unordered_map<u64, std::unique_ptr<Build>> m_builds; // under way
+    std::shared_ptr<const FarColors> m_colors;
+    jobs::Pool* m_pool = nullptr;
     std::vector<u64> m_draw;
     std::vector<const Tile*> m_near_first;
     struct Call {

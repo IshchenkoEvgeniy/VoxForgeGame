@@ -1,5 +1,7 @@
 #include "render/world_meshes.h"
 
+#include "vf/vf_api.h"
+
 #include "blocks/world_blocks.h"
 #include "core/log.h"
 #include "jobs/pool.h"
@@ -29,6 +31,16 @@ const voxel::Brick* blocks_of(const world::VoxelWorld& w, IVec3 chunk) {
     const world::Chunk* c = w.resolve(w.find_chunk(chunk));
     const world::ChannelData* d = c ? c->channel(world::kBlocks) : nullptr;
     return d ? d->brick() : nullptr;
+}
+
+// The voxels of a chunk and its neighbours, kept as they are now.
+void hold(const world::VoxelWorld& w, IVec3 chunk, std::shared_ptr<const world::ChannelData> (&held)[27],
+          const voxel::Brick* (&around)[27]) {
+    for (i32 i = 0; i < 27; ++i) {
+        const world::Chunk* c = w.resolve(w.find_chunk(chunk + IVec3{i % 3 - 1, i / 9 - 1, i / 3 % 3 - 1}));
+        held[i] = c ? c->share(world::kBlocks) : nullptr;
+        around[i] = held[i] ? held[i]->brick() : nullptr;
+    }
 }
 
 bool is_glass(const u64* glass, u16 v) {
@@ -110,6 +122,7 @@ void mesh_lid(const u16* voxels, const u16* above, u32 y, const u64* glass, std:
 }
 
 void WorldMeshes::shutdown(const Gpu& gpu) {
+    drop_flights();
     for (auto& p : m_pages) {
         p->buffer.destroy(gpu);
     }
@@ -138,12 +151,14 @@ void WorldMeshes::free_range(Range* r, u64 frame) {
 
 void WorldMeshes::clear(u64 frame) {
     ++m_revision;
+    m_grid_old = true;
     for (auto& [key, e] : m_chunks) {
         free_range(&e.range, frame);
         free_range(&e.lid, frame);
         free_range(&e.models, frame);
         free_range(&e.light, frame);
     }
+    drop_flights();
     m_dark.clear();
     m_dark_urgent.clear();
     m_roofs.clear();
@@ -275,9 +290,12 @@ void WorldMeshes::update(const Gpu& gpu, const WorldScene& scene, IVec3 eye, boo
         return true;
     });
     m_stats.meshed = m_stats.lit = 0;
+    m_stats.light_ms = 0;
+    m_frame = frame;
     const world::VoxelWorld& w = *scene.world;
     bool everything = scene.world->take_changes(&m_changed);
     if (m_world != scene.world || m_epoch != scene.epoch || m_states.buffer == VK_NULL_HANDLE) {
+        drop_flights(); // they read what is replaced now
         if (!load_looks(gpu, scene, frame)) {
             return;
         }
@@ -310,6 +328,7 @@ void WorldMeshes::update(const Gpu& gpu, const WorldScene& scene, IVec3 eye, boo
             free_range(&known->second.lid, frame);
             free_range(&known->second.models, frame);
             free_range(&known->second.light, frame);
+            put_in_grid(c, nullptr);
             m_chunks.erase(known);
             ++m_revision;
         }
@@ -341,12 +360,18 @@ void WorldMeshes::update(const Gpu& gpu, const WorldScene& scene, IVec3 eye, boo
 
     const u64 budget = std::clamp((t0 - m_last_update) / 6, kLeastBudgetNs, kMostBudgetNs);
     m_last_update = t0;
+    if (all) {
+        drop_flights();
+    } else {
+        land(gpu, scene.cut, pool, frame);
+    }
     take_ready(w, eye, t0, all);
+    const bool background = scene.background && !all && pool.thread_count() > 2;
     const usize batch = all ? usize{256} : usize{pool.thread_count()};
     for (usize next = 0;;) {
         m_order.clear();
         take_nearest(m_urgent, eye, kChunksPerFrame);
-        while (m_order.size() < batch && next < m_ready.size()) {
+        while (!background && m_order.size() < batch && next < m_ready.size()) {
             m_order.push_back(m_ready[next++]);
         }
         if (m_order.empty()) {
@@ -364,6 +389,9 @@ void WorldMeshes::update(const Gpu& gpu, const WorldScene& scene, IVec3 eye, boo
             for (i32 i = 0; i < 27; ++i) {
                 j.around[i] = blocks_of(w, j.chunk + IVec3{i % 3 - 1, i / 9 - 1, i / 3 % 3 - 1});
             }
+            if (const auto it = m_mesh_flights.find(key); it != m_mesh_flights.end()) {
+                it->second->stale = true;
+            }
             m_jobs.push_back(j);
         }
         mesh_batch(gpu, scene, pool, frame);
@@ -371,10 +399,13 @@ void WorldMeshes::update(const Gpu& gpu, const WorldScene& scene, IVec3 eye, boo
             break;
         }
     }
+    if (background) {
+        start_meshes(w, pool, t0 + budget);
+    }
     update_lids(gpu, scene, pool, frame);
     // What the meshes have left of the time; every other frame gets some light in any case.
     const u64 spent = platform::now_ns() - t0;
-    if (all || !m_dark_urgent.empty() || spent < budget || frame % 2 == 0) {
+    if (all || background || !m_dark_urgent.empty() || spent < budget || frame % 2 == 0) {
         update_light(gpu, scene, eye, all, pool, frame, budget - std::min(spent, budget));
     }
 
@@ -388,7 +419,7 @@ void WorldMeshes::update(const Gpu& gpu, const WorldScene& scene, IVec3 eye, boo
         m_stats.memory_bytes += usize{kPageWords} * 4;
         m_stats.memory_used_bytes += usize{p->alloc.used()} * 4;
     }
-    m_stats.pending = static_cast<u32>(m_urgent.size() + m_waiting.size());
+    m_stats.pending = static_cast<u32>(m_urgent.size() + m_waiting.size() + m_mesh_flights.size());
     m_stats.mesh_ms = static_cast<f64>(platform::now_ns() - t0) / 1e6;
 }
 
@@ -419,51 +450,192 @@ void WorldMeshes::mesh_batch(const Gpu& gpu, const WorldScene& /*scene*/, jobs::
             const Ctx& c = *static_cast<const Ctx*>(user);
             mesh::Scratch* s = c.self->m_scratch[begin / c.grain].get();
             for (u32 i = begin; i < end; ++i) {
-                mesh::BrickMesh* out = c.self->m_results[i].get();
-                std::memset(c.self->m_jobs[i].open, 0x3F, sizeof(Job::open));
-                if (!c.self->m_jobs[i].around[13]) { // only air
-                    out->quads.clear();
-                    c.self->m_details[i].clear();
-                    c.self->m_plants[i].clear();
-                    continue;
-                }
-                mesh::gather(c.self->m_jobs[i].around, s);
-                c.self->m_details[i].clear();
-                c.self->m_plants[i].clear();
-                if (c.self->m_blocks->has_models()) {
-                    take_models(s->voxels, *c.self->m_blocks, c.self->m_model.data(), c.self->m_glass.data(),
-                                c.self->m_plant.data(), &c.self->m_details[i], &c.self->m_plants[i]);
-                    c.self->m_details[i].insert(c.self->m_details[i].end(), c.self->m_plants[i].begin(),
-                                                c.self->m_plants[i].end());
-                }
-                mesh::mesh_brick(s, out, c.self->m_glass.data());
-                mesh::find_passages(*s, c.self->m_jobs[i].open);
+                c.self->mesh_chunk(c.self->m_jobs[i], s, c.self->m_results[i].get(), &c.self->m_details[i],
+                                   &c.self->m_plants[i]);
             }
         },
         &ctx);
     for (u32 i = 0; i < count; ++i) {
-        const mesh::BrickMesh& r = *m_results[i];
-        Entry& e = m_chunks[m_jobs[i].key];
-        e.chunk = m_jobs[i].chunk;
-        std::memcpy(e.open, m_jobs[i].open, sizeof(e.open));
-        if (!e.lit) {
-            m_dark.insert(m_jobs[i].key);
+        take_mesh(gpu, m_jobs[i], *m_results[i], m_details[i], m_plants[i].size(), frame);
+    }
+}
+
+void WorldMeshes::mesh_chunk(Job& job, mesh::Scratch* s, mesh::BrickMesh* out,
+                             std::vector<mesh::Quad>* details, std::vector<mesh::Quad>* plants) const {
+    std::memset(job.open, 0x3F, sizeof(Job::open));
+    details->clear();
+    plants->clear();
+    if (!job.around[13]) { // only air
+        out->quads.clear();
+        return;
+    }
+    mesh::gather(job.around, s);
+    if (m_blocks->has_models()) {
+        take_models(s->voxels, *m_blocks, m_model.data(), m_glass.data(), m_plant.data(), details, plants);
+        details->insert(details->end(), plants->begin(), plants->end());
+    }
+    mesh::mesh_brick(s, out, m_glass.data());
+    mesh::find_passages(*s, job.open);
+}
+
+void WorldMeshes::take_mesh(const Gpu& gpu, const Job& job, const mesh::BrickMesh& r,
+                            const std::vector<mesh::Quad>& details, usize plants, u64 frame) {
+    ++m_stats.meshed;
+    ++m_revision;
+    const auto [it, fresh] = m_chunks.try_emplace(job.key);
+    Entry& e = it->second;
+    e.chunk = job.chunk;
+    if (fresh) {
+        put_in_grid(e.chunk, &e);
+    }
+    std::memcpy(e.open, job.open, sizeof(e.open));
+    if (!e.lit) {
+        m_dark.insert(job.key);
+    }
+    free_range(&e.models, frame);
+    e.model_quads = e.plant_quads = 0;
+    if (!details.empty() && store(gpu, nullptr, 0, details, &e.models)) {
+        e.model_quads = static_cast<u32>(details.size());
+        e.plant_quads = static_cast<u32>(plants);
+    }
+    free_range(&e.range, frame);
+    if (r.empty() || !store(gpu, r.occupancy, mesh::kOccupancyWords, r.quads, &e.range)) {
+        return;
+    }
+    std::memcpy(e.face_start, r.face_start, sizeof(e.face_start));
+    std::memcpy(e.face_count, r.face_count, sizeof(e.face_count));
+}
+
+void WorldMeshes::take_light(const Gpu& gpu, const LightJob& job, u64 frame) {
+    Entry& e = m_chunks[job.key];
+    free_range(&e.light, frame);
+    e.light_value = job.words.empty() ? job.value : u16{15};
+    e.lit = true;
+    if (!job.words.empty()) {
+        (void)store(gpu, job.words.data(), static_cast<u32>(job.words.size()), {}, &e.light);
+    }
+    ++m_stats.lit;
+}
+
+void WorldMeshes::drop_flights() {
+    for (auto& [key, f] : m_mesh_flights) {
+        m_flight_pool->wait(f->handle);
+    }
+    for (auto& [key, f] : m_light_flights) {
+        m_flight_pool->wait(f->handle);
+    }
+    // Not lost: a chunk that has no mesh or light yet is asked for again.
+    for (auto& [key, f] : m_mesh_flights) {
+        m_waiting.try_emplace(key);
+    }
+    for (auto& [key, f] : m_light_flights) {
+        m_dark.insert(key);
+    }
+    m_mesh_flights.clear();
+    m_light_flights.clear();
+}
+
+void WorldMeshes::land(const Gpu& gpu, bool cut, jobs::Pool& pool, u64 frame) {
+    const auto take = [&](auto& flights, auto& free, auto&& use) {
+        for (auto it = flights.begin(); it != flights.end();) {
+            auto& f = it->second;
+            if (!pool.done(f->handle)) {
+                ++it;
+                continue;
+            }
+            if (!f->stale && m_world->find_chunk(f->job.chunk).valid()) {
+                use(*f);
+            }
+            std::fill(std::begin(f->held), std::end(f->held), nullptr);
+            free.push_back(std::move(f));
+            it = flights.erase(it);
         }
-        free_range(&e.models, frame);
-        e.model_quads = 0;
-        if (!m_details[i].empty() && store(gpu, nullptr, 0, m_details[i], &e.models)) {
-            e.model_quads = static_cast<u32>(m_details[i].size());
-            e.plant_quads = static_cast<u32>(m_plants[i].size());
+    };
+    take(m_mesh_flights, m_free_meshes, [&](const MeshFlight& f) {
+        take_mesh(gpu, f.job, f.mesh, f.details, f.plants.size(), frame);
+        if (cut) {
+            m_lid_changed.insert(f.job.key);
         }
-        free_range(&e.range, frame);
-        if (r.empty() || !store(gpu, r.occupancy, mesh::kOccupancyWords, r.quads, &e.range)) {
+    });
+    take(m_light_flights, m_free_lights, [&](const LightFlight& f) {
+        if (m_chunks.contains(f.job.key)) {
+            take_light(gpu, f.job, frame);
+        }
+    });
+}
+
+void WorldMeshes::start_meshes(const world::VoxelWorld& w, jobs::Pool& pool, u64 until) {
+    m_flight_pool = &pool;
+    const usize most = usize{pool.thread_count()} * 2;
+    for (const u64 key : m_ready) {
+        if (m_mesh_flights.size() >= most || (!m_mesh_flights.empty() && platform::now_ns() > until)) {
+            break;
+        }
+        // One that is still under way with older voxels comes first.
+        if (m_mesh_flights.contains(key) || m_waiting.erase(key) == 0) {
             continue;
         }
-        std::memcpy(e.face_start, r.face_start, sizeof(e.face_start));
-        std::memcpy(e.face_count, r.face_count, sizeof(e.face_count));
+        const IVec3 c = voxel::brick_from_key(key);
+        if (!w.find_chunk(c).valid()) {
+            continue;
+        }
+        std::unique_ptr<MeshFlight> f;
+        if (m_free_meshes.empty()) {
+            f = std::make_unique<MeshFlight>();
+        } else {
+            f = std::move(m_free_meshes.back());
+            m_free_meshes.pop_back();
+        }
+        f->self = this;
+        f->stale = false;
+        f->job.chunk = c;
+        f->job.key = key;
+        hold(w, c, f->held, f->job.around);
+        MeshFlight* p = m_mesh_flights.emplace(key, std::move(f)).first->second.get();
+        p->handle = pool.spawn(
+            VF_PRIORITY_NORMAL,
+            [](void* user) {
+                MeshFlight& m = *static_cast<MeshFlight*>(user);
+                m.self->mesh_chunk(m.job, &m.scratch, &m.mesh, &m.details, &m.plants);
+            },
+            p);
     }
-    m_stats.meshed += count;
-    m_revision += count != 0 ? 1 : 0;
+}
+
+void WorldMeshes::start_lights(const world::VoxelWorld& w, const std::vector<u64>& order, jobs::Pool& pool,
+                               usize most, u64 until) {
+    m_flight_pool = &pool;
+    u32 started = 0; // two in any case: the meshes may have taken all the time of the frame
+    for (const u64 key : order) {
+        if (m_light_flights.size() >= most || (started >= 2 && platform::now_ns() > until)) {
+            break;
+        }
+        if (m_light_flights.contains(key) || m_dark.erase(key) == 0) {
+            continue;
+        }
+        ++started;
+        std::unique_ptr<LightFlight> f;
+        if (m_free_lights.empty()) {
+            f = std::make_unique<LightFlight>();
+        } else {
+            f = std::move(m_free_lights.back());
+            m_free_lights.pop_back();
+        }
+        f->self = this;
+        f->stale = false;
+        f->job.chunk = voxel::brick_from_key(key);
+        f->job.key = key;
+        hold(w, f->job.chunk, f->held, f->job.around);
+        roof_over(f->job.chunk, f->work.roof); // the roofs change on the main thread
+        LightFlight* p = m_light_flights.emplace(key, std::move(f)).first->second.get();
+        p->handle = pool.spawn(
+            VF_PRIORITY_NORMAL,
+            [](void* user) {
+                LightFlight& l = *static_cast<LightFlight*>(user);
+                l.self->light_chunk(l.job, l.work);
+            },
+            p);
+    }
 }
 
 void WorldMeshes::update_lids(const Gpu& gpu, const WorldScene& scene, jobs::Pool& pool, u64 frame) {
@@ -565,29 +737,38 @@ void WorldMeshes::take_ready(const world::VoxelWorld& w, IVec3 eye, u64 now, boo
 }
 
 void WorldMeshes::build_grid() {
-    if (m_grid_revision == m_revision) {
+    // Numbers for people: while the world comes in, not in every frame.
+    if (m_counted_revision != m_revision && (m_waiting.empty() || m_frame % 64 == 0)) {
+        m_counted_revision = m_revision;
+        m_stats.chunks = m_stats.models = 0;
+        m_stats.quads = 0;
+        for (const auto& [key, e] : m_chunks) {
+            m_stats.chunks += e.drawn() ? 1 : 0;
+            for (const u32 n : e.face_count) {
+                m_stats.quads += e.range.words != 0 ? n : 0;
+            }
+            m_stats.quads += e.model_quads;
+            m_stats.models += e.model_quads;
+        }
+    }
+    if (!m_grid_old) {
         return;
     }
-    m_grid_revision = m_revision;
+    m_grid_old = false;
     IVec3 lo{INT32_MAX, INT32_MAX, INT32_MAX}, hi{INT32_MIN, INT32_MIN, INT32_MIN};
-    m_stats.chunks = m_stats.models = 0;
-    m_stats.quads = 0;
     for (const auto& [key, e] : m_chunks) {
         const IVec3 c = voxel::brick_from_key(key);
         lo = {std::min(lo.x, c.x), std::min(lo.y, c.y), std::min(lo.z, c.z)};
         hi = {std::max(hi.x, c.x), std::max(hi.y, c.y), std::max(hi.z, c.z)};
-        m_stats.chunks += e.drawn() ? 1 : 0;
-        for (const u32 n : e.face_count) {
-            m_stats.quads += e.range.words != 0 ? n : 0;
-        }
-        m_stats.quads += e.model_quads;
-        m_stats.models += e.model_quads;
     }
     m_grid.clear();
     m_grid_size = {};
     if (m_chunks.empty()) {
         return;
     }
+    constexpr i32 kRoom = 4; // for the chunks of the next seconds of a flight
+    lo = lo - IVec3{kRoom, 1, kRoom};
+    hi = hi + IVec3{kRoom, 1, kRoom};
     const i64 x = i64{hi.x} - lo.x + 1, y = i64{hi.y} - lo.y + 1, z = i64{hi.z} - lo.z + 1;
     if (x > kMaxGrid || y > kMaxGrid || z > kMaxGrid || x * y > kMaxGrid || x * y * z > kMaxGrid) {
         return; // places far apart: walked without
@@ -595,10 +776,19 @@ void WorldMeshes::build_grid() {
     m_grid_low = lo;
     m_grid_size = {static_cast<i32>(x), static_cast<i32>(y), static_cast<i32>(z)};
     m_grid.assign(static_cast<usize>(x * y * z), nullptr);
-    for (const auto& [key, e] : m_chunks) {
-        const IVec3 c = voxel::brick_from_key(key) - lo;
-        m_grid[static_cast<usize>(c.x + m_grid_size.x * (c.z + m_grid_size.z * c.y))] = &e;
+    for (auto& [key, e] : m_chunks) {
+        put_in_grid(voxel::brick_from_key(key), &e);
     }
+}
+
+void WorldMeshes::put_in_grid(IVec3 chunk, Entry* e) {
+    const IVec3 c = chunk - m_grid_low;
+    if (c.x < 0 || c.y < 0 || c.z < 0 || c.x >= m_grid_size.x || c.y >= m_grid_size.y ||
+        c.z >= m_grid_size.z) {
+        m_grid_old = m_grid_old || e != nullptr;
+        return;
+    }
+    m_grid[static_cast<usize>(c.x + m_grid_size.x * (c.z + m_grid_size.z * c.y))] = e;
 }
 
 // What the eye can reach through open voxels, never turning back: a straight line does not either. So
@@ -630,11 +820,12 @@ void WorldMeshes::walk(const Vec4 (&planes)[5], IVec3 eye, IVec3 anchor) {
         const u32 at = m_walk[i];
         const i32 row = static_cast<i32>(at) / size.x;
         const IVec3 c{static_cast<i32>(at) % size.x, row / size.z, row % size.z};
-        const Entry* e = m_grid[at];
+        Entry* e = m_grid[at];
         u32 out = 0x3F;
         if (!e) {
             m_sees_beyond = true; // not there yet
         } else {
+            e->seen = m_frame;
             if (e->drawn()) {
                 m_seen.push_back(e);
             }
@@ -790,29 +981,33 @@ void WorldMeshes::update_roofs(const WorldScene& scene, jobs::Pool& pool) {
     }
 }
 
-void WorldMeshes::light_chunk(LightJob& job, LightWork& work) const {
+// The lowest open height of the 64 x 64 columns around a chunk (world/light.h).
+void WorldMeshes::roof_over(IVec3 chunk, i32* roof) const {
     for (i32 k = 0; k < 9; ++k) {
         const i32 dx = k % 3 - 1, dz = k / 3 - 1;
         const i32 x0 = std::max(dx * 32 + 16, 0), x1 = std::min(dx * 32 + 48, 64);
         const i32 z0 = std::max(dz * 32 + 16, 0), z1 = std::min(dz * 32 + 48, 64);
         for (i32 z = z0; z < z1; ++z) {
-            std::fill(&work.roof[z * 64 + x0], &work.roof[z * 64 + x0] + (x1 - x0), -16);
+            std::fill(&roof[z * 64 + x0], &roof[z * 64 + x0] + (x1 - x0), -16);
         }
-        for (i32 y = job.chunk.y - 1; y <= m_top_y; ++y) { // the highest one wins
-            const auto it = m_roofs.find(voxel::brick_key({job.chunk.x + dx, y, job.chunk.z + dz}));
+        for (i32 y = chunk.y - 1; y <= m_top_y; ++y) { // the highest one wins
+            const auto it = m_roofs.find(voxel::brick_key({chunk.x + dx, y, chunk.z + dz}));
             if (it == m_roofs.end()) {
                 continue;
             }
-            const i32 base = (y - job.chunk.y) * 32;
+            const i32 base = (y - chunk.y) * 32;
             for (i32 z = z0; z < z1; ++z) {
                 const u8* top = it->second->top + (z - dz * 32 - 16) * 32;
                 for (i32 x = x0; x < x1; ++x) {
                     const u8 t = top[x - dx * 32 - 16];
-                    work.roof[z * 64 + x] = t != 0 ? base + t : work.roof[z * 64 + x];
+                    roof[z * 64 + x] = t != 0 ? base + t : roof[z * 64 + x];
                 }
             }
         }
     }
+}
+
+void WorldMeshes::light_chunk(LightJob& job, LightWork& work) const {
     job.words.clear();
     if (world::compute_light(job.around, work.roof, m_traits, &work.scratch, work.out)) {
         job.value = work.out[0];
@@ -841,24 +1036,68 @@ void WorldMeshes::update_light(const Gpu& gpu, const WorldScene& scene, IVec3 ey
                                u64 frame, u64 budget) {
     const u64 t0 = platform::now_ns();
     const world::VoxelWorld& w = *scene.world;
+    // Chunks without faces are not lit. First come those that the eye reaches or that lie around it: most of
+    // the others are caves that nobody sees, they wait until there is nothing else to do.
+    std::erase_if(m_dark_urgent, [&](u64 key) {
+        const auto it = m_chunks.find(key);
+        return it == m_chunks.end() || !it->second.drawn();
+    });
+    const auto far = [&](u64 k) {
+        const IVec3 d = voxel::brick_from_key(k) - eye;
+        return i64{d.x} * d.x + i64{d.y} * d.y + i64{d.z} * d.z;
+    };
+    const auto nearer = [&](u64 a, u64 b) {
+        const i64 x = far(a), y = far(b);
+        return x != y ? x < y : a < b;
+    };
+    // There may be thousands: looked through now and then, the list lasts for the frames between.
+    const bool background = scene.background && !all && pool.thread_count() > 2;
+    if (!background || frame % 8 == 0) {
+        m_wanted.clear();
+        m_unseen.clear();
+        std::erase_if(m_dark, [&](u64 key) {
+            const auto it = m_chunks.find(key);
+            if (it == m_chunks.end() || !it->second.drawn()) {
+                return true;
+            }
+            const bool wanted = all || it->second.seen + 2 >= frame || far(key) <= 9;
+            (wanted ? m_wanted : m_unseen).push_back(key);
+            return false;
+        });
+        for (std::vector<u64>* list : {&m_wanted, &m_unseen}) {
+            const usize most = usize{kLightPerFrame} * 4;
+            if (!all && list->size() > most) {
+                std::nth_element(list->begin(), list->begin() + most, list->end(), nearer);
+                list->resize(most);
+            }
+            std::sort(list->begin(), list->end(), nearer);
+        }
+    }
+    if (background) {
+        start_lights(w, m_wanted, pool, pool.thread_count(), t0 + budget);
+        if (m_waiting.empty()) { // nothing else to do
+            start_lights(w, m_unseen, pool, 2, t0 + budget);
+        }
+    }
+    const bool idle = m_wanted.empty() && m_dark_urgent.empty() && m_waiting.empty();
+    const std::vector<u64>& turn = idle ? m_unseen : m_wanted;
+    usize next = 0;
     do {
         m_order.clear();
-        // Chunks without faces are not lit.
-        const auto useless = [&](u64 key) {
-            const auto it = m_chunks.find(key);
-            return it == m_chunks.end() || !it->second.drawn();
-        };
-        std::erase_if(m_dark, useless);
-        std::erase_if(m_dark_urgent, useless);
         // One chunk per thread at a time: edits first and all of them, the rest while there is time.
         const usize batch = all ? usize{kLightPerFrame} * 4 : std::max<usize>(2, pool.thread_count() / 2);
         take_nearest(m_dark_urgent, eye, batch);
-        take_nearest(m_dark, eye, batch);
+        while (!background && m_order.size() < batch && next < turn.size()) {
+            m_order.push_back(turn[next++]);
+        }
         m_light_jobs.resize(std::max(m_light_jobs.size(), m_order.size()));
         u32 count = 0;
         for (const u64 key : m_order) {
             if (m_dark_urgent.erase(key) + m_dark.erase(key) == 0) {
                 continue;
+            }
+            if (const auto it = m_light_flights.find(key); it != m_light_flights.end()) {
+                it->second->stale = true;
             }
             LightJob& j = m_light_jobs[count++];
             j.key = key;
@@ -883,24 +1122,19 @@ void WorldMeshes::update_light(const Gpu& gpu, const WorldScene& scene, IVec3 ey
             [](u32 begin, u32 end, void* user) {
                 const Ctx& c = *static_cast<const Ctx*>(user);
                 for (u32 i = begin; i < end; ++i) {
-                    c.self->light_chunk(c.self->m_light_jobs[i], *c.self->m_light_work[begin / c.grain]);
+                    LightWork& work = *c.self->m_light_work[begin / c.grain];
+                    c.self->roof_over(c.self->m_light_jobs[i].chunk, work.roof);
+                    c.self->light_chunk(c.self->m_light_jobs[i], work);
                 }
             },
             &ctx);
         for (u32 i = 0; i < count; ++i) {
-            LightJob& j = m_light_jobs[i];
-            Entry& e = m_chunks[j.key];
-            free_range(&e.light, frame);
-            e.light_value = j.words.empty() ? j.value : u16{15};
-            e.lit = true;
-            if (!j.words.empty()) {
-                (void)store(gpu, j.words.data(), static_cast<u32>(j.words.size()), {}, &e.light);
-            }
+            take_light(gpu, m_light_jobs[i], frame);
         }
-        m_stats.lit += count;
-    } while (all ||
-             (m_stats.lit < kLightPerFrame && (!m_dark_urgent.empty() || platform::now_ns() - t0 < budget)));
-    m_stats.dark = static_cast<u32>(m_dark_urgent.size() + m_dark.size());
+    } while (all || (m_stats.lit < kLightPerFrame &&
+                     (!m_dark_urgent.empty() || (!idle && platform::now_ns() - t0 < budget))));
+    m_stats.light_ms = static_cast<f64>(platform::now_ns() - t0) / 1e6;
+    m_stats.dark = static_cast<u32>(m_dark_urgent.size() + m_dark.size() + m_light_flights.size());
 }
 
 void WorldMeshes::light_of(IVec3 chunk, u64* address, u32* value) const {
@@ -916,6 +1150,7 @@ void WorldMeshes::light_of(IVec3 chunk, u64* address, u32* value) const {
 
 u32 WorldMeshes::cull(const Gpu& gpu, u32 slot, const WorldScene& scene, const Mat4& vp, Vec3 eye, bool ortho,
                       Vec3 forward, IVec3 anchor, Occlusion& occlusion) {
+    const u64 t0 = platform::now_ns();
     Slot& s = m_slots[slot];
     const usize items = m_chunks.size() * 3 + 1, commands = m_chunks.size() * 8 + 1;
     std::string error;
@@ -964,7 +1199,8 @@ u32 WorldMeshes::cull(const Gpu& gpu, u32 slot, const WorldScene& scene, const M
     } else {
         m_sees_beyond = true;
         m_seen.clear();
-        for (const auto& [key, e] : m_chunks) {
+        for (auto& [key, e] : m_chunks) {
+            e.seen = m_frame;
             if (e.drawn()) {
                 m_seen.push_back(&e);
             }
@@ -1067,6 +1303,7 @@ u32 WorldMeshes::cull(const Gpu& gpu, u32 slot, const WorldScene& scene, const M
     std::memcpy(s.commands.mapped, cmd, cmd_count * sizeof(VkDrawIndexedIndirectCommand));
     s.items.flush(gpu, 0, item_count * sizeof(Item));
     s.commands.flush(gpu, 0, cmd_count * sizeof(VkDrawIndexedIndirectCommand));
+    m_stats.cull_ms = static_cast<f64>(platform::now_ns() - t0) / 1e6;
     return cmd_count;
 }
 

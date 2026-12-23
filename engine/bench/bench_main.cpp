@@ -737,6 +737,27 @@ std::vector<Case> cases() {
                  vf::worldgen::generate_chunk(*t, 1, b.e.voxels.channels, {i % 16, i / 128 - 1, i / 16 % 8});
              b.changes += c->channel(vf::world::kBlocks) != nullptr;
          }},
+        {"world.generate_caves",
+         "one chunk under the ground with tunnels, halls, clefts and ores; one thread", 2.0,
+         [](Bench& b) { bench_world(b); }, [](Bench& b, u64) { return b.changes > 0; },
+         [](Bench& b) {
+             const int i = static_cast<int>(b.iteration % 256);
+             const vf::worldgen::Terrain* t = b.e.voxels.find_terrain("core:caverns");
+             const auto c =
+                 vf::worldgen::generate_chunk(*t, 1, b.e.voxels.channels, {i % 16, i / 128 - 1, i / 16 % 8});
+             b.changes += c->channel(vf::world::kBlocks) != nullptr;
+         }},
+        {"world.sample_far", "a tile of the far land with every tree on it, 66 x 66 cells of 4; one thread",
+         5.0, [](Bench& b) { bench_world(b); }, [](Bench& b, u64) { return b.changes > 0; },
+         [](Bench& b) {
+             constexpr vf::i32 kSide = 66, kStep = 4;
+             const int i = static_cast<int>(b.iteration % 64);
+             std::vector<vf::world::FarCell> cells(kSide * kSide);
+             std::vector<vf::world::FarTree> trees;
+             vf::worldgen::sample_far(*b.e.voxels.find_terrain("core:woods"), 1, i % 8 * 256, i / 8 * 256,
+                                      kStep, kSide, cells.data(), &trees);
+             b.changes += trees.size();
+         }},
         {"world.generate_mountains", "one chunk of a recipe with mountains, peaks and cliffs; one thread",
          2.0, [](Bench& b) { bench_world(b); }, [](Bench& b, u64) { return b.changes > 0; },
          [](Bench& b) {

@@ -29,8 +29,7 @@ std::vector<LightTraits> light_traits(const VoxelRegistry& registry);
 struct LightScratch {
     std::vector<u16> states; // 64³ around the chunk
     std::vector<u8> cost, level;
-    std::vector<u32> queue;
-    std::vector<u16> brick;
+    std::vector<u32> queue, glows;
 };
 
 // around[(dy + 1) * 9 + (dz + 1) * 3 + dx + 1], nullptr: air. `roof`: for the 64 x 64 columns from

@@ -40,6 +40,8 @@ struct WorldScene {
     const blocks::WorldBlocks* blocks = nullptr;
     const model::ImageFiles* images = nullptr; // pictures that are not files
     u32 epoch = 0;
+    // `blocks` and `registry` live as long as the renderer: meshes and light may be made in the background.
+    bool background = false;
     // A world among models: a voxel is `scale` units of the camera wide, its corner 0, 0, 0 at `origin`.
     f32 scale = 1;
     Vec3 origin{};
@@ -64,7 +66,8 @@ struct WorldStats {
     u32 models = 0;  // faces of block models
     u32 visible = 0; // drawn by the last frame
     u64 quads = 0, quads_drawn = 0;
-    f64 mesh_ms = 0; // last frame: finding changes, meshing, upload
+    f64 mesh_ms = 0; // last frame: finding changes, meshing, light, upload
+    f64 light_ms = 0, cull_ms = 0;
     u64 memory_bytes = 0, memory_used_bytes = 0;
     bool on_card = true; // the meshes lie in the memory of the graphics card
 };
@@ -95,11 +98,9 @@ class WorldMeshes {
     void light_of(IVec3 chunk, u64* address, u32* value) const;
     u32 texture_size() const { return m_texture_size; }
     const WorldStats& stats() const { return m_stats; }
-    // For the far land: the average colour of a voxel, RGB8 sRGB; which chunks are meshed, and a number that
+    // For the far land: the average colours of voxels; which chunks are meshed, and a number that
     // changes when others are.
-    u32 far_color(world::VoxelState s, bool top) const {
-        return s < m_far_colors.size() ? m_far_colors[s][top ? 0 : 1] : 0x808080u;
-    }
+    const FarColors& far_colors() const { return m_far_colors; }
     bool meshed(IVec3 chunk) const { return m_chunks.contains(voxel::brick_key(chunk)); }
     template <typename F> void each_chunk(F&& f) const {
         for (const auto& [key, e] : m_chunks) {
@@ -126,6 +127,7 @@ class WorldMeshes {
         Range light;
         u16 light_value = 15; // everywhere, without a range
         bool lit = false;
+        u64 seen = 0;                                      // the last frame whose walk reached it
         u8 open[6] = {0x3F, 0x3F, 0x3F, 0x3F, 0x3F, 0x3F}; // mesh::find_passages
         bool drawn() const { return range.words != 0 || model_quads != 0 || lid_quads != 0; }
     };
@@ -174,6 +176,24 @@ class WorldMeshes {
     struct Slot {
         HostBuffer items, commands;
     };
+    // A chunk that is meshed or lit in the background. It holds the voxels as they were: a chunk copies
+    // shared data before it is written. Only the main thread starts, takes and releases one.
+    struct Flight {
+        const WorldMeshes* self = nullptr;
+        u64 handle = 0;
+        bool stale = false; // done anew meanwhile
+        std::shared_ptr<const world::ChannelData> held[27];
+    };
+    struct MeshFlight : Flight {
+        Job job{};
+        mesh::Scratch scratch;
+        mesh::BrickMesh mesh;
+        std::vector<mesh::Quad> details, plants;
+    };
+    struct LightFlight : Flight {
+        LightJob job{};
+        LightWork work;
+    };
 
     void clear(u64 frame);
     void free_range(Range* r, u64 frame);
@@ -184,9 +204,22 @@ class WorldMeshes {
     void update_roofs(const WorldScene& scene, jobs::Pool& pool);
     void update_light(const Gpu& gpu, const WorldScene& scene, IVec3 eye, bool all, jobs::Pool& pool,
                       u64 frame, u64 budget);
+    void roof_over(IVec3 chunk, i32* roof) const;
     void light_chunk(LightJob& job, LightWork& work) const;
+    void mesh_chunk(Job& job, mesh::Scratch* s, mesh::BrickMesh* out, std::vector<mesh::Quad>* details,
+                    std::vector<mesh::Quad>* plants) const;
+    void take_mesh(const Gpu& gpu, const Job& job, const mesh::BrickMesh& r,
+                   const std::vector<mesh::Quad>& details, usize plants, u64 frame);
+    void take_light(const Gpu& gpu, const LightJob& job, u64 frame);
+    // Background work: takes what is finished; waits for all and forgets it.
+    void land(const Gpu& gpu, bool cut, jobs::Pool& pool, u64 frame);
+    void drop_flights();
+    void start_meshes(const world::VoxelWorld& w, jobs::Pool& pool, u64 until);
+    void start_lights(const world::VoxelWorld& w, const std::vector<u64>& order, jobs::Pool& pool, usize most,
+                      u64 until);
     void take_ready(const world::VoxelWorld& w, IVec3 eye, u64 now, bool all);
     void build_grid();
+    void put_in_grid(IVec3 chunk, Entry* e);
     void walk(const Vec4 (&planes)[5], IVec3 eye, IVec3 anchor);
     void take_nearest(const std::unordered_set<u64>& from, IVec3 eye, usize want);
     void update_lids(const Gpu& gpu, const WorldScene& scene, jobs::Pool& pool, u64 frame);
@@ -203,9 +236,12 @@ class WorldMeshes {
     std::unordered_map<u64, Wait> m_waiting;
     u64 m_last_update = 0; // ns
     // The chunks as a box, for walking from one to the next.
-    std::vector<const Entry*> m_grid;
+    // Kept up to date chunk by chunk, made anew only when one lies outside.
+    std::vector<Entry*> m_grid;
     IVec3 m_grid_low{}, m_grid_size{};
-    u64 m_grid_revision = ~0ull;
+    bool m_grid_old = true;
+    u64 m_counted_revision = ~0ull; // of the numbers in m_stats
+    u64 m_frame = 0;
     std::vector<u8> m_entered; // by grid cell: faces that sight comes in through
     std::vector<u32> m_walk;
     std::vector<const Entry*> m_seen; // nearest first
@@ -218,8 +254,8 @@ class WorldMeshes {
     i32 m_cut_y = 0;
     const world::VoxelWorld* m_world = nullptr;
     u32 m_epoch = 0;
-    bool m_full = false;                          // no GPU memory left: said once
-    std::vector<std::array<u32, 2>> m_far_colors; // by state: top, side
+    bool m_full = false; // no GPU memory left: said once
+    FarColors m_far_colors;
     u64 m_revision = 0;
 
     HostBuffer m_states, m_texels, m_quads;
@@ -237,7 +273,7 @@ class WorldMeshes {
 
     // Reused between frames.
     std::vector<world::VoxelWorld::ChunkChange> m_changed;
-    std::vector<u64> m_order, m_ready;
+    std::vector<u64> m_order, m_ready, m_wanted, m_unseen;
     std::vector<Job> m_jobs;
     std::vector<LidJob> m_lids;
     std::vector<std::unique_ptr<mesh::BrickMesh>> m_results;
@@ -247,6 +283,11 @@ class WorldMeshes {
     std::vector<Item> m_items;
     std::vector<VkDrawIndexedIndirectCommand> m_commands;
     std::vector<LightJob> m_light_jobs;
+    std::unordered_map<u64, std::unique_ptr<MeshFlight>> m_mesh_flights; // by chunk
+    std::unordered_map<u64, std::unique_ptr<LightFlight>> m_light_flights;
+    std::vector<std::unique_ptr<MeshFlight>> m_free_meshes;
+    std::vector<std::unique_ptr<LightFlight>> m_free_lights;
+    jobs::Pool* m_flight_pool = nullptr;
     std::vector<std::unique_ptr<LightWork>> m_light_work;
 };
 

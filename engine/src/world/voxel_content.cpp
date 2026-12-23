@@ -50,7 +50,7 @@ struct RawType {
     std::optional<u32> color;
     std::optional<std::vector<std::string>> tags;
     std::optional<u8> tag_sides;
-    std::optional<std::string> tall;
+    std::optional<std::string> tall, interact;
     std::optional<std::vector<VoxelRule>> rules;
     std::optional<std::vector<VoxelProperty>> properties;
     std::map<std::string, std::string, std::less<>> defaults;
@@ -198,6 +198,7 @@ class Loader {
         t.behavior.tags = raw.tags.value_or(std::vector<std::string>{});
         t.behavior.tag_sides = raw.tag_sides.value_or(t.behavior.tag_sides);
         t.behavior.tall = raw.tall.value_or("");
+        t.behavior.interact = raw.interact.value_or("");
         t.behavior.rules = raw.rules.value_or(std::vector<VoxelRule>{});
         t.look.rotates = raw.texture_rotates.value_or(false);
         t.look.axis = raw.texture_axis.value_or("");
@@ -361,6 +362,8 @@ class Loader {
                 }
             } else if (key == "tall") {
                 t.tall = identifier(node, key);
+            } else if (key == "interact") {
+                t.interact = identifier(node, key);
             } else if (key == "rules") {
                 parse_rules(node, &t);
             } else if (key == "properties") {
@@ -383,7 +386,7 @@ class Loader {
                 fail(node, std::format("unknown key '{}' (allowed: inherits, abstract, solid, opaque, "
                                        "full_cube, fluid, climbable, hardness, light, light_filter, ascii, "
                                        "properties, default, color, textures, texture_rotates, texture_axis, "
-                                       "tags, tag_sides, tall, rules)",
+                                       "tags, tag_sides, tall, interact, rules)",
                                        key));
             }
         }
@@ -588,6 +591,7 @@ class Loader {
         inherit(child.tags, parent.tags);
         inherit(child.tag_sides, parent.tag_sides);
         inherit(child.tall, parent.tall);
+        inherit(child.interact, parent.interact);
         inherit(child.rules, parent.rules);
         if (!child.properties) { // own properties replace the parent's together with its defaults
             child.properties = parent.properties;

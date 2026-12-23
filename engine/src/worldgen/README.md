@@ -9,7 +9,7 @@ L3. Зависит от `core/`, `voxel/`, `world/` и `jobs/`. К тику, к�
 `app/engine.cpp` и `app/voxels.*`.
 
 ## API
-- шум — `core/noise.h`: `noise2`, `noise3`, `fractal2` — целочисленный градиентный шум, `hash3`.
+- шум — `core/noise.h`: `noise2`, `noise3`, `noise3_grid` (решётка точек, те же значения быстрее), `fractal2` — целочисленный градиентный шум, `hash3`.
 - `terrain.h`: `Terrain`, `load_terrains` (`<пак>/worldgen/*.toml`, структуры — `<пак>/structures/*.toml`), `generate_chunk`,
   `terrain_height`, `biome_at`.
 - `streamer.h`: `Streamer` — источники интереса, `tick`, `load_box`.
@@ -25,19 +25,22 @@ L3. Зависит от `core/`, `voxel/`, `world/` и `jobs/`. К тику, к�
 5. Изменённый чанк не выбрасывается, а откладывается (`VoxelWorld::park_chunk`).
 6. Задачи не читают реестр каналов движка: его может менять hot reload.
 7. Структуры чанк перебирает по абсолютным клеткам: сначала `blocks` всех, потом `soft` всех. Другой порядок даст разные деревья по две
-   стороны границы. Проверку пещеры под корнем (`in_cave`) меняйте вместе с `caves`.
+   стороны границы. Проверку одного вокселя (`in_cave`: под корнем, под грибом у границы чанка) меняйте вместе с `caves`.
+8. Чанк ниже `surface_bottom` — сплошная порода с жилами и пещерами: высоты, климат и растения для него не считаются. Новый слой или
+   структура, достающие глубже, обязаны опустить эту границу.
 
 ## Горячие пути
 | Функция | Частота | Бенчмарк |
 |---|---|---|
-| `generate_chunk` | фон, до 32 чанков за тик | `world.generate_chunk`, `world.generate_mountains`, `world.generate_forest` |
+| `generate_chunk` | фон, до 32 чанков за тик | `world.generate_chunk`, `world.generate_mountains`, `world.generate_forest`, `world.generate_caves` |
+| `sample_far` | фон, плитка дали | `world.sample_far` |
 | `Streamer::tick` | каждый тик, главный поток | `world.stream_idle`, `world.stream_move` |
 
 ## Потоки и владение данными
 `generate_chunk` можно вызывать из любого потока. `Streamer` — только с главного потока, `tick` — в
 начале тика до систем.
 
-`sample_far` — те же высоты, биомы и места деревьев для дали (ADR-068): меняя `plants()` или `layers()`, поправьте и её.
+`sample_far` — те же высоты, биомы и места деревьев для дали (ADR-068, ADR-073): клетки уже `kFarTrees` получают список деревьев с формами, шире — крышу леса. Меняя `plants()` или `layers()`, поправьте и её.
 
 ## Точки расширения
 Новый рельеф — таблица в `worldgen/*.toml`, пример в `engine/tests/content/core/worldgen/`. Стадии из

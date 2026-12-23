@@ -834,6 +834,9 @@ std::vector<BakedFile> bake_family(const Family& f, const BlockSet& set) {
         if (!sh.tall.empty()) {
             types.text += std::format("tall = {}\n", quoted(sh.tall));
         }
+        if (!sh.interact.empty()) {
+            types.text += std::format("interact = {}\n", quoted(sh.interact));
+        }
         if (!sh.rules.empty()) {
             types.text += std::format(
                 "rules = {}\n", list_toml(sh.rules, [](const Rule& r) {

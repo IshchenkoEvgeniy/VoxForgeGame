@@ -20,7 +20,7 @@
 #include <stdint.h>
 
 #define VF_ABI_MAJOR 0u
-#define VF_ABI_MINOR 12u
+#define VF_ABI_MINOR 13u
 
 #if defined(_WIN32)
 #define VF_DLL_EXPORT __declspec(dllexport)
@@ -466,6 +466,7 @@ typedef struct VfMark {
 /* v0.12: what kind of block a state is (voxels_info). */
 #define VF_VOXEL_SOLID 0x01u
 #define VF_VOXEL_FLUID 0x02u
+#define VF_VOXEL_USE   0x04u /* v0.13: world.use switches it: a door */
 typedef struct VfVoxelInfo {
     VfStringId kind; /* "mygame:stone"; empty for an unknown state                        */
     float hardness;

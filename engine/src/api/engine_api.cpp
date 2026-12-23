@@ -927,7 +927,8 @@ VfResult api_voxels_info(VfEngine* e, const uint32_t* states, uint32_t n, VfVoxe
         out[i].kind = vf::strings::intern(t.name);
         out[i].hardness = t.hardness;
         out[i].flags = ((f & vf::world::kVoxelSolid) != 0 ? VF_VOXEL_SOLID : 0u) |
-                       ((f & vf::world::kVoxelFluid) != 0 ? VF_VOXEL_FLUID : 0u);
+                       ((f & vf::world::kVoxelFluid) != 0 ? VF_VOXEL_FLUID : 0u) |
+                       (!t.behavior.interact.empty() ? VF_VOXEL_USE : 0u);
     }
     return VF_OK;
 }

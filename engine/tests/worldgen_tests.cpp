@@ -55,6 +55,15 @@ bool has_error(const Content& c, std::string_view part) {
 }
 
 void test_noise(vf::test::Runner& t) {
+    for (const i32 scale : {3, 24, 80}) { // a grid is the same noise, faster
+        i32 grid[9 * 9 * 9];
+        noise3_grid(7, {-50, 13, -9}, {4, 8, 4}, 9, scale, grid);
+        u32 other = 0;
+        for (i32 i = 0; i < 9 * 9 * 9; ++i) {
+            other += grid[i] != noise3(7, -50 + i % 9 * 4, 13 + i / 81 * 8, -9 + i / 9 % 9 * 4, scale);
+        }
+        VF_CHECK(t, other == 0);
+    }
     VF_CHECK(t, floor_div(-1, 8) == -1 && floor_div(-8, 8) == -1 && floor_div(-9, 8) == -2 &&
                     floor_div(7, 8) == 0);
     i32 lo = 0, hi = 0, step2 = 0, step3 = 0;
@@ -76,7 +85,7 @@ void test_noise(vf::test::Runner& t) {
 
 void test_recipes(vf::test::Runner& t) {
     const Content good;
-    VF_CHECK(t, good.ok && good.terrains.size() == 4 && good.terrains[1].name == "core:flat");
+    VF_CHECK(t, good.ok && good.terrains.size() == 5 && good.terrains[2].name == "core:flat");
     VF_CHECK(t, good.get("core:hills").fingerprint != good.get("core:flat").fingerprint);
 
     const Content bad(R"([a]
@@ -182,6 +191,64 @@ void test_terrain(vf::test::Runner& t) {
 }
 
 // Mountains, their other surface and cliffs; the same across chunk borders.
+void test_caves(vf::test::Runner& t) {
+    const auto recipe = [](const char* more) {
+        return std::string("[deep]\nrock = \"core:granite\"\nheight = { base = 60 }\n") + more;
+    };
+    const std::string plain = recipe("caves = { scale = 64, width = 6 }\n");
+    const std::string rich = recipe(
+        R"(caves = { scale = 64, width = 6, halls = { scale = 80, from = 40, y = [-200, 0] }, clefts = { scale = 100, width = 3, from = -20, y = [10, 100] }, floor = [{ state = "core:lamp", chance = 200 }], ceiling = [{ state = "core:log", chance = 200, clumps = 20 }] }
+veins = [{ state = "core:basalt", radius = [3, 3], per_chunk = 4, y = [-1024, 40], chance = 50, density = 40 }]
+)");
+    const Content a(plain.c_str()), c(rich.c_str());
+    VF_CHECK(t, a.ok && c.ok);
+    if (!a.ok || !c.ok) {
+        return;
+    }
+    const ChannelRegistry channels;
+    VoxelState lamp = 0, log = 0, basalt = 0;
+    std::string error;
+    VF_CHECK(t, c.registry.find_state("core:lamp", &lamp, &error) &&
+                    c.registry.find_state("core:log", &log, &error) &&
+                    c.registry.find_state("core:basalt", &basalt, &error));
+    VoxelWorld old(channels), w(channels);
+    for (i32 i = 0; i < 6 * 6 * 6; ++i) {
+        const IVec3 at{i % 6 - 3, i / 36 - 4, i / 6 % 6 - 3};
+        (void)old.insert_chunk(generate_chunk(a.get("core:deep"), 5, channels, at));
+        (void)w.insert_chunk(generate_chunk(c.get("core:deep"), 5, channels, at));
+    }
+    u32 floating = 0, lamps = 0, logs = 0, ore = 0, halls = 0, clefts = 0, between = 0, closed = 0;
+    for (i32 y = -126; y < 62; ++y) {
+        for (i32 z = -94; z < 94; ++z) {
+            for (i32 x = -94; x < 94; ++x) {
+                u32 was = 0, v = 0, below = 0, above = 0;
+                (void)old.get({x, y, z}, kBlocks, &was);
+                (void)w.get({x, y, z}, kBlocks, &v);
+                (void)w.get({x, y - 1, z}, kBlocks, &below);
+                (void)w.get({x, y + 1, z}, kBlocks, &above);
+                // Chunks know nothing of each other: over a border too everything has something to hold on
+                // to.
+                floating += v == lamp && (below == kAir || below == lamp || below == log);
+                floating += v == log && (above == kAir || above == lamp || above == log);
+                lamps += v == lamp;
+                logs += v == log;
+                ore += v == basalt;
+                const bool open = v == kAir || v == lamp || v == log;
+                closed += was == kAir && !open; // the tunnels stay where they were
+                const bool more = open && was != kAir;
+                (y < 0 ? halls : y < 10 ? between : clefts) += more;
+            }
+        }
+    }
+    VF_CHECK(t, floating == 0 && closed == 0 && between == 0);
+    VF_CHECK(t, lamps > 100 && logs > 100 && logs < lamps);
+    VF_CHECK(t, halls > 1000 && clefts > 1000);
+    // A ball of radius 3 has 123 voxels: 4 places in 6 * 6 * 5 chunks and a bit, half of them, 40% filled.
+    VF_CHECK(t, ore > 8000 && ore < 20000);
+    const Content bad(recipe("caves = { hall = 1 }\n").c_str());
+    VF_CHECK(t, !bad.ok && has_error(bad, "hall"));
+}
+
 void test_mountains(vf::test::Runner& t) {
     const Content c(R"([alps]
 rock = "core:granite"
@@ -393,11 +460,14 @@ plants = [{ structures = ["core:tree"], chance = 500 }]
     }
     const Terrain& land = c.get("core:c");
     VF_CHECK(t, land.structures[0].area == 25 && land.structures[0].height == 8);
+    // A box of 5 x 5 x 8 in cells of two: a top and four walls, nothing below, no trunk of its own.
+    VF_CHECK(t, land.structures[0].shape[0].size() == 5);
     constexpr i32 kSide = 16;
-    for (const i32 step : {4, 8, 16, 32}) {
+    for (const i32 step : {2, 4, 8, 16, 32}) {
         std::vector<world::FarCell> a(kSide * kSide), b(kSide * kSide);
-        sample_far(land, 7, -3 * step, 5 * step, step, kSide, a.data());
-        sample_far(land, 7, -2 * step, 5 * step, step, kSide, b.data()); // one cell further
+        std::vector<world::FarTree> trees, other;
+        sample_far(land, 7, -3 * step, 5 * step, step, kSide, a.data(), &trees);
+        sample_far(land, 7, -2 * step, 5 * step, step, kSide, b.data(), &other); // one cell further
         u32 crowns = 0;
         for (i32 z = 0; z < kSide; ++z) {
             for (i32 x = 0; x < kSide; ++x) {
@@ -412,7 +482,26 @@ plants = [{ structures = ["core:tree"], chance = 500 }]
                 }
             }
         }
-        VF_CHECK(t, crowns > kSide);
+        VF_CHECK(t, (step >= kFarTrees) == (crowns > kSide) && (step >= kFarTrees) == trees.empty());
+        // They stand where chunks have them, and both squares know those between them.
+        const ChannelRegistry channels;
+        u32 there = 0, both = 0, shared = 0;
+        for (const world::FarTree& f : trees) {
+            const IVec3 chunk{floor_div(f.x, 32), floor_div(f.y + 3, 32), floor_div(f.z, 32)};
+            const auto made = generate_chunk(land, 7, channels, chunk);
+            u32 state = 0;
+            state = made->get(channels, kBlocks,
+                              voxel::local_index(static_cast<u32>(f.x & 31), static_cast<u32>((f.y + 3) & 31),
+                                                 static_cast<u32>(f.z & 31)));
+            there += state != kAir;
+            if (f.x >= -2 * step) {
+                ++shared;
+                both += std::any_of(other.begin(), other.end(), [&](const world::FarTree& o) {
+                    return o.x == f.x && o.z == f.z && o.y == f.y;
+                });
+            }
+        }
+        VF_CHECK(t, there * 10 >= trees.size() * 9 && both == shared);
     }
 }
 
@@ -546,6 +635,8 @@ void run_worldgen_tests(vf::test::Runner& t) {
     test_terrain(t);
     t.begin("worldgen: mountains");
     test_mountains(t);
+    t.begin("worldgen: caves");
+    test_caves(t);
     t.begin("worldgen: biomes and structures");
     test_biomes(t);
     t.begin("worldgen: far land");

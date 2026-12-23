@@ -124,6 +124,7 @@ bool WorldBlocks::load(std::span<const world::ContentPack> packs, const world::V
     m_ruled.resize(states / 64 + 1);
     m_collision.build(registry);
     std::vector<world::ShapeBox> boxes;
+    std::vector<BoxElement> turned;
     std::map<const model::Image*, i32> pictures;
     for (const world::VoxelType& vt : registry.types()) {
         auto t = std::make_unique<BlockType>();
@@ -135,6 +136,7 @@ bool WorldBlocks::load(std::span<const world::ContentPack> packs, const world::V
         s.tags = vt.behavior.tags;
         s.tag_sides = vt.behavior.tag_sides;
         s.tall = vt.behavior.tall;
+        s.interact = vt.behavior.interact;
         for (const world::VoxelRule& r : vt.behavior.rules) {
             Rule rule;
             std::string error;
@@ -164,6 +166,12 @@ bool WorldBlocks::load(std::span<const world::ContentPack> packs, const world::V
             ruled = ruled || r.kind != Rule::Kind::Orient;
         }
         m_has_rules = m_has_rules || ruled;
+        const i32 turns = model && !model->turns.empty() ? find_property(s.properties, model->turns) : -1;
+        if (model && !model->turns.empty() && turns < 0) {
+            errors->push_back(std::format("{}: 'turns' of the model names an unknown property '{}'", vt.name,
+                                          model->turns));
+            continue;
+        }
         t->states.resize(vt.state_count);
         const u32 type_index = static_cast<u32>(m_types.size());
         m_first.push_back(vt.first_state);
@@ -187,10 +195,20 @@ bool WorldBlocks::load(std::span<const world::ContentPack> packs, const world::V
                     shown.push_back(&e);
                 }
             }
+            if (turns >= 0) {
+                turned.clear();
+                turned.reserve(shown.size());
+                for (const BoxElement*& e : shown) {
+                    e = &turned.emplace_back(turned_to(*e, values[static_cast<usize>(turns)].second));
+                }
+            }
             g.full_faces = covered_faces(shown);
             boxes.clear();
+            const bool own = std::any_of(shown.begin(), shown.end(), [](const auto* e) { return e->solid; });
             for (const BoxElement* e : shown) {
-                boxes.push_back(shape_box(*e));
+                if (e->solid || !own) {
+                    boxes.push_back(shape_box(*e));
+                }
             }
             m_collision.set_model(state, vt.flags, boxes, static_cast<f32>(model->collision_height) / 16);
             ModelRange& range = m_models[state];

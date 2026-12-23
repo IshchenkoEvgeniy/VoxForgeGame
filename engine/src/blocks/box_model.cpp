@@ -124,7 +124,7 @@ bool read_when(TomlReader& r, const toml::node& n, std::vector<Condition>* out) 
 }
 
 bool read_box(TomlReader& r, const toml::table& t, BoxElement* e) {
-    r.keys(t, {"name", "from", "to", "rotation", "faces", "cull", "when", "wind"});
+    r.keys(t, {"name", "from", "to", "rotation", "faces", "cull", "when", "wind", "solid"});
     r.str(t, "name", &e->name);
     for (const auto& [key, dst] : {std::pair{"from", &e->from}, std::pair{"to", &e->to}}) {
         const toml::node* n = t.get(key);
@@ -175,6 +175,7 @@ bool read_box(TomlReader& r, const toml::table& t, BoxElement* e) {
         }
         e->wind = static_cast<f32>(*v);
     }
+    r.boolean(t, "solid", &e->solid);
     return r.ok();
 }
 
@@ -272,6 +273,9 @@ bool validate(const BoxModel& m, std::string* error) {
             }
             flat += e.from[a] == e.to[a];
         }
+        if (!m.turns.empty() && e.angles[2] != 0) {
+            return bad("a model with 'turns' has no boxes turned about Z");
+        }
         if (flat > 1) {
             return bad("only one side may be zero (a plane, as leaves have)");
         }
@@ -311,13 +315,14 @@ bool parse_box_model(std::string_view text, std::string_view path, BoxModel* out
     }
     const toml::table& t = parsed.table();
     TomlReader r(path, error);
-    r.keys(t, {"texture_size", "material_rotates", "collision_height", "textures", "element"});
+    r.keys(t, {"texture_size", "material_rotates", "collision_height", "turns", "textures", "element"});
     BoxModel m;
     const usize slash = path.find_last_of("/\\") + 1; // npos + 1 = 0
     const std::string dir(path.substr(0, slash));
     m.name = path.substr(slash, path.find('.', slash) - slash);
     r.boolean(t, "material_rotates", &m.material_rotates);
     r.integer(t, "collision_height", 0, 32, &m.collision_height);
+    r.str(t, "turns", &m.turns);
     if (const toml::node* n = t.get("texture_size")) {
         f32 size[2];
         if (!numbers(r, *n, 2, size)) {
@@ -399,6 +404,9 @@ std::string box_model_to_toml(const BoxModel& m, std::string_view path) {
     if (m.collision_height > 0) {
         out += std::format("collision_height = {}\n", m.collision_height);
     }
+    if (!m.turns.empty()) {
+        out += std::format("turns = \"{}\"\n", m.turns);
+    }
     // Keys are read back sorted: written sorted too, a file does not change by itself.
     std::map<std::string_view, std::string> textures;
     for (const BoxTexture& t : m.textures) {
@@ -459,6 +467,9 @@ std::string box_model_to_toml(const BoxModel& m, std::string_view path) {
         }
         if (e.wind > 0) {
             out += std::format("wind = {}\n", number(e.wind));
+        }
+        if (e.solid) {
+            out += "solid = true\n";
         }
     }
     return out;
@@ -522,6 +533,22 @@ model::Affine element_matrix(const BoxElement& e) {
         back.m[a][3] = -e.origin[a];
     }
     return to * model::rotation_matrix(e.angles) * back;
+}
+
+BoxElement turned_to(const BoxElement& e, std::string_view side) {
+    const i32 quarters = side == "west" ? 1 : side == "south" ? 2 : side == "east" ? 3 : 0;
+    BoxElement t = e;
+    for (i32 q = 0; q < quarters; ++q) { // around the middle of the block: x' = z, z' = 16 - x
+        const Vec3 o = t.origin;
+        const Vec3 way{o[2] - o[0], 0, 16 - o[0] - o[2]};
+        for (usize a = 0; a < 3; ++a) {
+            t.from[a] += way[a];
+            t.to[a] += way[a];
+            t.origin[a] += way[a];
+        }
+        t.angles[1] += 90; // the last turn: validate() has none about Z
+    }
+    return t;
 }
 
 FaceGrid face_grid(const BoxElement& e, u8 face, i32 tw, i32 th) {

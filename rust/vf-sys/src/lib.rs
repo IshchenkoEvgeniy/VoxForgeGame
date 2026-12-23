@@ -97,7 +97,7 @@ pub struct VfIBox {
 // ===================================================================================== constants
 
 pub const VF_ABI_MAJOR: u32 = 0;
-pub const VF_ABI_MINOR: u32 = 12;
+pub const VF_ABI_MINOR: u32 = 13;
 
 pub const VF_OK: VfResult = 0;
 pub const VF_ERR_UNKNOWN: VfResult = 1;
@@ -363,6 +363,7 @@ pub struct VfMark {
 
 pub const VF_VOXEL_SOLID: u32 = 0x1;
 pub const VF_VOXEL_FLUID: u32 = 0x2;
+pub const VF_VOXEL_USE: u32 = 0x4;
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]
 pub struct VfVoxelInfo {

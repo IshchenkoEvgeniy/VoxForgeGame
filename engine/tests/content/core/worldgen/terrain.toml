@@ -42,3 +42,11 @@ climate = [20, 0]
 surface = [{ state = "core:granite", depth = 1 }]
 patches = [{ state = "core:lamp[level=3]", scale = 16, from = 30 }]
 cover = [{ state = "core:lamp[level=1]", top = "core:lamp[level=2]", chance = 100, clumps = 12 }]
+
+[caverns] # tunnels, halls and clefts with things on the floor and the ceiling
+rock = "core:granite"
+height = { base = 60, amplitude = 20, scale = 256, octaves = 4 }
+caves = { scale = 64, width = 6, halls = { scale = 80, from = 46, y = [-1024, 40] }, clefts = { scale = 230, width = 2, from = 14, y = [-20, 100] }, floor = [
+    { state = "core:lamp", chance = 30, clumps = 26 },
+], ceiling = [{ state = "core:log", chance = 40 }] }
+veins = [{ state = "core:basalt", radius = [1, 3], per_chunk = 4, y = [-1024, 60], density = 65 }]

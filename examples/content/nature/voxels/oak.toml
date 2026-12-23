@@ -33,6 +33,7 @@ opaque = false
 full_cube = false
 tags = ["gate"]
 tag_sides = ["east", "west"]
+interact = "open"
 rules = [{ type = "orient", facing = "look" }, { type = "in_line", tags = ["wall"], property = "in_wall" }]
 properties = { facing = ["north", "east", "south", "west"], in_wall = [false, true], open = [false, true] }
 default = { facing = "north", in_wall = false, open = false }
@@ -41,6 +42,7 @@ default = { facing = "north", in_wall = false, open = false }
 opaque = false
 full_cube = false
 tall = "half"
+interact = "open"
 rules = [{ type = "orient", facing = "look" }, { type = "pair", property = "half" }]
 properties = { facing = ["north", "east", "south", "west"], half = ["lower", "upper"], hinge = ["left", "right"], open = [false, true] }
 default = { facing = "north", half = "lower", hinge = "left", open = false }
@@ -48,6 +50,7 @@ default = { facing = "north", half = "lower", hinge = "left", open = false }
 [oak_trapdoor]
 opaque = false
 full_cube = false
+interact = "open"
 rules = [{ type = "orient", facing = "look_opposite", half = "hit" }]
 properties = { facing = ["north", "east", "south", "west"], half = ["bottom", "top"], open = [false, true] }
 default = { facing = "north", half = "bottom", open = false }

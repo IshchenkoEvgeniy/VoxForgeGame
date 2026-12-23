@@ -89,6 +89,18 @@ bool VoxelRegistry::build(std::vector<VoxelType> types, std::string* error) {
         const VoxelType& t = m_types[i];
         m_type_of.insert(m_type_of.end(), t.state_count, static_cast<u16>(i));
         m_flags.insert(m_flags.end(), t.state_count, t.flags);
+        if ((t.flags & kVoxelClimbable) != 0 && !t.behavior.interact.empty()) { // a closed hatch is a floor
+            u32 step = 1; // states between two values of the property
+            for (usize p = t.properties.size(); p-- > 0;) {
+                const u32 n = static_cast<u32>(t.properties[p].values.size());
+                for (u32 k = 0; k < t.state_count && t.properties[p].name == t.behavior.interact; ++k) {
+                    if (k / step % n == 0) {
+                        m_flags[t.first_state + k] &= static_cast<u8>(~kVoxelClimbable);
+                    }
+                }
+                step *= n;
+            }
+        }
         m_light_filter.insert(m_light_filter.end(), t.state_count, t.light_filter);
     }
     return true;

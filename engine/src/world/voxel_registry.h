@@ -54,6 +54,9 @@ struct VoxelBehavior {
     std::vector<std::string> tags;
     u8 tag_sides = 0x0F; // north, east, south, west
     std::string tall;    // property of the two halves of a pair
+    // Property of two values that a use switches (world.use): an open door. A climbable type can be
+    // climbed only in the second one: a hatch over a ladder.
+    std::string interact;
     std::vector<VoxelRule> rules;
 };
 

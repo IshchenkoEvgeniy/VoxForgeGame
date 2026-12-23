@@ -1,5 +1,7 @@
 #include "render/far_land.h"
 
+#include "vf/vf_api.h"
+
 #include "core/log.h"
 #include "core/profiler.h"
 #include "jobs/pool.h"
@@ -15,7 +17,7 @@ namespace vf::render {
 namespace {
 
 constexpr i32 kChunk = 32;
-constexpr f32 kDetail = 2.5f;        // a tile nearer than this many of its sides is split
+constexpr f32 kDetail = 2.0f;        // a tile nearer than this many of its sides is split
 constexpr u32 kPageWords = 4u << 20; // 16 MB
 constexpr u32 kMaxPages = 8;
 constexpr u32 kMaxTiles = 1024; // drawn at once
@@ -37,6 +39,7 @@ u32 blend(u32 a, u32 b, u32 part) { // part of 255
 } // namespace
 
 void FarLand::shutdown(const Gpu& gpu) {
+    drop_builds();
     for (auto& p : m_pages) {
         p->buffer.destroy(gpu);
     }
@@ -47,7 +50,15 @@ void FarLand::shutdown(const Gpu& gpu) {
     m_tiles.clear();
 }
 
+void FarLand::drop_builds() {
+    for (const auto& [key, b] : m_builds) {
+        m_pool->wait(b->handle);
+    }
+    m_builds.clear();
+}
+
 void FarLand::clear(u64 frame) {
+    drop_builds();
     for (auto& [key, t] : m_tiles) {
         if (t.quads != 0) {
             m_pages[t.page]->alloc.free_later(t.base, t.quads * 3, frame);
@@ -76,7 +87,7 @@ bool FarLand::visit(i32 level, i32 x, i32 z, f32 distance, u64 frame) {
     if (ready) {
         known->second.used = frame;
     } else {
-        m_wanted.push_back({key, level, x, z, away, {}, 0, 0, {}});
+        m_wanted.push_back({key, level, x, z, away});
     }
     if (level > 0 && away < size * kDetail) {
         const usize before = m_draw.size();
@@ -95,57 +106,164 @@ bool FarLand::visit(i32 level, i32 x, i32 z, f32 distance, u64 frame) {
     return ready;
 }
 
-void FarLand::build(Build* b, const WorldMeshes& world) const {
+void FarLand::build(Build* b) {
     constexpr i32 kSide = kCells + 2;
     const i32 step = kStep << b->level, size = step * kCells;
     std::vector<world::FarCell> cells(static_cast<usize>(kSide * kSide));
-    m_source.sample(m_source.land, m_source.seed, b->x * size - step, b->z * size - step, step, kSide,
-                    cells.data());
+    std::vector<world::FarTree> trees;
+    b->source.sample(b->source.land, b->source.seed, b->x * size - step, b->z * size - step, step, kSide,
+                     cells.data(), &trees);
     b->low = INT32_MAX;
     b->high = INT32_MIN;
+    const FarColors& colors = *b->colors;
+    const auto color_of = [&](world::VoxelState s, bool top) {
+        return s < colors.size() ? colors[s][top ? 0 : 1] : 0x808080u;
+    };
     std::vector<Quad> faces[5]; // +X -X +Y +Z -Z
-    for (auto& f : faces) {
-        f.reserve(static_cast<usize>(kCells * kCells));
-    }
-    const i32 seam = std::max(1, kChunk / step); // cells between borders of chunks
+    // A face with its lowest corner at x, y, z of the tile; a and b as in world::FarQuad.
+    const auto put = [&](u32 face, i32 x, i32 y, i32 z, i32 a, i32 b_size, u32 color) {
+        constexpr usize kList[6] = {0, 1, 2, 2, 3, 4};
+        a = std::min(a, 0x1FFF);
+        faces[kList[face]].push_back({static_cast<u32>(x + kReach) | static_cast<u32>(z + kReach) << 12 |
+                                          face << 24 | static_cast<u32>(a & 31) << 27,
+                                      (static_cast<u32>(y) & 0xFFFF) | static_cast<u32>(b_size) << 16,
+                                      color | static_cast<u32>(a >> 5) << 24});
+        b->low = std::min(b->low, y);
+        b->high = std::max(b->high, face < 2 ? y + a : face > 3 ? y + b_size : y);
+    };
+
+    // The roof of a wood is mostly its average colour: single trees are smaller than a cell.
+    std::vector<std::pair<const world::FarWood*, std::array<u32, 2>>> woods;
+    const auto wood_color = [&](const world::FarWood* wood, bool top) {
+        for (const auto& [known, color] : woods) {
+            if (known == wood) {
+                return color[top ? 0 : 1];
+            }
+        }
+        std::array<u32, 2> color{};
+        for (usize i = 0; i < 2; ++i) {
+            f32 sum[3] = {};
+            for (const auto& [share, state] : wood->crowns) {
+                const u32 v = color_of(state, i == 0);
+                for (u32 k = 0; k < 3; ++k) {
+                    sum[k] += share * static_cast<f32>(v >> (k * 8) & 255);
+                }
+            }
+            for (u32 k = 0; k < 3; ++k) {
+                color[i] |= static_cast<u32>(std::clamp(sum[k], 0.0f, 255.0f)) << (k * 8);
+            }
+        }
+        woods.emplace_back(wood, color);
+        return color[top ? 0 : 1];
+    };
+    struct Column {
+        i32 top;
+        u32 up, side;
+    };
+    std::vector<Column> columns(static_cast<usize>(kCells * kCells));
+    const auto top_of = [](const world::FarCell& f) { return f.ground + f.tall; };
+    const auto cell_at = [&](i32 x, i32 z) { return &cells[static_cast<usize>(x + 1 + (z + 1) * kSide)]; };
     for (i32 z = 0; z < kCells; ++z) {
         for (i32 x = 0; x < kCells; ++x) {
-            const world::FarCell* c = &cells[static_cast<usize>(x + 1 + (z + 1) * kSide)];
-            const auto top_of = [](const world::FarCell& f) { return f.ground + f.tall; };
-            const i32 top = top_of(*c);
-            u32 up = world.far_color(c->state, true), side = world.far_color(c->state, false);
+            const world::FarCell* c = cell_at(x, z);
+            u32 up = color_of(c->state, true), side = color_of(c->state, false);
             side = blend(side, up, 170); // a slope of many low steps, not stripes of soil
-            if (c->tall != 0) {
-                up = world.far_color(c->crown, true);
-                side = world.far_color(c->crown, false);
-            } else if (c->cover != 0) {
-                up = blend(up, world.far_color(c->crown, true), c->cover);
+            if (c->wood && c->cover != 0) {
+                constexpr u32 kSingle = 50; // of 255: how much a cell differs from the others
+                up = blend(up, blend(wood_color(c->wood, true), color_of(c->crown, true), kSingle), c->cover);
+                side = blend(side, blend(wood_color(c->wood, false), color_of(c->crown, false), kSingle),
+                             c->cover);
             }
-            const u32 at = static_cast<u32>(x) | static_cast<u32>(z) << 7;
-            faces[2].push_back({at | 2u << 14, top, up});
-            b->high = std::max(b->high, top);
-            i32 deepest = top;
-            constexpr i32 kNext[4] = {1, -1, kSide, -kSide};
-            constexpr u32 kFace[4] = {0, 1, 4, 5};
-            for (i32 i = 0; i < 4; ++i) {
-                i32 down = top - top_of(c[kNext[i]]);
-                // Next to a finer or coarser tile and next to real chunks the neighbour stands a bit
-                // otherwise than thought: the wall goes deeper, so that nothing shines through.
-                const i32 n = i < 2 ? x : z;
-                const i32 edge = (i & 1) == 0 ? n + 1 : n;
-                if (edge % kCells == 0) {
-                    down = std::max(down, 0) + step * 2;
-                } else if (edge % seam == 0 && step < kChunk) {
-                    down = std::max(down, step / 2 + 4);
+            columns[static_cast<usize>(x + z * kCells)] = {top_of(*c), up, side};
+        }
+    }
+
+    // Tops, joined where they are the same.
+    std::vector<u8> used(columns.size(), 0);
+    for (i32 z = 0; z < kCells; ++z) {
+        for (i32 x = 0; x < kCells; ++x) {
+            const Column& c = columns[static_cast<usize>(x + z * kCells)];
+            const auto same = [&](i32 i, i32 k) {
+                const usize at = static_cast<usize>(i + k * kCells);
+                return i < kCells && k < kCells && used[at] == 0 && columns[at].top == c.top &&
+                       columns[at].up == c.up;
+            };
+            if (!same(x, z)) {
+                continue;
+            }
+            i32 w = 1, l = 1;
+            while (same(x + w, z)) {
+                ++w;
+            }
+            const auto row = [&](i32 k) {
+                for (i32 i = 0; i < w; ++i) {
+                    if (!same(x + i, k)) {
+                        return false;
+                    }
+                }
+                return true;
+            };
+            while (row(z + l)) {
+                ++l;
+            }
+            for (i32 i = 0; i < w * l; ++i) {
+                used[static_cast<usize>(x + i % w + (z + i / w) * kCells)] = 1;
+            }
+            put(2, x * step, c.top, z * step, w * step, l * step, c.up);
+        }
+    }
+
+    // Walls, joined along their line.
+    const i32 seam = std::max(1, kChunk / step); // cells between borders of chunks
+    constexpr i32 kNext[4] = {1, -1, kSide, -kSide};
+    constexpr u32 kFace[4] = {0, 1, 4, 5};
+    for (i32 i = 0; i < 4; ++i) {
+        for (i32 n = 0; n < kCells; ++n) { // across the wall
+            const i32 edge = (i & 1) == 0 ? n + 1 : n;
+            i32 start = 0, top = 0, down = 0;
+            u32 color = 0;
+            for (i32 k = 0; k <= kCells; ++k) { // along it
+                i32 next_top = 0, next_down = 0;
+                u32 next_color = 0;
+                if (k < kCells) {
+                    const i32 x = i < 2 ? n : k, z = i < 2 ? k : n;
+                    const Column& c = columns[static_cast<usize>(x + z * kCells)];
+                    next_top = c.top;
+                    next_color = c.side;
+                    next_down = c.top - top_of(cell_at(x, z)[kNext[i]]);
+                    // Next to a finer or coarser tile and next to real chunks the neighbour stands a bit
+                    // otherwise than thought: the wall goes deeper, so that nothing shines through.
+                    if (edge % kCells == 0) {
+                        next_down = std::max(next_down, 0) + step * 2;
+                    } else if (edge % seam == 0 && step < kChunk) {
+                        next_down = std::max(next_down, step / 2 + 4);
+                    }
+                    next_down = std::max(next_down, 0);
+                }
+                if (k > 0 && k < kCells && next_top == top && next_down == down && next_color == color) {
+                    continue;
                 }
                 if (down > 0) {
-                    down = std::min(down, 0x7FFF);
-                    faces[i < 2 ? i : i + 1].push_back(
-                        {at | kFace[i] << 14 | static_cast<u32>(down) << 17, top, side});
-                    deepest = std::min(deepest, top - down);
+                    const i32 length = (k - start) * step;
+                    if (i < 2) {
+                        put(kFace[i], edge * step, top - down, start * step, down, length, color);
+                    } else {
+                        put(kFace[i], start * step, top - down, edge * step, length, down, color);
+                    }
                 }
+                start = k;
+                top = next_top, down = next_down, color = next_color;
             }
-            b->low = std::min(b->low, deepest);
+        }
+    }
+
+    for (const world::FarTree& tree : trees) {
+        const i32 x = tree.x - b->x * size, z = tree.z - b->z * size;
+        if (x < 0 || z < 0 || x >= size || z >= size) {
+            continue; // of the next tile
+        }
+        for (const world::FarQuad& q : *tree.shape) {
+            put(q.face, x + q.x, tree.y + q.y, z + q.z, q.a, q.b, color_of(q.state, q.face == 2));
         }
     }
     for (usize i = 0; i < 5; ++i) {
@@ -254,21 +372,34 @@ bool FarLand::prepare(const Gpu& gpu, u32 slot, const FarSource& source, u32 epo
     for (auto& p : m_pages) {
         p->alloc.release_until(completed);
     }
-    if (source != m_source || epoch != m_epoch) {
+    if (source != m_source || epoch != m_epoch || !m_colors) {
         clear(frame);
+        m_colors = std::make_shared<FarColors>(world.far_colors());
         m_source = source;
         m_epoch = epoch;
     }
     m_stats = {};
     m_calls.clear();
     if (!source.land || distance <= 0) {
-        if (!m_tiles.empty()) {
+        if (!m_tiles.empty() || !m_builds.empty()) {
             clear(frame);
         }
         return false;
     }
     m_eye[0] = static_cast<f32>(anchor.x) + eye.x;
     m_eye[1] = static_cast<f32>(anchor.z) + eye.z;
+    m_pool = &pool;
+    for (auto it = m_builds.begin(); it != m_builds.end();) {
+        if (all) {
+            pool.wait(it->second->handle);
+        }
+        if (!pool.done(it->second->handle)) {
+            ++it;
+            continue;
+        }
+        (void)store(gpu, *it->second, frame);
+        it = m_builds.erase(it);
+    }
     constexpr i32 kTop = kLevels - 1;
     const f32 size = static_cast<f32>((kStep << kTop) * kCells);
     const auto tile = [&](f32 v) { return static_cast<i32>(std::floor(v / size)); };
@@ -284,31 +415,53 @@ bool FarLand::prepare(const Gpu& gpu, u32 slot, const FarSource& source, u32 epo
             break;
         }
         // The whole horizon first, then the details nearby.
-        std::sort(m_wanted.begin(), m_wanted.end(), [](const Build& a, const Build& b) {
+        std::sort(m_wanted.begin(), m_wanted.end(), [](const Want& a, const Want& b) {
             return a.level != b.level ? a.level > b.level
                    : a.away != b.away ? a.away < b.away
                                       : a.key < b.key;
         });
-        const usize count =
-            all ? m_wanted.size()
-                : std::min<usize>(m_wanted.size(),
-                                  m_wanted[0].level >= kTop - 1 ? kTilesAtFirst : kTilesPerFrame);
-        struct Work {
-            FarLand* self;
-            const WorldMeshes* world;
-        } work{this, &world};
-        pool.parallel_for(
-            static_cast<u32>(count), 1,
-            [](u32 begin, u32 end, void* user) {
-                const Work& w = *static_cast<Work*>(user);
-                for (u32 i = begin; i < end; ++i) {
-                    w.self->build(&w.self->m_wanted[i], *w.world);
+        const auto fresh = [&](const Want& w) {
+            auto b = std::make_unique<Build>();
+            b->key = w.key, b->level = w.level, b->x = w.x, b->z = w.z;
+            b->source = m_source;
+            b->colors = m_colors;
+            return b;
+        };
+        if (all) {
+            std::vector<std::unique_ptr<Build>> work;
+            for (const Want& w : m_wanted) {
+                work.push_back(fresh(w));
+            }
+            pool.parallel_for(
+                static_cast<u32>(work.size()), 1,
+                [](u32 begin, u32 end, void* user) {
+                    for (u32 i = begin; i < end; ++i) {
+                        build((*static_cast<std::vector<std::unique_ptr<Build>>*>(user))[i].get());
+                    }
+                },
+                &work);
+            for (const auto& b : work) {
+                if (!store(gpu, *b, frame)) {
+                    break;
                 }
-            },
-            &work);
-        for (usize i = 0; i < count && store(gpu, m_wanted[i], frame); ++i) {
+            }
+        } else {
+            // All threads for the horizon, half of them for the details: chunks are made at the same time.
+            const usize most =
+                m_wanted[0].level == kTop ? pool.thread_count() : (pool.thread_count() + 1) / 2;
+            for (const Want& w : m_wanted) {
+                if (m_builds.size() >= most) {
+                    break;
+                }
+                if (m_builds.contains(w.key)) {
+                    continue;
+                }
+                Build* b = m_builds.emplace(w.key, fresh(w)).first->second.get();
+                b->handle =
+                    pool.spawn(VF_PRIORITY_NORMAL, [](void* user) { build(static_cast<Build*>(user)); }, b);
+            }
         }
-        m_stats.pending = static_cast<u32>(m_wanted.size() - count);
+        m_stats.pending = all ? 0 : static_cast<u32>(m_wanted.size());
         if (!all) {
             break;
         }

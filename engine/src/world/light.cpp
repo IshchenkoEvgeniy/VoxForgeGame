@@ -54,33 +54,44 @@ bool compute_light(const voxel::Brick* const (&around)[27], const i32* roof,
     s->states.assign(kVolume, 0);
     s->cost.resize(kVolume);
     s->level.resize(kVolume);
-    s->brick.resize(voxel::kBrickVolume);
-    bool emits = false, all_air = true;
+    // Deep in the rock no sky reaches the region and mostly nothing glows: known without a look at the
+    // voxels.
+    bool emits = false;
+    const auto emitter = [&](u16 v) {
+        return (traits[v].emit[0] | traits[v].emit[1] | traits[v].emit[2]) != 0;
+    };
+    for (i32 i = 0; i < 27 && !emits; ++i) {
+        const voxel::Brick* b = around[i];
+        if (!b || b->empty()) {
+            continue;
+        }
+        u16 uniform = 0;
+        emits = b->mode() == voxel::Brick::Mode::Paletted
+                    ? std::any_of(b->palette().begin(), b->palette().end(), emitter)
+                : b->uniform_value(&uniform) ? emitter(uniform)
+                                             : true;
+    }
+    const bool sky = std::any_of(roof, roof + 4096, [](i32 r) { return r < kSide - kMargin; });
+    if (!emits && !sky) {
+        out[0] = 0;
+        return true;
+    }
+    bool all_air = true;
     for (i32 i = 0; i < 27; ++i) {
         const voxel::Brick* b = around[i];
         if (!b || b->empty()) {
             continue;
         }
         all_air = false;
-        b->decode(s->brick.data());
-        const auto emitter = [&](u16 v) {
-            return (traits[v].emit[0] | traits[v].emit[1] | traits[v].emit[2]) != 0;
-        };
-        u16 uniform = 0;
-        emits = emits || (b->mode() == voxel::Brick::Mode::Paletted
-                              ? std::any_of(b->palette().begin(), b->palette().end(), emitter)
-                          : b->uniform_value(&uniform) ? emitter(uniform)
-                                                       : true);
         const i32 o[3] = {(i % 3 - 1) * 32 + kMargin, (i / 9 - 1) * 32 + kMargin,
                           (i / 3 % 3 - 1) * 32 + kMargin};
         const i32 x0 = std::max(o[0], 0), x1 = std::min(o[0] + 32, kSide);
         for (i32 y = std::max(o[1], 0); y < std::min(o[1] + 32, kSide); ++y) {
             for (i32 z = std::max(o[2], 0); z < std::min(o[2] + 32, kSide); ++z) {
-                std::memcpy(
-                    &s->states[static_cast<usize>(x0 + z * 64 + y * 4096)],
-                    &s->brick[voxel::local_index(static_cast<u32>(x0 - o[0]), static_cast<u32>(y - o[1]),
-                                                 static_cast<u32>(z - o[2]))],
-                    static_cast<usize>(x1 - x0) * 2);
+                b->read_row(voxel::local_index(static_cast<u32>(x0 - o[0]), static_cast<u32>(y - o[1]),
+                                               static_cast<u32>(z - o[2])),
+                            static_cast<u32>(x1 - x0),
+                            &s->states[static_cast<usize>(x0 + z * 64 + y * 4096)]);
             }
         }
     }
@@ -89,18 +100,27 @@ bool compute_light(const voxel::Brick* const (&around)[27], const i32* roof,
         return true;
     }
     for (u32 i = 0; i < kVolume; ++i) {
-        const u32 x = i & 63, z = i >> 6 & 63, y = i >> 12;
-        const bool edge = x == 0 || x == 63 || z == 0 || z == 63 || y == 0 || y == 63;
-        s->cost[i] = edge ? kOpaque : traits[s->states[i]].cost;
+        s->cost[i] = traits[s->states[i]].cost;
+    }
+    std::fill_n(s->cost.begin(), kStepY, kOpaque); // the outermost layer
+    std::fill_n(s->cost.end() - kStepY, kStepY, kOpaque);
+    for (u32 y = 0; y < kVolume; y += kStepY) {
+        std::fill_n(&s->cost[y], 64, kOpaque);
+        std::fill_n(&s->cost[y + 63 * kStepZ], 64, kOpaque);
+        for (u32 z = 0; z < kStepY; z += kStepZ) {
+            s->cost[y + z] = s->cost[y + z + 63] = kOpaque;
+        }
     }
 
     // Sky: 15 all the way down to the first voxel that holds light back, then it spreads.
-    std::fill(s->level.begin(), s->level.end(), u8{0});
-    i32 lit[4096]; // region height from which a column has 15
+    u8 lit[4096]; // region height from which a column has 15
     for (u32 c = 0; c < 4096; ++c) {
-        lit[c] = std::clamp(roof[c] + kMargin, 0, kSide);
-        for (i32 y = lit[c]; y < kSide; ++y) {
-            s->level[c + static_cast<u32>(y) * kStepY] = 15;
+        lit[c] = static_cast<u8>(std::clamp(roof[c] + kMargin, 0, kSide));
+    }
+    for (u32 y = 0; y < static_cast<u32>(kSide); ++y) { // layer by layer: the order of the memory
+        u8* level = &s->level[y * kStepY];
+        for (u32 c = 0; c < 4096; ++c) {
+            level[c] = y >= lit[c] ? u8{15} : u8{0};
         }
     }
     s->queue.clear();
@@ -109,8 +129,10 @@ bool compute_light(const voxel::Brick* const (&around)[27], const i32* roof,
         if (x == 0 || x == 63 || z == 0 || z == 63 || lit[c] >= kSide) {
             continue;
         }
-        const i32 beside = std::max({lit[c - 1], lit[c + 1], lit[c - 64], lit[c + 64], lit[c] + 1});
-        for (i32 y = std::max(lit[c], 1); y < std::min(beside, kSide - 1); ++y) { // not from the edge layer
+        const i32 beside =
+            std::max({i32{lit[c - 1]}, i32{lit[c + 1]}, i32{lit[c - 64]}, i32{lit[c + 64]}, lit[c] + 1});
+        for (i32 y = std::max(i32{lit[c]}, 1); y < std::min(beside, kSide - 1);
+             ++y) { // not from the edge layer
             s->queue.push_back(c + static_cast<u32>(y) * kStepY);
         }
     }
@@ -128,10 +150,16 @@ bool compute_light(const voxel::Brick* const (&around)[27], const i32* roof,
         }
     };
     collect(0);
-    for (u32 c = 0; c < 3 && emits; ++c) {
+    s->glows.clear();
+    for (u32 i = 0; i < kVolume && emits; ++i) {
+        if (s->states[i] != 0 && emitter(s->states[i])) {
+            s->glows.push_back(i);
+        }
+    }
+    for (u32 c = 0; c < 3 && !s->glows.empty(); ++c) {
         std::fill(s->level.begin(), s->level.end(), u8{0});
-        for (u32 i = 0; i < kVolume; ++i) {
-            const u8 v = s->states[i] == 0 ? u8{0} : traits[s->states[i]].emit[c];
+        for (const u32 i : s->glows) {
+            const u8 v = traits[s->states[i]].emit[c];
             if (v != 0) {
                 s->level[i] = v;
                 const u32 x = i & 63, z = i >> 6 & 63, y = i >> 12;

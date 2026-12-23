@@ -963,6 +963,10 @@ VfResult profiler_frame_stats(VfEngine& e, yyjson_val* p, JsonWriter& out, std::
     out.u64(s.entities.draws);
     out.key("mesh_ms");
     out.f64(s.world.mesh_ms);
+    out.key("light_ms");
+    out.f64(s.world.light_ms);
+    out.key("cull_ms");
+    out.f64(s.world.cull_ms);
     out.key("memory_mb");
     out.f64(static_cast<f64>(s.world.memory_bytes) / (1024.0 * 1024.0));
     out.key("memory_used_mb");

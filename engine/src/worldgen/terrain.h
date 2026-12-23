@@ -34,6 +34,7 @@ struct Structure {
     // Seen from far away, all worked out when the recipes are read: a block of `top` on a square of `area`.
     i32 area = 0, height = 0;
     world::VoxelState top = world::kAir;
+    std::vector<world::FarQuad> shape[2]; // in cells of 2 and of 4 voxels
 };
 // Structures reach at most this far to the sides and below, so a chunk asks only a narrow strip around it.
 constexpr i32 kStructureReach = 16, kStructureHeight = 64;
@@ -48,7 +49,9 @@ struct Terrain {
         world::VoxelState state;
         i32 radius_min, radius_max; // <= 16: reaches only the neighbour chunks
         u32 per_chunk;
-        i32 min_y, max_y; // of the centre, max exclusive
+        i32 min_y, max_y;  // of the centre, max exclusive
+        u32 chance = 100;  // percent of the places that have one
+        u32 density = 100; // percent of the ball that is filled
     };
     i32 base = 0, amplitude = 0, scale = 256;
     u32 octaves = 4;
@@ -67,6 +70,12 @@ struct Terrain {
     i32 cave_scale = 0;  // 0: no caves
     i32 cave_width = 0;  // 16.16
     std::vector<Vein> veins;
+    struct Halls { // wide rooms where a noise is above `from` (16.16); fewer towards the ends of y
+        i32 scale = 0, from = 0, min_y = 0, max_y = 0; // scale 0: none
+    } halls;
+    struct Clefts { // narrow and deep, along the lines of a noise in some regions; closed towards min_y
+        i32 scale = 0, width = 0, from = 0, min_y = 0, max_y = 0; // scale 0: none
+    } clefts;
     struct Patch { // instead of the top layer where a noise is above `from` (16.16)
         world::VoxelState state;
         i32 scale, from;
@@ -92,8 +101,11 @@ struct Terrain {
         std::vector<Patch> patches;            // the first that fits
         std::vector<Plant> plants;
         std::vector<Cover> cover;
+        world::FarWood wood; // from `plants`, with how much of the ground they hide and how tall they are
+        f32 wood_area = 0, wood_height = 0;
     };
     std::vector<Biome> biomes;
+    std::vector<Cover> cave_floor, cave_ceiling; // without `top`
     i32 climate_scale = 512;
     i32 grid = 6; // at most one structure starts in a cell of this many voxels
     std::vector<Structure> structures;
@@ -115,7 +127,10 @@ i32 biome_at(const Terrain& t, u64 seed, i32 x, i32 z);
 // The land as seen from far away: side * side cells of `step` voxels, X fastest, the first one with its
 // corner at x, z. Trees stand where chunks put them while cells are small; wider ones know only how dense
 // they are. Thread-safe.
-void sample_far(const Terrain& t, u64 seed, i32 x, i32 z, i32 step, i32 side, world::FarCell* out);
+// Cells narrower than kFarTrees come with every single tree on them, wider ones with a roof of crowns.
+constexpr i32 kFarTrees = 16;
+void sample_far(const Terrain& t, u64 seed, i32 x, i32 z, i32 step, i32 side, world::FarCell* out,
+                std::vector<world::FarTree>* trees);
 
 // Thread-safe. The chunk is not marked as unsaved: it can always be made again.
 std::unique_ptr<world::Chunk> generate_chunk(const Terrain& t, u64 seed,

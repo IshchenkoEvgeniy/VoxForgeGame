@@ -175,6 +175,10 @@ void write_model(VfEngine& e, JsonWriter& out, const std::vector<std::string>* w
             out.key("wind");
             out.f64(static_cast<f64>(x.wind));
         }
+        if (x.solid) {
+            out.key("solid");
+            out.boolean(true);
+        }
         out.end_object();
     }
     out.end_array();
