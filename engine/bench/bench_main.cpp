@@ -728,6 +728,15 @@ std::vector<Case> cases() {
                  vf::worldgen::generate_chunk(*t, 1, b.e.voxels.channels, {i % 16, i / 128, i / 16 % 8});
              b.changes += c->channel(vf::world::kBlocks) != nullptr;
          }},
+        {"world.generate_mountains", "one chunk of a recipe with mountains, peaks and cliffs; one thread",
+         2.0, [](Bench& b) { bench_world(b); }, [](Bench& b, u64) { return b.changes > 0; },
+         [](Bench& b) {
+             const int i = static_cast<int>(b.iteration % 256);
+             const vf::worldgen::Terrain* t = b.e.voxels.find_terrain("core:alps");
+             const auto c =
+                 vf::worldgen::generate_chunk(*t, 1, b.e.voxels.channels, {i % 16, 1 + i / 128, i / 16 % 8});
+             b.changes += c->channel(vf::world::kBlocks) != nullptr;
+         }},
         {"world.stream_move",
          "streaming at full speed: ticks without a pause wait for the chunk jobs (radius 12, height 3, "
          "8 voxels per tick)",

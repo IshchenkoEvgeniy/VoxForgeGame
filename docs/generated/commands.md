@@ -205,7 +205,7 @@
 | [`world.get_voxels`](#worldget_voxels) | query | engine | Voxels of a box (up to 2^18) that differ from the channel default (air), ordered by y, z, x. `loaded` is false if a part of the box is not loaded. |
 | [`world.hash`](#worldhash) | query | engine | Deterministic hash of the world state (saved components of all entities, game resources and saved voxel channels). Equal seeds and command journals must give equal hashes. |
 | [`world.interest.remove`](#worldinterestremove) | command | engine | Removes a source of interest. |
-| [`world.interest.set`](#worldinterestset) | command | engine | Adds or moves a source of interest: chunks around it are loaded while the simulation ticks, nearest first, and chunks that no source wants are unloaded (edited ones are kept aside with their contents). Without sources nothing is loaded or unloaded by itself. |
+| [`world.interest.set`](#worldinterestset) | command | engine | Adds or moves a source of interest: chunks around it are loaded while the simulation ticks, nearest first, and chunks that no source wants are unloaded (edited ones are kept aside with their contents). Without sources nothing is loaded or unloaded by itself. With 'entity' instead of 'pos' the source goes with that entity and ends with it. |
 | [`world.load`](#worldload) | command | engine | Replaces the voxels of the world by a save; on any error the running world stays. Entities, resources, tick and seed of the engine do not change. Voxel subscribers get no changes for it. |
 | [`world.place`](#worldplace) | command | engine | Places one block the way a person would: turned by the `orient` rules of its type (properties written in 'state' stay), doors with both halves, then the neighbours connect. look: the horizontal direction the person looks in; face: the side of the block that was clicked; hit_y: how high on it. Returns the state the block got, 'changed' and 'settled' (voxels the neighbour rules changed). |
 | [`world.raycast`](#worldraycast) | query | engine | First voxel on a ray that is neither air nor fluid, with the face the ray enters. Chunks that are not loaded count as air. |
@@ -2577,15 +2577,16 @@ Removes a source of interest.
 
 ## `world.interest.set`
 
-Adds or moves a source of interest: chunks around it are loaded while the simulation ticks, nearest first, and chunks that no source wants are unloaded (edited ones are kept aside with their contents). Without sources nothing is loaded or unloaded by itself.
+Adds or moves a source of interest: chunks around it are loaded while the simulation ticks, nearest first, and chunks that no source wants are unloaded (edited ones are kept aside with their contents). Without sources nothing is loaded or unloaded by itself. With 'entity' instead of 'pos' the source goes with that entity and ends with it.
 
 Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed, dev_only, cheat
 
 | Параметр | Тип | По умолчанию | Описание |
 |---|---|---|---|
+| `entity` | integer | — | instead of pos: the source follows it |
 | `height` | integer 0..64 | `4` | up and down, in chunks |
 | `name` | string | **обязателен** |  |
-| `pos` | array of integer | **обязателен** | voxel |
+| `pos` | array of integer | — | voxel |
 | `radius` | integer 0..64 | `8` | horizontal, in chunks |
 
 ## `world.load`

@@ -505,7 +505,8 @@ void run_tick(VfEngine& e) {
     update_time_resource(e);
     e.events.begin_tick(e.tick); // events live two ticks
     apply_pending_commands(e);
-    e.input.publish();                              // the actions of this tick
+    e.input.publish(); // the actions of this tick
+    move_followers(e);
     e.voxels.streamer.tick(e.voxels.world, e.jobs); // chunks come and go only here
     begin_entity_tick(e);
     for (VfPhaseId phase : kPhases) {

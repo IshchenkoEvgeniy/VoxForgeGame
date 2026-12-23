@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cstdio>
+#include <random>
 // Win32 headers need this order: windows.h first.
 // clang-format off
 #include <windows.h>
@@ -55,6 +56,11 @@ i64 qpc_frequency() {
 } // namespace
 
 // ---- time ----
+
+u64 random_seed() {
+    std::random_device device;
+    return 1 + device() % 999'999'999u;
+}
 
 u64 now_ns() {
     LARGE_INTEGER c;

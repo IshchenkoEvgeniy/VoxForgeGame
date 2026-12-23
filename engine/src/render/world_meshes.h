@@ -42,6 +42,8 @@ struct WorldScene {
     Vec3 origin{};
     bool cut = false; // only voxels below cut_y; cut ones get a lid
     i32 cut_y = 0;
+    f32 fog_end[2] =
+        {}; // metres aside and up: from there on only the sky, over the edge of the world; 0: none
 };
 
 struct WorldStats {

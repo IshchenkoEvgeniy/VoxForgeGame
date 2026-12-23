@@ -1,5 +1,7 @@
 #include "app/args.h"
 
+#include "platform/platform.h"
+
 #include <charconv>
 
 namespace vf {
@@ -30,7 +32,7 @@ const char* usage() {
            "  --no-hot-reload           do not watch the game module for changes\n"
            "  --force-reload-every <n>  reload the game module every n ticks (testing)\n"
            "  --paused                  start paused (advance with the sim.step command)\n"
-           "  --seed <n>                world seed (default 0x5EED000000000001)\n"
+           "  --seed <n>|random         world seed (default 0x5EED000000000001)\n"
            "  --threads <n>             threads for systems and jobs incl. main (default: cores - 1)\n"
            "  --rpc <off|stdio|port>    JSON-RPC control server; port 0 = any free port\n"
            "                            (default: 0 in dev builds, off in release)\n"
@@ -140,7 +142,10 @@ bool parse_args(const std::vector<std::string>& argv, LaunchArgs* out, std::stri
         } else if (a == "--paused") {
             out->paused = true;
         } else if (a == "--seed") {
-            if (!number("--seed", &out->seed)) {
+            if (i + 1 < argv.size() && argv[i + 1] == "random") {
+                ++i;
+                out->seed = platform::random_seed();
+            } else if (!number("--seed", &out->seed)) {
                 return false;
             }
         } else if (a == "--rpc") {

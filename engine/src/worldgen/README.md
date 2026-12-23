@@ -28,7 +28,7 @@ L3. Зависит от `core/`, `voxel/`, `world/` и `jobs/`. К тику, к�
 ## Горячие пути
 | Функция | Частота | Бенчмарк |
 |---|---|---|
-| `generate_chunk` | фон, до 32 чанков за тик | `world.generate_chunk` |
+| `generate_chunk` | фон, до 32 чанков за тик | `world.generate_chunk`, `world.generate_mountains` |
 | `Streamer::tick` | каждый тик, главный поток | `world.stream_idle`, `world.stream_move` |
 
 ## Потоки и владение данными
@@ -40,4 +40,4 @@ L3. Зависит от `core/`, `voxel/`, `world/` и `jobs/`. К тику, к�
 Rust-игры пока не поддерживаются.
 
 ## Ссылки
-Главы 04 и 06, ADR-040, ADR-043.
+Главы 04 и 06, ADR-040, ADR-043, ADR-062.

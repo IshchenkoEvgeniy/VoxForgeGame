@@ -11,7 +11,8 @@
 namespace vf::platform {
 
 // ---- time ----
-u64 now_ns(); // monotonic
+u64 now_ns();      // monotonic
+u64 random_seed(); // another one with every call; short enough to write down
 void sleep_ns(u64 ns);
 
 // ---- process ----

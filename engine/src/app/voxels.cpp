@@ -46,6 +46,48 @@ const worldgen::Terrain* VoxelRuntime::find_terrain(std::string_view name) const
     return it == terrains.end() ? nullptr : &*it;
 }
 
+void move_followers(VfEngine& e) {
+    std::erase_if(e.voxels.followers, [&](const VoxelRuntime::Follower& f) {
+        worldgen::Interest s;
+        for (const worldgen::Interest& i : e.voxels.streamer.sources()) {
+            if (i.name == f.source) {
+                s = i;
+            }
+        }
+        const auto* at = e.world.alive(f.entity) ? static_cast<const VfTransform*>(e.world.get(
+                                                       f.entity, *e.world.component(e.entities.transform)))
+                                                 : nullptr;
+        if (s.name.empty() || !at) {
+            (void)e.voxels.streamer.remove_source(f.source);
+            return true;
+        }
+        const f64 p[3] = {at->pos.x, at->pos.y, at->pos.z};
+        constexpr f64 kLimit = static_cast<f64>(voxel::kCoordLimit - 1);
+        if (std::any_of(p, p + 3, [](f64 v) { return !(std::abs(v) < kLimit); })) {
+            return false; // nothing to load there
+        }
+        s.pos = {static_cast<i32>(std::floor(p[0])), static_cast<i32>(std::floor(p[1])),
+                 static_cast<i32>(std::floor(p[2]))};
+        std::string error;
+        (void)e.voxels.streamer.set_source(s, &error); // the shape stays: cannot fail
+        return false;
+    });
+}
+
+void loaded_reach(const VfEngine& e, VfEntity followed, f32 reach[2]) {
+    for (const VoxelRuntime::Follower& f : e.voxels.followers) {
+        if (f.entity != followed || !e.voxels.streamer.terrain()) {
+            continue;
+        }
+        for (const worldgen::Interest& i : e.voxels.streamer.sources()) {
+            if (i.name == f.source) { // the entity may stand at the edge of its chunk
+                reach[0] = std::max(8.0f, (static_cast<f32>(i.radius) - 1.5f) * 32.0f);
+                reach[1] = std::max(8.0f, static_cast<f32>(i.height) * 32.0f);
+            }
+        }
+    }
+}
+
 void create_world(VfEngine& e, const worldgen::Terrain* terrain, u64 seed) {
     poll_world_save(e, true);
     VoxelRuntime& v = e.voxels;

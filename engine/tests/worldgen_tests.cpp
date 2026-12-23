@@ -72,7 +72,7 @@ void test_noise(vf::test::Runner& t) {
 
 void test_recipes(vf::test::Runner& t) {
     const Content good;
-    VF_CHECK(t, good.ok && good.terrains.size() == 2 && good.terrains[0].name == "core:flat");
+    VF_CHECK(t, good.ok && good.terrains.size() == 3 && good.terrains[1].name == "core:flat");
     VF_CHECK(t, good.get("core:hills").fingerprint != good.get("core:flat").fingerprint);
 
     const Content bad(R"([a]
@@ -89,6 +89,17 @@ veins = [{ state = "core:basalt", radius = [3, 40], y = [0, 10] }]
              has_error(bad, "w.toml:2: ") && has_error(bad, "w.toml:3: 'scale' expects an integer 2..65536"));
     VF_CHECK(t, has_error(bad, "w.toml:4: unknown key 'colour'"));
     VF_CHECK(t, has_error(bad, "missing 'height'") && has_error(bad, "'radius' expects [low, high]"));
+
+    const Content more(R"([hills]
+rock = "core:granite"
+height = { base = 40 }
+mountains = { amplitude = 5000 }
+peaks = { surface = [] }
+cliffs = { state = "core:basalt", slope = 5 }
+)");
+    VF_CHECK(t, !more.ok && has_error(more, "'amplitude' expects an integer") &&
+                    has_error(more, "'from' expects an integer") &&
+                    has_error(more, "'slope' expects an integer"));
 
     const Content changed("[hills]\nrock = \"core:granite\"\nheight = { base = 41 }\n");
     VF_CHECK(t, changed.ok && changed.terrains[0].fingerprint != good.get("core:hills").fingerprint);
@@ -164,6 +175,54 @@ void test_terrain(vf::test::Runner& t) {
             VF_CHECK(t, near > 0 && changes(axis, at) <= near * 2);
         }
     }
+}
+
+// Mountains, their other surface and cliffs; the same across chunk borders.
+void test_mountains(vf::test::Runner& t) {
+    const Content c(R"([alps]
+rock = "core:granite"
+height = { base = 20, amplitude = 10, scale = 128 }
+mountains = { amplitude = 90, scale = 256, from = -20 }
+surface = [{ state = "core:log", depth = 2 }]
+peaks = { from = 60, surface = [{ state = "core:lamp", depth = 1 }] }
+cliffs = { state = "core:basalt", slope = 100 }
+)");
+    VF_CHECK(t, c.ok);
+    if (!c.ok) {
+        return;
+    }
+    const Terrain& alps = c.get("core:alps");
+    const ChannelRegistry channels;
+    VoxelState grass = 0, snow = 0, cliff = 0;
+    std::string error;
+    VF_CHECK(t, c.registry.find_state("core:log", &grass, &error) &&
+                    c.registry.find_state("core:lamp", &snow, &error) &&
+                    c.registry.find_state("core:basalt", &cliff, &error));
+    VoxelWorld w(channels);
+    for (i32 i = 0; i < 12 * 12 * 5; ++i) {
+        (void)w.insert_chunk(generate_chunk(alps, 3, channels, {i % 12 - 6, i / 144 - 1, i / 12 % 12 - 6}));
+    }
+    u32 wrong = 0, low = 0, high = 0, steep = 0;
+    i32 top = 0;
+    for (i32 z = -190; z < 190; ++z) {
+        for (i32 x = -190; x < 190; ++x) {
+            const i32 h = terrain_height(alps, 3, x, z);
+            const i64 dx = terrain_height(alps, 3, x + 1, z) - terrain_height(alps, 3, x - 1, z);
+            const i64 dz = terrain_height(alps, 3, x, z + 1) - terrain_height(alps, 3, x, z - 1);
+            u32 v = 0, above = 0;
+            (void)w.get({x, h - 1, z}, kBlocks, &v);
+            (void)w.get({x, h, z}, kBlocks, &above);
+            const bool is_steep = dx * dx + dz * dz > 4;
+            wrong +=
+                above != kAir || (v == cliff) != is_steep || (h <= 52 && v == snow) || (h > 68 && v == grass);
+            low += v == grass;
+            high += v == snow;
+            steep += v == cliff;
+            top = std::max(top, h);
+        }
+    }
+    VF_CHECK(t, wrong == 0);
+    VF_CHECK(t, low > 1000 && high > 1000 && steep > 1000 && top > 80 && top <= 120);
 }
 
 struct Rig {
@@ -331,6 +390,8 @@ void run_worldgen_tests(vf::test::Runner& t) {
     test_recipes(t);
     t.begin("worldgen: terrain");
     test_terrain(t);
+    t.begin("worldgen: mountains");
+    test_mountains(t);
     t.begin("worldgen: streaming threads");
     test_streaming_threads(t);
     t.begin("worldgen: streaming");

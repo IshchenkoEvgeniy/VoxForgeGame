@@ -31,6 +31,7 @@ public struct WorldFrame { // render/renderer.cpp
     public float4 forward; // w: distance at which haze is strong
     public float4 sun;     // towards it
     public int4 anchor;    // w: voxels at this height and above are cut away (relative)
+    public float4 fog;     // x: metres aside, y: metres up and down at which it hides everything; 0: none
     public uint4 options;  // x: AO, y: side of the pictures, z: texels per layer, w: 1 = cut open
     public Item* items;
     public StateLook* states;
@@ -43,6 +44,18 @@ public float4 light_of(uint v) { // rgb of lamps, a: sky
 
 public float4 unpack(uint c) {
     return float4(srgb_to_linear(float3(c & 255, (c >> 8) & 255, (c >> 16) & 255) / 255.0), float(c >> 24) / 255.0);
+}
+
+// How much of the sky covers something at `away` from the eye: a light haze everywhere, and the fog that
+// closes before the edge of the loaded world.
+public float haze(WorldFrame* f, float3 away) {
+    if (f.eye.w != 0) {
+        return 0.0;
+    }
+    const float distance = length(away) / f.forward.w;
+    const float edge = f.fog.x > 0 ? max(smoothstep(0.45, 0.97, length(away.xz) / f.fog.x),
+                                         smoothstep(0.6, 0.97, abs(away.y) / f.fog.y)) : 0.0;
+    return max(1.0 - exp(-distance * distance * 1.5), edge);
 }
 
 public float3 sky(WorldFrame* f, float3 d) {

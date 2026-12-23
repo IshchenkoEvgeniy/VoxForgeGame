@@ -7377,7 +7377,7 @@
     },
     {
       "cost": "cheap",
-      "doc": "Adds or moves a source of interest: chunks around it are loaded while the simulation ticks, nearest first, and chunks that no source wants are unloaded (edited ones are kept aside with their contents). Without sources nothing is loaded or unloaded by itself.",
+      "doc": "Adds or moves a source of interest: chunks around it are loaded while the simulation ticks, nearest first, and chunks that no source wants are unloaded (edited ones are kept aside with their contents). Without sources nothing is loaded or unloaded by itself. With 'entity' instead of 'pos' the source goes with that entity and ends with it.",
       "flags": [
         "ai_exposed",
         "dev_only",
@@ -7389,6 +7389,10 @@
       "params": {
         "additionalProperties": false,
         "properties": {
+          "entity": {
+            "description": "instead of pos: the source follows it",
+            "type": "integer"
+          },
           "height": {
             "default": 4,
             "description": "up and down, in chunks",
@@ -7419,8 +7423,7 @@
           }
         },
         "required": [
-          "name",
-          "pos"
+          "name"
         ],
         "type": "object"
       }

@@ -75,6 +75,7 @@ struct WorldFrame { // world.slang
     f32 inv_view_proj[16];
     f32 eye[4], forward[4], sun[4];
     i32 anchor[4];
+    f32 fog[4];
     u32 options[4];
     u64 items, states, texels, quads;
 };
@@ -1023,7 +1024,7 @@ void Renderer::record_scene(Frame& f, Scene& scene, VkImage color, VkImageView c
         const IVec3 anchor{eye_chunk.x * 32, eye_chunk.y * 32, eye_chunk.z * 32};
         const Vec3 base{static_cast<f32>(anchor.x), static_cast<f32>(anchor.y), static_cast<f32>(anchor.z)};
         OrbitCamera cam = scene.camera;
-        cam.target = cam.target - base;
+        cam.target = cam.target - base + cam.fine;
         Mat4 wvp = cam.view_projection(aspect);
         Vec3 weye = cam.eye();
         if (scale != 1.0f) { // the camera of the models as it is, so that depths agree
@@ -1053,6 +1054,7 @@ void Renderer::record_scene(Frame& f, Scene& scene, VkImage color, VkImageView c
         const f32 sc = std::cos(scene.light.sun_pitch);
         wf.sun[0] = std::sin(scene.light.sun_yaw) * sc, wf.sun[1] = std::sin(scene.light.sun_pitch);
         wf.sun[2] = std::cos(scene.light.sun_yaw) * sc;
+        wf.fog[0] = scene.world.fog_end[0], wf.fog[1] = scene.world.fog_end[1];
         wf.anchor[0] = anchor.x, wf.anchor[1] = anchor.y, wf.anchor[2] = anchor.z;
         wf.anchor[3] = scene.world.cut ? scene.world.cut_y - anchor.y : 1 << 30;
         wf.options[0] = scene.ao ? 1u : 0u;

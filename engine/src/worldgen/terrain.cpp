@@ -16,7 +16,8 @@ using voxel::kBrickSize;
 using world::VoxelState;
 
 constexpr u64 kHeightSalt = 0x68656967687400ull, kCaveSaltA = 0x6361766541ull, kCaveSaltB = 0x6361766542ull,
-              kVeinSalt = 0x7665696E00ull;
+              kVeinSalt = 0x7665696E00ull, kRegionSalt = 0x726567696F6E00ull, kRidgeSalt = 0x726964676500ull,
+              kPeakSalt = 0x7065616B00ull;
 constexpr i32 kCaveStep = 4; // caves are sampled on a coarse lattice and interpolated
 constexpr i32 kCaveSamples = kBrickSize / kCaveStep + 1;
 constexpr i32 kSeabed = 8; // solid ground kept between a cave and a fluid above it
@@ -121,8 +122,23 @@ class Loader {
         *b = static_cast<i32>(*y);
     }
 
+    void layers(const toml::table& root, std::vector<Terrain::Layer>* out) {
+        const toml::node* n = root.get("surface");
+        const toml::array* arr = n ? n->as_array() : nullptr;
+        if (n && !arr) {
+            fail(*n, "'surface' expects an array of { state, depth }");
+        }
+        for (usize i = 0; arr && i < arr->size(); ++i) {
+            if (const toml::table* t = table((*arr)[i], "surface", {"state", "depth"})) {
+                out->push_back({state(*t, "state"), integer(*t, "depth", 1, 256, 1)});
+            }
+        }
+    }
+
     void parse_terrain(const toml::table& root, Terrain* out) {
-        if (!table(root, out->name, {"height", "surface", "rock", "fluid", "caves", "veins"})) {
+        if (!table(
+                root, out->name,
+                {"height", "mountains", "surface", "peaks", "cliffs", "rock", "fluid", "caves", "veins"})) {
             return;
         }
         out->rock = state(root, "rock");
@@ -134,15 +150,24 @@ class Loader {
             out->scale = integer(*t, "scale", 2, 65536, 256);
             out->octaves = static_cast<u32>(integer(*t, "octaves", 1, 8, 4));
         }
-        if (const toml::node* n = root.get("surface")) {
-            const toml::array* arr = n->as_array();
-            if (!arr) {
-                fail(*n, "'surface' expects an array of { state, depth }");
+        layers(root, &out->surface);
+        if (const toml::node* n = root.get("mountains")) {
+            if (const toml::table* t = table(*n, "mountains", {"amplitude", "scale", "from"})) {
+                out->mountain_amplitude = integer(*t, "amplitude", 1, 4096, std::nullopt);
+                out->mountain_scale = integer(*t, "scale", 16, 65536, 1024);
+                out->mountain_from = integer(*t, "from", -100, 100, 10) * kOne / 100;
             }
-            for (usize i = 0; arr && i < arr->size(); ++i) {
-                if (const toml::table* t = table((*arr)[i], "surface", {"state", "depth"})) {
-                    out->surface.push_back({state(*t, "state"), integer(*t, "depth", 1, 256, 1)});
-                }
+        }
+        if (const toml::node* n = root.get("peaks")) {
+            if (const toml::table* t = table(*n, "peaks", {"from", "surface"})) {
+                out->peak_from = integer(*t, "from", -100000, 100000, std::nullopt);
+                layers(*t, &out->peak);
+            }
+        }
+        if (const toml::node* n = root.get("cliffs")) {
+            if (const toml::table* t = table(*n, "cliffs", {"state", "slope"})) {
+                out->cliff = state(*t, "state");
+                out->cliff_slope = integer(*t, "slope", 10, 1000, 100) * kOne / 100;
             }
         }
         if (const toml::node* n = root.get("fluid")) {
@@ -186,6 +211,16 @@ class Loader {
             s += std::format(";v {} {} {} {} {} {}", m_registry.state_name(v.state), v.radius_min,
                              v.radius_max, v.per_chunk, v.min_y, v.max_y);
         }
+        // Only what a recipe uses: older recipes keep their fingerprint.
+        if (t.mountain_amplitude != 0) {
+            s += std::format(";m {} {} {}", t.mountain_amplitude, t.mountain_scale, t.mountain_from);
+        }
+        for (const Terrain::Layer& l : t.peak) {
+            s += std::format(";p {} {} {}", t.peak_from, m_registry.state_name(l.state), l.depth);
+        }
+        if (t.cliff_slope != 0) {
+            s += std::format(";c {} {}", m_registry.state_name(t.cliff), t.cliff_slope);
+        }
         u64 h = 0xCBF29CE484222325ull;
         for (const char c : s) {
             h = (h ^ static_cast<u8>(c)) * 0x100000001B3ull;
@@ -205,6 +240,7 @@ struct Build {
     u64 seed;
     IVec3 origin;                        // of the chunk, in voxels
     i32 height[kBrickSize * kBrickSize]; // by x | z << 5
+    bool steep[kBrickSize * kBrickSize]; // shows the cliff
     u32 values[voxel::kBrickVolume];
 };
 
@@ -213,6 +249,12 @@ void layers(Build& b) {
     for (i32 z = 0; z < kBrickSize; ++z) {
         for (i32 x = 0; x < kBrickSize; ++x) {
             const i32 h = b.height[x | z << 5];
+            const std::vector<Terrain::Layer>* surface = &t.surface;
+            if (!t.peak.empty() && h > t.peak_from - 8) { // an uneven border
+                const i32 n = noise2(mix(b.seed ^ kPeakSalt), b.origin.x + x, b.origin.z + z, 12);
+                surface = h + (n * 8 >> 16) > t.peak_from ? &t.peak : surface;
+            }
+            const bool steep = b.steep[x | z << 5];
             for (i32 y = 0; y < kBrickSize; ++y) {
                 const i32 wy = b.origin.y + y;
                 VoxelState s = t.rock;
@@ -220,9 +262,9 @@ void layers(Build& b) {
                     s = wy < t.fluid_level ? t.fluid : world::kAir;
                 } else {
                     i32 depth = h - 1 - wy;
-                    for (const Terrain::Layer& l : t.surface) {
+                    for (const Terrain::Layer& l : *surface) {
                         if (depth < l.depth) {
-                            s = l.state;
+                            s = steep ? t.cliff : l.state;
                             break;
                         }
                         depth -= l.depth;
@@ -358,7 +400,20 @@ bool load_terrains(std::span<const world::ContentPack> packs, const world::Voxel
 
 i32 terrain_height(const Terrain& t, u64 seed, i32 x, i32 z) {
     const i64 n = fractal2(mix(seed ^ kHeightSalt), x, z, t.scale, t.octaves);
-    return t.base + static_cast<i32>(n * t.amplitude >> 16);
+    i32 h = t.base + static_cast<i32>(n * t.amplitude >> 16);
+    if (t.mountain_amplitude != 0) {
+        const i64 region = fractal2(mix(seed ^ kRegionSalt), x, z, t.mountain_scale, 2);
+        const i64 u = std::clamp<i64>((region - t.mountain_from) * 4, 0, kOne);
+        if (u > 0) {
+            const i64 mask = (u * u >> 16) * (3 * i64{kOne} - 2 * u) >> 16;
+            // Ridges run where the noise is 0; their tops are round, so one can walk there.
+            const i32 ridge = fractal2(mix(seed ^ kRidgeSalt), x, z, t.mountain_scale / 2, 4);
+            const i64 r = std::max<i64>(0, kOne - 2 * std::abs(i64{ridge}));
+            const i64 rise = (r * r >> 16) * (3 * i64{kOne} - 2 * r) >> 16;
+            h += static_cast<i32>((rise * mask >> 16) * t.mountain_amplitude >> 16);
+        }
+    }
+    return h;
 }
 
 std::unique_ptr<world::Chunk> generate_chunk(const Terrain& t, u64 seed,
@@ -366,9 +421,10 @@ std::unique_ptr<world::Chunk> generate_chunk(const Terrain& t, u64 seed,
     VF_PROFILE_SCOPE("generate chunk");
     auto out = std::make_unique<world::Chunk>(chunk);
     const auto b = std::unique_ptr<Build>(
-        new Build{t, seed, {chunk.x * kBrickSize, chunk.y * kBrickSize, chunk.z * kBrickSize}, {}, {}});
+        new Build{t, seed, {chunk.x * kBrickSize, chunk.y * kBrickSize, chunk.z * kBrickSize}, {}, {}, {}});
     const i32 bottom = b->origin.y;
-    if (bottom >= t.base + t.amplitude && (t.fluid == world::kAir || bottom >= t.fluid_level)) {
+    if (bottom >= t.base + t.amplitude + t.mountain_amplitude &&
+        (t.fluid == world::kAir || bottom >= t.fluid_level)) {
         return out; // above everything
     }
     i32 highest = INT32_MIN;
@@ -380,6 +436,26 @@ std::unique_ptr<world::Chunk> generate_chunk(const Terrain& t, u64 seed,
     }
     if (bottom >= highest && (t.fluid == world::kAir || bottom >= t.fluid_level)) {
         return out;
+    }
+    if (t.cliff_slope > 0 && bottom < highest) {
+        constexpr i32 kSide = kBrickSize + 2; // the neighbours decide too: computed, not read
+        i32 wide[kSide * kSide];
+        for (i32 z = 0; z < kSide; ++z) {
+            for (i32 x = 0; x < kSide; ++x) {
+                const bool inside = x > 0 && x <= kBrickSize && z > 0 && z <= kBrickSize;
+                wide[x + z * kSide] = inside
+                                          ? b->height[(x - 1) | (z - 1) << 5]
+                                          : terrain_height(t, seed, b->origin.x + x - 1, b->origin.z + z - 1);
+            }
+        }
+        for (i32 z = 0; z < kBrickSize; ++z) {
+            for (i32 x = 0; x < kBrickSize; ++x) {
+                const i32* at = wide + (x + 1) + (z + 1) * kSide;
+                const i64 dx = at[1] - at[-1], dz = at[kSide] - at[-kSide]; // over two voxels
+                const i64 limit = 2 * i64{t.cliff_slope};
+                b->steep[x | z << 5] = (dx * dx + dz * dz) * kOne * kOne > limit * limit;
+            }
+        }
     }
     layers(*b);
     if (bottom < highest) {

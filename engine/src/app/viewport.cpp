@@ -469,6 +469,13 @@ void viewport_follow_tick(VfEngine& e) {
 
 namespace {
 
+void aim(render::OrbitCamera* cam, const VfDVec3& at) {
+    cam->target = {static_cast<f32>(at.x), static_cast<f32>(at.y), static_cast<f32>(at.z)};
+    cam->fine = {static_cast<f32>(at.x - static_cast<f64>(cam->target.x)),
+                 static_cast<f32>(at.y - static_cast<f64>(cam->target.y)),
+                 static_cast<f32>(at.z - static_cast<f64>(cam->target.z))};
+}
+
 // Behind the eye of the followed entity, as far as the blocks let it.
 void follow_entity(VfEngine& e) {
     const EntityRuntime& r = e.entities;
@@ -518,9 +525,8 @@ void follow_entity(VfEngine& e) {
         eye.y -= static_cast<f64>(0.025f * much * (1 - std::cos(2 * phase)));
         eye.z += static_cast<f64>(right.z) * side;
         cam.distance = kNearest;
-        cam.target = {static_cast<f32>(eye.x) + ahead.x * kNearest,
-                      static_cast<f32>(eye.y) + ahead.y * kNearest,
-                      static_cast<f32>(eye.z) + ahead.z * kNearest};
+        aim(&cam, {eye.x + static_cast<f64>(ahead.x * kNearest), eye.y + static_cast<f64>(ahead.y * kNearest),
+                   eye.z + static_cast<f64>(ahead.z * kNearest)});
         return;
     }
     f32 distance = e.view.follow_distance;
@@ -543,7 +549,7 @@ void follow_entity(VfEngine& e) {
         }
     }
     cam.distance = distance;
-    cam.target = {static_cast<f32>(eye.x), static_cast<f32>(eye.y), static_cast<f32>(eye.z)};
+    aim(&cam, eye);
 }
 
 } // namespace
@@ -551,6 +557,7 @@ void follow_entity(VfEngine& e) {
 render::Scene viewport_scene(VfEngine& e, bool evaluate) {
     render::Scene s;
     if (e.view.world) {
+        e.view.camera.fine = {};
         follow_entity(e);
         if (!e.view.world_framed && e.voxels.world.chunk_count() != 0) {
             e.view.world_framed = true;
@@ -563,6 +570,9 @@ render::Scene viewport_scene(VfEngine& e, bool evaluate) {
         s.world.blocks = &e.voxels.blocks;
         s.world.cut = e.view.cut;
         s.world.cut_y = e.view.cut_y;
+        if (e.view.follow != 0) {
+            loaded_reach(e, e.view.follow, s.world.fog_end);
+        }
         s.grid = false;
         s.ao = e.view.ao;
         s.light = e.view.light;

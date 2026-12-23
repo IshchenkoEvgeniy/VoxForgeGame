@@ -196,8 +196,14 @@ class Poser {
         }
         if (m_e.world.has(id, m_view_model)) {
             // Small and near instead of large and far: the same picture, but it does not reach into walls.
-            const render::Vec3 eye = m_e.view.camera.eye();
-            out.pos = {static_cast<f64>(eye.x), static_cast<f64>(eye.y), static_cast<f64>(eye.z)};
+            // Not camera.eye(): far from the origin its f32 would move the hands away from the eye.
+            const render::OrbitCamera& cam = m_e.view.camera;
+            const render::Vec3 back = cam.forward() * cam.distance;
+            const auto at = [](f32 target, f32 fine, f32 off) {
+                return static_cast<f64>(target) + static_cast<f64>(fine) - static_cast<f64>(off);
+            };
+            out.pos = {at(cam.target.x, cam.fine.x, back.x), at(cam.target.y, cam.fine.y, back.y),
+                       at(cam.target.z, cam.fine.z, back.z)};
             out.to = model::rotation_matrix({-m_e.view.eye_pitch, m_e.view.eye_yaw, 0}) *
                      scaled(kHandScale * metres_of(id));
             out.ok = m_e.view.first_person;

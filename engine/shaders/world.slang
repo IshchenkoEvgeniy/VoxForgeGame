@@ -214,10 +214,8 @@ float4 fs_main(VsOut i) : SV_Target {
     const float3 glow = float3(look.light & 255, (look.light >> 8) & 255, (look.light >> 16) & 255) / 15.0;
     c = max(c, color.rgb * glow * 1.2);
     const float3 away = at - f.eye.xyz;
-    const float distance = f.eye.w != 0 ? 0.0 : length(away) / f.forward.w;
-    const float haze = 1.0 - exp(-distance * distance * 1.5);
     const float3 d = normalize(away);
-    c = lerp(c, sky(f, normalize(float3(d.x, max(d.y, 0.02), d.z))), haze);
+    c = lerp(c, sky(f, normalize(float3(d.x, max(d.y, 0.02), d.z))), haze(f, away));
     return float4(c, 1.0);
 }
 

@@ -33,7 +33,15 @@ struct Terrain {
     };
     i32 base = 0, amplitude = 0, scale = 256;
     u32 octaves = 4;
+    // Mountain country: rises where a wide noise is above `mountain_from` (16.16), in ridges.
+    i32 mountain_amplitude = 0; // 0: none
+    i32 mountain_scale = 1024;
+    i32 mountain_from = 0;
     std::vector<Layer> surface; // from the top down
+    std::vector<Layer> peak;    // instead of `surface` from about peak_from up
+    i32 peak_from = 0;
+    world::VoxelState cliff = world::kAir; // instead of the surface where the ground rises steeper
+    i32 cliff_slope = 0;                   // voxels up per voxel, 16.16; 0: no cliffs
     world::VoxelState rock = world::kAir;
     world::VoxelState fluid = world::kAir;
     i32 fluid_level = 0; // fluid fills open voxels with y < fluid_level
@@ -49,6 +57,7 @@ struct Terrain {
                                  std::vector<std::string>* errors);
 
 // Height of the ground: the first open voxel above it.
+// It may rise above base + amplitude only by mountain_amplitude.
 i32 terrain_height(const Terrain& t, u64 seed, i32 x, i32 z);
 
 // Thread-safe. The chunk is not marked as unsaved: it can always be made again.

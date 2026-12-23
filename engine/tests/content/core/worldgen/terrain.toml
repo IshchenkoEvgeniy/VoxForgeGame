@@ -13,3 +13,13 @@ veins = [
 [flat]
 rock = "core:granite"
 height = { base = 0 }
+
+[alps] # everything a recipe knows
+rock = "core:granite"
+height = { base = 40, amplitude = 40, scale = 256, octaves = 4 }
+mountains = { amplitude = 150, scale = 512, from = -20 }
+surface = [{ state = "core:log", depth = 1 }, { state = "core:basalt", depth = 3 }]
+peaks = { from = 120, surface = [{ state = "core:lamp", depth = 2 }] }
+cliffs = { state = "core:granite", slope = 130 }
+caves = { scale = 64, width = 6 }
+veins = [{ state = "core:basalt", radius = [2, 5], per_chunk = 2, y = [-1024, 60] }]

@@ -9,8 +9,9 @@ namespace vf::render {
 
 struct OrbitCamera {
     Vec3 target{0, 0, 0};
-    f32 yaw = 0.0f;   // radians around +Y; 0 looks at the model's front (from +Z towards -Z)
-    f32 pitch = 0.0f; // radians; positive looks down from above
+    Vec3 fine{0, 0, 0}; // what `target` lost by rounding: far from the origin f32 has steps of millimetres
+    f32 yaw = 0.0f;     // radians around +Y; 0 looks at the model's front (from +Z towards -Z)
+    f32 pitch = 0.0f;   // radians; positive looks down from above
     f32 distance = 64.0f;
     bool ortho = false;
     f32 fov_y = 0.6981317f; // 40 degrees

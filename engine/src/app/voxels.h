@@ -65,8 +65,18 @@ struct VoxelRuntime {
     WorldSaveState save;
     std::vector<worldgen::Terrain> terrains; // by name; fixed after the content is loaded
     worldgen::Streamer streamer;
+    struct Follower { // a source of interest that goes with an entity
+        std::string source;
+        VfEntity entity;
+    };
+    std::vector<Follower> followers; // at most worldgen::kMaxSources
     const worldgen::Terrain* find_terrain(std::string_view name) const;
 };
+
+// Start of a tick, before the streamer: sources go where their entities are; those of dead ones end.
+void move_followers(VfEngine& e);
+// Metres aside and up around the entity that its source of interest surely loads; untouched without one.
+void loaded_reach(const VfEngine& e, VfEntity followed, f32 reach[2]);
 
 // Largest box of one read (values) and of one fill (voxels).
 constexpr i64 kMaxVoxelRead = i64{1} << 24;

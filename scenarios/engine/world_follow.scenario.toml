@@ -1,0 +1,53 @@
+description = "A source of interest goes with an entity: the world is loaded around it, left behind it, and stops with it"
+
+[setup]
+game = "none"
+args = ["--content", "examples/content/nature"]
+
+[[step]]
+cmd = "world.create"
+args = { terrain = "nature:valley", seed = 7 }
+
+[[step]]
+cmd = "entity.spawn"
+args = { components = { "core:transform" = { pos = [0.5, 100, 0.5] }, "core:awake" = true } }
+save = { walker = "/ids/0" }
+
+[[step]]
+cmd = "world.interest.set"
+args = { name = "walker", entity = 999999, radius = 2, height = 2 }
+expect_error = "living entity"
+
+[[step]]
+cmd = "world.interest.set"
+args = { name = "walker", entity = "$walker", pos = [0, 0, 0], radius = 2, height = 2 }
+expect_error = "'pos' left out"
+
+[[step]]
+cmd = "world.interest.set"
+args = { name = "walker", entity = "$walker", radius = 2, height = 2 }
+
+[[step]]
+run_until = { query = "world.stream_status", expect = { idle = true, chunks = 65 }, max_ticks = 200, every = 5 }
+
+# 200 metres a second for 5 seconds: the world keeps up and does not pile up.
+[[step]]
+cmd = "entity.set"
+args = { id = "$walker", components = { "core:velocity" = { linear = [200, 0, 0] } } }
+
+[[step]]
+run_ticks = 150
+
+[[step]]
+cmd = "entity.set"
+args = { id = "$walker", components = { "core:velocity" = { linear = [0, 0, 0] } } }
+
+[[step]]
+run_until = { query = "world.stream_status", expect = { idle = true, chunks_max = 200, sources = [{ name = "walker", pos = { 0_min = 995, 0_max = 1005 } }] }, max_ticks = 300, every = 5 }
+
+[[step]]
+cmd = "entity.destroy"
+args = { ids = ["$walker"] }
+
+[[step]]
+run_until = { query = "world.stream_status", expect = { sources = { count = 0 } }, max_ticks = 3, every = 1 }
