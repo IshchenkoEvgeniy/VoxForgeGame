@@ -56,6 +56,8 @@ struct Scratch {
     u64 rows[kPadded * kPadded];  // [y][z]: opacity bits over x
     u32 planes[32 * 32];          // [layer][v]: bits over u, for one face direction
     u64 solid[kPadded * kPadded]; // like rows, without the see-through voxels
+    std::vector<Quad> quads;      // for who sorts them afterwards
+    std::vector<Quad> sides[7];
 };
 
 // Copies the brick at brick coordinates `brick` and its 1-voxel border into scratch.voxels.

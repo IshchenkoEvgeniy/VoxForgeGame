@@ -19,6 +19,7 @@ struct PictureSettings { // view.settings; ambient occlusion is ViewState::ao
     f32 scale = 1.0f;    // of the world's picture in the window; the interface stays sharp
     f32 far = 0;         // metres of simplified land beyond the loaded chunks; 0: none, fog closes there
     f32 plants = 0;      // metres at which grass and flowers are gone; 0: never
+    f32 leaves = 96;     // metres from which leaves are drawn without holes; 0: all of them
     f32 ui_scale = 1.0f; // of the game's screens
 };
 

@@ -584,6 +584,7 @@ render::Scene viewport_scene(VfEngine& e, bool evaluate) {
             }
         }
         s.world.plants = e.picture.plants;
+        s.world.leaves = e.picture.leaves;
         if (const worldgen::Terrain* t = e.voxels.streamer.terrain(); t && e.picture.far > 0) {
             s.world.far_distance = e.picture.far;
             s.world.far = {t, e.voxels.streamer.seed(),

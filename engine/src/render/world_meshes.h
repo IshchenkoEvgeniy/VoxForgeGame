@@ -53,6 +53,7 @@ struct WorldScene {
     FarSource far;        // the land beyond the loaded chunks
     f32 far_distance = 0; // metres; 0: none, then the fog closes at fog_end
     f32 plants = 0;       // metres at which plants (kLookPlant) are gone; 0: never
+    f32 leaves = 96;      // metres from which leaves are drawn without holes, like solid cubes
     f32 fog_end[2] =
         {}; // metres aside and up: from there on only the sky, over the edge of the world; 0: none
 };
@@ -101,6 +102,8 @@ class WorldMeshes {
     // For the far land: the average colours of voxels; which chunks are meshed, and a number that
     // changes when others are.
     const FarColors& far_colors() const { return m_far_colors; }
+    // How many of the draws cull() has made are solid cubes; they come first.
+    u32 solid_draws() const { return m_solid_draws; }
     bool meshed(IVec3 chunk) const { return m_chunks.contains(voxel::brick_key(chunk)); }
     template <typename F> void each_chunk(F&& f) const {
         for (const auto& [key, e] : m_chunks) {
@@ -118,11 +121,14 @@ class WorldMeshes {
     struct Entry {
         IVec3 chunk{};
         Range range;
-        u32 face_start[6] = {}, face_count[6] = {};
+        // Faces of solid cubes, of leaves (more picture than holes) and of glass.
+        u32 face_start[3][6] = {}, face_count[3][6] = {};
         Range lid;
         u32 lid_quads = 0;
         Range models;
         u32 model_quads = 0;
+        // Faces of block models by WorldQuad::side, askew ones, plants.
+        u32 model_start[8] = {};
         u32 plant_quads = 0; // the last ones of them: left out far away
         Range light;
         u16 light_value = 15; // everywhere, without a range
@@ -149,6 +155,8 @@ class WorldMeshes {
         u64 key;
         const voxel::Brick* around[27];
         u8 open[6];
+        u32 face_start[3][6], face_count[3][6]; // see Entry
+        u32 model_start[8];
     };
     struct LidJob {
         u64 key;
@@ -208,6 +216,7 @@ class WorldMeshes {
     void light_chunk(LightJob& job, LightWork& work) const;
     void mesh_chunk(Job& job, mesh::Scratch* s, mesh::BrickMesh* out, std::vector<mesh::Quad>* details,
                     std::vector<mesh::Quad>* plants) const;
+    void sort_faces(mesh::BrickMesh* m, std::vector<mesh::Quad>* clear, Job* job) const;
     void take_mesh(const Gpu& gpu, const Job& job, const mesh::BrickMesh& r,
                    const std::vector<mesh::Quad>& details, usize plants, u64 frame);
     void take_light(const Gpu& gpu, const LightJob& job, u64 frame);
@@ -255,6 +264,8 @@ class WorldMeshes {
     const world::VoxelWorld* m_world = nullptr;
     u32 m_epoch = 0;
     bool m_full = false; // no GPU memory left: said once
+    u32 m_solid_draws = 0;
+    std::vector<u64> m_thin; // see-through states that are mostly holes: glass, not leaves
     FarColors m_far_colors;
     u64 m_revision = 0;
 

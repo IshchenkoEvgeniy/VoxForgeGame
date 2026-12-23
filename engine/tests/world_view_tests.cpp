@@ -10,6 +10,7 @@
 #include "world/light.h"
 
 #include <algorithm>
+#include <format>
 #include <memory>
 #include <string>
 #include <vector>
@@ -294,6 +295,51 @@ color = "#ff8000"
     }
 }
 
+// A pole on a plate in a pack of its own: what nobody can see has no face.
+void hidden_faces(test::Runner& t) {
+    t.begin("content: faces buried in other boxes of a model are left out");
+    const auto faces = [&](const char* texture, const char* turn) {
+        ContentPack p = pack_of("[pole]\nfull_cube = false\nopaque = false\n");
+        p.models.push_back({"examples/content/nature/models/pole.toml", std::format(R"(texture_size = [16, 16]
+[textures]
+a = "../textures/{0}.png"
+[[element]]
+name = "plate"
+from = [2, 0, 2]
+to = [14, 4, 14]
+faces = {{ all = {{ texture = "#a" }} }}
+[[element]]
+name = "pole"
+from = [6, 4, 6]
+to = [10, 16, 10]
+faces = {{ all = {{ texture = "#a" }} }}
+{1})",
+                                                                                    texture, turn)});
+        VoxelRegistry reg;
+        std::vector<std::string> errors;
+        blocks::WorldBlocks b;
+        VoxelState s = 0;
+        std::string error;
+        VF_CHECK(t, load_voxel_types(std::span(&p, 1), &reg, &errors) &&
+                        b.load(std::span(&p, 1), reg, &errors) && reg.find_state("t:pole", &s, &error));
+        const auto quads = b.quads(s);
+        return std::vector<blocks::WorldQuad>(quads.begin(), quads.end());
+    };
+    // The bottom of the pole stands on the plate; the plate's top is only partly covered and stays.
+    const auto quads = faces("stone_1", "");
+    VF_CHECK(t, quads.size() == 11);
+    for (const blocks::WorldQuad& q : quads) {
+        const bool under = q.face == mesh::kNegY, over = q.face == mesh::kPosY && q.corner[1] == 1;
+        VF_CHECK(t, q.side == q.face && q.cull == (under || over ? q.face : 6));
+    }
+    // A turned box hides nothing and is seen from anywhere.
+    const auto turned = faces("stone_1", "rotation = { angles = [0, 45, 0], origin = [8, 8, 8] }");
+    VF_CHECK(t, turned.size() == 12 &&
+                    std::count_if(turned.begin(), turned.end(), [](const blocks::WorldQuad& q) {
+                        return q.side == 6 && q.cull == 6;
+                    }) == 6);
+}
+
 // Random blocks of the example pack: afterwards no rule has anything left to say, whatever the threads.
 void rules_in_world(test::Runner& t) {
     t.begin("world: neighbour rules settle after edits, the same on 1 and 4 threads");
@@ -490,6 +536,7 @@ void run_world_view_tests(test::Runner& t) {
     changed_chunks(t);
     lids(t);
     textures(t);
+    hidden_faces(t);
     rules_in_world(t);
     stand_in_game(t);
 }

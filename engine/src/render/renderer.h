@@ -257,6 +257,7 @@ class Renderer {
     std::vector<Pixels> m_pixels;
 
     VkPipeline m_world_pipeline = VK_NULL_HANDLE;
+    VkPipeline m_solid_pipeline = VK_NULL_HANDLE;
     VkPipeline m_sky_pipeline = VK_NULL_HANDLE;
     EntityMeshes::Pipelines m_entity_pipelines;
     EntityMeshes m_entities;

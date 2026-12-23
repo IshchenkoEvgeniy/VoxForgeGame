@@ -178,17 +178,18 @@ float crack(float2 uv, uint face, float amount) {
     return second - first < 0.09 + 0.10 * amount && reach > 0.0 ? 0.75 : 0.0;
 }
 
-[shader("fragment")]
-float4 fs_main(VsOut i) : SV_Target {
+// Solid: cubes that nothing shines through, in a world without a cut. No pixel of them is thrown away, so
+// the card leaves out what is hidden before it is shaded.
+float4 shade<let kSolid : bool>(VsOut i) {
     WorldFrame* f = frame;
     const Item item = f.items[i.item];
-    const bool model = item.kind == 2;
+    const bool model = !kSolid && item.kind == 2;
     const float3 n = i.normal;
     const int3 inside = model ? i.cell : int3(floor(i.local - n * 0.5));
     const int3 cell = inside + item.origin;
     const float3 dx = ddx(i.local), dy = ddy(i.local);
     const float2 uvx = ddx(i.uv), uvy = ddy(i.uv);
-    if (cell.y >= f.anchor.w) {
+    if (!kSolid && cell.y >= f.anchor.w) {
         discard;
     }
     const StateLook look = f.states[i.state];
@@ -220,7 +221,7 @@ float4 fs_main(VsOut i) : SV_Target {
         static const float kDither[16] = { 0.03, 0.53, 0.16, 0.66, 0.78, 0.28, 0.91, 0.41,
                                            0.22, 0.72, 0.09, 0.59, 0.97, 0.47, 0.84, 0.34 };
         const uint2 px = uint2(i.position.xy) & 3;
-        if ((model || (look.light >> 24 & 1) != 0) && color.a < kDither[px.y * 4 + px.x]) {
+        if (!kSolid && (model || (look.light >> 24 & 1) != 0) && color.a < kDither[px.y * 4 + px.x]) {
             discard;
         }
     }
@@ -237,11 +238,11 @@ float4 fs_main(VsOut i) : SV_Target {
         color.rgb = rim.x + rim.y + rim.z >= 2.0 ? float3(0.004) : model ? color.rgb * 1.25 + 0.01 : color.rgb;
     }
     float ao = 1.0;
-    if (item.kind == 0 && f.options.x != 0) {
+    if ((kSolid || item.kind == 0) && f.options.x != 0) {
         ao = 0.45 + 0.55 * ambient_occlusion(item, i.local, i.face, f.anchor.w);
     }
     const float3 ambient = lerp(float3(0.30, 0.28, 0.26), float3(0.46, 0.53, 0.64), n.y * 0.5 + 0.5);
-    const float4 light = item.kind == 0 ? smooth_light(item, i.local, i.face) : light_of(light_bits(item, inside));
+    const float4 light = kSolid || item.kind == 0 ? smooth_light(item, i.local, i.face) : light_of(light_bits(item, inside));
     float4 level = light * (0.25 + 0.75 * light); // dark falls off faster than linear
     // All channels lose the same per step, so a warm lamp would turn red far away: give back what the
     // brightest one has lost, and let it alone say how bright it is.
@@ -251,7 +252,7 @@ float4 fs_main(VsOut i) : SV_Target {
     const float3 sun = float3(1.0, 0.93, 0.8) * 0.85 * saturate(dot(n, f.sun.xyz)) * smoothstep(0.86, 1.0, light.a);
     const float dark = f.options.w != 0 ? 0.30 : 0.035; // rooms opened by the cut stay readable
     float3 c = color.rgb * (max(ambient * level.a, float3(dark)) + sun + level.rgb * 1.15) * ao;
-    if (item.kind == 1) { // cut stone: flat and dark, so that rooms stand out
+    if (!kSolid && item.kind == 1) { // cut stone: flat and dark, so that rooms stand out
         c = color.rgb * 0.22;
     }
     const float3 glow = float3(look.light & 255, (look.light >> 8) & 255, (look.light >> 16) & 255) / 15.0;
@@ -260,6 +261,15 @@ float4 fs_main(VsOut i) : SV_Target {
     const float3 d = normalize(away);
     c = lerp(c, sky(f, normalize(float3(d.x, max(d.y, 0.02), d.z))), haze(f, away));
     return float4(c, 1.0);
+}
+
+[shader("fragment")]
+float4 fs_main(VsOut i) : SV_Target {
+    return shade<false>(i);
+}
+[shader("fragment")]
+float4 fs_solid(VsOut i) : SV_Target {
+    return shade<true>(i);
 }
 
 // The land beyond the chunks (render/far_land.h): cells as columns, a top and the walls that are seen.

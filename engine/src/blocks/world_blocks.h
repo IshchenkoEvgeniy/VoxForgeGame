@@ -25,6 +25,7 @@ struct WorldQuad {
     i32 picture = -1;                   // WorldBlocks::pictures; -1: the flat colour of the type
     u8 face = 0;                        // the side it faces most, mesh::Face
     u8 cull = 6;                        // hidden by an opaque cube there, mesh::Face; 6: never
+    u8 side = 6; // looks exactly there, mesh::Face: unseen from behind that plane; 6: askew
 };
 
 class WorldBlocks {

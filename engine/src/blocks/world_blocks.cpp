@@ -46,6 +46,78 @@ u8 covered_faces(const std::vector<const BoxElement*>& shown) {
     return out;
 }
 
+bool upright(const BoxElement& e) {
+    return e.angles[0] == 0 && e.angles[1] == 0 && e.angles[2] == 0;
+}
+
+// Nothing is seen through the box: every side has a picture without holes.
+bool is_massive(const BoxElement& e, const BoxModel& model) {
+    if (!upright(e)) {
+        return false;
+    }
+    return std::all_of(std::begin(e.faces), std::end(e.faces), [&](const BoxFace& f) {
+        const BoxTexture* t = f.on ? model.texture(f.texture) : nullptr;
+        return t && t->image && std::all_of(t->image->pixels.begin(), t->image->pixels.end(), [](u32 p) {
+                   return p >> 24 == 255;
+               });
+    });
+}
+
+// The face lies inside the other boxes: nobody ever sees it.
+bool buried(const BoxElement& e, u8 dir, const std::vector<const BoxElement*>& massive) {
+    const usize axis = kFaceOfDir[dir] >> 1, u = axis == 0 ? 1 : 0, v = axis == 2 ? 1 : 2;
+    const bool up = (kFaceOfDir[dir] & 1) == 0;
+    const f32 at = up ? e.to[axis] : e.from[axis];
+    std::vector<const BoxElement*> over;
+    std::vector<f32> us{e.from[u], e.to[u]}, vs{e.from[v], e.to[v]};
+    for (const BoxElement* b : massive) {
+        const bool in_front =
+            up ? b->from[axis] <= at && b->to[axis] > at : b->from[axis] < at && b->to[axis] >= at;
+        if (b == &e || !in_front || b->from[u] >= e.to[u] || b->to[u] <= e.from[u] || b->from[v] >= e.to[v] ||
+            b->to[v] <= e.from[v]) {
+            continue;
+        }
+        over.push_back(b);
+        for (const f32 x : {b->from[u], b->to[u]}) {
+            us.push_back(std::clamp(x, e.from[u], e.to[u]));
+        }
+        for (const f32 y : {b->from[v], b->to[v]}) {
+            vs.push_back(std::clamp(y, e.from[v], e.to[v]));
+        }
+    }
+    if (over.empty()) {
+        return false;
+    }
+    std::sort(us.begin(), us.end());
+    std::sort(vs.begin(), vs.end());
+    for (usize i = 1; i < us.size(); ++i) {
+        for (usize j = 1; j < vs.size(); ++j) {
+            const f32 x = (us[i - 1] + us[i]) / 2, y = (vs[j - 1] + vs[j]) / 2;
+            if (us[i] > us[i - 1] && vs[j] > vs[j - 1] &&
+                std::none_of(over.begin(), over.end(), [&](const BoxElement* b) {
+                    return b->from[u] < x && b->to[u] > x && b->from[v] < y && b->to[v] > y;
+                })) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+// The face lies in a side of the block, so a cube behind that side hides it.
+bool on_side(const BoxElement& e, u8 dir) {
+    const usize axis = kFaceOfDir[dir] >> 1;
+    if ((kFaceOfDir[dir] & 1) == 0 ? e.to[axis] != 16 : e.from[axis] != 0) {
+        return false;
+    }
+    for (usize a = 0; a < 3; ++a) {
+        if (a != axis && (e.from[a] < 0 || e.to[a] > 16)) {
+            return false;
+        }
+    }
+    return true;
+}
+
 // The box of an element in blocks; turned ones get the upright box around them.
 world::ShapeBox shape_box(const BoxElement& e) {
     const model::Affine turn = element_matrix(e);
@@ -125,6 +197,7 @@ bool WorldBlocks::load(std::span<const world::ContentPack> packs, const world::V
     m_collision.build(registry);
     std::vector<world::ShapeBox> boxes;
     std::vector<BoxElement> turned;
+    std::vector<const BoxElement*> massive;
     std::map<const model::Image*, i32> pictures;
     for (const world::VoxelType& vt : registry.types()) {
         auto t = std::make_unique<BlockType>();
@@ -213,14 +286,21 @@ bool WorldBlocks::load(std::span<const world::ContentPack> packs, const world::V
             m_collision.set_model(state, vt.flags, boxes, static_cast<f32>(model->collision_height) / 16);
             ModelRange& range = m_models[state];
             range = {static_cast<u32>(m_quads.size()), 0, true};
+            massive.clear();
+            for (const BoxElement* e : shown) {
+                if (is_massive(*e, *model)) {
+                    massive.push_back(e);
+                }
+            }
             for (const BoxElement* e : shown) {
                 const model::Affine turn = element_matrix(*e);
-                const bool turned_box = e->angles[0] != 0 || e->angles[1] != 0 || e->angles[2] != 0;
+                const bool turned_box = !upright(*e);
                 for (u8 d = 0; d < 6; ++d) {
                     const BoxFace& face = e->faces[d];
                     const FaceFrame f = face_frame(*e, d);
                     const auto flat = [](const Vec3& v) { return v[0] == 0 && v[1] == 0 && v[2] == 0; };
-                    if (!face.on || flat(f.right) || flat(f.down)) {
+                    if (!face.on || flat(f.right) || flat(f.down) ||
+                        (!turned_box && buried(*e, d, massive))) {
                         continue;
                     }
                     WorldQuad q;
@@ -260,7 +340,8 @@ bool WorldBlocks::load(std::span<const world::ContentPack> packs, const world::V
                         best = std::abs(n[a]) > std::abs(n[best]) + 1e-5f ? a : best;
                     }
                     q.face = static_cast<u8>(best * 2 + (n[best] < 0 ? 1 : 0));
-                    q.cull = face.cull && !turned_box ? kFaceOfDir[d] : u8{6};
+                    q.cull = !turned_box && (face.cull || on_side(*e, d)) ? kFaceOfDir[d] : u8{6};
+                    q.side = turned_box ? u8{6} : kFaceOfDir[d];
                     if (m_quads.size() >= kMaxQuads) {
                         errors->push_back(std::format("{}: the models of all states have more than {} faces",
                                                       vt.name, kMaxQuads));

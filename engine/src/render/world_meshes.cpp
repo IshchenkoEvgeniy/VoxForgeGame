@@ -19,6 +19,8 @@
 namespace vf::render {
 namespace {
 
+constexpr f32 kModelReach = 2; // metres a model may stick out of its chunk
+
 constexpr u32 kPageWords = 16u << 20; // 64 MB
 constexpr u32 kMaxPages = 24;         // 1.5 GB
 constexpr i32 kSize = voxel::kBrickSize;
@@ -54,7 +56,8 @@ namespace {
 // Lists the faces of block models among the voxels of a padded chunk and takes them out: the mesher
 // sees only cubes.
 void take_models(u16* vox, const blocks::WorldBlocks& blocks, const u64* model, const u64* glass,
-                 const u64* plant, std::vector<mesh::Quad>* out, std::vector<mesh::Quad>* plants) {
+                 const u64* plant, std::vector<mesh::Quad>* out /* 7: by side */,
+                 std::vector<mesh::Quad>* plants) {
     constexpr i32 kStep[6] = {1, -1, 34 * 34, -34 * 34, 34, -34}; // mesh::Face
     const auto is_model = [model](u16 v) { return (model[v >> 6] >> (v & 63) & 1) != 0; };
     for (u32 y = 1; y <= 32; ++y) {
@@ -75,7 +78,11 @@ void take_models(u16* vox, const blocks::WorldBlocks& blocks, const u64* model, 
                             continue;
                         }
                     }
-                    ((plant[v >> 6] >> (v & 63) & 1) != 0 ? plants : out)->push_back({cell, first + q});
+                    if ((plant[v >> 6] >> (v & 63) & 1) != 0) {
+                        plants->push_back({cell, first + q});
+                    } else {
+                        out[quads[q].side].push_back({cell, first + q});
+                    }
                 }
             }
         }
@@ -263,6 +270,13 @@ bool WorldMeshes::load_looks(const Gpu& gpu, const WorldScene& scene, u64 frame)
         }
     }
     m_glass = see_through_states(*scene.registry);
+    m_thin.assign(m_glass.size(), 0);
+    for (usize s = 0; s < looks.states.size(); ++s) {
+        const u32 layer = looks.states[s].face[0] & 0xFFFF;
+        const u32 alpha =
+            (layer == kNoLayer ? looks.states[s].color : looks.texels[usize{layer + 1} * stride - 1]) >> 24;
+        m_thin[s >> 6] |= u64{alpha < 128} << (s & 63);
+    }
     m_traits = world::light_traits(*scene.registry);
     m_blocks = scene.blocks;
     m_model.assign(m_glass.size(), 0);
@@ -463,19 +477,50 @@ void WorldMeshes::mesh_batch(const Gpu& gpu, const WorldScene& /*scene*/, jobs::
 void WorldMeshes::mesh_chunk(Job& job, mesh::Scratch* s, mesh::BrickMesh* out,
                              std::vector<mesh::Quad>* details, std::vector<mesh::Quad>* plants) const {
     std::memset(job.open, 0x3F, sizeof(Job::open));
+    std::memset(job.face_count, 0, sizeof(Job::face_count));
     details->clear();
     plants->clear();
+    std::memset(job.model_start, 0, sizeof(Job::model_start));
     if (!job.around[13]) { // only air
         out->quads.clear();
         return;
     }
     mesh::gather(job.around, s);
     if (m_blocks->has_models()) {
-        take_models(s->voxels, *m_blocks, m_model.data(), m_glass.data(), m_plant.data(), details, plants);
+        std::vector<mesh::Quad>* sides = s->sides;
+        take_models(s->voxels, *m_blocks, m_model.data(), m_glass.data(), m_plant.data(), sides, plants);
+        for (u32 f = 0; f < 7; ++f) {
+            job.model_start[f] = static_cast<u32>(details->size());
+            details->insert(details->end(), sides[f].begin(), sides[f].end());
+            sides[f].clear();
+        }
+        job.model_start[7] = static_cast<u32>(details->size());
         details->insert(details->end(), plants->begin(), plants->end());
     }
     mesh::mesh_brick(s, out, m_glass.data());
+    sort_faces(out, &s->quads, &job);
     mesh::find_passages(*s, job.open);
+}
+
+// Solid ones first, each kind still by faces.
+void WorldMeshes::sort_faces(mesh::BrickMesh* m, std::vector<mesh::Quad>* sorted, Job* job) const {
+    sorted->clear();
+    for (u32 kind = 0; kind < 3; ++kind) {
+        for (u32 f = 0; f < 6; ++f) {
+            const usize start = sorted->size();
+            for (u32 i = m->face_start[f]; i < m->face_start[f] + m->face_count[f]; ++i) {
+                const mesh::Quad q = m->quads[i];
+                const u16 v = static_cast<u16>(q.b);
+                const u32 is = !is_glass(m_glass.data(), v) ? 0 : is_glass(m_thin.data(), v) ? 2 : 1;
+                if (is == kind) {
+                    sorted->push_back(q);
+                }
+            }
+            job->face_start[kind][f] = static_cast<u32>(start);
+            job->face_count[kind][f] = static_cast<u32>(sorted->size() - start);
+        }
+    }
+    std::copy(sorted->begin(), sorted->end(), m->quads.begin());
 }
 
 void WorldMeshes::take_mesh(const Gpu& gpu, const Job& job, const mesh::BrickMesh& r,
@@ -496,14 +541,15 @@ void WorldMeshes::take_mesh(const Gpu& gpu, const Job& job, const mesh::BrickMes
     e.model_quads = e.plant_quads = 0;
     if (!details.empty() && store(gpu, nullptr, 0, details, &e.models)) {
         e.model_quads = static_cast<u32>(details.size());
+        std::memcpy(e.model_start, job.model_start, sizeof(e.model_start));
         e.plant_quads = static_cast<u32>(plants);
     }
     free_range(&e.range, frame);
     if (r.empty() || !store(gpu, r.occupancy, mesh::kOccupancyWords, r.quads, &e.range)) {
         return;
     }
-    std::memcpy(e.face_start, r.face_start, sizeof(e.face_start));
-    std::memcpy(e.face_count, r.face_count, sizeof(e.face_count));
+    std::memcpy(e.face_start, job.face_start, sizeof(e.face_start));
+    std::memcpy(e.face_count, job.face_count, sizeof(e.face_count));
 }
 
 void WorldMeshes::take_light(const Gpu& gpu, const LightJob& job, u64 frame) {
@@ -744,8 +790,8 @@ void WorldMeshes::build_grid() {
         m_stats.quads = 0;
         for (const auto& [key, e] : m_chunks) {
             m_stats.chunks += e.drawn() ? 1 : 0;
-            for (const u32 n : e.face_count) {
-                m_stats.quads += e.range.words != 0 ? n : 0;
+            for (u32 i = 0; i < 18 && e.range.words != 0; ++i) {
+                m_stats.quads += e.face_count[i / 6][i % 6];
             }
             m_stats.quads += e.model_quads;
             m_stats.models += e.model_quads;
@@ -1152,7 +1198,7 @@ u32 WorldMeshes::cull(const Gpu& gpu, u32 slot, const WorldScene& scene, const M
                       Vec3 forward, IVec3 anchor, Occlusion& occlusion) {
     const u64 t0 = platform::now_ns();
     Slot& s = m_slots[slot];
-    const usize items = m_chunks.size() * 3 + 1, commands = m_chunks.size() * 8 + 1;
+    const usize items = m_chunks.size() * 4 + 1, commands = m_chunks.size() * 28 + 1;
     std::string error;
     if (s.items.size < items * sizeof(Item)) { // the slot's previous frame is done
         s.items.destroy(gpu);
@@ -1219,7 +1265,12 @@ u32 WorldMeshes::cull(const Gpu& gpu, u32 slot, const WorldScene& scene, const M
     });
     // Blocks first, nearest first: what stands behind them costs nothing. Then the models, which the card
     // cannot sort out as early.
-    for (const bool models : {false, true}) {
+    enum Pass : u32 { kSolid, kClear, kModels };
+    for (const Pass pass : {kSolid, kClear, kModels}) {
+        const bool models = pass == kModels;
+        if (pass == kClear) {
+            m_solid_draws = scene.cut ? 0 : cmd_count; // the cut throws pixels of all of them away
+        }
         for (const Entry* entry : m_seen) {
             const Entry& e = *entry;
             if (models && e.model_quads == 0) {
@@ -1239,7 +1290,7 @@ u32 WorldMeshes::cull(const Gpu& gpu, u32 slot, const WorldScene& scene, const M
             if (outside) {
                 continue;
             }
-            m_stats.visible += models ? 0 : 1;
+            m_stats.visible += pass == kSolid ? 1 : 0;
             const auto draw = [&](const Range& r, u32 kind, u32 first, u32 count) {
                 const i32 begin = static_cast<i32>(first * 4);
                 if (cmd_count > 0 && cmd[cmd_count - 1].firstInstance == item_count &&
@@ -1258,42 +1309,59 @@ u32 WorldMeshes::cull(const Gpu& gpu, u32 slot, const WorldScene& scene, const M
                 }
                 m_stats.quads_drawn += count;
             };
+            // Can a face that looks along f be seen from the front? `reach`: how far it may stick out.
+            const auto faces_eye = [&](u32 f, f32 reach) {
+                const u32 a = f >> 1;
+                const f32 at = a == 0 ? eye.x : a == 1 ? eye.y : eye.z;
+                const f32 min = a == 0 ? lo.x : a == 1 ? lo.y : lo.z;
+                const f32 dir = a == 0 ? forward.x : a == 1 ? forward.y : forward.z;
+                return ortho          ? ((f & 1) == 0 ? dir < 0 : dir > 0)
+                       : (f & 1) == 0 ? at > min - reach
+                                      : at < min + kEdge + reach;
+            };
             if (models) {
-                u32 count = e.model_quads;
+                u32 plants = e.plant_quads;
                 if (scene.plants > 0) {
                     const auto gap = [](f32 at, f32 low) {
                         return std::max({low - at, at - low - kEdge, 0.0f});
                     };
                     const Vec3 d{gap(eye.x, lo.x), gap(eye.y, lo.y), gap(eye.z, lo.z)};
                     if (d.x * d.x + d.y * d.y + d.z * d.z > scene.plants * scene.plants) {
-                        count -= e.plant_quads;
+                        plants = 0;
                     }
                 }
-                if (count == 0) {
-                    continue;
+                const u32 before = cmd_count;
+                const auto part = [&](u32 first, u32 end) {
+                    for (; first < end;
+                         first += std::min(end - first, kMostQuads)) { // a chunk full of stairs
+                        draw(e.models, 2, first, std::min(end - first, kMostQuads));
+                    }
+                };
+                for (u32 f = 0; f < 7; ++f) { // 6: askew ones, seen from anywhere
+                    if (f == 6 || faces_eye(f, kModelReach)) {
+                        part(e.model_start[f], e.model_start[f + 1]);
+                    }
                 }
-                for (u32 first = 0; first < count; first += kMostQuads) { // a chunk full of stairs has more
-                    draw(e.models, 2, first, std::min(count - first, kMostQuads));
-                }
-                ++item_count;
+                part(e.model_start[7], e.model_start[7] + plants);
+                item_count += cmd_count != before ? 1 : 0;
                 continue;
             }
+            // Far leaves have no holes that anyone sees, and solid ones cost half as much.
+            const Vec3 off{lo.x + kEdge / 2 - eye.x, lo.y + kEdge / 2 - eye.y, lo.z + kEdge / 2 - eye.z};
+            const bool dense =
+                !scene.cut && off.x * off.x + off.y * off.y + off.z * off.z >= scene.leaves * scene.leaves;
+            const u32 first_kind = pass == kSolid ? 0 : dense ? 2 : 1;
+            const u32 last_kind = pass == kSolid ? (dense ? 1 : 0) : 2;
             const u32 before = cmd_count;
-            for (u32 f = 0; f < 6 && e.range.words != 0;
-                 ++f) { // faces that look away from the camera are left out
-                const u32 a = f >> 1;
-                const f32 at = a == 0 ? eye.x : a == 1 ? eye.y : eye.z;
-                const f32 min = a == 0 ? lo.x : a == 1 ? lo.y : lo.z;
-                const f32 dir = a == 0 ? forward.x : a == 1 ? forward.y : forward.z;
-                const bool seen = ortho          ? ((f & 1) == 0 ? dir < 0 : dir > 0)
-                                  : (f & 1) == 0 ? at > min
-                                                 : at < min + kEdge;
-                if (seen && e.face_count[f] != 0) {
-                    draw(e.range, 0, e.face_start[f], e.face_count[f]);
+            for (u32 k = first_kind * 6; k < last_kind * 6 + 6 && e.range.words != 0;
+                 ++k) { // faces that look away from the camera are left out
+                const u32 kind = k / 6, f = k % 6;
+                if (faces_eye(f, 0) && e.face_count[kind][f] != 0) {
+                    draw(e.range, 0, e.face_start[kind][f], e.face_count[kind][f]);
                 }
             }
             item_count += cmd_count != before ? 1 : 0;
-            if (e.lid_quads != 0) {
+            if (pass == kSolid && e.lid_quads != 0) {
                 draw(e.lid, 1, 0, e.lid_quads);
                 ++item_count;
             }

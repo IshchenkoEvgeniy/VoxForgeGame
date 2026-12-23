@@ -552,6 +552,15 @@ bool Renderer::create_pipelines(std::string* error) {
           .depth_test = true,
           .depth_write = true,
           .cull = true,
+          .fragment = "fs_solid"},
+         &m_solid_pipeline,
+         "solid blocks"},
+        {shaders::k_world,
+         shaders::k_world_size,
+         {.module = VK_NULL_HANDLE,
+          .depth_test = true,
+          .depth_write = true,
+          .cull = true,
           .fragment = "fs_far",
           .vertex = "vs_far"},
          &m_far_pipeline,
@@ -616,12 +625,27 @@ bool Renderer::create_pipelines(std::string* error) {
 }
 
 void Renderer::destroy_pipelines() {
-    for (VkPipeline* p :
-         {&m_bg_pipeline,       &m_model_pipeline, &m_grid_pipeline,           &m_select_pipeline,
-          &m_xray_pipeline,     &m_ghost_pipeline, &m_reference_pipeline,      &m_studio_pipeline,
-          &m_glass_pipeline,    &m_floor_pipeline, &m_shadow_pipeline,         &m_glow_pipeline,
-          &m_glow_add_pipeline, &m_blur_pipeline,  &m_world_pipeline,          &m_far_pipeline,
-          &m_hull_pipeline,     &m_sky_pipeline,   &m_entity_pipelines.models, &m_entity_pipelines.shadows}) {
+    for (VkPipeline* p : {&m_bg_pipeline,
+                          &m_model_pipeline,
+                          &m_grid_pipeline,
+                          &m_select_pipeline,
+                          &m_xray_pipeline,
+                          &m_ghost_pipeline,
+                          &m_reference_pipeline,
+                          &m_studio_pipeline,
+                          &m_glass_pipeline,
+                          &m_floor_pipeline,
+                          &m_shadow_pipeline,
+                          &m_glow_pipeline,
+                          &m_glow_add_pipeline,
+                          &m_blur_pipeline,
+                          &m_world_pipeline,
+                          &m_solid_pipeline,
+                          &m_far_pipeline,
+                          &m_hull_pipeline,
+                          &m_sky_pipeline,
+                          &m_entity_pipelines.models,
+                          &m_entity_pipelines.shadows}) {
         if (*p != VK_NULL_HANDLE) {
             vkDestroyPipeline(m_gpu.device(), *p, nullptr);
             *p = VK_NULL_HANDLE;
@@ -1226,15 +1250,24 @@ void Renderer::record_scene(Frame& f, Scene& scene, VkImage color, VkImageView c
         }
         vkCmdBindIndexBuffer(cmd, m_quad_indices.buffer, 0, VK_INDEX_TYPE_UINT32);
         if (world_draws != 0) {
-            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_world_pipeline);
             const VkPhysicalDeviceLimits& limits = m_limits;
             const VkBuffer buffer = m_world.commands(slot);
-            for (u32 first = 0; first < world_draws; first += limits.maxDrawIndirectCount) {
-                vkCmdDrawIndexedIndirect(cmd, buffer, u64{first} * sizeof(VkDrawIndexedIndirectCommand),
-                                         std::min(world_draws - first, limits.maxDrawIndirectCount),
-                                         sizeof(VkDrawIndexedIndirectCommand));
-                ++m_stats.draws;
-            }
+            const u32 solid = m_world.solid_draws();
+            const auto run = [&](VkPipeline pipeline, u32 first, u32 end) {
+                if (first == end) {
+                    return;
+                }
+                vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
+                while (first < end) { // the limit may be all of u32: adding it would overflow
+                    const u32 n = std::min(end - first, limits.maxDrawIndirectCount);
+                    vkCmdDrawIndexedIndirect(cmd, buffer, u64{first} * sizeof(VkDrawIndexedIndirectCommand),
+                                             n, sizeof(VkDrawIndexedIndirectCommand));
+                    ++m_stats.draws;
+                    first += n;
+                }
+            };
+            run(m_solid_pipeline, 0, solid);
+            run(m_world_pipeline, solid, world_draws);
         }
         if (far) { // after the chunks, which hide much of it
             const u64 push[2] = {address, m_far.data(slot)};
