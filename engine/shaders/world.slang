@@ -146,6 +146,26 @@ float4 texel(WorldFrame* f, uint layer, uint level, float2 uv) {
     return unpack(f.texels[at + p.y * side + p.x]);
 }
 
+// Cracks of a breaking block: edges between crooked cells, in the pixels of the pictures. They spread
+// from the middle of every face.
+float crack(float2 uv, uint face, float amount) {
+    const float2 p = (floor(uv * 16.0) + 0.5) / 16.0;
+    const float2 q = p * 3.0;
+    float first = 9.0, second = 9.0;
+    for (int y = -1; y <= 1; ++y) {
+        for (int x = -1; x <= 1; ++x) {
+            const int2 c = int2(floor(q)) + int2(x, y);
+            const uint h = hash(int3(c, int(face)), 77);
+            const float2 at = float2(c) + 0.15 + 0.7 * float2(h & 255, h >> 8 & 255) / 255.0;
+            const float d = length(at - q);
+            second = d < first ? first : min(second, d);
+            first = min(first, d);
+        }
+    }
+    const float reach = amount * 0.85 - length(p - 0.5);
+    return second - first < 0.09 + 0.10 * amount && reach > 0.0 ? 0.75 : 0.0;
+}
+
 [shader("fragment")]
 float4 fs_main(VsOut i) : SV_Target {
     WorldFrame* f = frame;
@@ -193,6 +213,17 @@ float4 fs_main(VsOut i) : SV_Target {
         }
     }
     const float3 at = i.local + float3(item.origin);
+    if (f.mark.w != 0 && all(cell == f.mark.xyz)) {
+        const float3 p = saturate(at - float3(cell));
+        const uint axis = i.face >> 1;
+        if (f.cracks.x > 0.0) {
+            color.rgb *= 1.0 - crack(float2(dot(p, kU[axis]), dot(p, kV[axis])), i.face, f.cracks.x);
+        }
+        // The edges of the cube, as thick far away as near by.
+        const float line = clamp(length(at - f.eye.xyz) * 0.0028, 0.008, 0.05);
+        const float3 rim = float3(min(p, 1.0 - p) < line);
+        color.rgb = rim.x + rim.y + rim.z >= 2.0 ? float3(0.004) : model ? color.rgb * 1.25 + 0.01 : color.rgb;
+    }
     float ao = 1.0;
     if (item.kind == 0 && f.options.x != 0) {
         ao = 0.45 + 0.55 * ambient_occlusion(item, i.local, i.face, f.anchor.w);

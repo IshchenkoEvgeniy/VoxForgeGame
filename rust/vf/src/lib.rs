@@ -43,7 +43,7 @@ pub use command::{CmdCtx, Command, CommandKind, JsonOut};
 pub use content::{Content, Rows};
 pub use ecs::{Bundle, Component, Entity};
 pub use entity::{
-    Anim, Attach, Awake, Body, ClipEvent, Look, ModelRef, NearHit, NearQuery, Persistent, RAY_BLOCKS,
+    Anim, Attach, Awake, Body, ClipEvent, Look, Mark, ModelRef, NearHit, NearQuery, Persistent, RAY_BLOCKS,
     RAY_ENTITIES, RayHit, RayQuery, Transform, Variant, Velocity, ViewModel,
 };
 pub use error::{Error, Result};

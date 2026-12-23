@@ -97,7 +97,7 @@ pub struct VfIBox {
 // ===================================================================================== constants
 
 pub const VF_ABI_MAJOR: u32 = 0;
-pub const VF_ABI_MINOR: u32 = 11;
+pub const VF_ABI_MINOR: u32 = 12;
 
 pub const VF_OK: VfResult = 0;
 pub const VF_ERR_UNKNOWN: VfResult = 1;
@@ -350,6 +350,25 @@ pub struct VfLook {
 #[derive(Clone, Copy, Debug, Default)]
 pub struct VfViewModel {
     pub of: VfEntity,
+}
+
+pub const VF_COMPONENT_MARK: &str = "core:mark";
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct VfMark {
+    pub voxel: VfIVec3,
+    pub on: u32,
+    pub cracks: f32,
+}
+
+pub const VF_VOXEL_SOLID: u32 = 0x1;
+pub const VF_VOXEL_FLUID: u32 = 0x2;
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct VfVoxelInfo {
+    pub kind: VfStringId,
+    pub hardness: f32,
+    pub flags: u32,
 }
 
 pub const VF_RAY_BLOCKS: u32 = 0x1;
@@ -741,6 +760,9 @@ pub struct VfEngineApi {
     pub content_rows: Option<
         unsafe extern "C" fn(E, VfStr, u32, *mut *const c_void, *mut *const VfStringId, *mut u32) -> VfResult,
     >,
+
+    // --- v0.12 ---
+    pub voxels_info: Option<unsafe extern "C" fn(E, *const u32, u32, *mut VfVoxelInfo) -> VfResult>,
 }
 
 // ===================================================================================== game API
@@ -934,7 +956,8 @@ pub mod layout {
                 mode_define,
                 action_register,
                 input_read,
-                content_rows
+                content_rows,
+                voxels_info
             }
         );
         s!(o, VfSimTime { tick, dt, speed, paused, tick_rate });
@@ -951,6 +974,8 @@ pub mod layout {
         s!(o, VfLook { yaw, pitch, eye });
         s!(o, VfVariant { show, slot, rgb });
         s!(o, VfViewModel { of });
+        s!(o, VfMark { voxel, on, cracks });
+        s!(o, VfVoxelInfo { kind, hardness, flags });
         s!(o, VfRayQuery { origin, dir, max, ignore, flags, pad });
         s!(o, VfRayHit { entity, voxel, state, kind, face, distance, pad });
         s!(

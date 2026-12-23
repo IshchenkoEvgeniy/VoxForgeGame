@@ -121,6 +121,7 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
+    step_aside();
     let result = match cmd.as_str() {
         "build" => build(&opts),
         "run" => run(&opts),
@@ -144,6 +145,32 @@ fn main() -> ExitCode {
         Err(e) => {
             eprintln!("xtask: error: {e}");
             ExitCode::FAILURE
+        }
+    }
+}
+
+/// Lets cargo replace this program while it runs. Windows does not delete or overwrite a running
+/// executable, so `cargo xtask run` with an open window would stop every later build of xtask. A running
+/// file may be renamed, though: it moves away and leaves a copy. Whatever fails here fails later in cargo.
+fn step_aside() {
+    if !cfg!(windows) {
+        return;
+    }
+    let Ok(exe) = env::current_exe() else { return };
+    let (Some(dir), Some(name)) = (exe.parent(), exe.file_name()) else { return };
+    let away = dir.join("xtask-running");
+    if fs::create_dir_all(&away).is_err() {
+        return;
+    }
+    // Of those that have ended; the others cannot be deleted.
+    for old in fs::read_dir(&away).into_iter().flatten().flatten() {
+        let _ = fs::remove_file(old.path());
+    }
+    // Cargo links target/debug/xtask.exe to the one in deps/: both names are the same file.
+    for (i, file) in [exe.clone(), dir.join("deps").join(name)].iter().enumerate() {
+        let moved = away.join(format!("{}-{i}.exe", std::process::id()));
+        if fs::rename(file, &moved).is_ok() && fs::copy(&moved, file).is_err() {
+            let _ = fs::rename(&moved, file);
         }
     }
 }

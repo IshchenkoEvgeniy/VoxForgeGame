@@ -89,8 +89,8 @@ boolean, hollow, thicken, smooth, noise, twist, bend, taper, recolor: правк
 `entity.spawn/set`; свои части и цвета при общей модели — `core:variant {show, slot, rgb}` (ADR-061): варианты задаёт `model.part.set {option}`, списки — `entity.models`; `entity.models` (модели из `<пак>/entities/*.vfmodel.toml`, их кости и клипы), `entity.near {pos, radius, with}`,
 `entity.find {number}`, `entity.stats` (сколько живёт и спит). События клипов — `core:clip_event`. Из Rust: `vf::Transform` и другие,
 `ctx.near`, `ctx.by_number`.
-Тела (ADR-057): `core:body` сталкивается с блоками (стены, ступени, заборы, двери, лестницы), `core:look` — взгляд; `physics.raycast`
-{entity | pos, dir} — на что смотрит, `physics.shape {state}` — коробки блока. Из Rust: `vf::Body`, `vf::Look`, `ctx.rays`. Тела друг друга не толкают.
+Тела (ADR-057): `core:body` сталкивается с блоками (стены, ступени, заборы, двери, лестницы), `core:look` — взгляд; `core:mark {voxel, on, cracks}` — рамка и трещины на блоке (ADR-065); `physics.raycast`
+{entity | pos, dir} — на что смотрит, `physics.shape {state}` — коробки блока. Из Rust: `vf::Body`, `vf::Look`, `vf::Mark`, `ctx.rays`, `vf::voxel::info` (тип и твёрдость по состоянию). Тела друг друга не толкают.
 Ввод и режимы (ADR-058): `input.list`, `input.action {action, hold | motion}` (сыграть без клавиатуры), `input.bind`; `mode.list/push/pop/switch`.
 Из Rust: `app.mode`, `app.action`, `ctx.input()`, `.mode("…")` у системы. Числа игры — `<пак>/resources/*.toml`, `resource.reload`.
 Таблицы игры (ADR-063): `content.list {kind}`, `content.get {kind, name}` — строки `<пак>/<вид>/*.toml`; из Rust `app.content`, `ctx.content`.

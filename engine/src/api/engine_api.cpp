@@ -911,6 +911,27 @@ VfResult api_content_schema_register(VfEngine* e, VfStr kind, const VfTypeDesc* 
     return r == VF_OK ? VF_OK : fail(r, "content_schema_register: " + error);
 }
 
+VfResult api_voxels_info(VfEngine* e, const uint32_t* states, uint32_t n, VfVoxelInfo* out) {
+    if (!e || (n != 0 && (!states || !out))) {
+        return fail(VF_ERR_INVALID_ARG, "voxels_info: arguments must not be NULL");
+    }
+    const vf::world::VoxelRegistry& r = e->voxels.registry;
+    for (uint32_t i = 0; i < n; ++i) {
+        out[i] = {};
+        if (states[i] >= r.state_count()) {
+            continue;
+        }
+        const auto state = static_cast<vf::world::VoxelState>(states[i]);
+        const vf::world::VoxelType& t = r.type_of(state);
+        const vf::u8 f = r.flags(state);
+        out[i].kind = vf::strings::intern(t.name);
+        out[i].hardness = t.hardness;
+        out[i].flags = ((f & vf::world::kVoxelSolid) != 0 ? VF_VOXEL_SOLID : 0u) |
+                       ((f & vf::world::kVoxelFluid) != 0 ? VF_VOXEL_FLUID : 0u);
+    }
+    return VF_OK;
+}
+
 VfResult api_content_rows(VfEngine* e, VfStr kind, uint32_t expected_size, const void** out_rows,
                           const VfStringId** out_names, uint32_t* out_count) {
     if (!e || !out_rows || !out_names || !out_count) {
@@ -1163,6 +1184,7 @@ VfEngineApi make_api() {
     // v0.11
     a.content_schema_register = api_content_schema_register;
     a.content_rows = api_content_rows;
+    a.voxels_info = api_voxels_info;
     return a;
 }
 

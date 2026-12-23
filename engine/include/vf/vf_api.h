@@ -20,7 +20,7 @@
 #include <stdint.h>
 
 #define VF_ABI_MAJOR 0u
-#define VF_ABI_MINOR 11u
+#define VF_ABI_MINOR 12u
 
 #if defined(_WIN32)
 #define VF_DLL_EXPORT __declspec(dllexport)
@@ -454,6 +454,24 @@ typedef struct VfViewModel {
     VfEntity of;
 } VfViewModel;
 
+/* v0.12: a block marked for the player whom the camera follows (view.world follow): a frame around it, and
+ * cracks. Drawn on the surface of the block, whatever its shape; the simulation does not read it. */
+#define VF_COMPONENT_MARK "core:mark"
+typedef struct VfMark {
+    VfIVec3 voxel;
+    uint32_t on;  /* 0: nothing is marked                                                 */
+    float cracks; /* 0: none, 1: about to break                                           */
+} VfMark;
+
+/* v0.12: what kind of block a state is (voxels_info). */
+#define VF_VOXEL_SOLID 0x01u
+#define VF_VOXEL_FLUID 0x02u
+typedef struct VfVoxelInfo {
+    VfStringId kind; /* "mygame:stone"; empty for an unknown state                        */
+    float hardness;
+    uint32_t flags; /* VF_VOXEL_*                                                         */
+} VfVoxelInfo;
+
 /* An animation reached one of the events of its clip ("step", "hit"). */
 #define VF_EVENT_CLIP "core:clip_event"
 typedef struct VfClipEvent {
@@ -728,6 +746,9 @@ typedef struct VfEngineApi {
      * the system or command returns; rows never change during a tick. */
     VfResult (*content_rows)(VfEngine* e, VfStr kind, uint32_t expected_size, const void** out_rows,
                              const VfStringId** out_names, uint32_t* out_count);
+
+    /* --- v0.12 --- what the states of voxels are; unknown ones give an empty type. */
+    VfResult (*voxels_info)(VfEngine* e, const uint32_t* states, uint32_t n, VfVoxelInfo* out);
 } VfEngineApi;
 
 /* ===================================================================================== */

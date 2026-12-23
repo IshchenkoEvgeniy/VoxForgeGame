@@ -425,6 +425,13 @@ void register_entity_types(VfEngine& e) {
                  "Hands of the first person: core:model drawn at the eye while view.world follows `of` from "
                  "within."),
         &r.view_model);
+    const std::vector<VfFieldDesc> mark = {
+        field("voxel", VF_FIELD_IVEC3, offsetof(VfMark, voxel), ""),
+        field("on", VF_FIELD_U32, offsetof(VfMark, on), "0: nothing is marked"),
+        field("cracks", VF_FIELD_F32, offsetof(VfMark, cracks), "0: none, 1: about to break")};
+    add(describe(VF_COMPONENT_MARK, sizeof(VfMark), alignof(VfMark), 0, mark,
+                 "A block with a frame and cracks, shown while view.world follows this entity."),
+        &r.mark);
 
     const std::vector<VfFieldDesc> clip = {
         field("who", VF_FIELD_ENTITY, offsetof(VfClipEvent, who), ""),

@@ -572,6 +572,15 @@ render::Scene viewport_scene(VfEngine& e, bool evaluate) {
         s.world.cut_y = e.view.cut_y;
         if (e.view.follow != 0) {
             loaded_reach(e, e.view.follow, s.world.fog_end);
+            const auto* mark = e.world.alive(e.view.follow)
+                                   ? static_cast<const VfMark*>(
+                                         e.world.get(e.view.follow, *e.world.component(e.entities.mark)))
+                                   : nullptr;
+            if (mark && mark->on != 0) {
+                s.world.mark = true;
+                s.world.mark_at = {mark->voxel.x, mark->voxel.y, mark->voxel.z};
+                s.world.cracks = mark->cracks;
+            }
         }
         s.grid = false;
         s.ao = e.view.ao;

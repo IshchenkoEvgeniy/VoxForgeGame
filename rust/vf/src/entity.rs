@@ -268,6 +268,19 @@ pub struct ViewModel {
 }
 engine_component!(ViewModel, VfViewModel, VF_COMPONENT_VIEW_MODEL);
 
+/// A block marked for the player whom the camera follows: a frame around it, and cracks.
+#[derive(Clone, Copy, Debug, Default, vf::Schema)]
+#[repr(C)]
+#[vf(name = "core:mark")]
+pub struct Mark {
+    pub voxel: vf::IVec3,
+    /// 0: nothing is marked.
+    pub on: u32,
+    /// 0: none, 1: about to break.
+    pub cracks: f32,
+}
+engine_component!(Mark, VfMark, VF_COMPONENT_MARK);
+
 impl Default for Look {
     fn default() -> Self {
         Self { yaw: 0.0, pitch: 0.0, eye: 1.6 }

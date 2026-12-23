@@ -77,6 +77,8 @@ struct WorldFrame { // world.slang
     i32 anchor[4];
     f32 fog[4];
     u32 options[4];
+    i32 mark[4];
+    f32 cracks[4];
     u64 items, states, texels, quads;
 };
 struct GlowPush { // glow.slang
@@ -1057,6 +1059,10 @@ void Renderer::record_scene(Frame& f, Scene& scene, VkImage color, VkImageView c
         wf.fog[0] = scene.world.fog_end[0], wf.fog[1] = scene.world.fog_end[1];
         wf.anchor[0] = anchor.x, wf.anchor[1] = anchor.y, wf.anchor[2] = anchor.z;
         wf.anchor[3] = scene.world.cut ? scene.world.cut_y - anchor.y : 1 << 30;
+        const IVec3 marked = scene.world.mark_at - anchor;
+        wf.mark[0] = marked.x, wf.mark[1] = marked.y, wf.mark[2] = marked.z;
+        wf.mark[3] = scene.world.mark ? 1 : 0;
+        wf.cracks[0] = scene.world.cracks;
         wf.options[0] = scene.ao ? 1u : 0u;
         wf.options[1] = m_world.texture_size();
         wf.options[2] = WorldLooks::layer_texels(m_world.texture_size());

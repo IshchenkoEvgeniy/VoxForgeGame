@@ -110,6 +110,36 @@ pub struct RayHit {
     pub face: u8,
 }
 
+/// What a state is, see [`info`].
+#[derive(Clone, Copy, Debug, Default)]
+pub struct VoxelInfo {
+    /// `"mygame:stone"`; empty for an unknown state.
+    pub kind: crate::StringId,
+    pub hardness: f32,
+    pub solid: bool,
+    pub fluid: bool,
+}
+
+/// What kinds of blocks these states are (one boundary call).
+pub fn info(states: &[u32]) -> Result<Vec<VoxelInfo>> {
+    let api = crate::engine::api().ok_or_else(|| Error::not_implemented("engine connection"))?;
+    let read = api.voxels_info.ok_or_else(|| Error::not_implemented("voxels_info"))?;
+    let mut out = vec![sys::VfVoxelInfo::default(); states.len()];
+    // SAFETY: both arrays have the same length and live through the call.
+    Error::check(unsafe {
+        read(crate::engine::engine(), states.as_ptr(), states.len() as u32, out.as_mut_ptr())
+    })?;
+    Ok(out
+        .iter()
+        .map(|v| VoxelInfo {
+            kind: crate::StringId(v.kind),
+            hardness: v.hardness,
+            solid: v.flags & sys::VF_VOXEL_SOLID != 0,
+            fluid: v.flags & sys::VF_VOXEL_FLUID != 0,
+        })
+        .collect())
+}
+
 /// A ray for [`Voxels::raycast`]. `max_dist` is at most 4096.
 #[derive(Clone, Copy, Debug)]
 pub struct Ray {

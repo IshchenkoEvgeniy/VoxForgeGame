@@ -1,0 +1,39 @@
+description = "core:mark: a frame and cracks on the block that the followed entity works at; the picture changes with it"
+
+[setup]
+game = "none"
+args = ["--content", "examples/content/nature"]
+
+[[step]]
+cmd = "world.create_chunks"
+args = { box = [[-32, -32, -32], [32, 32, 32]] }
+
+[[step]]
+cmd = "world.fill_box"
+args = { box = [[-32, -8, -32], [32, 0, 32]], state = "nature:stone" }
+
+[[step]]
+cmd = "entity.spawn"
+args = { components = { "core:transform" = { pos = [0.5, 0.0, 0.5] }, "core:look" = { yaw = 0.0, pitch = -45.0 }, "core:mark" = { voxel = [0, -1, 1], on = 1, cracks = 0.6 } } }
+save = { who = "/ids/0" }
+
+[[step]]
+cmd = "view.world"
+args = { show = true, follow = "$who", distance = 0 }
+
+[[step]]
+run_ticks = 2
+
+[[step]]
+cmd = "view.screenshot"
+args = { path = ".vf/scenario/mark.png", width = 480, height = 270 }
+
+[[step]]
+cmd = "entity.inspect"
+args = { id = "$who" }
+expect = { components = { "core:mark" = { voxel = [0, -1, 1], on = 1 } } }
+
+[[step]]
+cmd = "log.read"
+args = { level = "error" }
+expect = { records = { count = 0 } }
