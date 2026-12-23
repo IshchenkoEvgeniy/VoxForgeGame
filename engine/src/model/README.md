@@ -8,7 +8,7 @@
 ## API
 - `Model` (`model.h`):
   - палитра `PaletteEntry` (RGBA, материал, roughness, emission, имя); индекс 0 — пустой воксель;
-  - части `Part`: id, имя, родитель, целочисленный `offset`, `visible`, `locked`, объём;
+  - части `Part`: id, имя, родитель, целочисленный `offset`, `visible`, `locked`, `option` (вариант для `core:variant`), объём;
   - `make_default` (палитра из 32 именованных цветов, часть «body»), `hash`, `bounds`.
 - `ops.h`:
   - правка: `fill_box`, `draw_primitive` (box, ellipsoid, cylinder, cone, pyramid, torus,

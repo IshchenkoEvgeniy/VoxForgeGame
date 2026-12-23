@@ -21,6 +21,7 @@ const char* usage() {
            "  --start <command>         run a command at the start: --start \"mygame.start {}\"\n"
            "  --headless                run without a window\n"
            "  --editor [file]           model editor: opens a model, .vox, stand, block model or .bbmodel\n"
+           "  --launcher <file>         launcher window: starts what a *.vflaunch.toml file lists\n"
            "  --fast                    tick as fast as possible (headless)\n"
            "  --max-ticks <n>           exit after n simulation ticks\n"
            "  --max-seconds <s>         exit after s seconds of wall-clock time\n"
@@ -85,6 +86,12 @@ bool parse_args(const std::vector<std::string>& argv, LaunchArgs* out, std::stri
                 return false;
             }
             out->start = *v;
+        } else if (a == "--launcher") {
+            const std::string* v = value("--launcher");
+            if (!v) {
+                return false;
+            }
+            out->launcher = *v;
         } else if (a == "--editor") {
             out->editor = true;
             if (i + 1 < argv.size() && argv[i + 1].rfind("--", 0) != 0) {
@@ -161,6 +168,10 @@ bool parse_args(const std::vector<std::string>& argv, LaunchArgs* out, std::stri
             *error = "unknown argument '" + a + "'";
             return false;
         }
+    }
+    if (!out->launcher.empty() && (out->editor || !out->game_path.empty() || !out->world.empty())) {
+        *error = "--launcher starts the others: it takes no --editor, --game or --world";
+        return false;
     }
     if (out->fast && !out->headless) {
         *error = "--fast requires --headless";

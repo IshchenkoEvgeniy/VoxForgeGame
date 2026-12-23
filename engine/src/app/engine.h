@@ -6,6 +6,7 @@
 #include "app/events.h"
 #include "app/game_module.h"
 #include "app/input.h"
+#include "app/launcher.h"
 #include "app/plan_doc.h"
 #include "app/resources.h"
 #include "app/stand.h"
@@ -29,7 +30,8 @@ struct Window;
 }
 namespace vf::editor {
 class Editor;
-}
+class LauncherWindow;
+} // namespace vf::editor
 namespace vf::render {
 class Renderer;
 }
@@ -64,7 +66,8 @@ struct VfEngine {
     vf::model::Session models;  // open voxel model documents (editor core, docs/architecture/11)
     vf::model::BackgroundEvaluator modifiers; // modifier results of the model in the window
     vf::BlocksRuntime blocks;
-    vf::PlanRuntime plan; // the open project plan (plan.* commands, the Plan page)
+    vf::LauncherRuntime launcher; // --launcher: programs of the project (launcher.* commands)
+    vf::PlanRuntime plan;         // the open project plan (plan.* commands, the Plan page)
     vf::BoxRuntime boxes; // the box model being edited (box.* commands)                 // block families and
                           // the test stand (chapter 11)
     std::string command_source; // source and name of the executing native command (model history)
@@ -78,6 +81,7 @@ struct VfEngine {
     vf::render::Renderer* renderer = nullptr;
     // --editor with a window: the editor interface (panels around the viewport, phase 3 E2).
     vf::editor::Editor* editor = nullptr;
+    vf::editor::LauncherWindow* launcher_window = nullptr; // --launcher with a window
     vf::ViewState view; // camera and overlays of the model viewport (window and screenshots)
 
     vf::u64 tick = 0;

@@ -578,11 +578,12 @@ bool decode_fields(const TypeInfo& type, yyjson_val* obj, void* dst, std::string
                 return false;
             }
         } else {
-            if (!yyjson_is_arr(v) || yyjson_arr_size(v) != f->array_len) {
-                *error = std::format("{}: expected an array of {} elements", where, f->array_len);
+            if (!yyjson_is_arr(v) || yyjson_arr_size(v) > f->array_len) {
+                *error = std::format("{}: expected an array of up to {} elements", where, f->array_len);
                 return false;
             }
-            for (u32 i = 0; i < f->array_len; ++i) {
+            std::memset(base, 0, static_cast<usize>(f->elem_size) * f->array_len); // the rest: empty
+            for (u32 i = 0; i < yyjson_arr_size(v); ++i) {
                 if (!decode_element(f->type, yyjson_arr_get(v, i), base + i * f->elem_size, error, where)) {
                     return false;
                 }
@@ -636,8 +637,6 @@ void write_json_schema(const TypeInfo& type, JsonWriter& out) {
             elem.string("array");
             elem.key("items");
             element_schema(f.type, elem);
-            elem.key("minItems");
-            elem.u64(f.array_len);
             elem.key("maxItems");
             elem.u64(f.array_len);
             elem.end_object();

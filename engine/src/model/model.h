@@ -48,6 +48,9 @@ struct Part {
     bool visible = true;
     bool locked = false; // locked parts reject edits
     u32 bone = 0;        // the bone it follows (0: its parent's, if any)
+    // "hair/braids": an entity shows the part only if its core:variant names the option (ADR-061). Empty:
+    // always there. In the editor and without a core:variant `visible` decides.
+    std::string option;
     // Point it turns and scales about (model.part.transform), in part coordinates. Without one: the
     // head of its bone, or the centre of its bounds.
     bool has_pivot = false;

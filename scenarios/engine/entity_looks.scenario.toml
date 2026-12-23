@@ -1,0 +1,79 @@
+description = "One model, many looks: options of parts survive files and undo; entities show their own options and colours; strict arguments"
+
+[setup]
+game = "none"
+args = ["--content", "examples/content/nature"]
+
+# ---- the option of a part ----
+[[step]]
+cmd = "model.new"
+args = { name = "person" }
+
+[[step]]
+cmd = "model.fill_box"
+args = { min = [0, 0, 0], max = [3, 7, 3], color = "wood" }
+
+[[step]]
+cmd = "model.part.add"
+args = { name = "braids" }
+
+[[step]]
+cmd = "model.fill_box"
+args = { min = [0, 8, 0], max = [3, 9, 3], color = "red" }
+
+[[step]]
+cmd = "model.hash"
+save = { plain = "/hash" }
+
+[[step]]
+cmd = "model.part.set"
+args = { part = "braids", option = "hair/braids" }
+
+[[step]]
+cmd = "model.hash"
+save = { tagged = "/hash" }
+
+[[step]]
+cmd = "model.undo"
+
+[[step]]
+cmd = "model.hash"
+expect = { hash = "$plain" }
+
+[[step]]
+cmd = "model.redo"
+
+[[step]]
+cmd = "model.save"
+args = { path = "target/scenario-files/person.vfmodel.toml" }
+
+[[step]]
+cmd = "model.close"
+
+[[step]]
+cmd = "model.open"
+args = { path = "target/scenario-files/person.vfmodel.toml" }
+
+[[step]]
+cmd = "model.hash"
+expect = { hash = "$tagged" }
+
+[[step]]
+cmd = "model.part.list"
+expect = { parts = [{}, { name = "braids", option = "hair/braids" }] }
+
+# ---- colours of an entity: a short list is enough ----
+[[step]]
+cmd = "entity.spawn"
+args = { components = { "core:transform" = { pos = [0, 0, 0] }, "core:model" = { model = "nature:miner" }, "core:variant" = { show = ["hat/none"], slot = ["red"], rgb = [255] } } }
+save = { miner = "/ids/0" }
+
+[[step]]
+cmd = "entity.inspect"
+args = { id = "$miner" }
+expect = { components = { "core:variant" = { show = ["hat/none", ""], slot = ["red", ""], rgb = [255, 0] } } }
+
+[[step]]
+cmd = "entity.spawn"
+args = { components = { "core:variant" = { rgb = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13] } } }
+expect_error = "12"

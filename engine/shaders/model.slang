@@ -8,7 +8,7 @@ static const uint kOccupancyWords = 1229; // mesh::kOccupancyWords
 
 struct Instance { // render/renderer.cpp, InstanceData: rest -> posed model space
     float4 row[3];
-    float4 tint; // colour of a ghost, its opacity
+    float4 tint; // colour of a ghost, its opacity; w < 0: no ghost, -w is the layer of the part
 };
 
 // 48 bytes; the int4 first keeps the layout identical in C++ (render/renderer.cpp, ModelPush).
@@ -66,7 +66,10 @@ VsOut vs_main(uint vid : SV_VulkanVertexID) { // includes firstVertex (the face 
     const Instance m = *push.instance;
     const float4 at = float4(o.world, 1.0);
     const float3 posed = float3(dot(m.row[0], at), dot(m.row[1], at), dot(m.row[2], at));
-    o.position = mul(push.frame.view_proj, float4(posed, 1.0));
+    // Of two parts with a face at the same place the later one is seen, as in the world (entity.slang).
+    const float4 eye = push.frame.eye;
+    const float3 nearer = eye.w != 0 ? -push.frame.camera_forward.xyz * 200.0 : eye.xyz - posed;
+    o.position = mul(push.frame.view_proj, float4(posed + nearer * (max(-m.tint.w, 0.0) * 4e-6), 1.0));
     o.posed = posed;
     // Normals go through the cofactors: right for any scale.
     const float3 c0 = cross(m.row[1].xyz, m.row[2].xyz), c1 = cross(m.row[2].xyz, m.row[0].xyz),

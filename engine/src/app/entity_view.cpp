@@ -5,15 +5,45 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
+#include <unordered_map>
 
 // Entities of the world for the renderer: where they are between two ticks, their poses and shadows
 // (docs/architecture/05-rendering.md, "Сущности").
 namespace vf {
 
+// What a core:variant makes of a model: the parts it shows and its colours. Entities that look alike share
+// one.
+struct EntityLook {
+    std::vector<u32> parts; // indices, in the order of the model
+    u32 palette = 0;
+};
+struct LookKey {
+    const entity::EntityModel* model;
+    VfVariant variant;
+    bool operator==(const LookKey& o) const {
+        return model == o.model && std::memcmp(&variant, &o.variant, sizeof(variant)) == 0;
+    }
+};
+struct LookHash {
+    usize operator()(const LookKey& k) const {
+        u32 words[sizeof(VfVariant) / 4];
+        std::memcpy(words, &k.variant, sizeof(words));
+        u64 h = 0xcbf29ce484222325ull ^ k.model->id;
+        for (const u32 w : words) {
+            h = (h ^ w) * 0x100000001b3ull;
+        }
+        return static_cast<usize>(h ^ h >> 32);
+    }
+};
+
 struct EntityView {
-    u32 revision = 0;
+    u32 revision = 0, palette_revision = 0;
     std::vector<render::MeshSource> sources;
-    std::vector<u32> palette, palette_of;
+    std::vector<u32> palette;                                // of the models, then of the looks
+    std::vector<u32> palette_of;                             // by source: the first colour of its model
+    usize model_colors = 0;                                  // words of the palette before the looks
+    std::unordered_map<LookKey, EntityLook, LookHash> looks; // stable addresses
 };
 
 namespace {
@@ -23,9 +53,11 @@ using model::Affine;
 
 constexpr f32 kFarthest = 192, kShadowsTo = 64; // metres
 constexpr usize kMaxDrawn = 8192;               // the nearest ones
-constexpr f64 kJump = 4;                        // metres in a tick: not walked, appears there
+constexpr usize kMaxLooks = 8192;               // then those that are not seen are forgotten
+constexpr f32 kHandScale = 0.3f;
+constexpr f64 kJump = 4; // metres in a tick: not walked, appears there
 
-const EntityView& view_of(EntityRuntime& r) {
+EntityView& view_of(EntityRuntime& r) {
     if (!r.view) {
         r.view = std::make_shared<EntityView>();
     }
@@ -33,8 +65,10 @@ const EntityView& view_of(EntityRuntime& r) {
     if (v.revision == r.models.revision()) {
         return v;
     }
+    const u32 palettes = v.palette_revision;
     v = EntityView{};
     v.revision = r.models.revision();
+    v.palette_revision = palettes + 1;
     for (EntityModel& m : r.models.all()) {
         const u32 first = static_cast<u32>(v.palette.size() / 2);
         for (const model::PaletteEntry& c : m.model.palette) {
@@ -50,7 +84,46 @@ const EntityView& view_of(EntityRuntime& r) {
             v.palette_of.push_back(first);
         }
     }
+    v.model_colors = v.palette.size();
     return v;
+}
+
+const EntityLook* look_of(EntityView& v, const EntityModel& m, const VfVariant& variant) {
+    const auto [it, fresh] = v.looks.try_emplace(LookKey{&m, variant});
+    EntityLook& look = it->second;
+    if (!fresh) {
+        return &look;
+    }
+    for (u32 i = 0; i < m.options.size(); ++i) {
+        const VfStringId o = m.options[i];
+        if (o == 0 ||
+            std::find(std::begin(variant.show), std::end(variant.show), o) != std::end(variant.show)) {
+            look.parts.push_back(i);
+        }
+    }
+    look.palette = m.options.empty() ? 0 : v.palette_of[m.first_part];
+    bool own = false;
+    for (u32 i = 0; i < VF_VARIANT_TINTS; ++i) {
+        const entity::ColorSlot* slot = m.slot(variant.slot[i]);
+        if (!slot) {
+            continue;
+        }
+        if (!own) { // a copy of the colours of the model
+            own = true;
+            const usize from = usize{look.palette} * 2, to = v.palette.size();
+            v.palette.resize(to + m.model.palette.size() * 2);
+            std::copy_n(v.palette.begin() + static_cast<std::ptrdiff_t>(from), m.model.palette.size() * 2,
+                        v.palette.begin() + static_cast<std::ptrdiff_t>(to));
+            look.palette = static_cast<u32>(to / 2);
+        }
+        const model::PaletteEntry& color = m.model.palette[slot->entries.front()];
+        for (const u32 e : slot->entries) {
+            const u32 rgb = entity::tinted(color, m.model.palette[e], variant.rgb[i]);
+            u32& c = v.palette[(usize{look.palette} + e) * 2];
+            c = (c & 0xFF000000u) | (rgb & 255) << 16 | (rgb & 0xFF00u) | rgb >> 16;
+        }
+    }
+    return &look;
 }
 
 f32 turn_between(f32 a, f32 b, f32 t) { // the short way
@@ -76,7 +149,7 @@ class Poser {
         : m_e(e), m_r(e.entities), m_transform(*e.world.component(m_r.transform)),
           m_previous(*e.world.component(m_r.previous)), m_model(*e.world.component(m_r.model)),
           m_anim(*e.world.component(m_r.anim)), m_attach(*e.world.component(m_r.attach)),
-          m_part(e.view.tick_part) {}
+          m_view_model(*e.world.component(m_r.view_model)), m_part(e.view.tick_part) {}
 
     VfTransform between(const VfTransform& t, const VfTransform* p) const {
         if (!p || m_part >= 1) {
@@ -110,12 +183,24 @@ class Poser {
                 const model::Vec3& end = m->model.rig.bones[bone].tail;
                 hand = s->bones[bone] * shifted(end[0], end[1], end[2]);
             }
-            constexpr f32 k = 1.0f / entity::kMetresPerVoxel;
+            // The matrix of the holder takes its voxels to metres; those of the item may have another size.
+            const f32 metres = m ? m->metres : 1.0f / 16.0f, k = 1.0f / metres;
+            const EntityModel* own = model_of(id);
             const Affine grip = shifted(a->offset.x * k, a->offset.y * k, a->offset.z * k) *
-                                model::rotation_matrix({a->rot.x, a->rot.y, a->rot.z}) * scaled(a->scale);
+                                model::rotation_matrix({a->rot.x, a->rot.y, a->rot.z}) *
+                                scaled(a->scale * (own ? own->metres / metres : 1.0f));
             out.pos = holder.pos;
             out.to = holder.to * hand * grip;
             out.ok = true;
+            return out;
+        }
+        if (m_e.world.has(id, m_view_model)) {
+            // Small and near instead of large and far: the same picture, but it does not reach into walls.
+            const render::Vec3 eye = m_e.view.camera.eye();
+            out.pos = {static_cast<f64>(eye.x), static_cast<f64>(eye.y), static_cast<f64>(eye.z)};
+            out.to = model::rotation_matrix({-m_e.view.eye_pitch, m_e.view.eye_yaw, 0}) *
+                     scaled(kHandScale * metres_of(id));
+            out.ok = m_e.view.first_person;
             return out;
         }
         const auto* t = static_cast<const VfTransform*>(m_e.world.get(id, m_transform));
@@ -124,8 +209,8 @@ class Poser {
         }
         const VfTransform now = between(*t, static_cast<const VfTransform*>(m_e.world.get(id, m_previous)));
         out.pos = now.pos;
-        out.to = model::rotation_matrix({now.rot.x, now.rot.y, now.rot.z}) *
-                 scaled(now.scale * entity::kMetresPerVoxel);
+        out.to =
+            model::rotation_matrix({now.rot.x, now.rot.y, now.rot.z}) * scaled(now.scale * metres_of(id));
         out.ok = true;
         return out;
     }
@@ -133,6 +218,11 @@ class Poser {
     const EntityModel* model_of(VfEntity id) const {
         const auto* m = static_cast<const VfModelRef*>(m_e.world.get(id, m_model));
         return m ? m_r.models.find(m->model) : nullptr;
+    }
+
+    f32 metres_of(VfEntity id) const {
+        const EntityModel* m = model_of(id);
+        return m ? m->metres : 1.0f / 16.0f;
     }
 
     // Matrices of the bones in s->bones. Returns the clip that decides which parts are shown.
@@ -188,16 +278,18 @@ class Poser {
 
     const VfEngine& m_e;
     const EntityRuntime& m_r;
-    const ecs::ComponentEntry &m_transform, &m_previous, &m_model, &m_anim, &m_attach;
+    const ecs::ComponentEntry &m_transform, &m_previous, &m_model, &m_anim, &m_attach, &m_view_model;
     f32 m_part;
 };
 
 struct Drawn {
     VfEntity id;
     const EntityModel* model;
-    f32 distance; // squared
-    u32 first;    // of its parts in the scene
+    const EntityLook* look; // nullptr: as in the file
+    f32 distance;           // squared
+    u32 first;              // of its parts in the scene
     bool held;
+    bool hands; // at the eye
     Place at;
 };
 
@@ -206,7 +298,7 @@ void add_shadow(const VfEngine& e, const Drawn& d, render::EntityScene* s) {
     constexpr i32 kDown = 4;
     const f32 size = std::sqrt(d.at.to.m[0][1] * d.at.to.m[0][1] + d.at.to.m[1][1] * d.at.to.m[1][1] +
                                d.at.to.m[2][1] * d.at.to.m[2][1]) /
-                     entity::kMetresPerVoxel;
+                     d.model->metres;
     const f64 r = static_cast<f64>(std::min(2.5f, d.model->footprint * size));
     const VfDVec3 p = d.at.pos;
     if (r <= 0) {
@@ -250,6 +342,24 @@ void add_shadow(const VfEngine& e, const Drawn& d, render::EntityScene* s) {
 
 constexpr f32 kOwnHead = 0.7f; // nearer to the eye it follows, the camera sees the model from within
 
+struct Root {
+    VfEntity id;
+    bool hands;
+};
+
+// Who carries it in the end, and whether that are the hands of the first person.
+Root root_of(const VfEngine& e, VfEntity id) {
+    const ecs::ComponentEntry& attach = *e.world.component(e.entities.attach);
+    for (int depth = 0; depth < 8; ++depth) {
+        const auto* a = static_cast<const VfAttach*>(e.world.get(id, attach));
+        if (!a || !e.world.alive(a->to)) {
+            break;
+        }
+        id = a->to;
+    }
+    return {id, e.world.has(id, *e.world.component(e.entities.view_model))};
+}
+
 void show_entities(VfEngine& e, render::Scene* scene) {
     EntityRuntime& r = e.entities;
     if (r.transform == 0 || r.models.all().empty()) {
@@ -261,19 +371,29 @@ void show_entities(VfEngine& e, render::Scene* scene) {
                 static_cast<i32>(std::floor(eye.z))};
     const Poser poser(e);
     std::vector<Drawn> list;
+    const auto shows_hands = [&](VfEntity id) {
+        const auto* v = static_cast<const VfViewModel*>(e.world.get(id, *e.world.component(r.view_model)));
+        return e.view.first_person && v && v->of == e.view.follow;
+    };
     e.world.query_each(r.q_drawn, [&](const VfEntity* ids, u32 count, void* const* columns) {
         const auto* models = static_cast<const VfModelRef*>(columns[0]);
         const auto* at = static_cast<const VfTransform*>(columns[1]);
         const auto* attach = static_cast<const VfAttach*>(columns[4]);
+        const auto* hands = static_cast<const VfViewModel*>(columns[5]);
         for (u32 i = 0; i < count; ++i) {
             const EntityModel* m = r.models.find(models[i].model);
             const bool held = attach && e.world.alive(attach[i].to);
-            const bool inside = ids[i] == e.view.follow && scene->camera.distance < kOwnHead;
-            if (!m || (!at && !held) || inside) {
+            if (!m) {
+                continue;
+            }
+            const Root root = held || hands ? root_of(e, ids[i]) : Root{ids[i], false};
+            if (root.hands
+                    ? !shows_hands(root.id)
+                    : (!at && !held) || (root.id == e.view.follow && scene->camera.distance < kOwnHead)) {
                 continue;
             }
             f32 distance = 0;
-            if (!held) { // a held one goes with its holder, wherever that is
+            if (!held && !root.hands) { // a held one goes with its holder, wherever that is
                 const f32 x = static_cast<f32>(at[i].pos.x - static_cast<f64>(eye.x)),
                           y = static_cast<f32>(at[i].pos.y - static_cast<f64>(eye.y)),
                           z = static_cast<f32>(at[i].pos.z - static_cast<f64>(eye.z));
@@ -285,7 +405,7 @@ void show_entities(VfEngine& e, render::Scene* scene) {
                     continue;
                 }
             }
-            list.push_back({ids[i], m, distance, 0, held, {}});
+            list.push_back({ids[i], m, nullptr, distance, 0, held, root.hands, {}});
         }
     });
     if (list.empty()) {
@@ -298,22 +418,32 @@ void show_entities(VfEngine& e, render::Scene* scene) {
                          });
         list.resize(kMaxDrawn);
     }
-    const EntityView& v = view_of(r);
-    s.sources = v.sources;
-    s.palette = v.palette;
-    s.palette_of = v.palette_of;
-    s.revision = v.revision;
+    EntityView& v = view_of(r);
+    if (v.looks.size() > kMaxLooks) {
+        v.looks.clear();
+        v.palette.resize(v.model_colors);
+        ++v.palette_revision;
+    }
+    const ecs::ComponentEntry& variant = *e.world.component(r.variant);
     u32 parts = 0;
     for (Drawn& d : list) {
+        if (const auto* wanted = static_cast<const VfVariant*>(e.world.get(d.id, variant))) {
+            d.look = look_of(v, *d.model, *wanted);
+        }
         d.first = parts;
-        parts += static_cast<u32>(d.model->model.parts.size());
+        parts += static_cast<u32>(d.look ? d.look->parts.size() : d.model->model.parts.size());
     }
+    s.sources = v.sources;
+    s.revision = v.revision;
+    s.palette = v.palette;
+    s.palette_revision = v.palette_revision;
     s.parts.resize(parts);
     struct Work {
         const Poser* poser;
         std::vector<Drawn>* list;
         render::EntityScene* scene;
-    } work{&poser, &list, &s};
+        const EntityView* view;
+    } work{&poser, &list, &s, &v};
     e.jobs.parallel_for(
         static_cast<u32>(list.size()), 16,
         [](u32 begin, u32 end, void* user) {
@@ -330,17 +460,23 @@ void show_entities(VfEngine& e, render::Scene* scene) {
                 to.m[0][3] += static_cast<f32>(p.x - static_cast<f64>(o.x));
                 to.m[1][3] += static_cast<f32>(p.y - static_cast<f64>(o.y));
                 to.m[2][3] += static_cast<f32>(p.z - static_cast<f64>(o.z));
-                const IVec3 cell{static_cast<i32>(std::floor(p.x)), static_cast<i32>(std::floor(p.y + 0.5)),
+                const IVec3 cell{static_cast<i32>(std::floor(p.x)),
+                                 static_cast<i32>(std::floor(d.hands ? p.y : p.y + 0.5)),
                                  static_cast<i32>(std::floor(p.z))};
-                for (u32 k = 0; k < d.model->model.parts.size(); ++k) {
-                    render::EntityPart& out = w.scene->parts[d.first + k];
+                const usize count = d.look ? d.look->parts.size() : d.model->model.parts.size();
+                for (u32 n = 0; n < count; ++n) {
+                    const u32 k = d.look ? d.look->parts[n] : n;
+                    render::EntityPart& out = w.scene->parts[d.first + n];
                     out.source = ~0u; // not drawn
-                    if (!d.at.ok || !model::part_visible(d.model->model.parts[k], clip, frame)) {
+                    const bool chosen = d.look && d.model->options[k] != 0;
+                    if (!d.at.ok || (!chosen && !model::part_visible(d.model->model.parts[k], clip, frame))) {
                         continue;
                     }
                     const u32 bone = d.model->part_bone[k];
                     out.source = d.model->first_part + k;
                     out.cell = cell;
+                    out.palette = d.look ? d.look->palette : w.view->palette_of[out.source];
+                    out.layer = n;
                     out.to = bone != ~0u ? to * scratch.bones[bone] : to;
                 }
             }
@@ -348,7 +484,7 @@ void show_entities(VfEngine& e, render::Scene* scene) {
         &work);
     std::erase_if(s.parts, [](const render::EntityPart& p) { return p.source == ~0u; });
     for (const Drawn& d : list) {
-        if (d.at.ok && !d.held && d.distance < kShadowsTo * kShadowsTo) {
+        if (d.at.ok && !d.held && !d.hands && d.distance < kShadowsTo * kShadowsTo) {
             add_shadow(e, d, &s);
         }
     }

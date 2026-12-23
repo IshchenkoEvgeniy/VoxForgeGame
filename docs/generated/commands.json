@@ -1162,7 +1162,7 @@
     },
     {
       "cost": "cheap",
-      "doc": "Models for core:model (<pack>/entities/*.vfmodel.toml) with size, bones for core:attach and clips for core:anim.",
+      "doc": "Models for core:model (<pack>/entities/*.vfmodel.toml) with size, bones for core:attach, clips for core:anim, options and colours for core:variant.",
       "flags": [
         "ai_exposed"
       ],
@@ -1828,6 +1828,97 @@
       "params": {
         "additionalProperties": false,
         "properties": {},
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "What the launcher of the project can start (the game, the editor, tests) and how each is doing: idle, running, done, failed, stopped.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "query",
+      "name": "launcher.list",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "The last lines an item of the launcher has written.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "query",
+      "name": "launcher.log",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "lines": {
+            "default": 60,
+            "maximum": 2000,
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Starts an item of the launcher and returns at once: ask launcher.list or launcher.log how it goes. Only what the file of the launcher lists can be started.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "control",
+      "name": "launcher.run",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Stops an item. A window is asked to close and may ask about unsaved work; force ends it at once with everything it started, unsaved work is lost.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "control",
+      "name": "launcher.stop",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "force": {
+            "default": false,
+            "type": "boolean"
+          },
+          "id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
         "type": "object"
       }
     },
@@ -4375,7 +4466,7 @@
     },
     {
       "cost": "cheap",
-      "doc": "Changes a part: name, parent (0 = root), offset, visible, locked (locked parts refuse edits), active, bone (it follows this bone; 0: its parent's), pivot (the point it turns and scales about, part coordinates; null: none).",
+      "doc": "Changes a part: name, parent (0 = root), offset, visible, locked (locked parts refuse edits), active, bone (it follows this bone; 0: its parent's), pivot (the point it turns and scales about, part coordinates; null: none), option (\"hair/braids\": in the world only entities whose core:variant names it show the part; \"\": all do).",
       "flags": [
         "ai_exposed"
       ],
@@ -4413,6 +4504,9 @@
             "maxItems": 3,
             "minItems": 3,
             "type": "array"
+          },
+          "option": {
+            "type": "string"
           },
           "parent": {
             "type": [
@@ -6964,6 +7058,13 @@
       "params": {
         "additionalProperties": false,
         "properties": {
+          "bob": {
+            "default": 0,
+            "description": "how much the first person sways while walking",
+            "maximum": 1,
+            "minimum": 0,
+            "type": "number"
+          },
           "cut": {
             "type": [
               "integer",
@@ -6972,6 +7073,7 @@
           },
           "distance": {
             "default": 4,
+            "description": "under 0.7: first person, core:view_model instead of the own model",
             "maximum": 64,
             "minimum": 0,
             "type": "number"
@@ -6985,6 +7087,13 @@
               "integer",
               "boolean"
             ]
+          },
+          "fov": {
+            "default": 60,
+            "description": "degrees, vertical; of the following camera",
+            "maximum": 120,
+            "minimum": 20,
+            "type": "number"
           },
           "show": {
             "type": "boolean"

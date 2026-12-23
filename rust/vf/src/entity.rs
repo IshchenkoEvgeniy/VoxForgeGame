@@ -70,6 +70,37 @@ pub struct ModelRef {
 }
 engine_component!(ModelRef, VfModelRef, VF_COMPONENT_MODEL);
 
+/// Which parts and colours of its model the entity shows: options of parts ("hair/braids") and colours of
+/// the palette ("hair", its shades follow). Without it the model looks as in its file.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, vf::Schema)]
+#[repr(C)]
+#[vf(name = "core:variant")]
+pub struct Variant {
+    pub show: [StringId; vf_sys::VF_VARIANT_SHOW],
+    /// Colours to replace.
+    pub slot: [StringId; vf_sys::VF_VARIANT_TINTS],
+    /// 0xRRGGBB, by the index of `slot`.
+    pub rgb: [u32; vf_sys::VF_VARIANT_TINTS],
+}
+engine_component!(Variant, VfVariant, VF_COMPONENT_VARIANT);
+
+impl Variant {
+    /// Shows the parts of an option. False: all places are taken.
+    pub fn show(&mut self, option: StringId) -> bool {
+        let free = self.show.iter_mut().find(|s| s.is_empty() || **s == option);
+        free.map(|s| *s = option).is_some()
+    }
+
+    /// Replaces a colour of the palette and its shades. False: all places are taken.
+    pub fn tint(&mut self, slot: StringId, rgb: u32) -> bool {
+        let Some(i) = self.slot.iter().position(|s| s.is_empty() || *s == slot) else {
+            return false;
+        };
+        (self.slot[i], self.rgb[i]) = (slot, rgb);
+        true
+    }
+}
+
 /// Plays clips of the model. Write `clip`, `speed`, `fade` and `restart`; the engine keeps the rest.
 #[derive(Clone, Copy, Debug, vf::Schema)]
 #[repr(C)]
@@ -199,6 +230,14 @@ impl Body {
     pub fn in_fluid(&self) -> bool {
         self.flags & sys::VF_BODY_FLUID != 0
     }
+    /// The game asks for it: the body does not walk off an edge higher than `step` (sneaking).
+    pub fn set_careful(&mut self, on: bool) {
+        if on {
+            self.flags |= sys::VF_BODY_CAREFUL;
+        } else {
+            self.flags &= !sys::VF_BODY_CAREFUL;
+        }
+    }
     /// Its chunk is not loaded: it does not move.
     pub fn waiting(&self) -> bool {
         self.flags & sys::VF_BODY_WAITING != 0
@@ -218,6 +257,16 @@ pub struct Look {
     pub eye: f32,
 }
 engine_component!(Look, VfLook, VF_COMPONENT_LOOK);
+
+/// Hands of the first person: drawn instead of `of` while the camera looks out of its eyes. The origin
+/// of the model is the eye, +Z looks ahead. Needs a [`ModelRef`], no [`Transform`].
+#[derive(Clone, Copy, Debug, Default, vf::Schema)]
+#[repr(C)]
+#[vf(name = "core:view_model")]
+pub struct ViewModel {
+    pub of: Entity,
+}
+engine_component!(ViewModel, VfViewModel, VF_COMPONENT_VIEW_MODEL);
 
 impl Default for Look {
     fn default() -> Self {
@@ -241,6 +290,10 @@ impl Look {
         }
     }
 }
+
+/// Flags of a [`RayQuery`]: what the ray meets.
+pub const RAY_BLOCKS: u32 = sys::VF_RAY_BLOCKS;
+pub const RAY_ENTITIES: u32 = sys::VF_RAY_ENTITIES;
 
 /// A ray of [`SysCtx::rays`]; `max` up to 256 m.
 pub type RayQuery = sys::VfRayQuery;

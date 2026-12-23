@@ -346,6 +346,18 @@ void register_entity_types(VfEngine& e) {
     add(describe(VF_COMPONENT_MODEL, sizeof(VfModelRef), alignof(VfModelRef), 0, model,
                  "The voxel model that is drawn."),
         &r.model);
+    std::vector<VfFieldDesc> variant = {
+        field("show", VF_FIELD_STRING_ID, offsetof(VfVariant, show),
+              "options of parts, \"hair/braids\"; see entity.models"),
+        field("slot", VF_FIELD_STRING_ID, offsetof(VfVariant, slot),
+              "colours of the palette to replace, \"hair\": its shades follow"),
+        field("rgb", VF_FIELD_U32, offsetof(VfVariant, rgb), "0xRRGGBB, by the index of slot")};
+    variant[0].array_len = VF_VARIANT_SHOW;
+    variant[1].array_len = variant[2].array_len = VF_VARIANT_TINTS;
+    add(describe(VF_COMPONENT_VARIANT, sizeof(VfVariant), alignof(VfVariant), 0, variant,
+                 "Which parts and colours of its model the entity shows. Without it: the model as in its "
+                 "file."),
+        &r.variant);
     const std::vector<VfFieldDesc> anim = {
         field("clip", VF_FIELD_STRING_ID, offsetof(VfAnim, clip), "wanted clip; empty: the model at rest"),
         field("speed", VF_FIELD_F32, offsetof(VfAnim, speed), "", &kOne),
@@ -392,7 +404,8 @@ void register_entity_types(VfEngine& e) {
               "fastest way down at a ladder, m/s; 0: does not climb", &kClimb),
         field(
             "flags", VF_FIELD_U32, offsetof(VfBody, flags),
-            "engine: 1 ground, 2 wall, 4 ceiling, 8 at a ladder, 16 in a fluid, 32 its chunk is not loaded"),
+            "engine: 1 ground, 2 wall, 4 ceiling, 8 at a ladder, 16 in a fluid, 32 its chunk is not loaded; "
+            "the game sets 256: does not walk off an edge"),
         field("landed", VF_FIELD_F32, offsetof(VfBody, landed),
               "engine: speed it hit the ground with in this tick")};
     add(describe(VF_COMPONENT_BODY, sizeof(VfBody), alignof(VfBody), 0, body,
@@ -406,6 +419,12 @@ void register_entity_types(VfEngine& e) {
     add(describe(VF_COMPONENT_LOOK, sizeof(VfLook), alignof(VfLook), 0, look,
                  "Where somebody looks: for view.world follow and physics.raycast."),
         &r.look);
+    const std::vector<VfFieldDesc> view_model = {
+        field("of", VF_FIELD_ENTITY, offsetof(VfViewModel, of), "whose eyes the camera must look out of")};
+    add(describe(VF_COMPONENT_VIEW_MODEL, sizeof(VfViewModel), alignof(VfViewModel), 0, view_model,
+                 "Hands of the first person: core:model drawn at the eye while view.world follows `of` from "
+                 "within."),
+        &r.view_model);
 
     const std::vector<VfFieldDesc> clip = {
         field("who", VF_FIELD_ENTITY, offsetof(VfClipEvent, who), ""),
@@ -431,7 +450,8 @@ void register_entity_types(VfEngine& e) {
                        {r.transform, VF_ACCESS_OPTIONAL_READ},
                        {r.previous, VF_ACCESS_OPTIONAL_READ},
                        {r.anim, VF_ACCESS_OPTIONAL_READ},
-                       {r.attach, VF_ACCESS_OPTIONAL_READ}});
+                       {r.attach, VF_ACCESS_OPTIONAL_READ},
+                       {r.view_model, VF_ACCESS_OPTIONAL_READ}});
     add_system(e, "core:move",
                {{r.transform, VF_ACCESS_WRITE},
                 {r.velocity, VF_ACCESS_READ},
@@ -452,17 +472,11 @@ void begin_entity_tick(VfEngine& e) {
         return; // tests without them
     }
     VF_PROFILE_SCOPE("entities");
-    const EntityRuntime& r = e.entities;
     give_numbers(e);
     wake_arrived(e);
     follow_holders(e);
+    viewport_follow_tick(e);
     keep_previous(e);
-    if (e.view.follow != 0 && e.world.alive(e.view.follow)) {
-        if (const auto* l =
-                static_cast<const VfLook*>(e.world.get(e.view.follow, *e.world.component(r.look)))) {
-            e.view.follow_before = *l;
-        }
-    }
     build_index(e);
     leave_unloaded(e);
 }

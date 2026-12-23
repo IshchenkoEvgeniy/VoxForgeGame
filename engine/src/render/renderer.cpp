@@ -985,10 +985,16 @@ void Renderer::record_scene(Frame& f, Scene& scene, VkImage color, VkImageView c
             InstanceData* dst = reinterpret_cast<InstanceData*>(f.instances.mapped);
             const model::Affine unit;
             std::memcpy(dst->rows, unit.m, sizeof(dst->rows));
+            // The mask lies on faces of its part, whatever layer that has: it goes above all of them.
+            dst->tint[3] = -static_cast<f32>(scene.instances.size());
             ++dst;
+            u32 layer = 0;
             for (const PartInstance& in : scene.instances) {
                 std::memcpy(dst->rows, in.transform.m, sizeof(dst->rows));
                 std::memcpy(dst->tint, in.tint, sizeof(dst->tint));
+                if (!in.ghost) { // the order of the parts, model.slang
+                    dst->tint[3] = -static_cast<f32>(layer++);
+                }
                 ++dst;
             }
             for (usize i = 0; pictures && i < scene.pictures.size(); ++i, ++dst) {

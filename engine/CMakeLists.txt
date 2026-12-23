@@ -9,6 +9,7 @@ add_library(vfengine_lib STATIC
     src/core/strings.cpp
     src/platform/net_win32.cpp
     src/platform/platform_win32.cpp
+    src/platform/process_win32.cpp
     src/platform/window_sdl.cpp
     src/reflect/reflect.cpp
     src/ecs/world.cpp
@@ -55,6 +56,7 @@ add_library(vfengine_lib STATIC
     src/blocks/bench.cpp
     src/blocks/box_model.cpp
     src/plan/plan.cpp
+    src/launcher/launcher.cpp
     src/blocks/blockbench.cpp
     src/render/gpu.cpp
     src/render/renderer.cpp
@@ -90,6 +92,7 @@ add_library(vfengine_lib STATIC
     src/app/stand_game.cpp
     src/app/boxes.cpp
     src/app/plan_doc.cpp
+    src/app/launcher.cpp
     src/editor/editor.cpp
     src/editor/panels.cpp
     src/editor/modifiers.cpp
@@ -101,6 +104,7 @@ add_library(vfengine_lib STATIC
     src/editor/boxes.cpp
     src/editor/library.cpp
     src/editor/plan_page.cpp
+    src/editor/launcher_window.cpp
     src/editor/sculpt.cpp
     src/editor/actions.cpp
     src/editor/autosave.cpp
@@ -119,6 +123,7 @@ add_library(vfengine_lib STATIC
     src/command/builtin_blocks.cpp
     src/command/builtin_box.cpp
     src/command/builtin_plan.cpp
+    src/command/builtin_launcher.cpp
     src/command/builtin_world.cpp
     src/command/builtin_entity.cpp
     src/command/commands.cpp
@@ -151,7 +156,7 @@ add_executable(vf_engine_tests tests/engine_tests.cpp tests/ecs_tests.cpp tests/
     tests/events_tests.cpp tests/voxel_tests.cpp tests/model_tests.cpp tests/file_tests.cpp tests/mesh_tests.cpp
     tests/ui_tests.cpp tests/world_tests.cpp tests/world_edit_tests.cpp tests/world_view_tests.cpp tests/world_save_tests.cpp
     tests/worldgen_tests.cpp tests/modifier_tests.cpp tests/generate_tests.cpp tests/mesh_file_tests.cpp tests/rig_tests.cpp tests/render_tests.cpp tests/blocks_tests.cpp
-    tests/box_tests.cpp tests/plan_tests.cpp tests/entity_tests.cpp
+    tests/box_tests.cpp tests/plan_tests.cpp tests/launcher_tests.cpp tests/entity_tests.cpp
     tests/physics_tests.cpp)
 target_link_libraries(vf_engine_tests PRIVATE vfengine_lib)
 vf_set_compile_options(vf_engine_tests)

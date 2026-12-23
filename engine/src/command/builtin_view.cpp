@@ -6,6 +6,7 @@
 #include "command/params.h"
 #include "command/view_common.h"
 #include "editor/editor.h"
+#include "editor/launcher_window.h"
 #include "model/model.h"
 #include "platform/platform.h"
 #include "platform/window.h"
@@ -594,10 +595,14 @@ VfResult view_screenshot(VfEngine& e, yyjson_val* p, JsonWriter& out, std::strin
         if (e.editor) {
             e.editor->frame(e, platform::WindowEvents{});
             overlay = e.editor->overlay();
+        } else if (e.launcher_window) {
+            e.launcher_window->frame(e);
+            overlay = e.launcher_window->overlay();
         }
         render::Scene ws = viewport_scene(e);
         std::vector<u8> rgba;
-        if (!e.renderer->frame(ws, e.editor ? &overlay : nullptr, &rgba) || rgba.empty()) {
+        if (!e.renderer->frame(ws, e.editor || e.launcher_window ? &overlay : nullptr, &rgba) ||
+            rgba.empty()) {
             *error = "the window is minimised or its frame could not be read";
             return VF_ERR_UNKNOWN;
         }
@@ -705,7 +710,7 @@ VfResult view_screenshot(VfEngine& e, yyjson_val* p, JsonWriter& out, std::strin
 // ---- view.world ----
 
 VfResult view_world(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* error) {
-    if (!params::check_keys(p, {"show", "cut", "fly", "follow", "distance"}, error))
+    if (!params::check_keys(p, {"show", "cut", "fly", "follow", "distance", "fov", "bob"}, error))
         return VF_ERR_INVALID_ARG;
     bool show = e.view.world, fly = e.view.fly, cut = e.view.cut;
     i32 cut_y = e.view.cut_y;
@@ -745,6 +750,11 @@ VfResult view_world(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* er
             return VF_ERR_INVALID_ARG;
         }
     }
+    f64 fov = static_cast<f64>(e.view.follow_fov), bob = static_cast<f64>(e.view.bob);
+    bool given = false;
+    if (!get_number(p, "fov", 20, 120, &fov, &given, error) ||
+        !get_number(p, "bob", 0, 1, &bob, &given, error))
+        return VF_ERR_INVALID_ARG;
     if (follow != 0 && fly) {
         *error = "the camera cannot fly and follow at the same time";
         return VF_ERR_INVALID_ARG;
@@ -765,8 +775,13 @@ VfResult view_world(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* er
             *static_cast<const VfLook*>(e.world.get(follow, *e.world.component(e.entities.look)));
         e.view.world_framed = true; // no fitting to the world
     }
+    if (follow == 0 && e.view.follow != 0) {
+        e.view.camera.fov_y = render::OrbitCamera{}.fov_y;
+    }
     e.view.follow = follow;
     e.view.follow_distance = distance;
+    e.view.follow_fov = static_cast<f32>(fov);
+    e.view.bob = static_cast<f32>(bob);
     out.begin_object();
     out.key("follow");
     if (follow != 0) {
@@ -776,6 +791,10 @@ VfResult view_world(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* er
     }
     out.key("distance");
     out.f64(static_cast<f64>(distance));
+    out.key("fov");
+    out.f64(fov);
+    out.key("bob");
+    out.f64(bob);
     out.key("show");
     out.boolean(show);
     out.key("fly");
@@ -950,95 +969,133 @@ bool get_lighting(yyjson_val* p, render::Lighting* light, std::string* error) {
 } // namespace viewcmd
 
 void register_view_commands(VfEngine& e) {
-    const NativeCommandDesc list[] = {
-        {"gpu.info", CmdKind::Query, VF_CMD_FLAG_AI_EXPOSED,
-         "The GPU in use (a discrete one is preferred): name, type, driver, Vulkan version, validation "
-         "layers. "
-         "Headless, the first call starts an offscreen GPU device.",
-         kNoParams, gpu_info},
-        {"view.camera", CmdKind::Control, VF_CMD_FLAG_AI_EXPOSED,
-         "Reads or moves the viewport camera (orbit camera, Blender-style; units are model voxels, Y up, the "
-         "model faces +Z). view: front|back|right|left|top|bottom|three_quarter|three_quarter_back sets the "
-         "direction; frame=true fits the active model; target, yaw and pitch (degrees; yaw 0 looks at the "
-         "front, "
-         "pitch > 0 from above), distance and ortho set the rest. Returns the camera. The viewport fits each "
-         "model once when it is first shown.",
-         R"({"type":"object","properties":{"view":{"type":"string","enum":["front","back","right","left","top","bottom","three_quarter","three_quarter_back"]},"frame":{"type":"boolean"},"target":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3},"yaw":{"type":"number"},"pitch":{"type":"number","minimum":-90,"maximum":90},"distance":{"type":"number","minimum":0.5},"ortho":{"type":"boolean"}},"additionalProperties":false})",
-         view_camera},
-        {"view.options", CmdKind::Control, VF_CMD_FLAG_AI_EXPOSED,
-         "Shading and overlays of the viewport. shading: solid (flat palette colours, for editing), studio "
-         "(materials under a soft key light that follows the camera) or sun (materials under a sun fixed at "
-         "sun "
-         "[yaw, pitch]); shadows and glow of emissive voxels belong to these two; game: the sky, sun and "
-         "colours of "
-         "the voxel world, and the stand shows its blocks with the textures family.bake would write. "
-         "Overlays: grid (floor "
-         "grid and axes, X red, Z blue), ao (voxel ambient occlusion), xray "
-         "(the model see-through, selections visible behind it), selection (tint the selected voxels) and "
-         "local "
-         "(Local view: show only these parts; [] shows all; the model itself does not change). "
-         "Without params returns the current values.",
-         R"({"type":"object","properties":{"grid":{"type":"boolean"},"ao":{"type":"boolean"},"xray":{"type":"boolean"},"selection":{"type":"boolean"},"local":{"type":"array","items":{"type":["integer","string"]}},)" VF_V_LIGHTING
-         R"(},"additionalProperties":false})",
-         view_options},
-        {"view.timeline", CmdKind::Control, VF_CMD_FLAG_AI_EXPOSED,
-         "What the viewport shows of the animation: clip (id or name; 0: none) at frame (fractions between "
-         "frames), play (runs in real time), pose (false: the parts at rest), onion [before, after, step]: "
-         "ghosts of nearby frames. Giving a clip or a frame turns pose on. view.screenshot and view.pick see "
-         "the same. Without params returns the current state.",
-         R"({"type":"object","properties":{"clip":{"type":["integer","string"]},"frame":{"type":"number","minimum":0},"play":{"type":"boolean"},"pose":{"type":"boolean"},"onion":{"type":"array","items":{"type":"integer"},"minItems":2,"maxItems":3}},"additionalProperties":false})",
-         view_timeline},
-        {"view.cursor", CmdKind::Control, VF_CMD_FLAG_AI_EXPOSED,
-         "Reads or moves the 3D cursor: where new bones appear, a centre for model.part.transform. position "
-         "(model voxels) or to: origin, part (centre of the active part), selection.",
-         R"({"type":"object","properties":{"position":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3},"to":{"type":"string","enum":["origin","part","selection"]}},"additionalProperties":false})",
-         view_cursor},
-        {"view.clip", CmdKind::Control, VF_CMD_FLAG_AI_EXPOSED,
-         "Section view: shows only voxels inside a box (min, max: model voxels, inclusive) or one layer "
-         "(axis x|y|z, default y, and layer), so the inside of a model can be seen and picked; off=true "
-         "shows "
-         "everything. Only the view changes, never the model. Without params returns the current clip.",
-         R"({"type":"object","properties":{"min":{"type":"array","items":{"type":"integer"},"minItems":3,"maxItems":3},"max":{"type":"array","items":{"type":"integer"},"minItems":3,"maxItems":3},"axis":{"type":"string","enum":["x","y","z"]},"layer":{"type":"integer"},"off":{"type":"boolean"}},"additionalProperties":false})",
-         view_clip},
-        {"view.world", CmdKind::Control, VF_CMD_FLAG_AI_EXPOSED,
-         "Shows the voxel world in the viewport instead of the active model (the window without --editor "
-         "starts so). show; cut: a height, voxels at it and above are hidden and the cut stone gets a dark "
-         "lid (false: off); fly: free flight (Tab in the window: WASD, Q, E, right button to look). The "
-         "world "
-         "has a camera of its own: view.camera moves the one that is shown, frame=true fits it to the first "
-         "source of interest or to the loaded chunks. view.screenshot and view.pick follow. Only the view "
-         "changes. follow: the camera hangs behind the eye of an entity with core:look, distance metres away "
-         "or nearer if a block is in the way. Without params returns the current state.",
-         R"({"type":"object","properties":{"show":{"type":"boolean"},"cut":{"type":["integer","boolean"]},"fly":{"type":"boolean"},"follow":{"type":["integer","boolean"],"description":"entity, or false"},"distance":{"type":"number","minimum":0,"maximum":64,"default":4}},"additionalProperties":false})",
-         view_world},
-        {"view.pick", CmdKind::Query, VF_CMD_FLAG_AI_EXPOSED,
-         "The voxel under a pixel of the viewport (x, y from the top-left; the viewport is the window, or "
-         "1280x720 headless, or width x height) or along a ray (origin, direction in model voxels): voxel, "
-         "the face normal it was hit through, place (the empty cell in front of that face, where a new voxel "
-         "would go), part and colour (of the world after view.world show: its state). Hidden parts and "
-         "voxels outside view.clip are skipped.",
-         R"({"type":"object","properties":{"x":{"type":"number"},"y":{"type":"number"},"width":{"type":"integer","minimum":1},"height":{"type":"integer","minimum":1},"origin":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3},"direction":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3}},"additionalProperties":false})",
-         view_pick},
-        {"view.screenshot", CmdKind::Query, VF_CMD_FLAG_AI_EXPOSED,
-         "Renders the active model (or the world after view.world show) offscreen (works headless) to a PNG "
-         "file: view=current (the viewport "
-         "camera; "
-         "default), a named view fitted to the model (front, back, right, left, top, bottom, three_quarter, "
-         "three_quarter_back) or turntable4 (front, right, back, left from 30 degrees above, tiled 2x2). "
-         "width/height per view (default 512); grid overrides the overlay. The viewport camera is not moved. "
-         "window=true instead captures the editor window as it looks (viewport and interface panels; "
-         "windowed "
-         "engine only).",
-         R"({"type":"object","properties":{"path":{"type":"string"},"width":{"type":"integer","minimum":16,"maximum":4096,"default":512},"height":{"type":"integer","minimum":16,"maximum":4096,"default":512},"view":{"type":"string","enum":["current","turntable4","front","back","right","left","top","bottom","three_quarter","three_quarter_back"]},"grid":{"type":"boolean"},"window":{"type":"boolean","default":false}},"required":["path"],"additionalProperties":false})",
-         view_screenshot},
-        {"profiler.frame_stats", CmdKind::Query, VF_CMD_FLAG_AI_EXPOSED,
-         "Rendering statistics: frames drawn, frame interval (mean, p99, fps; window only), CPU time to "
-         "update "
-         "meshes and record the last frame, its GPU time, draw calls and quads drawn, and the model's meshes "
-         "(bricks, quads, bricks meshed last frame, pending, mesh time, GPU arena use); world: the same for "
-         "the chunks of the voxel world.",
-         kNoParams, profiler_frame_stats},
-    };
+    const NativeCommandDesc
+        list
+            [] =
+                {
+                    {"gpu.info", CmdKind::Query, VF_CMD_FLAG_AI_EXPOSED,
+                     "The GPU in use (a discrete one is preferred): name, type, driver, Vulkan version, "
+                     "validation "
+                     "layers. "
+                     "Headless, the first call starts an offscreen GPU device.",
+                     kNoParams, gpu_info},
+                    {"view.camera", CmdKind::Control, VF_CMD_FLAG_AI_EXPOSED,
+                     "Reads or moves the viewport camera (orbit camera, Blender-style; units are model "
+                     "voxels, Y up, the "
+                     "model faces +Z). view: "
+                     "front|back|right|left|top|bottom|three_quarter|three_quarter_back sets the "
+                     "direction; frame=true fits the active model; target, yaw and pitch (degrees; yaw 0 "
+                     "looks at the "
+                     "front, "
+                     "pitch > 0 from above), distance and ortho set the rest. Returns the camera. The "
+                     "viewport fits each "
+                     "model once when it is first shown.",
+                     R"({"type":"object","properties":{"view":{"type":"string","enum":["front","back","right","left","top","bottom","three_quarter","three_quarter_back"]},"frame":{"type":"boolean"},"target":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3},"yaw":{"type":"number"},"pitch":{"type":"number","minimum":-90,"maximum":90},"distance":{"type":"number","minimum":0.5},"ortho":{"type":"boolean"}},"additionalProperties":false})",
+                     view_camera},
+                    {"view.options", CmdKind::Control, VF_CMD_FLAG_AI_EXPOSED,
+                     "Shading and overlays of the viewport. shading: solid (flat palette colours, for "
+                     "editing), studio "
+                     "(materials under a soft key light that follows the camera) or sun (materials under a "
+                     "sun fixed at "
+                     "sun "
+                     "[yaw, pitch]); shadows and glow of emissive voxels belong to these two; game: the sky, "
+                     "sun and "
+                     "colours of "
+                     "the voxel world, and the stand shows its blocks with the textures family.bake would "
+                     "write. "
+                     "Overlays: grid (floor "
+                     "grid and axes, X red, Z blue), ao (voxel ambient occlusion), xray "
+                     "(the model see-through, selections visible behind it), selection (tint the selected "
+                     "voxels) and "
+                     "local "
+                     "(Local view: show only these parts; [] shows all; the model itself does not change). "
+                     "Without params returns the current values.",
+                     R"({"type":"object","properties":{"grid":{"type":"boolean"},"ao":{"type":"boolean"},"xray":{"type":"boolean"},"selection":{"type":"boolean"},"local":{"type":"array","items":{"type":["integer","string"]}},)" VF_V_LIGHTING
+                     R"(},"additionalProperties":false})",
+                     view_options},
+                    {"view.timeline", CmdKind::Control, VF_CMD_FLAG_AI_EXPOSED,
+                     "What the viewport shows of the animation: clip (id or name; 0: none) at frame "
+                     "(fractions between "
+                     "frames), play (runs in real time), pose (false: the parts at rest), onion [before, "
+                     "after, step]: "
+                     "ghosts of nearby frames. Giving a clip or a frame turns pose on. view.screenshot and "
+                     "view.pick see "
+                     "the same. Without params returns the current state.",
+                     R"({"type":"object","properties":{"clip":{"type":["integer","string"]},"frame":{"type":"number","minimum":0},"play":{"type":"boolean"},"pose":{"type":"boolean"},"onion":{"type":"array","items":{"type":"integer"},"minItems":2,"maxItems":3}},"additionalProperties":false})",
+                     view_timeline},
+                    {"view.cursor", CmdKind::Control, VF_CMD_FLAG_AI_EXPOSED,
+                     "Reads or moves the 3D cursor: where new bones appear, a centre for "
+                     "model.part.transform. position "
+                     "(model voxels) or to: origin, part (centre of the active part), selection.",
+                     R"({"type":"object","properties":{"position":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3},"to":{"type":"string","enum":["origin","part","selection"]}},"additionalProperties":false})",
+                     view_cursor},
+                    {"view.clip", CmdKind::Control, VF_CMD_FLAG_AI_EXPOSED,
+                     "Section view: shows only voxels inside a box (min, max: model voxels, inclusive) or "
+                     "one layer "
+                     "(axis x|y|z, default y, and layer), so the inside of a model can be seen and picked; "
+                     "off=true "
+                     "shows "
+                     "everything. Only the view changes, never the model. Without params returns the current "
+                     "clip.",
+                     R"({"type":"object","properties":{"min":{"type":"array","items":{"type":"integer"},"minItems":3,"maxItems":3},"max":{"type":"array","items":{"type":"integer"},"minItems":3,"maxItems":3},"axis":{"type":"string","enum":["x","y","z"]},"layer":{"type":"integer"},"off":{"type":"boolean"}},"additionalProperties":false})",
+                     view_clip},
+                    {"view.world", CmdKind::Control, VF_CMD_FLAG_AI_EXPOSED,
+                     "Shows the voxel world in the viewport instead of the active model (the window without "
+                     "--editor "
+                     "starts so). show; cut: a height, voxels at it and above are hidden and the cut stone "
+                     "gets a dark "
+                     "lid (false: off); fly: free flight (Tab in the window: WASD, Q, E, right button to "
+                     "look). The "
+                     "world "
+                     "has a camera of its own: view.camera moves the one that is shown, frame=true fits it "
+                     "to the first "
+                     "source of interest or to the loaded chunks. view.screenshot and view.pick follow. Only "
+                     "the view "
+                     "changes. follow: the camera hangs behind the eye of an entity with core:look, distance "
+                     "metres away "
+                     "or nearer if a block is in the way. Without params returns the current state.",
+                     R"({"type":"object","properties":{"show":{"type":"boolean"},"cut":{"type":["integer","boolean"]},"fly":{"type":"boolean"},"follow":{"type":["integer","boolean"],"description":"entity, or false"},"distance":{"type":"number","minimum":0,"maximum":64,"default":4,"description":"under 0.7: first person, core:view_model instead of the own model"},"fov":{"type":"number","minimum":20,"maximum":120,"default":60,"description":"degrees, vertical; of the following camera"},"bob":{"type":"number","minimum":0,"maximum":1,"default":0,"description":"how much the first person sways while walking"}},"additionalProperties":false})",
+                     view_world},
+                    {"view.pick", CmdKind::Query, VF_CMD_FLAG_AI_EXPOSED,
+                     "The voxel under a pixel of the viewport (x, y from the top-left; the viewport is the "
+                     "window, or "
+                     "1280x720 headless, or width x height) or along a ray (origin, direction in model "
+                     "voxels): voxel, "
+                     "the face normal it was hit through, place (the empty cell in front of that face, where "
+                     "a new voxel "
+                     "would go), part and colour (of the world after view.world show: its state). Hidden "
+                     "parts and "
+                     "voxels outside view.clip are skipped.",
+                     R"({"type":"object","properties":{"x":{"type":"number"},"y":{"type":"number"},"width":{"type":"integer","minimum":1},"height":{"type":"integer","minimum":1},"origin":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3},"direction":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3}},"additionalProperties":false})",
+                     view_pick},
+                    {"view.screenshot", CmdKind::Query, VF_CMD_FLAG_AI_EXPOSED,
+                     "Renders the active model (or the world after view.world show) offscreen (works "
+                     "headless) to a PNG "
+                     "file: view=current (the viewport "
+                     "camera; "
+                     "default), a named view fitted to the model (front, back, right, left, top, bottom, "
+                     "three_quarter, "
+                     "three_quarter_back) or turntable4 (front, right, back, left from 30 degrees above, "
+                     "tiled 2x2). "
+                     "width/height per view (default 512); grid overrides the overlay. The viewport camera "
+                     "is not moved. "
+                     "window=true instead captures the editor window as it looks (viewport and interface "
+                     "panels; "
+                     "windowed "
+                     "engine only).",
+                     R"({"type":"object","properties":{"path":{"type":"string"},"width":{"type":"integer","minimum":16,"maximum":4096,"default":512},"height":{"type":"integer","minimum":16,"maximum":4096,"default":512},"view":{"type":"string","enum":["current","turntable4","front","back","right","left","top","bottom","three_quarter","three_quarter_back"]},"grid":{"type":"boolean"},"window":{"type":"boolean","default":false}},"required":["path"],"additionalProperties":false})",
+                     view_screenshot},
+                    {"profiler.frame_stats", CmdKind::Query, VF_CMD_FLAG_AI_EXPOSED,
+                     "Rendering statistics: frames drawn, frame interval (mean, p99, fps; window only), CPU "
+                     "time to "
+                     "update "
+                     "meshes and record the last frame, its GPU time, draw calls and quads drawn, and the "
+                     "model's meshes "
+                     "(bricks, quads, bricks meshed last frame, pending, mesh time, GPU arena use); world: "
+                     "the same for "
+                     "the chunks of the voxel world.",
+                     kNoParams, profiler_frame_stats},
+                };
     for (const NativeCommandDesc& d : list) {
         e.commands.add_native(d);
     }

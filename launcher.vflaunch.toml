@@ -1,0 +1,90 @@
+# Лаунчер движка: `cargo xtask launcher --no-game` или launcher.cmd. Формат — docs/architecture/11-voxel-editor.md, «Лаунчер».
+title = "VoxForge"
+
+[[group]]
+id = "windows"
+title = "Окна"
+[[group]]
+id = "checks"
+title = "Проверки"
+[[group]]
+id = "files"
+title = "Папки"
+
+[[item]]
+id = "editor"
+title = "Редактор моделей"
+doc = "Воксельные модели, анимация, блоки."
+group = "windows"
+command = ["cargo", "xtask", "run", "--no-game", "--copy", "--", "--editor"]
+window = true
+
+[[item]]
+id = "stand"
+title = "Стенд блоков"
+doc = "Деревня из блоков-примеров."
+group = "windows"
+command = ["cargo", "xtask", "run", "--no-game", "--copy", "--", "--editor", "examples/village.vfbench.toml"]
+window = true
+
+[[item]]
+id = "world"
+title = "Мир"
+doc = "Долина без игры. Tab — полёт, PgUp/PgDn — срез."
+group = "windows"
+command = ["cargo", "xtask", "run", "--no-game", "--copy", "--", "--content", "examples/content/nature", "--world", "nature:valley"]
+window = true
+
+[[item]]
+id = "build"
+title = "Собрать"
+doc = "Движок и инструменты."
+group = "checks"
+command = ["cargo", "xtask", "build", "--no-game"]
+alone = "build"
+
+[[item]]
+id = "test"
+title = "Тесты движка"
+doc = "Все проверки и сценарии движка."
+group = "checks"
+command = ["cargo", "xtask", "test", "--no-game"]
+alone = "build"
+
+[[item]]
+id = "scenario"
+title = "Сценарии движка"
+doc = "Только сценарии из scenarios/."
+group = "checks"
+command = ["cargo", "xtask", "scenario", "--no-game"]
+alone = "build"
+
+[[item]]
+id = "lint"
+title = "Проверка кода"
+doc = "Предупреждения clippy."
+group = "checks"
+command = ["cargo", "xtask", "lint"]
+alone = "build"
+
+[[item]]
+id = "bench"
+title = "Скорость"
+doc = "Замеры против базы. Остальное лучше закрыть."
+group = "checks"
+command = ["cargo", "xtask", "bench"]
+alone = "build"
+
+[[item]]
+id = "docs"
+title = "Документация"
+doc = "Устройство движка, решения, дорожная карта."
+group = "files"
+open = "docs"
+
+[[item]]
+id = "logs"
+title = "Логи"
+doc = "Журналы движка и команд."
+group = "files"
+open = "logs"

@@ -1,0 +1,25 @@
+title = "Sample"
+
+[[group]]
+id = "g"
+title = "Group"
+
+[[item]]
+id = "hello"
+title = "Says hello"
+group = "g"
+command = ["cmd", "/c", "echo hello from the launcher"]
+
+[[item]]
+id = "long"
+title = "Runs until stopped"
+group = "g"
+command = ["cmd", "/c", "ping -n 60 127.0.0.1"]
+alone = "work"
+
+[[item]]
+id = "other"
+title = "Not while the long one runs"
+group = "g"
+command = ["cmd", "/c", "exit 2"]
+alone = "work"

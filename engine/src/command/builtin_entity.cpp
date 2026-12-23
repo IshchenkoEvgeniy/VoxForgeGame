@@ -5,6 +5,7 @@
 #include "core/strings.h"
 #include "voxel/volume.h"
 
+#include <algorithm>
 #include <format>
 #include <yyjson.h>
 
@@ -145,13 +146,29 @@ VfResult entity_models(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string*
         out.key("size"); // metres
         out.begin_array();
         for (const i32 v : {size.x, size.y, size.z}) {
-            out.f64(static_cast<f64>(v) * static_cast<f64>(entity::kMetresPerVoxel));
+            out.f64(static_cast<f64>(v) * static_cast<f64>(m.metres));
         }
         out.end_array();
         out.key("bones");
         out.begin_array();
         for (const model::Bone& b : m.model.rig.bones) {
             out.string(b.name);
+        }
+        out.end_array();
+        out.key("options"); // for core:variant
+        out.begin_array();
+        std::vector<VfStringId> seen;
+        for (const VfStringId o : m.options) {
+            if (o != 0 && std::find(seen.begin(), seen.end(), o) == seen.end()) {
+                seen.push_back(o);
+                out.string(strings::get(o));
+            }
+        }
+        out.end_array();
+        out.key("colors");
+        out.begin_array();
+        for (const entity::ColorSlot& s : m.slots) {
+            out.string(strings::get(s.name));
         }
         out.end_array();
         out.key("clips");
@@ -218,8 +235,8 @@ void register_entity_commands(VfEngine& e) {
          R"({"type":"object","properties":{"number":{"type":"integer","minimum":1}},"required":["number"],"additionalProperties":false})",
          entity_find},
         {"entity.models", CmdKind::Query, VF_CMD_FLAG_AI_EXPOSED,
-         "Models for core:model (<pack>/entities/*.vfmodel.toml) with size, bones for core:attach and clips "
-         "for core:anim.",
+         "Models for core:model (<pack>/entities/*.vfmodel.toml) with size, bones for core:attach, clips "
+         "for core:anim, options and colours for core:variant.",
          kNone, entity_models},
         {"entity.stats", CmdKind::Query, VF_CMD_FLAG_AI_EXPOSED,
          "How many entities live and sleep; how many fell asleep, woke or went with their chunk so far.",

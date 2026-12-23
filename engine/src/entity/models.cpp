@@ -62,6 +62,23 @@ u32 EntityModel::bone(VfStringId bone_name) const {
     return it == bones.end() || bone_name == 0 ? ~0u : static_cast<u32>(it - bones.begin());
 }
 
+const ColorSlot* EntityModel::slot(VfStringId slot_name) const {
+    const auto it =
+        std::find_if(slots.begin(), slots.end(), [&](const ColorSlot& s) { return s.name == slot_name; });
+    return it == slots.end() || slot_name == 0 ? nullptr : &*it;
+}
+
+u32 tinted(const model::PaletteEntry& color, const model::PaletteEntry& shade, u32 rgb) {
+    const u32 was[3] = {color.r, color.g, color.b}, of[3] = {shade.r, shade.g, shade.b};
+    u32 out = 0;
+    for (u32 i = 0; i < 3; ++i) {
+        const u32 to = rgb >> (16 - 8 * i) & 255;
+        const u32 v = was[i] == 0 ? to + of[i] : (to * of[i] + was[i] / 2) / was[i];
+        out |= std::min(v, 255u) << (16 - 8 * i);
+    }
+    return out;
+}
+
 bool ModelLibrary::add(std::string name, model::Model m, jobs::Pool* pool, std::string* error) {
     const VfStringId id = strings::intern(name);
     if (m_by_id.contains(id)) {
@@ -79,8 +96,30 @@ bool ModelLibrary::add(std::string name, model::Model m, jobs::Pool* pool, std::
     for (const model::Bone& b : e.model.rig.bones) {
         e.bones.push_back(strings::intern(b.name));
     }
+    e.metres = e.model.voxel_size;
+    for (u32 i = 1; i < e.model.palette.size(); ++i) { // [0] is the empty voxel
+        std::string_view color = e.model.palette[i].name;
+        const usize dot = color.rfind('.');
+        const bool shade = dot != std::string_view::npos && dot + 1 < color.size() &&
+                           color.find_first_not_of("0123456789", dot + 1) == std::string_view::npos;
+        color = shade ? color.substr(0, dot) : color;
+        const u32 base = color.empty() ? 0 : e.model.find_color(color);
+        if (base == 0) {
+            continue;
+        }
+        const VfStringId slot_name = strings::intern(color);
+        auto it = std::find_if(e.slots.begin(), e.slots.end(),
+                               [&](const ColorSlot& s) { return s.name == slot_name; });
+        if (it == e.slots.end()) {
+            it = e.slots.insert(it, {slot_name, {base}});
+        }
+        if (i != base) {
+            it->entries.push_back(i);
+        }
+    }
     f32 far = 0;
     for (const model::Part& p : e.model.parts) {
+        e.options.push_back(p.option.empty() ? 0 : strings::intern(p.option));
         const u32 bone = model::part_bone(e.model, p);
         u32 index = ~0u;
         for (u32 i = 0; bone != 0 && i < e.model.rig.bones.size(); ++i) {
@@ -88,7 +127,7 @@ bool ModelLibrary::add(std::string name, model::Model m, jobs::Pool* pool, std::
         }
         e.part_bone.push_back(index);
         const IBox b = p.shown().bounds();
-        if (b.empty() || !p.visible) {
+        if (b.empty() || (!p.visible && p.option.empty())) {
             continue;
         }
         const IVec3 lo = b.min + p.offset, hi = b.max + p.offset + IVec3{1, 1, 1};
@@ -99,9 +138,9 @@ bool ModelLibrary::add(std::string name, model::Model m, jobs::Pool* pool, std::
     const IBox all = e.model.bounds();
     if (!all.empty()) {
         const IVec3 s = all.size();
-        e.footprint = std::clamp(static_cast<f32>(std::max(s.x, s.z)) * 0.55f * kMetresPerVoxel, 0.15f, 2.0f);
+        e.footprint = std::clamp(static_cast<f32>(std::max(s.x, s.z)) * 0.55f * e.metres, 0.15f, 2.0f);
     }
-    e.radius = far * kMetresPerVoxel * 1.5f; // poses reach further than the model at rest
+    e.radius = far * e.metres * 1.5f; // poses reach further than the model at rest
     e.first_part = m_parts;
     m_parts += static_cast<u32>(e.model.parts.size());
     m_by_id.emplace(id, &e);

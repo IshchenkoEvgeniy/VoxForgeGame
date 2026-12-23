@@ -97,7 +97,7 @@ pub struct VfIBox {
 // ===================================================================================== constants
 
 pub const VF_ABI_MAJOR: u32 = 0;
-pub const VF_ABI_MINOR: u32 = 8;
+pub const VF_ABI_MINOR: u32 = 10;
 
 pub const VF_OK: VfResult = 0;
 pub const VF_ERR_UNKNOWN: VfResult = 1;
@@ -221,12 +221,16 @@ pub struct VfSimTime {
 pub const VF_COMPONENT_TRANSFORM: &str = "core:transform";
 pub const VF_COMPONENT_VELOCITY: &str = "core:velocity";
 pub const VF_COMPONENT_MODEL: &str = "core:model";
+pub const VF_COMPONENT_VARIANT: &str = "core:variant";
+pub const VF_VARIANT_SHOW: usize = 24;
+pub const VF_VARIANT_TINTS: usize = 12;
 pub const VF_COMPONENT_ANIM: &str = "core:anim";
 pub const VF_COMPONENT_ATTACH: &str = "core:attach";
 pub const VF_COMPONENT_PERSISTENT: &str = "core:persistent";
 pub const VF_COMPONENT_AWAKE: &str = "core:awake";
 pub const VF_COMPONENT_BODY: &str = "core:body";
 pub const VF_COMPONENT_LOOK: &str = "core:look";
+pub const VF_COMPONENT_VIEW_MODEL: &str = "core:view_model";
 pub const VF_EVENT_CLIP: &str = "core:clip_event";
 pub const VF_NEAR_MAX_RADIUS: f32 = 256.0;
 
@@ -249,6 +253,14 @@ pub struct VfVelocity {
 #[derive(Clone, Copy, Debug, Default)]
 pub struct VfModelRef {
     pub model: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct VfVariant {
+    pub show: [u32; VF_VARIANT_SHOW],
+    pub slot: [u32; VF_VARIANT_TINTS],
+    pub rgb: [u32; VF_VARIANT_TINTS],
 }
 
 #[repr(C)]
@@ -312,6 +324,7 @@ pub const VF_BODY_CEILING: u32 = 0x04;
 pub const VF_BODY_CLIMB: u32 = 0x08;
 pub const VF_BODY_FLUID: u32 = 0x10;
 pub const VF_BODY_WAITING: u32 = 0x20;
+pub const VF_BODY_CAREFUL: u32 = 0x100;
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]
@@ -331,6 +344,12 @@ pub struct VfLook {
     pub yaw: f32,
     pub pitch: f32,
     pub eye: f32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct VfViewModel {
+    pub of: VfEntity,
 }
 
 pub const VF_RAY_BLOCKS: u32 = 0x1;
@@ -924,6 +943,8 @@ pub mod layout {
         s!(o, VfNearHit { entity, distance, pad });
         s!(o, VfBody { width, height, step, gravity, climb, flags, landed });
         s!(o, VfLook { yaw, pitch, eye });
+        s!(o, VfVariant { show, slot, rgb });
+        s!(o, VfViewModel { of });
         s!(o, VfRayQuery { origin, dir, max, ignore, flags, pad });
         s!(o, VfRayHit { entity, voxel, state, kind, face, distance, pad });
         s!(
@@ -954,6 +975,7 @@ pub mod layout {
             VF_BODY_CLIMB,
             VF_BODY_FLUID,
             VF_BODY_WAITING,
+            VF_BODY_CAREFUL,
             VF_RAY_BLOCKS,
             VF_RAY_ENTITIES,
             VF_RAY_HIT_NONE,

@@ -17,7 +17,7 @@ struct Brick { // shaders/entity.slang
     u32 light_value;
     u32 palette;
     i32 chunk[3];
-    u32 pad;
+    u32 layer;
 };
 static_assert(sizeof(Brick) == 96);
 
@@ -45,12 +45,35 @@ void EntityMeshes::shutdown(const Gpu& gpu) {
         m_meshes.shutdown(gpu);
         m_ready = false;
     }
-    m_palette.destroy(gpu);
     for (Slot& s : m_slots) {
+        s.palette.destroy(gpu);
+        s.palette_revision = 0;
+        s.palette_size = 0;
         s.bricks.destroy(gpu);
         s.shadows.destroy(gpu);
     }
     m_revision = 0;
+}
+
+// Only what is new: a figure in other colours adds a few hundred bytes.
+bool EntityMeshes::upload_palette(const Gpu& gpu, const EntityScene& scene, Slot& s) {
+    const VkDeviceAddress before = s.palette.address;
+    if (!ensure(gpu, &s.palette, std::max<usize>(scene.palette.size_bytes(), 8))) {
+        s.palette_size = 0;
+        return false;
+    }
+    if (s.palette.address != before || s.palette_revision != scene.palette_revision ||
+        s.palette_size > scene.palette.size()) {
+        s.palette_size = 0;
+    }
+    if (const usize from = s.palette_size; from < scene.palette.size()) {
+        const usize bytes = (scene.palette.size() - from) * sizeof(u32);
+        std::memcpy(s.palette.mapped + from * sizeof(u32), scene.palette.data() + from, bytes);
+        s.palette.flush(gpu, from * sizeof(u32), bytes);
+    }
+    s.palette_size = scene.palette.size();
+    s.palette_revision = scene.palette_revision;
+    return true;
 }
 
 void EntityMeshes::prepare(const Gpu& gpu, const EntityScene& scene, const WorldMeshes& world, IVec3 anchor,
@@ -68,17 +91,6 @@ void EntityMeshes::prepare(const Gpu& gpu, const EntityScene& scene, const World
             VF_WARN("render", "entities: {}", error);
             return;
         }
-    }
-    if (scene.revision != m_revision) { // models come when the engine starts: waiting is fine
-        vkDeviceWaitIdle(gpu.device());
-        m_palette.destroy(gpu);
-        if (!m_palette.create(gpu, std::max<usize>(scene.palette.size_bytes(), 8),
-                              VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, &error)) {
-            VF_WARN("render", "entities: {}", error);
-            return;
-        }
-        std::memcpy(m_palette.mapped, scene.palette.data(), scene.palette.size_bytes());
-        m_palette.flush(gpu, 0, scene.palette.size_bytes());
     }
     // Meshed once; afterwards there is nothing to look for.
     const bool fresh = scene.revision != m_revision;
@@ -113,7 +125,8 @@ void EntityMeshes::prepare(const Gpu& gpu, const EntityScene& scene, const World
     }
     Slot& s = m_slots[slot];
     if (total == 0 || !ensure(gpu, &s.bricks, total * sizeof(Brick)) ||
-        !ensure(gpu, &s.shadows, std::max<usize>(1, scene.shadows.size()) * sizeof(EntityShadow))) {
+        !ensure(gpu, &s.shadows, std::max<usize>(1, scene.shadows.size()) * sizeof(EntityShadow)) ||
+        !upload_palette(gpu, scene, s)) {
         return;
     }
     const IVec3 shift = scene.origin - anchor;
@@ -142,7 +155,8 @@ void EntityMeshes::prepare(const Gpu& gpu, const EntityScene& scene, const World
             b.origin[0] = d.origin.x, b.origin[1] = d.origin.y, b.origin[2] = d.origin.z;
             b.base = d.base;
             world.light_of(chunk, &b.light, &b.light_value);
-            b.palette = scene.palette_of[p.source];
+            b.palette = p.palette;
+            b.layer = p.layer;
             b.chunk[0] = chunk.x * 32 - anchor.x;
             b.chunk[1] = chunk.y * 32 - anchor.y;
             b.chunk[2] = chunk.z * 32 - anchor.z;
@@ -167,8 +181,8 @@ void EntityMeshes::draw(VkCommandBuffer cmd, VkPipelineLayout layout, VkShaderSt
     if (m_draws.empty()) {
         return;
     }
-    const Push push{world_frame, m_slots[slot].bricks.address, m_meshes.arena_address(), m_palette.address,
-                    m_slots[slot].shadows.address};
+    const Push push{world_frame, m_slots[slot].bricks.address, m_meshes.arena_address(),
+                    m_slots[slot].palette.address, m_slots[slot].shadows.address};
     vkCmdPushConstants(cmd, layout, stages, 0, sizeof(push), &push);
     if (m_shadow_count != 0) {
         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, p.shadows);

@@ -884,6 +884,10 @@ void write_part(JsonWriter& out, const Document& d, const Part& p) {
         }
         out.end_array();
     }
+    if (!p.option.empty()) {
+        out.key("option");
+        out.string(p.option);
+    }
     out.key("active");
     out.boolean(p.id == d.active_part);
     out.key("voxels");
@@ -964,6 +968,7 @@ u32 add_part_like(Document& d, const Part& like, std::string name) {
     part.bone = like.bone;
     part.has_pivot = like.has_pivot;
     part.pivot = like.pivot;
+    part.option = like.option;
     const u32 id = part.id;
     d.model.parts.push_back(std::move(part));
     if (d.history.recording()) {
@@ -1308,9 +1313,10 @@ VfResult model_part_remove(VfEngine& e, yyjson_val* p, JsonWriter& out, std::str
 }
 
 VfResult model_part_set(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* error) {
-    if (!check_keys(
-            p, {"model", "part", "name", "parent", "offset", "visible", "locked", "active", "bone", "pivot"},
-            error))
+    if (!check_keys(p,
+                    {"model", "part", "name", "parent", "offset", "visible", "locked", "active", "bone",
+                     "pivot", "option"},
+                    error))
         return VF_ERR_INVALID_ARG;
     Document* d = get_doc(e, p, error);
     if (!d)
@@ -1323,14 +1329,15 @@ VfResult model_part_set(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string
     Part* part = part_from(*d, pv, error);
     if (!part)
         return VF_ERR_NOT_FOUND;
-    std::string_view name = part->name;
+    std::string_view name = part->name, option = part->option;
     IVec3 offset = part->offset;
     bool visible = part->visible, locked = part->locked, active = d->active_part == part->id;
     if (!params::get_str(p, "name", &name, error, false) || !check_part_name(d->model, name, part, error) ||
         !get_vec3(p, "offset", &offset, error, false) ||
         !params::get_bool(p, "visible", visible, &visible, error) ||
         !params::get_bool(p, "locked", locked, &locked, error) ||
-        !params::get_bool(p, "active", active, &active, error))
+        !params::get_bool(p, "active", active, &active, error) ||
+        !params::get_str(p, "option", &option, error, false))
         return VF_ERR_INVALID_ARG;
     u32 parent = part->parent;
     if (yyjson_val* parent_v = params::get(p, "parent")) {
@@ -1376,6 +1383,7 @@ VfResult model_part_set(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string
     part->bone = bone;
     part->has_pivot = has_pivot;
     part->pivot = pivot;
+    part->option = std::string(option);
     part->name = std::string(name);
     part->offset = offset;
     part->visible = visible;
@@ -2674,14 +2682,16 @@ void register_model_commands(VfEngine& e) {
         {"model.part.set", CmdKind::Command, kModelEdit,
          "Changes a part: name, parent (0 = root), offset, visible, locked (locked parts refuse "
          "edits), active, bone (it follows this bone; 0: its parent's), pivot (the point it turns and scales "
-         "about, part coordinates; null: none).",
+         "about, part coordinates; null: none), option (\"hair/braids\": in the world only entities whose "
+         "core:variant names it show the part; \"\": all do).",
          "{\"type\":\"object\",\"properties\":{" VF_M_MODEL
          ",\"part\":{\"type\":[\"integer\",\"string\"]},\"name\":{\"type\":\"string\"},\"parent\":{"
          "\"type\":[\"integer\",\"string\"]}," VF_M_VEC3(
              "offset", "translation in voxels") ",\"visible\":{\"type\":\"boolean\"},\"locked\":{\"type\":"
                                                 "\"boolean\"},\"active\":{\"type\":\"boolean\"},\"bone\":{"
                                                 "\"type\":[\"integer\",\"string\"]},"
-                                                "\"pivot\":{\"type\":[\"array\",\"null\"]}},\"required\":["
+                                                "\"pivot\":{\"type\":[\"array\",\"null\"]},"
+                                                "\"option\":{\"type\":\"string\"}},\"required\":["
                                                 "\"part\"],\"additionalProperties\":false}",
          recorded<model_part_set>},
         {"model.part.list", CmdKind::Query, VF_CMD_FLAG_AI_EXPOSED,

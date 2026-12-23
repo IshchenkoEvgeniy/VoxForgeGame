@@ -43,6 +43,7 @@ VoxForge — воксельный движок на C++20 (`engine/`) для и�
 ```
 cargo xtask build [--config dev|debug|release]
 cargo xtask run [--headless] [-- <аргументы vfhost>]      # с игрой из --game-dir (см. ниже)
+cargo xtask launcher                   # окно с кнопками: игра, редактор, план, тесты (launcher.vflaunch.toml; двойной щелчок — launcher.cmd)
 cargo xtask watch                      # движок + пересборка игры при правке → hot reload
 cargo xtask test                       # всё: сборка, cargo test, нативные тесты (vf_engine_tests), check-api, сценарии движка,
                                        # docs/generated + с игрой: hot reload, детерминизм, RPC,
@@ -85,18 +86,21 @@ boolean, hollow, thicken, smooth, noise, twist, bend, taper, recolor: правк
 Модели из боксов с текстурами (E6b, ADR-052): `box.new/open/save/info/show` (`open` читает и `.bbmodel`, Java JSON),
 боксы `box.add/set/remove`, картинки `box.texture.add/remove/paint/pixels`, `box.undo/redo`.
 Сущности в мире (4b, ADR-056): компоненты движка `core:transform/velocity/model/anim/attach/persistent/awake` ставятся через
-`entity.spawn/set`; `entity.models` (модели из `<пак>/entities/*.vfmodel.toml`, их кости и клипы), `entity.near {pos, radius, with}`,
+`entity.spawn/set`; свои части и цвета при общей модели — `core:variant {show, slot, rgb}` (ADR-061): варианты задаёт `model.part.set {option}`, списки — `entity.models`; `entity.models` (модели из `<пак>/entities/*.vfmodel.toml`, их кости и клипы), `entity.near {pos, radius, with}`,
 `entity.find {number}`, `entity.stats` (сколько живёт и спит). События клипов — `core:clip_event`. Из Rust: `vf::Transform` и другие,
 `ctx.near`, `ctx.by_number`.
 Тела (ADR-057): `core:body` сталкивается с блоками (стены, ступени, заборы, двери, лестницы), `core:look` — взгляд; `physics.raycast`
 {entity | pos, dir} — на что смотрит, `physics.shape {state}` — коробки блока. Из Rust: `vf::Body`, `vf::Look`, `ctx.rays`. Тела друг друга не толкают.
 Ввод и режимы (ADR-058): `input.list`, `input.action {action, hold | motion}` (сыграть без клавиатуры), `input.bind`; `mode.list/push/pop/switch`.
 Из Rust: `app.mode`, `app.action`, `ctx.input()`, `.mode("…")` у системы. Числа игры — `<пак>/resources/*.toml`, `resource.reload`.
-Камера за героем — `view.world {follow, distance}`. Команда при запуске — `vfhost --start "adventure.start"`.
+Камера за героем — `view.world {follow, distance, fov, bob}`; `distance: 0` — вид из глаз: вместо героя видны руки, сущность с
+`core:view_model {of}` (ADR-059). Флаг тела 256 — «осторожно»: не сходит с края. Команда при запуске — `vfhost --start "adventure.start"`.
 План проекта (ADR-055): `plan.open/new`, `plan.info` (кратко), `plan.get` (карточки целиком), `plan.next` (что делать сейчас),
 `plan.set` (карточки, задачи, стрелки, группы), `plan.remove/layout/undo/redo`, `plan.show` (страница «План» в окне, Ctrl+P). Файл `*.vfplan.toml`
 лежит в репозитории проекта, правка сразу пишется в него. План игры — `../VoxColony/docs/plan.vfplan.toml`: начиная карточку, поставьте `doing`,
 сделанную задачу отметьте через `done`. `plan.layout` сдвигает расставленное человеком, без просьбы не вызывайте.
+Лаунчер (ADR-060): `launcher.list`, `launcher.run/stop/log {id}` в окне `cargo xtask launcher`, его RPC — `.vf/launcher.json`. Запускает только
+записанное в `launcher.vflaunch.toml`; новый экран или проверка — новая карточка там. `cargo xtask run --copy` не мешает пересборке.
 Источник правок: клиент RPC называет себя `rpc.auth {client}` → его команды идут как `ai:<имя>` в журнале и истории
 (`vf-mcp` — по имени MCP-клиента, `vfctl --client <имя>` или `VF_CLIENT`, сценарий — `[setup] client`).
 Вьюпорт и редактор (фаза 3, E1–E2): `vfhost --editor [file]` — окно редактора с панелями (ImGui) и моделью; `view.camera`,

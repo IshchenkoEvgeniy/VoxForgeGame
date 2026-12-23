@@ -1,0 +1,44 @@
+description = "The launcher (ADR-060): starts only what its file lists, one of a kind at a time, stops it"
+
+[setup]
+client = "helper"
+args = ["--launcher", "scenarios/engine/data/sample.vflaunch.toml"]
+
+[[step]]
+cmd = "launcher.list"
+expect = { title = "Sample", items = [{ id = "hello", state = "idle" }, { id = "long", state = "idle" }, { id = "other", state = "idle" }] }
+
+[[step]]
+cmd = "launcher.run"
+args = { id = "hello" }
+expect = { state = "running" }
+
+[[step]]
+cmd = "launcher.run"
+args = { id = "long" }
+expect = { state = "running" }
+
+[[step]]
+cmd = "launcher.run"
+args = { id = "long" }
+expect_error = "running already"
+
+[[step]]
+cmd = "launcher.run"
+args = { id = "other" }
+expect_error = "wait for 'long'"
+
+[[step]]
+cmd = "launcher.run"
+args = { id = "cmd /c dir" }
+expect_error = "no item"
+
+[[step]]
+cmd = "launcher.stop"
+args = { id = "long" }
+expect = { state = "stopped" }
+
+[[step]]
+cmd = "launcher.log"
+args = { id = "other" }
+expect = { state = "idle" }

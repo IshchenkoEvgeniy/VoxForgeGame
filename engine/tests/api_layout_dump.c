@@ -270,6 +270,12 @@ int main(void) {
     F(VfLook, yaw);
     F(VfLook, pitch);
     F(VfLook, eye);
+    S(VfVariant);
+    F(VfVariant, show);
+    F(VfVariant, slot);
+    F(VfVariant, rgb);
+    S(VfViewModel);
+    F(VfViewModel, of);
 
     S(VfRayQuery);
     F(VfRayQuery, origin);
@@ -417,6 +423,7 @@ int main(void) {
     K(VF_BODY_CLIMB);
     K(VF_BODY_FLUID);
     K(VF_BODY_WAITING);
+    K(VF_BODY_CAREFUL);
     K(VF_RAY_BLOCKS);
     K(VF_RAY_ENTITIES);
     K(VF_RAY_HIT_NONE);

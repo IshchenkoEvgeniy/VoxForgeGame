@@ -1091,6 +1091,29 @@ std::vector<Case> cases() {
              b.quads += s.entities.parts.size();
          },
          500, 50},
+        {"entities.looks_300", "the same, everybody with colours of their own (core:variant)", 2.0,
+         [](Bench& b) {
+             bench_entities(b, 300);
+             vf::begin_entity_tick(b.e);
+             b.e.view.tick_part = 0.5f;
+             const vf::ecs::ComponentEntry& c = *b.e.world.component(b.e.entities.variant);
+             u32 i = 0;
+             for (const VfEntity id : b.spawned) {
+                 VfVariant v{};
+                 v.slot[0] = vf::strings::intern(b.e.entities.models.all().front().model.palette[1].name);
+                 v.rgb[0] = ++i * 7919;
+                 b.e.world.set(id, c, &v);
+             }
+         },
+         [](Bench& b, u64 runs) { return b.quads == runs * 300 * 13; },
+         [](Bench& b) {
+             vf::render::Scene s;
+             s.camera.target = {50, 0, 50};
+             s.camera.pitch = 1.5f;
+             vf::show_entities(b.e, &s);
+             b.quads += s.entities.parts.size();
+         },
+         500, 50},
         {"entities.sleep_1k", "1000 entities fall asleep with their chunks and wake", 10.0,
          [](Bench& b) {
              bench_entities(b, 1000);

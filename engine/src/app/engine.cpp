@@ -6,6 +6,7 @@
 #include "core/log.h"
 #include "core/profiler.h"
 #include "editor/editor.h"
+#include "editor/launcher_window.h"
 #include "platform/net.h"
 #include "platform/platform.h"
 #include "platform/window.h"
@@ -22,9 +23,10 @@
 namespace vf {
 namespace {
 
-constexpr int kMaxTicksPerFrame = 8;          // beyond this the game slows down instead of spiralling
-constexpr usize kMaxRpcRequestsPerFrame = 64; // bounded work per loop iteration (golden rule 6)
-constexpr u64 kRpcPollNs = 2'000'000ull;      // headless: wake at least this often to answer RPC
+constexpr int kMaxTicksPerFrame = 8;            // beyond this the game slows down instead of spiralling
+constexpr usize kMaxRpcRequestsPerFrame = 64;   // bounded work per loop iteration (golden rule 6)
+constexpr u64 kLauncherFrameNs = 30'000'000ull; // about 30 frames a second are enough for buttons
+constexpr u64 kRpcPollNs = 2'000'000ull;        // headless: wake at least this often to answer RPC
 #if defined(VF_DEV)
 constexpr bool kGpuValidation = true; // Vulkan validation layers, when the Vulkan SDK is installed
 #else
@@ -260,6 +262,25 @@ bool start_editor(VfEngine& e, std::string* error) {
     return true;
 }
 
+bool start_launcher(VfEngine& e, std::string* error) {
+    if (!launcher_load(e.launcher, e.args.launcher, e.args.log_dir, error)) {
+        return false;
+    }
+    e.paused = true; // there is nothing to simulate
+    VF_INFO("launcher", "{}: {} items", e.launcher.path, e.launcher.board.items.size());
+    if (e.window) {
+        platform::window_set_title(e.window, e.launcher.board.title.c_str());
+        e.launcher_window = new editor::LauncherWindow();
+        if (!e.launcher_window->init(e, error)) {
+            delete e.launcher_window;
+            e.launcher_window = nullptr;
+            *error = "launcher window: " + *error;
+            return false;
+        }
+    }
+    return true;
+}
+
 void stop_rpc(VfEngine& e) {
     if (e.args.rpc == LaunchArgs::RpcMode::Tcp && e.rpc.port() != 0) {
         std::error_code ec;
@@ -352,6 +373,11 @@ int run_loop(VfEngine& e) {
                     VF_INFO("engine", "editor closed");
                     break;
                 }
+            } else if (e.launcher_window) {
+                if (events.quit_requested) {
+                    VF_INFO("engine", "launcher closed");
+                    break;
+                }
             } else if (!e.input.stack().empty()) { // the game plays: the viewer keeps its hands off
                 const bool escape = feed_window(e, events);
                 for (u32 i = 0; i < events.key_count; ++i) {
@@ -375,7 +401,7 @@ int run_loop(VfEngine& e) {
                 }
             }
         }
-        if (e.window && !e.editor) {
+        if (e.window && !e.editor && !e.launcher_window) {
             platform::window_capture_mouse(e.window, e.input.captures_mouse());
         }
         poll_world_save(e, false);
@@ -417,6 +443,10 @@ int run_loop(VfEngine& e) {
             if (e.editor) {
                 e.editor->frame(e, events); // panels, hotkeys; the viewport gets the rest of the input
                 overlay = e.editor->overlay();
+            } else if (e.launcher_window) {
+                e.launcher_window->frame(e);
+                overlay = e.launcher_window->overlay();
+                platform::sleep_ns(kLauncherFrameNs); // the GPU belongs to what it started
             }
             model::Document* shown = e.models.active();
             e.modifiers.update(shown ? &shown->model : nullptr, shown ? shown->id : 0, e.jobs);
@@ -429,11 +459,11 @@ int run_loop(VfEngine& e) {
                     ? 1.0f
                     : std::min(1.0f, static_cast<f32>(accumulator) / static_cast<f32>(tick_ns));
             render::Scene scene = viewport_scene(e, false);
-            if (!e.renderer->frame(scene, e.editor ? &overlay : nullptr)) {
+            if (!e.renderer->frame(scene, e.editor || e.launcher_window ? &overlay : nullptr)) {
                 platform::sleep_ns(kRpcPollNs); // minimised: nothing to draw, don't spin
             }
             const u64 t = platform::now_ns();
-            if (t - title_time >= 500'000'000ull) {
+            if (!e.launcher_window && t - title_time >= 500'000'000ull) {
                 const double tps =
                     static_cast<double>(e.tick - title_tick) / (static_cast<double>(t - title_time) / 1e9);
                 const u64 frames = e.renderer->stats().frames;
@@ -595,8 +625,12 @@ int engine_run() {
         VF_ERROR("editor", "{}", error);
         exit_code = 2;
     }
+    if (exit_code == 0 && !args.launcher.empty() && !start_launcher(e, &error)) {
+        VF_ERROR("launcher", "{}", error);
+        exit_code = 2;
+    }
     // Without the editor the window shows the game: its world.
-    if (e.window && !e.args.editor) {
+    if (e.window && !e.args.editor && args.launcher.empty()) {
         viewport_show_world(e, true);
     }
     if (exit_code == 0 && !args.world.empty() && !open_world(e, &error)) {
@@ -620,6 +654,11 @@ int engine_run() {
         e.editor->shutdown(); // before the renderer: ImGui holds Vulkan objects
         delete e.editor;
         e.editor = nullptr;
+    }
+    if (e.launcher_window) {
+        e.launcher_window->shutdown();
+        delete e.launcher_window;
+        e.launcher_window = nullptr;
     }
     delete e.renderer; // before the window: the swapchain and surface belong to it
     e.renderer = nullptr;

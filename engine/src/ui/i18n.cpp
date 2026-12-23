@@ -10,6 +10,23 @@ struct Entry {
 
 // English source text -> Russian. Keep sorted by area; a missing entry shows the English text.
 constexpr Entry kRussian[] = {
+    // The launcher
+    {"Show", "Показать"},
+    {"Open##launcher", "Открыть##launcher"},
+    {"Run##launcher", "Запустить##launcher"},
+    {"Close##launcher", "Закрыть##launcher"},
+    {"Stop##launcher", "Остановить##launcher"},
+    {"Copy##launcher", "Копировать##launcher"},
+    {"End at once", "Завершить сразу"},
+    {"Look at the window first: it may ask about unsaved work. Ending it loses that work",
+     "Сначала посмотрите на само окно: оно может спрашивать о несохранённом. При завершении оно пропадёт"},
+    {"window is open", "открыто"},
+    {"running", "идёт"},
+    {"closed", "закрыто"},
+    {"all right", "всё в порядке"},
+    {"failed", "ошибка"},
+    {"stopped", "остановлено"},
+    {"Start something: what it writes appears here.", "Запустите что-нибудь: здесь появится вывод."},
     // The project plan
     {"Project Plan", "План проекта"},
     {"What to make and in which order: cards, tasks, arrows",

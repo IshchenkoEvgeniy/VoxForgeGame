@@ -25,6 +25,8 @@ struct EntityPart {   // a part of a model where the pose of one entity puts it
     u32 source = 0;   // index into EntityScene::sources
     IVec3 cell{};     // the voxel whose chunk lights it
     model::Affine to; // model voxels -> metres relative to EntityScene::origin
+    u32 palette = 0;  // its first colour in EntityScene::palette
+    u32 layer = 0;    // of two parts with a face at the same place the one with the higher layer is seen
 };
 struct EntityShadow { // a square metre of the ground (shaders/entity.slang)
     f32 corner[3];    // relative to EntityScene::origin
@@ -40,9 +42,9 @@ struct EntityScene {
     std::vector<EntityPart> parts; // in any order
     std::vector<EntityShadow> shadows;
     std::span<const MeshSource> sources; // parts of all models, id = index + 1
-    std::span<const u32> palette;        // of all models: RGBA8 and material (pack_material) per colour
-    std::span<const u32> palette_of;     // by source: its first colour
-    u32 revision = 0;                    // of the three above
+    u32 revision = 0;                    // of the sources
+    std::span<const u32> palette;        // RGBA8 and material (pack_material) per colour; grows at its end
+    u32 palette_revision = 0;            // changes when older colours do
 };
 
 struct EntityStats {
@@ -68,11 +70,13 @@ class EntityMeshes {
         u32 vertices = 0, instances = 0, first = 0;
     };
     struct Slot {
-        HostBuffer bricks, shadows;
+        HostBuffer bricks, shadows, palette;
+        u32 palette_revision = 0;
+        usize palette_size = 0; // words that are there
     };
+    bool upload_palette(const Gpu& gpu, const EntityScene& scene, Slot& s);
     ModelMeshes m_meshes;
     bool m_ready = false;
-    HostBuffer m_palette;
     u32 m_revision = 0;
     Slot m_slots[2]; // kFramesInFlight
     std::vector<Draw> m_draws;

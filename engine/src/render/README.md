@@ -25,6 +25,7 @@
   дескрипторов: `common.slang` (`FrameData`), `model.slang` (vertex pulling, Solid + AO),
   `grid.slang` (сетка и оси), `background.slang`.
 
+- Из совпавших граней двух частей видна та, что в модели позже (слой в `InstanceData::tint`, ADR-061).
 - Части рисуются экземплярами (`PartInstance`: матрица позы, призрак, оттенок) из буфера кадра; поза не
   меняет сетку. Картинки-образцы — `reference.slang` (ADR-049).
 
@@ -38,7 +39,8 @@
 - Мир (ADR-053): `WorldMeshes` (`world_meshes.h`) — сетки, свет и крышки среза по чанкам, отсечение и один
   непрямой вызов; `build_looks` (`world_textures.h`) — текстуры и вид состояний; шейдеры — `world.slang`.
   За кадр не больше 64 чанков мешинга и 54 света, правки идут первыми. Offscreen-картинка ждёт всё.
-- Сущности (ADR-056): `EntityMeshes` (`entity_meshes.h`) — все модели в одной `ModelMeshes`, инстансы по кирпичам, пятна теней;
+- Сущности (ADR-056): `EntityMeshes` (`entity_meshes.h`) — все модели в одной `ModelMeshes`, инстансы по кирпичам, пятна теней,
+  палитры сочетаний цветов (дописываются, пока не сменится `palette_revision`);
   шейдер — `entity.slang`, общее с миром — модуль `world_common.slang`.
 - `Shading::Game` (ADR-054): модель под небом и солнцем мира. Мир может стоять среди моделей: `WorldScene::scale`, `origin`.
 
