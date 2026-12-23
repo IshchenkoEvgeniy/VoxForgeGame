@@ -1290,6 +1290,14 @@ u32 WorldMeshes::cull(const Gpu& gpu, u32 slot, const WorldScene& scene, const M
             if (outside) {
                 continue;
             }
+            // The strip where the far land takes over throws pixels away; behind it only the far land is
+            // drawn.
+            const Vec3 mid{lo.x + kEdge / 2 - eye.x, 0, lo.z + kEdge / 2 - eye.z};
+            const f32 aside = std::hypot(mid.x, mid.z);
+            const bool fades = scene.fade > 0 && aside + kEdge * 0.71f > scene.fade_end - scene.fade;
+            if (fades && aside - kEdge * 0.71f > scene.fade_end) {
+                continue;
+            }
             m_stats.visible += pass == kSolid ? 1 : 0;
             const auto draw = [&](const Range& r, u32 kind, u32 first, u32 count) {
                 const i32 begin = static_cast<i32>(first * 4);
@@ -1350,7 +1358,10 @@ u32 WorldMeshes::cull(const Gpu& gpu, u32 slot, const WorldScene& scene, const M
             const Vec3 off{lo.x + kEdge / 2 - eye.x, lo.y + kEdge / 2 - eye.y, lo.z + kEdge / 2 - eye.z};
             const bool dense =
                 !scene.cut && off.x * off.x + off.y * off.y + off.z * off.z >= scene.leaves * scene.leaves;
-            const u32 first_kind = pass == kSolid ? 0 : dense ? 2 : 1;
+            if (fades && pass == kSolid) {
+                continue;
+            }
+            const u32 first_kind = pass == kSolid || fades ? 0 : dense ? 2 : 1;
             const u32 last_kind = pass == kSolid ? (dense ? 1 : 0) : 2;
             const u32 before = cmd_count;
             for (u32 k = first_kind * 6; k < last_kind * 6 + 6 && e.range.words != 0;

@@ -18,8 +18,9 @@ namespace {
 
 constexpr i32 kChunk = 32;
 constexpr f32 kDetail = 2.0f;        // a tile nearer than this many of its sides is split
+constexpr f32 kFineDetail = 3.0f;    // into the finest ones: up to 768 m
 constexpr u32 kPageWords = 4u << 20; // 16 MB
-constexpr u32 kMaxPages = 8;
+constexpr u32 kMaxPages = 12;
 constexpr u32 kMaxTiles = 1024; // drawn at once
 constexpr u64 kForget = 240;    // frames a tile stays without being drawn
 constexpr usize kMaxSpans = 16384;
@@ -89,7 +90,7 @@ bool FarLand::visit(i32 level, i32 x, i32 z, f32 distance, u64 frame) {
     } else {
         m_wanted.push_back({key, level, x, z, away});
     }
-    if (level > 0 && away < size * kDetail) {
+    if (level > 0 && away < size * (level == 1 ? kFineDetail : kDetail)) {
         const usize before = m_draw.size();
         bool whole = true;
         for (i32 i = 0; i < 4; ++i) {
@@ -161,13 +162,16 @@ void FarLand::build(Build* b) {
         u32 up, side;
     };
     std::vector<Column> columns(static_cast<usize>(kCells * kCells));
+    // The finest cells still have the steps of the real land: their sides look as those of the chunks next to
+    // them.
+    const u32 grassy = b->level == 0 ? 40 : b->level == 1 ? 105 : 170;
     const auto top_of = [](const world::FarCell& f) { return f.ground + f.tall; };
     const auto cell_at = [&](i32 x, i32 z) { return &cells[static_cast<usize>(x + 1 + (z + 1) * kSide)]; };
     for (i32 z = 0; z < kCells; ++z) {
         for (i32 x = 0; x < kCells; ++x) {
             const world::FarCell* c = cell_at(x, z);
             u32 up = color_of(c->state, true), side = color_of(c->state, false);
-            side = blend(side, up, 170); // a slope of many low steps, not stripes of soil
+            side = blend(side, up, grassy); // a slope of many low steps, not stripes of soil
             if (c->wood && c->cover != 0) {
                 constexpr u32 kSingle = 50; // of 255: how much a cell differs from the others
                 up = blend(up, blend(wood_color(c->wood, true), color_of(c->crown, true), kSingle), c->cover);
@@ -306,6 +310,12 @@ bool FarLand::store(const Gpu& gpu, const Build& b, u64 frame) {
 
 bool FarLand::covered(const Tile& t, IVec3 anchor) const {
     const i32 side = (kStep << t.level) * kCells / kChunk;
+    const f32 half = static_cast<f32>(side * kChunk) / 2;
+    const f32 dx = std::abs(static_cast<f32>(t.x * side * kChunk) + half - m_eye[0]) + half,
+              dz = std::abs(static_cast<f32>(t.z * side * kChunk) + half - m_eye[1]) + half;
+    if (std::hypot(dx, dz) > m_fade_start) {
+        return false;
+    }
     const i32 x0 = t.x * side - (anchor.x / kChunk - kMask / 2),
               z0 = t.z * side - (anchor.z / kChunk - kMask / 2);
     if (x0 < 0 || z0 < 0 || x0 + side > kMask || z0 + side > kMask) {
@@ -365,8 +375,8 @@ void FarLand::find_columns(const WorldMeshes& world, IVec3 anchor) {
 }
 
 bool FarLand::prepare(const Gpu& gpu, u32 slot, const FarSource& source, u32 epoch, f32 distance,
-                      const WorldMeshes& world, const Mat4& vp, Vec3 eye, IVec3 anchor, bool all,
-                      jobs::Pool& pool, u64 frame, u64 completed, Occlusion& occlusion) {
+                      const WorldMeshes& world, const Mat4& vp, Vec3 eye, IVec3 anchor, f32 fade_start,
+                      bool all, jobs::Pool& pool, u64 frame, u64 completed, Occlusion& occlusion) {
     VF_PROFILE_SCOPE("far land");
     const u64 t0 = platform::now_ns();
     for (auto& p : m_pages) {
@@ -380,6 +390,7 @@ bool FarLand::prepare(const Gpu& gpu, u32 slot, const FarSource& source, u32 epo
     }
     m_stats = {};
     m_calls.clear();
+    m_whole = false;
     if (!source.land || distance <= 0) {
         if (!m_tiles.empty() || !m_builds.empty()) {
             clear(frame);
@@ -389,6 +400,7 @@ bool FarLand::prepare(const Gpu& gpu, u32 slot, const FarSource& source, u32 epo
     m_eye[0] = static_cast<f32>(anchor.x) + eye.x;
     m_eye[1] = static_cast<f32>(anchor.z) + eye.z;
     m_pool = &pool;
+    m_fade_start = fade_start;
     for (auto it = m_builds.begin(); it != m_builds.end();) {
         if (all) {
             pool.wait(it->second->handle);
@@ -406,9 +418,10 @@ bool FarLand::prepare(const Gpu& gpu, u32 slot, const FarSource& source, u32 epo
     for (;;) {
         m_wanted.clear();
         m_draw.clear();
+        m_whole = true;
         for (i32 z = tile(m_eye[1] - distance); z <= tile(m_eye[1] + distance); ++z) {
             for (i32 x = tile(m_eye[0] - distance); x <= tile(m_eye[0] + distance); ++x) {
-                (void)visit(kTop, x, z, distance, frame);
+                m_whole = visit(kTop, x, z, distance, frame) && m_whole;
             }
         }
         if (m_wanted.empty() || m_full) {

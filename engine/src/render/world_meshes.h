@@ -50,10 +50,11 @@ struct WorldScene {
     bool mark = false; // a frame around this voxel, and cracks (0..1) in it
     IVec3 mark_at{};
     f32 cracks = 0;
-    FarSource far;        // the land beyond the loaded chunks
-    f32 far_distance = 0; // metres; 0: none, then the fog closes at fog_end
-    f32 plants = 0;       // metres at which plants (kLookPlant) are gone; 0: never
-    f32 leaves = 96;      // metres from which leaves are drawn without holes, like solid cubes
+    FarSource far;              // the land beyond the loaded chunks
+    f32 far_distance = 0;       // metres; 0: none, then the fog closes at fog_end
+    f32 plants = 0;             // metres at which plants (kLookPlant) are gone; 0: never
+    f32 leaves = 96;            // metres from which leaves are drawn without holes, like solid cubes
+    f32 fade_end = 0, fade = 0; // metres aside where the far land takes over, and over how many; 0: at once
     f32 fog_end[2] =
         {}; // metres aside and up: from there on only the sky, over the edge of the world; 0: none
 };

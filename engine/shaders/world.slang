@@ -189,7 +189,7 @@ float4 shade<let kSolid : bool>(VsOut i) {
     const int3 cell = inside + item.origin;
     const float3 dx = ddx(i.local), dy = ddy(i.local);
     const float2 uvx = ddx(i.uv), uvy = ddy(i.uv);
-    if (!kSolid && cell.y >= f.anchor.w) {
+    if (!kSolid && (cell.y >= f.anchor.w || is_far(f, i.local + float3(item.origin) - f.eye.xyz, i.position))) {
         discard;
     }
     const StateLook look = f.states[i.state];
@@ -218,10 +218,7 @@ float4 shade<let kSolid : bool>(VsOut i) {
             color = lerp(color, texel(f, layer, level + 1, uv), frac(lod));
         }
         // Glass and far leaves: some of the pixels, in a fixed pattern on the screen.
-        static const float kDither[16] = { 0.03, 0.53, 0.16, 0.66, 0.78, 0.28, 0.91, 0.41,
-                                           0.22, 0.72, 0.09, 0.59, 0.97, 0.47, 0.84, 0.34 };
-        const uint2 px = uint2(i.position.xy) & 3;
-        if (!kSolid && (model || (look.light >> 24 & 1) != 0) && color.a < kDither[px.y * 4 + px.x]) {
+        if (!kSolid && (model || (look.light >> 24 & 1) != 0) && color.a < dither(i.position)) {
             discard;
         }
     }
@@ -331,7 +328,7 @@ float4 fs_far(FarOut i) : SV_Target {
     const int2 c = int2(floor(i.at.xz - i.normal.xz * 0.5)) - far.corner >> 5;
     if (all(c >= 0) && all(c < 96)) {
         const uint bit = uint(c.x + c.y * 96);
-        if (((far.mask[bit >> 5] >> (bit & 31)) & 1) != 0) {
+        if (((far.mask[bit >> 5] >> (bit & 31)) & 1) != 0 && !is_far(f, i.at - f.eye.xyz, i.position)) {
             discard; // the chunks themselves are there
         }
     }
@@ -339,7 +336,10 @@ float4 fs_far(FarOut i) : SV_Target {
     const float3 sun = float3(1.0, 0.93, 0.8) * 0.85 * saturate(dot(i.normal, f.sun.xyz));
     const float3 away = i.at - f.eye.xyz;
     const float3 d = normalize(away);
-    const float3 lit = i.color * (ambient + sun);
+    // Blocks differ a little from each other; far off they are smaller than a pixel.
+    const uint h = hash(int3(floor(i.at - i.normal * 0.5)) + f.anchor.xyz, 9);
+    const float grain = (float(h & 255) / 255.0 - 0.5) * 0.24 * saturate(1.0 - length(away) / 1024.0);
+    const float3 lit = i.color * (1.0 + grain) * (ambient + sun);
     return float4(lerp(lit, sky(f, normalize(float3(d.x, max(d.y, 0.02), d.z))), haze(f, away)), 1.0);
 }
 

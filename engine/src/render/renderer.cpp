@@ -1105,17 +1105,27 @@ void Renderer::record_scene(Frame& f, Scene& scene, VkImage color, VkImageView c
             weye = at - base;
         }
         const Mat4 winv = inverse(wvp);
+        f32 fade[2] = {};
         if (scene.world.world) {
             m_world.update(m_gpu, scene.world, eye_chunk, offscreen, *m_pool, frame - 1, completed);
             m_occlusion.begin(m_gpu, static_cast<u32>(frame % kFramesInFlight), frame, weye, anchor,
                               !offscreen && !scene.world.cut && !scene.camera.ortho && scale == 1.0f);
-            world_draws = m_world.cull(m_gpu, static_cast<u32>(frame % kFramesInFlight), scene.world, wvp,
-                                       weye, scene.camera.ortho, f_dir, anchor, m_occlusion);
+            WorldScene land = scene.world;
             // Not in a cut, a plan or a world among models.
             const bool open = !scene.world.cut && !scene.camera.ortho && scale == 1.0f;
+            const f32 reach = scene.world.fog_end[0];
+            if (open && scene.world.far.land && scene.world.far_distance > reach && reach > 64.0f &&
+                (offscreen || m_far.whole())) {
+                land.fade_end = reach;
+                land.fade = std::min(reach / 4, 96.0f);
+                fade[0] = land.fade_end, fade[1] = land.fade;
+            }
+            world_draws = m_world.cull(m_gpu, static_cast<u32>(frame % kFramesInFlight), land, wvp, weye,
+                                       scene.camera.ortho, f_dir, anchor, m_occlusion);
             far = m_far.prepare(m_gpu, static_cast<u32>(frame % kFramesInFlight), scene.world.far,
                                 scene.world.epoch, open ? scene.world.far_distance : 0.0f, m_world, wvp, weye,
-                                anchor, offscreen, *m_pool, frame - 1, completed, m_occlusion);
+                                anchor, fade[1] > 0 ? fade[0] - fade[1] : 1e9f, offscreen, *m_pool, frame - 1,
+                                completed, m_occlusion);
             m_occlusion.flush(m_gpu);
             m_entities.prepare(m_gpu, scene.entities, m_world, anchor,
                                static_cast<u32>(frame % kFramesInFlight), offscreen, *m_pool, frame - 1,
@@ -1131,6 +1141,7 @@ void Renderer::record_scene(Frame& f, Scene& scene, VkImage color, VkImageView c
         const f32 sc = std::cos(scene.light.sun_pitch);
         wf.sun[0] = std::sin(scene.light.sun_yaw) * sc, wf.sun[1] = std::sin(scene.light.sun_pitch);
         wf.sun[2] = std::cos(scene.light.sun_yaw) * sc;
+        wf.fog[2] = fade[0], wf.fog[3] = fade[1];
         wf.fog[0] = scene.world.fog_end[0], wf.fog[1] = scene.world.fog_end[1];
         if (far) { // the land goes on: only its own end is hidden
             wf.forward[3] = std::max(wf.forward[3], scene.world.far_distance);

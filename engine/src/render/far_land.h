@@ -52,11 +52,13 @@ class FarLand {
     // Picks what to draw, has what is missing built in the background (`all`: at once) and fills the data of
     // the slot. Positions are relative to `anchor`. False: nothing to draw.
     bool prepare(const Gpu& gpu, u32 slot, const FarSource& source, u32 epoch, f32 distance,
-                 const WorldMeshes& world, const Mat4& view_proj, Vec3 eye, IVec3 anchor, bool all,
-                 jobs::Pool& pool, u64 frame, u64 completed, Occlusion& occlusion);
+                 const WorldMeshes& world, const Mat4& view_proj, Vec3 eye, IVec3 anchor, f32 fade_start,
+                 bool all, jobs::Pool& pool, u64 frame, u64 completed, Occlusion& occlusion);
     // The pipeline and the indices of quads are bound, the constants are pushed.
     void draw(VkCommandBuffer cmd) const;
     VkDeviceAddress data(u32 slot) const { return m_slots[slot].address; }
+    // Land stands everywhere up to the horizon, coarse in places.
+    bool whole() const { return m_whole; }
     const FarStats& stats() const { return m_stats; }
 
   private:
@@ -145,6 +147,8 @@ class FarLand {
     u64 m_mask_revision = ~0ull;
     HostBuffer m_slots[2]; // kFramesInFlight
     bool m_full = false;
+    bool m_whole = false;
+    f32 m_fade_start = 0; // metres aside from which it is seen between the chunks
     FarStats m_stats;
 };
 

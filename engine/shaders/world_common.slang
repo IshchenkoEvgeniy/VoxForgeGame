@@ -31,7 +31,8 @@ public struct WorldFrame { // render/renderer.cpp
     public float4 forward; // w: distance at which haze is strong
     public float4 sun;     // towards it
     public int4 anchor;    // w: voxels at this height and above are cut away (relative)
-    public float4 fog;     // x: metres aside, y: metres up and down at which it hides everything; 0: none
+    public float4 fog;     // x: metres aside, y: metres up and down at which it hides everything; 0: none; z: metres aside where chunks end
+                           // and the far land takes over, w: how wide the change is, 0: at once
     public uint4 options;  // x: AO, y: side of the pictures, z: texels per layer, w: 1 = cut open
     public int4 mark;      // xyz: the marked voxel, relative; w: 1 = there is one
     public float4 cracks;  // x: 0 none .. 1 about to break; y: metres at which plants are gone, 0: never
@@ -46,6 +47,18 @@ public float4 light_of(uint v) { // rgb of lamps, a: sky
 
 public float4 unpack(uint c) {
     return float4(srgb_to_linear(float3(c & 255, (c >> 8) & 255, (c >> 16) & 255) / 255.0), float(c >> 24) / 255.0);
+}
+
+static const float kDither[16] = { 0.03, 0.53, 0.16, 0.66, 0.78, 0.28, 0.91, 0.41,
+                                   0.22, 0.72, 0.09, 0.59, 0.97, 0.47, 0.84, 0.34 };
+// A fixed pattern on the screen, 0..1.
+public float dither(float4 position) {
+    const uint2 px = uint2(position.xy) & 3;
+    return kDither[px.y * 4 + px.x];
+}
+// Of a pixel in the strip where chunks change into the far land: does it belong to the far land?
+public bool is_far(WorldFrame* f, float3 away, float4 position) {
+    return f.fog.w > 0 && (length(away.xz) - f.fog.z + f.fog.w) / f.fog.w > dither(position);
 }
 
 // How much of the sky covers something at `away` from the eye: a light haze everywhere, and the fog that
