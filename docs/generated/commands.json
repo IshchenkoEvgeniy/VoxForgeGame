@@ -8359,6 +8359,55 @@
     },
     {
       "cost": "cheap",
+      "doc": "The time of day (resource core:day): on: the clock goes; hour 0..24, day, length of a day in seconds, daylight 0 (night) .. 1, sun_height in degrees (below 0: under the horizon).",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "query",
+      "name": "world.time",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Sets the time of day; what is left out stays. A world begins with on = false: the clock stands and the light does not depend on it. The time is saved with the world.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "command",
+      "name": "world.time.set",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "day": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "hour": {
+            "maximum": 24,
+            "minimum": 0,
+            "type": "number"
+          },
+          "length": {
+            "description": "seconds in a day",
+            "minimum": 1,
+            "type": "number"
+          },
+          "on": {
+            "description": "the clock goes",
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
       "doc": "Uses a block the way a hand would: opens or closes a door (both halves), a gate, a hatch. What it switches is 'interact' of the type in voxels/*.toml. Returns the new state.",
       "flags": [
         "ai_exposed",

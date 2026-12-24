@@ -53,7 +53,7 @@ run_ticks = 30
 [[step]]
 cmd = "world.save"
 args = { path = "target/scenario-files/world_save_entities", overwrite = true }
-expect = { entities = 45, left_out = 1, resources = 0 }
+expect = { entities = 45, left_out = 1, resources = 1 }
 
 [[step]]
 cmd = "entity.destroy"

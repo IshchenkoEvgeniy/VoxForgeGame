@@ -210,6 +210,13 @@ int main(void) {
     F(VfSimTime, paused);
     F(VfSimTime, tick_rate);
 
+    S(VfDay);
+    F(VfDay, hour);
+    F(VfDay, day);
+    F(VfDay, on);
+    F(VfDay, length);
+    F(VfDay, daylight);
+
     S(VfTransform);
     F(VfTransform, pos);
     F(VfTransform, rot);

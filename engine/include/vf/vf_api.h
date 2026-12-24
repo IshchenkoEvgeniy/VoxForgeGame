@@ -20,7 +20,7 @@
 #include <stdint.h>
 
 #define VF_ABI_MAJOR 0u
-#define VF_ABI_MINOR 15u
+#define VF_ABI_MINOR 16u
 
 #if defined(_WIN32)
 #define VF_DLL_EXPORT __declspec(dllexport)
@@ -341,6 +341,17 @@ typedef struct VfSimTime {
     uint32_t paused;    /* 0/1                                                      */
     uint32_t tick_rate; /* ticks per second at speed 1                              */
 } VfSimTime;
+
+/* v0.16: the time of day (docs/architecture/03). The engine moves it; games read it like core:time and set it
+ * with the command world.time.set. Part of the world: saved. */
+#define VF_RESOURCE_DAY "core:day"
+typedef struct VfDay {
+    double hour;    /* 0..24                                                    */
+    uint32_t day;   /* grows at midnight                                        */
+    uint32_t on;    /* 0: the clock stands, the light does not depend on it     */
+    float length;   /* seconds in a day                                         */
+    float daylight; /* 0 at night .. 1 by day; 1 while off                      */
+} VfDay;
 
 /* ===================================================================================== */
 /* Engine-defined components of entities in the world (v0.7)                             */

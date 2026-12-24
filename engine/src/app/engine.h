@@ -3,6 +3,7 @@
 #include "app/args.h"
 #include "app/boxes.h"
 #include "app/content_tables.h"
+#include "app/day.h"
 #include "app/entities.h"
 #include "app/events.h"
 #include "app/game_module.h"
@@ -106,7 +107,7 @@ struct VfEngine {
 
     bool paused = false;
     float speed = 1.0f; // real-time multiplier (ignored with --fast)
-    VfResourceId time_resource = 0;
+    VfResourceId time_resource = 0, day_resource = 0;
 
     // Commands submitted by game code; applied at the start of the next tick (bounded queue).
     std::deque<vf::PendingCommand> pending_commands;

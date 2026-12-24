@@ -97,7 +97,7 @@ pub struct VfIBox {
 // ===================================================================================== constants
 
 pub const VF_ABI_MAJOR: u32 = 0;
-pub const VF_ABI_MINOR: u32 = 15;
+pub const VF_ABI_MINOR: u32 = 16;
 
 pub const VF_OK: VfResult = 0;
 pub const VF_ERR_UNKNOWN: VfResult = 1;
@@ -214,6 +214,23 @@ pub struct VfSimTime {
     pub speed: f32,
     pub paused: u32,
     pub tick_rate: u32,
+}
+
+pub const VF_RESOURCE_DAY: &str = "core:day";
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct VfDay {
+    /// 0..24.
+    pub hour: f64,
+    /// Grows at midnight.
+    pub day: u32,
+    /// 0: the clock stands, the light does not depend on it.
+    pub on: u32,
+    /// Seconds in a day.
+    pub length: f32,
+    /// 0 at night .. 1 by day; 1 while off.
+    pub daylight: f32,
 }
 
 // ===================================================================================== entities in the world
@@ -1025,6 +1042,7 @@ pub mod layout {
             }
         );
         s!(o, VfSimTime { tick, dt, speed, paused, tick_rate });
+        s!(o, VfDay { hour, day, on, length, daylight });
         s!(o, VfTransform { pos, rot, scale });
         s!(o, VfVelocity { linear, turn });
         s!(o, VfModelRef { model });

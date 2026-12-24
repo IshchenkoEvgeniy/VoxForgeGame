@@ -11,7 +11,7 @@ namespace vf {
 namespace {
 
 bool is_saved(const ResourceEntry& r) { // the same ones that world.hash sees
-    return !r.type.name.starts_with("core:") && !(r.type.flags & VF_TYPE_FLAG_NO_SAVE);
+    return !(r.type.flags & VF_TYPE_FLAG_NO_SAVE);
 }
 
 } // namespace
@@ -116,6 +116,9 @@ StateCounts apply_state(VfEngine& e, entity::WorldState&& state, bool same_world
         entity::SleepStore::resolve(e.world, id, refs);
     }
 
+    if (VfDay* day = day_of(e)) { // a save from before ADR-081 has none
+        *day = default_day();
+    }
     for (const entity::StoredEntity::Value& v : state.resources.values) {
         const reflect::TypeInfo& was = *state.types[v.type];
         ResourceEntry* res = e.resources.find(was.name);

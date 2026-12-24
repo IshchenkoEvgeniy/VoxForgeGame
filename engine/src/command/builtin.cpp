@@ -549,7 +549,8 @@ VfResult resource_set(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* 
     if (!r)
         return error->starts_with("missing") ? VF_ERR_INVALID_ARG : VF_ERR_NOT_FOUND;
     if (r->type.name.starts_with("core:")) {
-        *error = std::format("'{}' is owned by the engine and read-only", r->type.name);
+        *error = std::format("'{}' is owned by the engine and read-only{}", r->type.name,
+                             r->type.name == VF_RESOURCE_DAY ? " (see world.time.set)" : "");
         return VF_ERR_INVALID_ARG;
     }
     yyjson_val* value = param(p, "value");
@@ -642,6 +643,7 @@ void register_builtin_commands(VfEngine& e) {
     register_physics_commands(e);
     register_audio_commands(e);
     register_nav_commands(e);
+    register_day_commands(e);
     register_fluid_commands(e);
     register_particle_commands(e);
     register_input_commands(e);

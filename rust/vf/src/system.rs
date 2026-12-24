@@ -48,6 +48,13 @@ impl Resource for SimTime {
     const NAME: &'static str = sys::VF_RESOURCE_SIM_TIME;
 }
 
+/// The time of day, moved by the engine and saved with the world (ADR-081). Read-only for games: set it with
+/// the command `world.time.set`, e.g. `ctx.submit_json("world.time.set", r#"{"hour": 7, "on": true}"#)`.
+pub type Day = sys::VfDay;
+impl Resource for Day {
+    const NAME: &'static str = sys::VF_RESOURCE_DAY;
+}
+
 /// Context of one system (or command) invocation. Valid only during the call.
 pub struct SysCtx<'a> {
     raw: *mut sys::VfSystemCtx,

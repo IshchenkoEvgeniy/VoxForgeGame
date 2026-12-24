@@ -253,9 +253,9 @@ VfResult world_hash(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* er
         return VF_ERR_INVALID_ARG;
     const ecs::EntityNames names = entity_names(e); // numbers: the same after world.load
     u64 h = e.world.hash(&names);
-    // Game resources are world state too; engine-owned core:* resources (time, speed) are not.
+    // Resources are world state too, except those marked so (core:time).
     for (const ResourceEntry* r : e.resources.all()) {
-        if (r->type.name.starts_with("core:") || (r->type.flags & VF_TYPE_FLAG_NO_SAVE)) {
+        if (r->type.flags & VF_TYPE_FLAG_NO_SAVE) {
             continue;
         }
         h = ecs::hash_bytes(r->type.name.data(), r->type.name.size(), h);

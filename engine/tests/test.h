@@ -44,6 +44,7 @@ void run_plan_tests(vf::test::Runner& t);
 void run_launcher_tests(vf::test::Runner& t);
 void run_entity_tests(vf::test::Runner& t);
 void run_nav_tests(vf::test::Runner& t);
+void run_day_tests(vf::test::Runner& t);
 void run_fluid_tests(vf::test::Runner& t);
 void run_particle_tests(vf::test::Runner& t);
 void run_audio_tests(vf::test::Runner& t);

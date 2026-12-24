@@ -101,6 +101,7 @@ void register_engine_resources(VfEngine& e) {
     desc.struct_size = sizeof(VfTypeDesc);
     desc.name = VF_LIT(VF_RESOURCE_SIM_TIME);
     desc.version = 1;
+    desc.flags = VF_TYPE_FLAG_NO_SAVE;
     desc.size = sizeof(VfSimTime);
     desc.align = alignof(VfSimTime);
     desc.fields = kTimeFields;
@@ -109,6 +110,7 @@ void register_engine_resources(VfEngine& e) {
     std::string error;
     VF_VERIFY(e.resources.add(desc, nullptr, &e.time_resource, &error) == VF_OK,
               "core:time registration failed");
+    register_day(e);
 }
 
 } // namespace
@@ -535,6 +537,7 @@ void run_tick(VfEngine& e) {
     ++e.ticks_run;
     log::set_tick(e.tick);
     update_time_resource(e);
+    run_day(e);
     e.events.begin_tick(e.tick); // events live two ticks
     e.tick_open = true;
     apply_pending_commands(e);

@@ -58,7 +58,7 @@ pub use particles::{Burst, Particles};
 pub use query::{Iter, OptRead, OptWrite, Query, Read, Write};
 pub use schema::{DVec3, IBox, IVec3, Schema, StringId, Vec3};
 pub use sound::{Emitter, Sound};
-pub use system::{Phase, Resource, SimTime, SysCtx, SystemFn};
+pub use system::{Day, Phase, Resource, SimTime, SysCtx, SystemFn};
 pub use vf_macros::Schema;
 pub use vf_sys as sys;
 pub use voxel::{ChannelStorage, VoxelChange, VoxelChannel, VoxelEdit};

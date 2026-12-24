@@ -1,0 +1,69 @@
+description = "the time of day stands until it is switched on, goes over midnight and comes back from a save"
+
+[setup]
+game = "none"
+args = ["--content", "examples/content/nature"]
+
+[[step]]
+run_ticks = 30
+
+[[step]]
+cmd = "world.time"
+expect = { on = false, hour = 12, day = 1, daylight = 1 }
+
+[[step]]
+cmd = "world.time.set"
+args = { hour = 25 }
+expect_error = "hour"
+
+[[step]]
+cmd = "resource.set"
+args = { name = "core:day", value = { hour = 3 } }
+expect_error = "world.time.set"
+
+# A day of 24 seconds: an hour a second.
+[[step]]
+cmd = "world.time.set"
+args = { hour = 23, length = 24, on = true }
+expect = { daylight = 0, sun_height_max = -40 }
+
+[[step]]
+run_ticks = 60
+
+[[step]]
+cmd = "world.time"
+expect = { day = 2, hour_min = 0.99, hour_max = 1.01 }
+
+[[step]]
+run_ticks = 330
+
+[[step]]
+cmd = "world.time"
+expect = { day = 2, hour_min = 11.99, hour_max = 12.01, daylight = 1, sun_height_min = 60 }
+
+[[step]]
+cmd = "world.save"
+args = { path = "target/scenario-files/day_time", overwrite = true }
+
+[[step]]
+cmd = "world.hash"
+save = { saved = "/saved" }
+
+[[step]]
+run_ticks = 300
+
+[[step]]
+cmd = "world.time"
+expect = { day = 2, hour_min = 21.99, hour_max = 22.01, daylight = 0 }
+
+[[step]]
+cmd = "world.load"
+args = { path = "target/scenario-files/day_time" }
+
+[[step]]
+cmd = "world.time"
+expect = { on = true, day = 2, hour_min = 11.99, hour_max = 12.01 }
+
+[[step]]
+cmd = "world.hash"
+expect = { saved = "$saved" }
