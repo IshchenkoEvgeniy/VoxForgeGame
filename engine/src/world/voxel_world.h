@@ -78,6 +78,11 @@ class Chunk {
     bool modified() const { return m_modified.load(std::memory_order_relaxed); }
     void set_modified() { m_modified.store(true, std::memory_order_relaxed); }
 
+    // The tick up to which the chunk has lived (sim/life.h); 0: unknown. Saved with it, but alone no
+    // reason to save it: the beats since then give the same again.
+    u64 lived() const { return m_lived; }
+    void set_lived(u64 tick) { m_lived = tick; }
+
   private:
     ChannelData& for_write(const ChannelRegistry& channels, ChannelId ch);
     void drop_if_default(ChannelId ch);
@@ -88,6 +93,7 @@ class Chunk {
     }
 
     IVec3 m_coord;
+    u64 m_lived = 0;
     std::vector<std::shared_ptr<ChannelData>> m_channels;
     std::atomic<bool> m_modified{false};
     std::atomic<bool> m_unsaved{false}; // atomic: channels of one chunk are edited in parallel
@@ -181,6 +187,8 @@ class VoxelWorld {
     // For what lives in chunks: chunks that became loaded since the last call, by key. Returns true if
     // there were too many to remember: look at everything. Main thread.
     bool take_arrivals(std::vector<u64>* out);
+    // The same for chunks that are not loaded any more (parked or thrown away).
+    bool take_departures(std::vector<u64>* out);
 
     usize memory_bytes() const;
     // Contents of the saved (not derived) channels, loaded and parked. Independent of storage and edit
@@ -208,6 +216,9 @@ class VoxelWorld {
     std::unordered_map<u64, ChunkChange> m_changed; // bounded by kMaxTracked
     std::vector<u64> m_arrivals;                    // bounded by kMaxArrivals
     bool m_all_arrived = false;
+    std::vector<u64> m_departures; // bounded like m_arrivals
+    bool m_all_departed = false;
+    void depart(u64 key);
     std::unordered_map<u64, u32> m_by_key; // never iterated for results: see sorted_chunks
 };
 

@@ -8050,6 +8050,51 @@
     },
     {
       "cost": "cheap",
+      "doc": "The blocks in the box live through that many seconds at once (rules 'changes' of the types): plants grow, leaves without a log fall. What needs changing neighbours, spreading and fire, does not happen.",
+      "flags": [
+        "ai_exposed",
+        "dev_only",
+        "cheat"
+      ],
+      "kind": "command",
+      "name": "world.grow",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "box": {
+            "description": "[[min], [max]], max exclusive",
+            "type": "array"
+          },
+          "seconds": {
+            "description": "up to 86400",
+            "type": "number"
+          }
+        },
+        "required": [
+          "box",
+          "seconds"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Living blocks: chunks that have some, their beats (one every 32 ticks) and changes so far, structures grown and those that had no room.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "query",
+      "name": "world.growth",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
       "doc": "Deterministic hash of the world state (saved components of all entities, game resources and saved voxel channels, generated chunks included). `saved` covers what world.save keeps: without generated chunks, equal after world.load. Equal seeds and command journals must give equal hashes.",
       "flags": [
         "ai_exposed"

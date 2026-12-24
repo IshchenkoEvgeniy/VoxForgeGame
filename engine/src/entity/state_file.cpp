@@ -171,6 +171,7 @@ std::string encode_state(const WorldState& state, const world::VoxelRegistry& re
     body.put(state.next_number);
     const auto put_entity = [&](const StoredEntity& e) {
         body.put(e.number);
+        body.put(e.since);
         body.put(static_cast<u32>(e.values.size()));
         for (const StoredEntity::Value& v : e.values) {
             body.put(v.type);
@@ -211,8 +212,9 @@ bool decode_state(std::string_view data, const world::VoxelRegistry& registry, W
         *error = "not a state file";
         return false;
     }
-    if (const u32 version = head.get<u32>(); version != kStateVersion) {
-        *error = std::format("state format {} (this engine reads {})", version, kStateVersion);
+    const u32 version = head.get<u32>();
+    if (version < 1 || version > kStateVersion) {
+        *error = std::format("state format {} (this engine reads 1..{})", version, kStateVersion);
         return false;
     }
     std::string body;
@@ -241,6 +243,7 @@ bool decode_state(std::string_view data, const world::VoxelRegistry& registry, W
     s.next_number = r.get<u64>();
     const auto get_entity = [&](StoredEntity* e) {
         e->number = r.get<u64>();
+        e->since = version >= 2 ? r.get<u64>() : 0;
         for (u32 left = r.get<u32>(); left > 0; --left) {
             const u32 type = r.get<u32>();
             if (!r.ok() || type >= s.types.size()) {

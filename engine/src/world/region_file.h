@@ -18,7 +18,8 @@
 //
 //   u32 magic "VFRG", u32 version, i32 x, y, z, u32 table size
 //   table (zstd): state names; channels (name, bits); u32 size of each of the 512 chunks
-//                 (0 = absent, 1 = present with defaults only)
+//                 (0 = absent, 1 = present with defaults only); since version 2 u64 per chunk: the tick up
+//                 to which it has lived (Chunk::lived)
 //   chunks: only channels that differ from their default; a missing one reads as the default of
 //           today. In local order (X fastest, then Z, then Y)
 namespace vf::world {
@@ -26,7 +27,7 @@ namespace vf::world {
 constexpr i32 kRegionShift = 3;
 constexpr i32 kRegionSize = 1 << kRegionShift;
 constexpr u32 kRegionChunks = 1u << (3 * kRegionShift);
-constexpr u32 kRegionVersion = 1;
+constexpr u32 kRegionVersion = 2; // 1 is read, too
 
 constexpr IVec3 region_of(IVec3 chunk) {
     return {chunk.x >> kRegionShift, chunk.y >> kRegionShift, chunk.z >> kRegionShift};
@@ -36,6 +37,7 @@ constexpr IVec3 region_of(IVec3 chunk) {
 // copies a channel before it writes to it (copy on write).
 struct ChunkSnapshot {
     IVec3 coord;
+    u64 lived = 0;
     std::vector<std::pair<ChannelId, std::shared_ptr<const ChannelData>>> channels; // saved ones only
 };
 

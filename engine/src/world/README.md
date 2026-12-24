@@ -16,6 +16,7 @@ L2. Зависит от `core/`, `platform/` (чтение паков), `jobs/` 
 - `channel.h`: `ChannelRegistry`, `ChannelData` — значения одного канала в одном чанке.
 - `voxel_world.h`: `VoxelWorld` — создание и удаление чанков, `ChunkHandle`, `get`, `set`,
   `read_box`, `fill_box`, `for_loaded`, `hash`, `park_chunk` (отложить изменённый чанк); `raycast` — DDA через чанки;
+  `take_arrivals`, `take_departures` — чанки, что появились и ушли; `Chunk::lived` — тик, до которого чанк прожил (`sim/life.h`);
   `take_changes` — изменённые чанки и соседи, до которых дотягиваются сетка и свет (для рендера, список ограничен).
 - `cells.h`: `Cells` — состояния и формы блоков вокруг тела или пути, помнит последний чанк (физика, путь, частицы).
 - `light.h`: `compute_light` — свет чанка (небо и RGB) заливкой по 27 чанкам вокруг, чистая функция.

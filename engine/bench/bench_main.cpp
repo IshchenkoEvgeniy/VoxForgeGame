@@ -1207,6 +1207,35 @@ std::vector<Case> cases() {
              vf::run_fluids(b.e);
          },
          600, 60},
+        {"life.step", "a tick of 256 chunks with 1024 plants each (8 of them have a beat), all threads", 2.0,
+         [](Bench& b) {
+             bench_bodies(b, 0);
+             const std::string packs[] = {"engine/tests/content/life"};
+             b.e.voxels.world.clear();
+             (void)vf::load_voxel_content(b.e, packs);
+             vf::world::VoxelState dirt = 0, wheat = 0;
+             std::string error;
+             (void)b.e.voxels.registry.find_state("life:dirt", &dirt, &error);
+             (void)b.e.voxels.registry.find_state("life:wheat", &wheat, &error);
+             for (int i = 0; i < 256; ++i) {
+                 b.e.voxels.world.create_chunk({i % 16, 0, i / 16});
+             }
+             b.quads = wheat;
+             vf::world::EditBuffer edits;
+             edits.fill({{{0, 0, 0}, {511, 0, 511}}, vf::world::kBlocks, dirt});
+             edits.fill({{{0, 1, 0}, {511, 1, 511}}, vf::world::kBlocks, wheat});
+             const vf::world::EditBuffer* list[] = {&edits};
+             (void)vf::apply_voxel_edits(b.e, list);
+             b.e.voxels.living.life.look_at_all(b.e.voxels.world, b.e.tick);
+         },
+         [](Bench& b, u64 runs) {
+             return b.e.voxels.living.life.beats() >= runs * 6 && b.e.voxels.living.life.changed() > 1000;
+         },
+         [](Bench& b) {
+             ++b.e.tick;
+             vf::run_life(b.e);
+         },
+         500, 50},
         {"nav.search_60m", "one way of 60 m over rough ground with 1500 blocks on it", 5.0,
          [](Bench& b) { bench_bodies(b, 0); }, [](Bench& b, u64 runs) { return b.quads >= runs * 50; },
          [](Bench& b) {

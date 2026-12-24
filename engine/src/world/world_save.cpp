@@ -229,7 +229,7 @@ WorldSnapshot take_snapshot(VoxelWorld& world, bool all) {
     });
     std::sort(order.begin(), order.end());
     for (const auto& [key, c] : order) {
-        ChunkSnapshot cs{c->coord(), {}};
+        ChunkSnapshot cs{c->coord(), c->lived(), {}};
         for (ChannelId ch = 0; ch < channels.count(); ++ch) {
             if (auto data = channels[ch].derived ? nullptr : c->share(ch)) {
                 cs.channels.emplace_back(ch, std::move(data));

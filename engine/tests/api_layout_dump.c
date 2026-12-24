@@ -277,6 +277,13 @@ int main(void) {
     F(VfEmitter, sound);
     F(VfEmitter, volume);
     F(VfEmitter, pitch);
+    S(VfChunkEvent);
+    F(VfChunkEvent, chunk);
+    F(VfChunkEvent, fresh);
+    F(VfChunkEvent, slept);
+    S(VfWoke);
+    F(VfWoke, who);
+    F(VfWoke, slept);
     S(VfBurst);
     F(VfBurst, pos);
     F(VfBurst, at);

@@ -1,12 +1,14 @@
 # sim
 
-Правила мира, которые идут сами (глава 06). Пока одно: жидкости (`fluids.h`, ADR-079). К тику их подключает `app/voxels.cpp`
-(`run_fluids`, перед фазой WorldUpdate).
+Правила мира, которые идут сами (глава 06). Жидкости (`fluids.h`, ADR-079) и живые блоки (`life.h`, ADR-088). К тику их подключают
+`app/voxels.cpp` (`run_fluids`) и `app/life.cpp` (`run_life`), перед фазой WorldUpdate.
 
 ## Инварианты
 1. `step` читает мир и пишет только в `EditBuffer`: каждая клетка видит мир до шага, итог не зависит от порядка и потоков.
 2. Работа — только у изменений: `wake` по журналу правок. Когда всё стоит, `pending() == waiting()`.
 3. За шаг не больше `kCellsPerTick`, в очереди не больше `kMaxPending`.
 4. Незагруженный сосед — не воздух и не стена: клетка ждёт его чанк.
+5. `Life`: случай — хэш (seed, место, номер шага), никогда не счётчик. Поэтому пропущенные шаги дают то же, что и прожитые.
+6. `Life::step` за тик берёт не больше `kChunksPerTick` чанков, остальные досчитают на следующем шаге. `without` проверяется только после правки рядом.
 
-Горячий путь: `fluids.flood`. Тесты: `engine/tests/fluid_tests.cpp`, `scenarios/engine/water`.
+Горячие пути: `fluids.flood`, `life.step`. Тесты: `engine/tests/fluid_tests.cpp`, `life_tests.cpp`, `scenarios/engine/water`, `living_world`.

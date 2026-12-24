@@ -111,7 +111,8 @@ void SleepStore::resolve(ecs::World& world, VfEntity e, const References& refs) 
     }
 }
 
-void SleepStore::put(const ecs::World& world, VfEntity e, u64 number, IVec3 chunk, const References& refs) {
+void SleepStore::put(const ecs::World& world, VfEntity e, u64 number, IVec3 chunk, const References& refs,
+                     u64 tick) {
     const u64 key = voxel::brick_key(chunk);
     StoredChunk& all = m_chunks[key];
     if (!all || all.use_count() > 1) { // a save still reads it
@@ -120,17 +121,17 @@ void SleepStore::put(const ecs::World& world, VfEntity e, u64 number, IVec3 chun
     }
     const auto at = std::upper_bound(all->begin(), all->end(), number,
                                      [](u64 n, const StoredEntity& other) { return n < other.number; });
-    all->insert(at, pack(world, e, number, refs));
+    all->insert(at, pack(world, e, number, refs))->since = tick;
     m_chunk_of[number] = key;
 }
 
-void SleepStore::wake(ecs::World& world, u64 chunk_key, std::vector<std::pair<u64, VfEntity>>* woken) {
+void SleepStore::wake(ecs::World& world, u64 chunk_key, std::vector<Woken>* woken) {
     auto node = m_chunks.extract(chunk_key);
     if (node.empty()) {
         return;
     }
     for (const StoredEntity& s : *node.mapped()) {
-        woken->emplace_back(s.number, spawn(world, s, m_types));
+        woken->push_back({s.number, spawn(world, s, m_types), s.since});
         m_chunk_of.erase(s.number);
     }
     if (m_chunks.empty()) {

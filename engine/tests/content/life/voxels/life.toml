@@ -1,0 +1,77 @@
+# Living blocks for tests (docs/architecture/06-world-systems.md, "Живые блоки").
+[stone]
+hardness = 4.0
+
+[dirt]
+tags = ["soil"]
+ascii = ":"
+
+[grass]
+tags = ["soil"]
+ascii = '"'
+changes = [
+  { every = 20, spread = "life:dirt", covered = false },
+  { every = 5, to = "life:dirt", covered = true },
+]
+
+[water]
+flow = { reach = 3, every = 5 }
+ascii = "~"
+
+[wheat]
+solid = false
+opaque = false
+full_cube = false
+hardness = 0.1
+ascii = "w"
+properties = { age = [0, 1, 2, 3] }
+default = { age = 0 }
+changes = [{ every = 60, next = "age", on = "soil", light = 9 }]
+
+[sprout] # grows only by the water
+solid = false
+opaque = false
+full_cube = false
+hardness = 0.1
+properties = { age = [0, 1] }
+default = { age = 0 }
+changes = [{ every = 10, next = "age", near = "life:water", within = 2 }]
+
+[sapling]
+solid = false
+opaque = false
+full_cube = false
+hardness = 0.1
+ascii = "i"
+changes = [{ every = 30, structure = "life:tree", on = "soil" }]
+
+[log]
+tags = ["log"]
+hardness = 2.0
+flammable = 30
+ascii = "O"
+
+[leaves]
+opaque = false
+hardness = 0.2
+flammable = 60
+ascii = "*"
+changes = [{ every = 4, without = "log", within = 4 }]
+
+[lamp]
+light = [15, 12, 8]
+
+[fire]
+solid = false
+opaque = false
+full_cube = false
+hardness = 0.0
+light = [14, 9, 3]
+ascii = "^"
+changes = [{ every = 2, burn = true }]
+
+[lava]
+flow = { reach = 1, every = 20 }
+light = [15, 8, 2]
+ascii = "&"
+changes = [{ every = 3, ignite = "life:fire" }]

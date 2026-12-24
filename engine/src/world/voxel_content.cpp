@@ -54,6 +54,8 @@ struct RawType {
     std::optional<std::vector<VoxelRule>> rules;
     std::optional<std::vector<VoxelProperty>> properties;
     std::optional<VoxelFlow> flow;
+    std::optional<std::vector<VoxelChangeRule>> changes;
+    std::optional<u8> flammable;
     std::map<std::string, std::string, std::less<>> defaults;
     enum class Mark : u8 { New, Active, Done } mark = Mark::New;
 };
@@ -212,6 +214,8 @@ class Loader {
             level.values.emplace_back("falling");
             t.properties = {std::move(level)};
         }
+        t.changes = raw.changes.value_or(std::vector<VoxelChangeRule>{});
+        t.flammable = raw.flammable.value_or(u8{0});
         if (raw.textures) {
             std::copy(raw.textures->begin(), raw.textures->end(), t.look.textures);
         }
@@ -388,6 +392,15 @@ class Loader {
                 parse_rules(node, &t);
             } else if (key == "flow") {
                 parse_flow(node, &t);
+            } else if (key == "changes") {
+                parse_changes(node, &t);
+            } else if (key == "flammable") {
+                const auto v = node.value_exact<i64>();
+                if (!v || *v < 0 || *v > 100) {
+                    fail(node, "'flammable' expects a percentage 0..100");
+                } else {
+                    t.flammable = static_cast<u8>(*v);
+                }
             } else if (key == "properties") {
                 parse_properties(node, &t);
             } else if (key == "default") {
@@ -408,7 +421,8 @@ class Loader {
                 fail(node, std::format("unknown key '{}' (allowed: inherits, abstract, solid, opaque, "
                                        "full_cube, fluid, climbable, hardness, light, light_filter, ascii, "
                                        "properties, default, color, textures, texture_rotates, texture_axis, "
-                                       "tags, tag_sides, tall, interact, rules, flow)",
+                                       "tags, tag_sides, tall, interact, rules, flow, changes, "
+                                       "flammable)",
                                        key));
             }
         }
@@ -453,6 +467,100 @@ class Loader {
             }
         }
         t->flow = flow;
+    }
+
+    // "a" or ["a", "b"]
+    void names(const toml::node& node, std::string_view key, std::vector<std::string>* out) {
+        if (const auto s = node.value_exact<std::string>()) {
+            out->push_back(*s);
+        } else {
+            strings(node, key, out);
+        }
+    }
+
+    // changes = [{ every = 60, next = "age", light = 9, on = "soil" }]
+    void parse_changes(const toml::node& node, RawType* t) {
+        const toml::array* a = node.as_array();
+        t->changes.emplace();
+        if (!a || a->empty() || a->size() > 16) {
+            fail(node, "'changes' expects 1..16 tables: [{ every = 60, next = \"age\", light = 9 }]");
+            return;
+        }
+        for (const toml::node& item : *a) {
+            const toml::table* table = item.as_table();
+            if (!table || !table->contains("every")) {
+                fail(item, "'changes': every entry is a table with 'every', the seconds it takes on average");
+                continue;
+            }
+            VoxelChangeRule c;
+            c.where = std::format("{}:{}", m_path, item.source().begin.line);
+            u32 actions = 0;
+            for (const auto& [k, v] : *table) {
+                const auto number = v.value<f64>();
+                const auto whole = v.value_exact<i64>();
+                const auto text = v.value_exact<std::string>();
+                const bool small = whole && *whole >= 0 && *whole <= 15;
+                if (k == "every" && number && *number >= 0.1 && *number <= 1e6) {
+                    c.every = static_cast<f32>(*number);
+                } else if (k == "next" && text) {
+                    c.next = *text;
+                    ++actions;
+                } else if (k == "to" && text) {
+                    c.to = *text;
+                    ++actions;
+                } else if (k == "structure" && text) {
+                    c.structure = *text;
+                    ++actions;
+                } else if (k == "ignite" && text) {
+                    c.ignite = *text;
+                    ++actions;
+                } else if (k == "burn" && v.is_boolean() && v.value_or(false)) {
+                    c.burn = true;
+                    ++actions;
+                } else if (k == "spread") {
+                    names(v, k.str(), &c.spread);
+                    ++actions;
+                } else if (k == "on") {
+                    names(v, k.str(), &c.on);
+                } else if (k == "near") {
+                    names(v, k.str(), &c.near);
+                } else if (k == "far") {
+                    names(v, k.str(), &c.far);
+                } else if (k == "without") {
+                    names(v, k.str(), &c.without);
+                } else if (k == "within" && whole && *whole >= 1 && *whole <= 8) {
+                    c.within = static_cast<i32>(*whole);
+                } else if (k == "light" && small) {
+                    c.light = static_cast<i32>(*whole);
+                } else if (k == "dark" && small) {
+                    c.dark = static_cast<i32>(*whole);
+                } else if (k == "covered" && v.is_boolean()) {
+                    c.covered = v.value_or(false) ? 1 : 0;
+                } else if (k == "when" && v.is_table()) {
+                    for (const auto& [name, vn] : *v.as_table()) {
+                        std::string value;
+                        if (!value_text(vn, &value)) {
+                            fail(vn, std::format("'when': bad value of '{}'", name.str()));
+                        }
+                        c.when.emplace_back(std::string(name.str()), std::move(value));
+                    }
+                } else {
+                    fail(v, std::format(
+                                "bad key '{}' of 'changes' (every 0.1..1000000 seconds; one of next, to, "
+                                "structure, spread, ignite, burn = true; conditions when, on, near, far, "
+                                "within 1..8, without, light 0..15, dark 0..15, covered)",
+                                k.str()));
+                }
+            }
+            if (actions > 1 || (actions == 0 && c.without.empty())) {
+                fail(item, "'changes': exactly one of next, to, structure, spread, ignite, burn");
+            } else if (!c.without.empty() &&
+                       ((actions == 1 && c.to.empty()) || !c.on.empty() || !c.near.empty() ||
+                        !c.far.empty() || c.light >= 0 || c.dark >= 0 || c.covered >= 0)) {
+                fail(item, "'changes': 'without' goes only with every, within, when and to");
+            }
+            t->changes->push_back(std::move(c));
+        }
     }
 
     // rules = [{ type = "connect_sides", tags = ["fence"], full_face = true }]
@@ -642,6 +750,8 @@ class Loader {
         inherit(child.interact, parent.interact);
         inherit(child.rules, parent.rules);
         inherit(child.flow, parent.flow);
+        inherit(child.changes, parent.changes);
+        inherit(child.flammable, parent.flammable);
         if (!child.properties) { // own properties replace the parent's together with its defaults
             child.properties = parent.properties;
             child.defaults.insert(parent.defaults.begin(), parent.defaults.end());

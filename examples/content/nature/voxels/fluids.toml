@@ -8,6 +8,7 @@ color = "#2f6fb5"
 
 [lava]
 flow = { reach = 3, every = 20 }
+changes = [{ every = 20, ignite = "nature:fire" }] # beside something flammable
 opaque = true
 light = [15, 8, 2]
 hardness = 100

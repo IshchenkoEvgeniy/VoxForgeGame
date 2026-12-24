@@ -18,11 +18,12 @@ class VoxelRegistry;
 //
 //   u32 magic "VFST", u32 version; the rest is one zstd frame with a checksum:
 //   texts; types (name, fields: name, type, array length); u64 next number;
-//   resources and awake entities (number, values), sleepers by chunk (key, entities)
+//   resources and awake entities (number, values), sleepers by chunk (key, entities); since version 2 every
+//   entity has u64 since (StoredEntity) after its number
 //   Values are packed field by field, without padding.
 namespace vf::entity {
 
-constexpr u32 kStateVersion = 1;
+constexpr u32 kStateVersion = 2; // 1 is read, too
 
 struct WorldState {
     StoredTypes types;

@@ -1,0 +1,4 @@
+[field]
+rock = "life:stone"
+height = { base = 2, amplitude = 0, scale = 64, octaves = 1 }
+surface = [{ state = "life:dirt", depth = 2 }]

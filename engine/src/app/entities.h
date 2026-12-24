@@ -52,7 +52,7 @@ struct EntityRuntime {
     // Reused between ticks.
     std::vector<u64> arrivals;
     std::vector<VfEntity> list;
-    std::vector<std::pair<u64, VfEntity>> woken;
+    std::vector<entity::SleepStore::Woken> woken;
 };
 
 // core:* components and events, the systems core:move and core:animate. Before the game is loaded.

@@ -2,6 +2,7 @@
 
 #include "vf/vf_api.h"
 
+#include "app/life.h"
 #include "app/world_state.h"
 #include "blocks/world_blocks.h"
 #include "core/types.h"
@@ -76,6 +77,7 @@ struct VoxelRuntime {
     sim::Fluids fluids;         // water that flows (docs/architecture/06, ADR-079)
     world::ChangeLog fluid_log; // like rule_log
     world::EditBuffer fluid_edits;
+    LifeRuntime living; // blocks that grow, wither and burn (docs/architecture/06, ADR-088)
     u64 changed_total = 0;
     u64 not_loaded_total = 0;
     u64 next_warning_tick = 0;

@@ -1,0 +1,30 @@
+# Blocks that change by themselves (docs/architecture/06-world-systems.md, "Живые блоки").
+[wheat]
+solid = false
+opaque = false
+full_cube = false
+hardness = 0.1
+ascii = "w"
+color = "#c9b04a"
+properties = { age = [0, 1, 2, 3] }
+default = { age = 0 }
+changes = [{ every = 120, next = "age", on = ["nature:dirt", "nature:grass"], light = 9 }]
+
+[oak_sapling]
+solid = false
+opaque = false
+full_cube = false
+hardness = 0.1
+ascii = "i"
+color = "#4f8a34"
+changes = [{ every = 300, structure = "nature:oak", on = ["nature:dirt", "nature:grass"], light = 9 }]
+
+[fire]
+solid = false
+opaque = false
+full_cube = false
+hardness = 0.0
+light = [14, 9, 3]
+ascii = "^"
+color = "#ff8a2a"
+changes = [{ every = 2, burn = true }]

@@ -196,9 +196,8 @@ void give_numbers(VfEngine& e, bool assign = true) {
     r.numbers_seen = seen;
 }
 
-void wake_arrived(VfEngine& e) {
+void wake_arrived(VfEngine& e, bool all) {
     EntityRuntime& r = e.entities;
-    const bool all = e.voxels.world.take_arrivals(&r.arrivals);
     if (r.sleep.count() == 0) {
         return;
     }
@@ -217,9 +216,13 @@ void wake_arrived(VfEngine& e) {
     r.woken_total += r.woken.size();
     give_numbers(e); // the woken ones can be found now
     const entity::References refs = entity_references(e);
-    for (const auto& [number, id] : r.woken) {
-        entity::SleepStore::resolve(e.world, id, refs);
+    e.events.begin_merge(e.tick);
+    for (const entity::SleepStore::Woken& w : r.woken) {
+        entity::SleepStore::resolve(e.world, w.id, refs);
+        const VfWoke ev{w.id, w.since != 0 && w.since < e.tick ? e.tick - w.since : 0};
+        (void)e.events.append(*e.events.get(e.voxels.living.woke), &ev, 1);
     }
+    e.events.end_merge();
 }
 
 void keep_previous(VfEngine& e) {
@@ -287,7 +290,7 @@ void leave_unloaded(VfEngine& e) {
     const entity::References refs = entity_references(e);
     for (const Leaving& l : leaving) { // all are stored before the first one dies: they may be linked
         if (l.number != 0) {
-            r.sleep.put(e.world, l.id, l.number, l.chunk, refs);
+            r.sleep.put(e.world, l.id, l.number, l.chunk, refs, e.tick);
             ++r.slept_total;
         } else {
             ++r.gone_total;
@@ -481,6 +484,26 @@ void register_entity_types(VfEngine& e) {
                                     "Throws particles of the content packs once."),
                            1024, &r.burst, &error) == VF_OK,
               "core:burst was rejected");
+    const std::vector<VfFieldDesc> chunk = {
+        field("chunk", VF_FIELD_IVEC3, offsetof(VfChunkEvent, chunk), "times 32: its first voxel"),
+        field("fresh", VF_FIELD_U32, offsetof(VfChunkEvent, fresh), "1: just as the generator makes it"),
+        field("slept", VF_FIELD_U64, offsetof(VfChunkEvent, slept),
+              "ticks it was not loaded, to about a second; 0: unknown")};
+    const std::vector<VfFieldDesc> woke = {
+        field("who", VF_FIELD_ENTITY, offsetof(VfWoke, who), ""),
+        field("slept", VF_FIELD_U64, offsetof(VfWoke, slept), "ticks; 0: unknown")};
+    LifeRuntime& life = e.voxels.living;
+    VF_VERIFY(
+        e.events.add(describe(VF_EVENT_CHUNK_LOADED, sizeof(VfChunkEvent), alignof(VfChunkEvent), 0, chunk,
+                              "A chunk is there from this tick on."),
+                     16384, &life.loaded, &error) == VF_OK &&
+            e.events.add(describe(VF_EVENT_CHUNK_UNLOADED, sizeof(VfChunkEvent), alignof(VfChunkEvent), 0,
+                                  chunk, "A chunk is not loaded any more; its persistent entities sleep."),
+                         16384, &life.unloaded, &error) == VF_OK &&
+            e.events.add(describe(VF_EVENT_WOKE, sizeof(VfWoke), alignof(VfWoke), 0, woke,
+                                  "An entity is back with its chunk: make up for what it slept through."),
+                         16384, &life.woke, &error) == VF_OK,
+        "an event of the chunks was rejected");
 
     const auto query = [&](std::initializer_list<ecs::QueryTerm> terms) {
         const u32 q = e.world.query_create(terms.begin(), static_cast<u32>(terms.size()), &error);
@@ -523,12 +546,13 @@ void register_entity_types(VfEngine& e) {
 }
 
 void begin_entity_tick(VfEngine& e) {
+    const bool all = chunks_changed(e);
     if (e.entities.transform == 0) {
         return; // tests without them
     }
     VF_PROFILE_SCOPE("entities");
     give_numbers(e);
-    wake_arrived(e);
+    wake_arrived(e, all);
     follow_holders(e);
     viewport_follow_tick(e);
     keep_previous(e);

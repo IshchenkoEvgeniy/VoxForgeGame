@@ -68,6 +68,27 @@ struct VoxelFlow {
     bool renews = false; // between two sources a new one appears
 };
 
+// A block that changes by itself (sim/life.h): one entry of `changes` as written in the pack. Exactly one
+// of the actions; names of types and tags in the lists.
+struct VoxelChangeRule {
+    std::string where;               // file and line, for errors
+    f32 every = 60;                  // seconds, on average
+    std::string next;                // the next value of this property
+    std::string to;                  // another state; the action when no other is given: air
+    std::string structure;           // grows into one of <pack>/structures
+    std::vector<std::string> spread; // turns one of these next to it into itself
+    std::string ignite;              // sets this state beside something flammable
+    bool burn = false;               // is a fire: goes over to what is flammable, dies without it
+    // Conditions.
+    std::vector<std::pair<std::string, std::string>> when; // property = value
+    std::vector<std::string> on;                           // directly below
+    std::vector<std::string> near, far;                    // there is one within reach, there is none
+    std::vector<std::string> without; // no way to one of these over blocks with this rule (leaves, a log)
+    i32 within = 4;                   // blocks aside for near and far, steps for without
+    i32 light = -1, dark = -1;        // at least, at most, 0..15, of sky and lamps; -1: any
+    i32 covered = -1;                 // the block above lets no light through: 0 no, 1 yes, -1 any
+};
+
 struct VoxelType {
     std::string name;                      // "core:granite"
     std::vector<VoxelProperty> properties; // sorted by name (build does it)
@@ -79,6 +100,8 @@ struct VoxelType {
     VoxelLook look;
     VoxelBehavior behavior;
     VoxelFlow flow;
+    std::vector<VoxelChangeRule> changes;
+    u8 flammable = 0; // percent: how easily fire takes it
     // Assigned by VoxelRegistry::build.
     VoxelState first_state = 0;
     u32 state_count = 1;

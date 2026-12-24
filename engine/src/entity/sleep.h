@@ -30,6 +30,7 @@ struct StoredEntity {
         u32 offset = 0; // in `bytes`
     };
     u64 number = 0;
+    u64 since = 0; // the tick it fell asleep; 0: unknown, or awake (saves)
     std::vector<Value> values;
     std::vector<u8> bytes;
 };
@@ -53,9 +54,15 @@ class SleepStore {
     static void resolve(ecs::World& world, VfEntity e, const References& refs);
 
     // Takes the saved components of `e`; the caller destroys it.
-    void put(const ecs::World& world, VfEntity e, u64 number, IVec3 chunk, const References& refs);
+    void put(const ecs::World& world, VfEntity e, u64 number, IVec3 chunk, const References& refs,
+             u64 tick = 0);
+    struct Woken {
+        u64 number;
+        VfEntity id;
+        u64 since;
+    };
     // Spawns everything that sleeps in the chunk, by number, without resolve().
-    void wake(ecs::World& world, u64 chunk_key, std::vector<std::pair<u64, VfEntity>>* woken);
+    void wake(ecs::World& world, u64 chunk_key, std::vector<Woken>* woken);
 
     void clear();
     std::vector<std::pair<u64, StoredChunk>> all() const; // by chunk key; costs a pointer each

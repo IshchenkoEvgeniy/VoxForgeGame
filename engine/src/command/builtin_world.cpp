@@ -644,7 +644,47 @@ VfResult world_autosave(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string
     return VF_OK;
 }
 
+VfResult world_grow(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* error) {
+    IBox box;
+    if (!check_keys(p, {"box", "seconds"}, error) || !get_box(p, kMaxVoxelRead, &box, error)) {
+        return VF_ERR_INVALID_ARG;
+    }
+    const f64 seconds = yyjson_get_num(params::get(p, "seconds")); // 0: missing or no number
+    if (!(seconds > 0 && seconds <= 86'400)) {
+        *error = "'seconds' must be more than 0, up to 86400";
+        return VF_ERR_INVALID_ARG;
+    }
+    const HurryResult r = hurry_life(e, box, seconds);
+    out.begin_object();
+    out.key("changed");
+    out.u64(r.changed);
+    out.key("structures");
+    out.u64(r.grown);
+    out.end_object();
+    return VF_OK;
+}
+
 // ---- queries ----
+
+VfResult world_growth(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* error) {
+    if (!check_keys(p, {}, error)) {
+        return VF_ERR_INVALID_ARG;
+    }
+    const LifeRuntime& l = e.voxels.living;
+    out.begin_object();
+    out.key("chunks");
+    out.u64(l.life.chunks());
+    out.key("beats");
+    out.u64(l.life.beats());
+    out.key("changed");
+    out.u64(l.life.changed());
+    out.key("structures");
+    out.u64(l.grown_total);
+    out.key("no_room");
+    out.u64(l.no_room);
+    out.end_object();
+    return VF_OK;
+}
 
 VfResult world_save_status(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* error) {
     if (!check_keys(p, {}, error)) {
@@ -1415,6 +1455,16 @@ void register_world_commands(VfEngine& e) {
          "the rest as it is. Voxel subscribers get no changes for it.",
          R"({"type":"object","properties":{"path":{"type":"string","description":"folder of the save"},"allow_missing":{"type":"boolean","default":false,"description":"read voxel states that are not in the loaded content as air and drop unknown channels, components and resources instead of failing"}},"required":["path"],"additionalProperties":false})",
          world_load},
+        {"world.grow", CmdKind::Command, kEdit,
+         "The blocks in the box live through that many seconds at once (rules 'changes' of the types): "
+         "plants grow, leaves without a log fall. What needs changing neighbours, spreading and fire, "
+         "does not happen.",
+         R"({"type":"object","properties":{"box":{"type":"array","description":"[[min], [max]], max exclusive"},"seconds":{"type":"number","description":"up to 86400"}},"required":["box","seconds"],"additionalProperties":false})",
+         world_grow},
+        {"world.growth", CmdKind::Query, VF_CMD_FLAG_AI_EXPOSED,
+         "Living blocks: chunks that have some, their beats (one every 32 ticks) and changes so far, "
+         "structures grown and those that had no room.",
+         kNoParams, world_growth},
         {"world.autosave", CmdKind::Control, VF_CMD_FLAG_AI_EXPOSED,
          "Saves the world by itself, in the background: every `seconds` of the world (the time of a "
          "pause does not count; 0: off) and with on_exit when the engine closes. Goes to the folder "

@@ -41,6 +41,8 @@ class Loader {
     Loader(const world::VoxelRegistry& registry, std::vector<std::string>* errors)
         : m_registry(registry), m_errors(errors) {}
 
+    const StructureSet& structures() const { return m_structures; }
+
     // [[oak]] variants, or one [oak].
     void parse_structures(const world::ContentFile& f, std::string_view pack) {
         m_path = f.path;
@@ -518,7 +520,7 @@ class Loader {
         std::string where, to, from;
     };
     std::vector<Shared> m_shared;
-    std::map<std::string, std::vector<Structure>, std::less<>> m_structures; // variants by name
+    StructureSet m_structures; // variants by name
 };
 
 // ---- stages ----
@@ -1256,7 +1258,7 @@ i32 biome_at(const Terrain& t, u64 seed, i32 x, i32 z) {
 }
 
 bool load_terrains(std::span<const world::ContentPack> packs, const world::VoxelRegistry& registry,
-                   std::vector<Terrain>* out, std::vector<std::string>* errors) {
+                   std::vector<Terrain>* out, std::vector<std::string>* errors, StructureSet* structures) {
     const usize before = errors->size();
     std::vector<Terrain> terrains;
     Loader loader(registry, errors);
@@ -1292,6 +1294,9 @@ bool load_terrains(std::span<const world::ContentPack> packs, const world::Voxel
     std::sort(terrains.begin(), terrains.end(),
               [](const Terrain& a, const Terrain& b) { return a.name < b.name; });
     *out = std::move(terrains);
+    if (structures) {
+        *structures = loader.structures();
+    }
     return true;
 }
 

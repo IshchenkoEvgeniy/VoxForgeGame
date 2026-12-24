@@ -6,6 +6,7 @@
 #include "world/voxel_world.h"
 
 #include <array>
+#include <map>
 #include <memory>
 #include <span>
 #include <string>
@@ -113,9 +114,11 @@ struct Terrain {
 };
 
 // Reads <pack>/worldgen/*.toml of all packs: one table per terrain. Collects every error.
+// `structures`: also all of <pack>/structures/*.toml by name, each with its variants.
+using StructureSet = std::map<std::string, std::vector<Structure>, std::less<>>;
 [[nodiscard]] bool load_terrains(std::span<const world::ContentPack> packs,
                                  const world::VoxelRegistry& registry, std::vector<Terrain>* out,
-                                 std::vector<std::string>* errors);
+                                 std::vector<std::string>* errors, StructureSet* structures = nullptr);
 
 // Height of the ground: the first open voxel above it.
 // It may rise above base + amplitude only by mountain_amplitude.

@@ -102,6 +102,9 @@ boolean, hollow, thicken, smooth, noise, twist, bend, taper, recolor: правк
 (`walk.go(pos)`, `walk.arrived()`).
 Жидкости (ADR-079, глава 06): `flow = { reach, every, renews }` у типа вокселя, состояния `nature:water[level=source|1..7|falling]`; течёт ли ещё —
 `world.fluids {still}`. Рельеф с водой — `nature:lakes`.
+Живые блоки (ADR-088, глава 06): `changes = [{ every, next | to | structure | spread | burn | ignite | without, … }]` и `flammable` у типа вокселя;
+`world.growth`, `world.grow {box, seconds}` (прожить сразу). Сколько проспали чанк и сущность — события `core:chunk_loaded`, `core:chunk_unloaded`,
+`core:woke`; из Rust `ctx.events::<vf::Woke>()`, `vf::ChunkLoaded`, `vf::ChunkUnloaded`.
 Частицы (ADR-080, глава 05): `<пак>/particles/*.toml`; `particles.list/burst/status`. Из Rust:
 `ctx.send(&[vf::Burst::new("игра:осколки").at(pos).block(state)])`, дым — `vf::Particles` на сущности.
 Звук (ADR-077, глава 12): `<пак>/sounds/*.toml` + `.wav`; `audio.list/play/log/status/settings/stop`. Что прозвучало, показывает `audio.log` (и headless).

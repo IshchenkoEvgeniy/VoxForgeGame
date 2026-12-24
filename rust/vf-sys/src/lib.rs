@@ -97,7 +97,7 @@ pub struct VfIBox {
 // ===================================================================================== constants
 
 pub const VF_ABI_MAJOR: u32 = 0;
-pub const VF_ABI_MINOR: u32 = 16;
+pub const VF_ABI_MINOR: u32 = 17;
 
 pub const VF_OK: VfResult = 0;
 pub const VF_ERR_UNKNOWN: VfResult = 1;
@@ -252,6 +252,9 @@ pub const VF_EVENT_CLIP: &str = "core:clip_event";
 pub const VF_EVENT_SOUND: &str = "core:sound";
 pub const VF_COMPONENT_EMITTER: &str = "core:emitter";
 pub const VF_EVENT_BURST: &str = "core:burst";
+pub const VF_EVENT_CHUNK_LOADED: &str = "core:chunk_loaded";
+pub const VF_EVENT_CHUNK_UNLOADED: &str = "core:chunk_unloaded";
+pub const VF_EVENT_WOKE: &str = "core:woke";
 pub const VF_COMPONENT_PARTICLES: &str = "core:particles";
 pub const VF_COMPONENT_WALK: &str = "core:walk";
 pub const VF_WALK_IDLE: u32 = 0;
@@ -319,6 +322,21 @@ pub struct VfAttach {
 #[derive(Clone, Copy, Debug, Default)]
 pub struct VfPersistent {
     pub number: u64,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct VfChunkEvent {
+    pub chunk: VfIVec3,
+    pub fresh: u32,
+    pub slept: u64,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct VfWoke {
+    pub who: u64,
+    pub slept: u64,
 }
 
 #[repr(C)]
@@ -1064,6 +1082,8 @@ pub mod layout {
         s!(o, VfAttach { to, bone, offset, rot, scale });
         s!(o, VfPersistent { number });
         s!(o, VfClipEvent { who, name, clip });
+        s!(o, VfChunkEvent { chunk, fresh, slept });
+        s!(o, VfWoke { who, slept });
         s!(o, VfSound { pos, at, sound, volume, pitch, pad });
         s!(o, VfWalk { goal, speed, near, jump, drop, turn, on, state, pad });
         s!(o, VfEmitter { sound, volume, pitch });

@@ -228,6 +228,8 @@
 | [`world.fluids`](#worldfluids) | query | engine | Fluids that flow (voxel types with 'flow'): their types; still: nothing moves; moving: cells that will be looked at; waiting: cells at the edge of the loaded chunks; since the start: changed voxels, looked_at cells, dropped ones (too many at once). A state is type[level=source\|1..reach\|falling]. |
 | [`world.generate`](#worldgenerate) | command | engine | Loads the chunks (32^3) that a box touches now, from the terrain of the world; loaded chunks stay as they are. At most 131072 chunks per call. |
 | [`world.get_voxels`](#worldget_voxels) | query | engine | Voxels of a box (up to 2^18) that differ from the channel default (air), ordered by y, z, x. `loaded` is false if a part of the box is not loaded. |
+| [`world.grow`](#worldgrow) | command | engine | The blocks in the box live through that many seconds at once (rules 'changes' of the types): plants grow, leaves without a log fall. What needs changing neighbours, spreading and fire, does not happen. |
+| [`world.growth`](#worldgrowth) | query | engine | Living blocks: chunks that have some, their beats (one every 32 ticks) and changes so far, structures grown and those that had no room. |
 | [`world.hash`](#worldhash) | query | engine | Deterministic hash of the world state (saved components of all entities, game resources and saved voxel channels, generated chunks included). `saved` covers what world.save keeps: without generated chunks, equal after world.load. Equal seeds and command journals must give equal hashes. |
 | [`world.interest.remove`](#worldinterestremove) | command | engine | Removes a source of interest. |
 | [`world.interest.set`](#worldinterestset) | command | engine | Adds or moves a source of interest: chunks around it are loaded while the simulation ticks, nearest first, and chunks that no source wants are unloaded (edited ones are kept aside with their contents). Without sources nothing is loaded or unloaded by itself. With 'entity' instead of 'pos' the source goes with that entity and ends with it. |
@@ -2864,6 +2866,25 @@ Voxels of a box (up to 2^18) that differ from the channel default (air), ordered
 | `box` | array of array of integer | **обязателен** | [[min x, y, z], [max x, y, z]], max exclusive |
 | `channel` | string | `"core:blocks"` | voxel channel, see world.stats |
 | `limit` | integer 1..65536 | `1000` |  |
+
+## `world.grow`
+
+The blocks in the box live through that many seconds at once (rules 'changes' of the types): plants grow, leaves without a log fall. What needs changing neighbours, spreading and fire, does not happen.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed, dev_only, cheat
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `box` | array of any | **обязателен** | [[min], [max]], max exclusive |
+| `seconds` | number | **обязателен** | up to 86400 |
+
+## `world.growth`
+
+Living blocks: chunks that have some, their beats (one every 32 ticks) and changes so far, structures grown and those that had no room.
+
+Вид: query · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+Без параметров.
 
 ## `world.hash`
 

@@ -223,12 +223,29 @@ bool VoxelWorld::take_arrivals(std::vector<u64>* out) {
     return std::exchange(m_all_arrived, false);
 }
 
+bool VoxelWorld::take_departures(std::vector<u64>* out) {
+    out->clear();
+    out->swap(m_departures);
+    std::sort(out->begin(), out->end());
+    out->erase(std::unique(out->begin(), out->end()), out->end());
+    return std::exchange(m_all_departed, false);
+}
+
+void VoxelWorld::depart(u64 key) {
+    if (m_departures.size() < 1u << 16) {
+        m_departures.push_back(key);
+    } else {
+        m_all_departed = true;
+    }
+}
+
 bool VoxelWorld::remove_chunk(ChunkHandle h) {
     const Chunk* c = resolve(h);
     if (!c) {
         return false;
     }
     mark_changed(c->coord());
+    depart(voxel::brick_key(c->coord()));
     m_by_key.erase(voxel::brick_key(c->coord()));
     m_slots[h.slot].chunk.reset();
     release_slot(h.slot);
@@ -255,6 +272,7 @@ void VoxelWorld::park_chunk(ChunkHandle h) {
     std::unique_ptr<Chunk> c = std::move(m_slots[h.slot].chunk);
     const u64 key = voxel::brick_key(c->coord());
     mark_changed(c->coord());
+    depart(key);
     m_by_key.erase(key);
     release_slot(h.slot);
     m_parked[key] = std::move(c);

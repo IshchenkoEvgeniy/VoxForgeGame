@@ -20,7 +20,7 @@
 #include <stdint.h>
 
 #define VF_ABI_MAJOR 0u
-#define VF_ABI_MINOR 16u
+#define VF_ABI_MINOR 17u
 
 #if defined(_WIN32)
 #define VF_DLL_EXPORT __declspec(dllexport)
@@ -552,6 +552,22 @@ typedef struct VfBurst {
     VfVoxelState state;   /* the block whose pieces fly (particles with `block`)           */
     float amount;         /* times the count of the pack, up to 10                         */
 } VfBurst;
+
+/* --- v0.17: chunks that come and go (docs/architecture/03-ecs-and-simulation.md) --- */
+#define VF_EVENT_CHUNK_LOADED   "core:chunk_loaded"
+#define VF_EVENT_CHUNK_UNLOADED "core:chunk_unloaded"
+typedef struct VfChunkEvent {
+    VfIVec3 chunk;  /* times 32: its first voxel                                            */
+    uint32_t fresh; /* 1: just as the generator makes it                                    */
+    uint64_t slept; /* loaded: ticks it was not, to about a second; 0: unknown              */
+} VfChunkEvent;
+
+/* An entity is back with its chunk: make up for what it slept through. */
+#define VF_EVENT_WOKE "core:woke"
+typedef struct VfWoke {
+    VfEntity who;
+    uint64_t slept; /* ticks; 0: unknown                                                    */
+} VfWoke;
 
 /* Particles that come out of the entity while it has this: smoke, sparks. Needs core:transform. */
 #define VF_COMPONENT_PARTICLES "core:particles"

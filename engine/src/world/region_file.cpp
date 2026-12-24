@@ -29,6 +29,7 @@ struct Table {
     std::vector<std::string> states;
     std::vector<SavedChannel> channels;
     std::array<u32, kRegionChunks> sizes{};
+    std::array<u64, kRegionChunks> lived{};
 };
 
 u32 local_chunk(IVec3 c) {
@@ -58,8 +59,9 @@ bool read_table(std::string_view data, IVec3 region, Table* t,
         *error = "not a region file";
         return false;
     }
-    if (const u32 version = r.get<u32>(); version != kRegionVersion) {
-        *error = std::format("region format {} (this engine reads {})", version, kRegionVersion);
+    const u32 version = r.get<u32>();
+    if (version < 1 || version > kRegionVersion) {
+        *error = std::format("region format {} (this engine reads 1..{})", version, kRegionVersion);
         return false;
     }
     const i32 x = r.get<i32>(), y = r.get<i32>(), z = r.get<i32>();
@@ -85,6 +87,9 @@ bool read_table(std::string_view data, IVec3 region, Table* t,
         t->channels.push_back(std::move(c));
     }
     b.bytes(t->sizes.data(), sizeof(t->sizes));
+    if (version >= 2) {
+        b.bytes(t->lived.data(), sizeof(t->lived));
+    }
     usize at = kHeaderBytes + table_size;
     for (u32 i = 0; i < kRegionChunks; ++i) {
         const usize n = t->sizes[i] > kDefaultsOnly ? t->sizes[i] : 0;
@@ -287,6 +292,7 @@ bool encode_region(const EncodeContext& ctx, IVec3 region, std::span<const Chunk
         }
         const u32 at = local_chunk(c.coord);
         table.sizes[at] = kDefaultsOnly;
+        table.lived[at] = c.lived;
         blobs[at] = {};
         if (count > 0) {
             std::memcpy(w.buffer().data(), &count, sizeof(count));
@@ -307,6 +313,7 @@ bool encode_region(const EncodeContext& ctx, IVec3 region, std::span<const Chunk
         t.put(static_cast<u8>(c.bits));
     }
     t.bytes(table.sizes.data(), sizeof(table.sizes));
+    t.bytes(table.lived.data(), sizeof(table.lived));
     const std::string packed = compress::zstd_compress(t.buffer(), compress::kLevelDefault);
     ByteWriter f;
     f.put(kMagic);
@@ -361,6 +368,7 @@ bool decode_region(const DecodeContext& ctx, IVec3 region, std::string_view data
                           region.z * kRegionSize + static_cast<i32>(i >> kRegionShift & kMask)};
         auto chunk = std::make_unique<Chunk>(coord);
         chunk->set_modified(); // saves hold only modified chunks
+        chunk->set_lived(table.lived[i]);
         const auto damaged = [&](std::string_view what) {
             *error = std::format("chunk ({}, {}, {}): {}", coord.x, coord.y, coord.z, what);
             return false;

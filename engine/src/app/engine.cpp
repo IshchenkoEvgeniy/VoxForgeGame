@@ -574,6 +574,7 @@ void run_tick(VfEngine& e) {
     for (VfPhaseId phase : kPhases) {
         if (phase == VF_PHASE_WORLD_UPDATE) {
             run_fluids(e);
+            run_life(e);
         }
         // Includes the sync point: structural changes of the phase become visible to the next one.
         e.systems.run_phase(e, phase, e.tick, e.dt);

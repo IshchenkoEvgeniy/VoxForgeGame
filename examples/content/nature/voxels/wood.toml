@@ -1,5 +1,6 @@
 [log]
 hardness = 2.0
+flammable = 20
 ascii = "O"
 color = "#70543a"
 textures = { side = "log_side", up = "log_top", down = "log_top" }
@@ -9,11 +10,14 @@ default = { axis = "y" }
 
 [planks]
 hardness = 1.5
+flammable = 30
 ascii = "="
 textures = "planks"
 
 [leaves]
 hardness = 0.2
+flammable = 60
+changes = [{ every = 8, without = "nature:log", within = 4 }] # no log within 4 leaves: falls
 ascii = "*"
 opaque = false
 light_filter = 1

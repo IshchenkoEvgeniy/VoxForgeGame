@@ -1,0 +1,73 @@
+description = "Living blocks: wheat grows, also while its chunk sleeps and across a save; chunks and entities tell how long"
+
+[setup]
+game = "none"
+seed = 5
+args = ["--content", "engine/tests/content/life"]
+commands = [
+    { cmd = "world.create", args = { terrain = "life:field", seed = 5 } },
+    { cmd = "world.interest.set", args = { name = "here", pos = [0, 2, 0], radius = 1, height = 1 } },
+]
+
+[[step]]
+run_until = { query = "world.stream_status", expect = { idle = true }, max_ticks = 200 }
+
+[[step]]
+cmd = "world.fill_box"
+args = { box = [[0, 2, 0], [16, 3, 16]], state = "life:wheat" }
+expect = { changed = 256 }
+
+[[step]]
+cmd = "entity.spawn"
+args = { components = { "core:transform" = { pos = [4, 3, 4] }, "core:persistent" = {} } }
+
+[[step]]
+run_ticks = 40
+
+[[step]]
+cmd = "world.growth"
+expect = { chunks = 1, structures = 0 }
+
+# Far away: the field and the entity sleep.
+[[step]]
+cmd = "world.interest.set"
+args = { name = "here", pos = [2000, 2, 0], radius = 1, height = 1 }
+
+[[step]]
+run_ticks = 9000
+
+[[step]]
+cmd = "entity.stats"
+expect = { asleep = 1 }
+
+[[step]]
+cmd = "world.save"
+args = { path = "target/scenario-files/living_world", overwrite = true }
+
+[[step]]
+cmd = "world.load"
+args = { path = "target/scenario-files/living_world" }
+
+[[step]]
+cmd = "world.interest.set"
+args = { name = "here", pos = [0, 2, 0], radius = 1, height = 1 }
+
+[[step]]
+run_until = { query = "world.find_voxels", args = { state = "life:wheat[age=3]", limit = 0 }, expect = { count_min = 150 }, max_ticks = 200 }
+
+[[step]]
+cmd = "entity.stats"
+expect = { asleep = 0 }
+
+[[step]]
+cmd = "events.list"
+
+# At once, for a look at what a rule does.
+[[step]]
+cmd = "world.grow"
+args = { box = [[0, 0, 0], [16, 8, 16]], seconds = 3600 }
+
+[[assert]]
+query = "world.find_voxels"
+args = { state = "life:wheat[age=3]", limit = 0 }
+expect = { count = 256 }

@@ -23,8 +23,9 @@ bool load_voxel_content(VfEngine& e, std::span<const std::string> packs) {
         }
     }
     if (errors.empty() && world::load_voxel_types(loaded, &e.voxels.registry, &errors) &&
-        worldgen::load_terrains(loaded, e.voxels.registry, &e.voxels.terrains, &errors) &&
-        e.voxels.blocks.load(loaded, e.voxels.registry, &errors) &&
+        worldgen::load_terrains(loaded, e.voxels.registry, &e.voxels.terrains, &errors,
+                                &e.voxels.living.all_structures) &&
+        e.voxels.blocks.load(loaded, e.voxels.registry, &errors) && load_life(e, &errors) &&
         e.entities.models.load(loaded, &e.jobs, &errors)) {
         e.voxels.fluids.load(e.voxels.registry);
         e.voxels.light = world::light_traits(e.voxels.registry);
@@ -109,6 +110,7 @@ void create_world(VfEngine& e, const worldgen::Terrain* terrain, u64 seed) {
     v.streamer.set_generator(terrain, seed, e.jobs);
     v.world.clear();
     e.entities.sleep.clear(); // they belong to the old world
+    v.living.life.clear();
     v.fluids.clear();
     for (world::ChangeLog& log : v.logs) {
         log.clear();
@@ -138,6 +140,10 @@ world::EditStats apply_voxel_edits(VfEngine& e, std::span<const world::EditBuffe
     if (v.fluids.any()) {
         targets[count++] = {&v.fluid_log, u64{1} << world::kBlocks};
     }
+    if (v.living.life.any()) {
+        static_assert(VF_PHASE_END_TICK + 4 <= world::EditApplier::kMaxLogs);
+        targets[count++] = {&v.living.log, u64{1} << world::kBlocks};
+    }
     world::EditStats stats = v.applier.apply(v.world, buffers, {targets, count}, &e.jobs);
     for (u32 round = 0; rules && round < blocks::kMaxRuleRounds; ++round) {
         v.rule_edits.clear();
@@ -153,6 +159,10 @@ world::EditStats apply_voxel_edits(VfEngine& e, std::span<const world::EditBuffe
     if (v.fluids.any()) {
         v.fluids.wake(v.world, v.fluid_log, e.tick);
         v.fluid_log.clear();
+    }
+    if (v.living.life.any()) {
+        v.living.life.wake(v.world, v.living.log, e.tick);
+        v.living.log.clear();
     }
     v.changed_total += stats.changed;
     v.not_loaded_total += stats.not_loaded;
@@ -391,7 +401,8 @@ VfResult load_world(VfEngine& e, std::string_view dir, bool allow_missing, LoadR
         log::set_tick(e.tick);
         update_time_resource(e);
     }
-    v.fluids.clear(); // what was still flowing goes on
+    v.living.life.clear(); // the chunks arrive with the next tick
+    v.fluids.clear();      // what was still flowing goes on
     v.fluids.wake_all(v.world, e.tick);
     v.save.dir = path;
     v.save.name = loaded.manifest.name;
