@@ -176,14 +176,14 @@ float crack(float2 uv, uint face, float amount) {
 
 // Solid: cubes that nothing shines through, in a world without a cut. No pixel of them is thrown away, so
 // the card leaves out what is hidden before it is shaded.
-float4 shade<let kSolid : bool>(VsOut i) {
+float4 shade<let kSolid : bool>(VsOut i, out bool gone) {
     WorldFrame* f = frame;
     const Item item = f.items[i.item];
     const bool model = !kSolid && item.kind == 2;
     const float3 n = i.normal;
     const int3 inside = model ? i.cell : int3(floor(i.local - n * 0.5));
     const int3 cell = inside + item.origin;
-    bool gone = false;
+    gone = false;
     const float3 dx = ddx(i.local), dy = ddy(i.local);
     const float2 uvx = ddx(i.uv), uvy = ddy(i.uv);
     if (!kSolid && (cell.y >= f.anchor.w || is_far(f, i.local + float3(item.origin) - f.eye.xyz, i.position))) {
@@ -254,19 +254,19 @@ float4 shade<let kSolid : bool>(VsOut i) {
     const float3 away = at - f.eye.xyz;
     const float3 d = normalize(away);
     c = lerp(c, sky(f, normalize(float3(d.x, max(d.y, 0.02), d.z))), haze(f, away));
-    if (!kSolid && gone) { // last: an AMD driver hangs when it goes on to read buffers after a discard
-        discard;
-    }
     return float4(c, 1.0);
 }
 
 [shader("fragment")]
-float4 fs_main(VsOut i) : SV_Target {
-    return shade<false>(i);
+Pixel fs_main(VsOut i) {
+    bool gone;
+    const float4 color = shade<false>(i, gone);
+    return pixel(color, gone);
 }
 [shader("fragment")]
 float4 fs_solid(VsOut i) : SV_Target {
-    return shade<true>(i);
+    bool gone;
+    return shade<true>(i, gone);
 }
 
 // Into the shadow maps: cubes, and what has holes in its picture.
@@ -274,13 +274,13 @@ float4 fs_solid(VsOut i) : SV_Target {
 void fs_cast() {
 }
 [shader("fragment")]
-void fs_cast_holes(VsOut i) {
+uint fs_cast_holes(VsOut i) : SV_Coverage {
     WorldFrame* f = frame;
     const Item item = f.items[i.item];
     const bool model = item.kind == 2;
     const uint entry = model ? i.layer : f.states[i.state].face[i.face];
     if ((entry & 0xFFFF) == kNoLayer) {
-        return;
+        return 1;
     }
     const int3 cell = (model ? i.cell : int3(floor(i.local - i.normal * 0.5))) + item.origin;
     const uint h = hash(cell + f.anchor.xyz, i.state); // the picture and its turn as in shade()
@@ -291,9 +291,7 @@ void fs_cast_holes(VsOut i) {
     }
     const uint turn = (entry & (1u << 24)) != 0 ? (h >> 8) & 3 : 0;
     uv = turn == 1 ? float2(uv.y, 1.0 - uv.x) : turn == 2 ? 1.0 - uv : turn == 3 ? float2(1.0 - uv.y, uv.x) : uv;
-    if (texel(f, (entry & 0xFFFF) + h % max((entry >> 16) & 255, 1u), 0, uv).a < 0.5) {
-        discard;
-    }
+    return texel(f, (entry & 0xFFFF) + h % max((entry >> 16) & 255, 1u), 0, uv).a < 0.5 ? 0 : 1;
 }
 
 // The surface of water and other fluids (render/fluid_mesh.h).
@@ -363,7 +361,7 @@ float waves(float2 p, int2 base, float2 drift, float time) {
 }
 
 [shader("fragment")]
-float4 fs_fluid(FluidOut i) : SV_Target {
+Pixel fs_fluid(FluidOut i) {
     WorldFrame* f = frame;
     const Item item = f.items[i.item];
     const float3 at = i.local + float3(item.origin), away = at - f.eye.xyz;
@@ -427,10 +425,7 @@ float4 fs_fluid(FluidOut i) : SV_Target {
     }
     c = lerp(c, sky(f, normalize(float3(d.x, max(d.y, 0.02), d.z))), haze(f, away));
     const float cover = max(alpha, haze(f, away));
-    if (gone) { // last, see shade()
-        discard;
-    }
-    return float4(c, cover);
+    return pixel(float4(c, cover), gone);
 }
 
 // Particles (render/particle_draw.h): squares towards the camera.
@@ -483,7 +478,7 @@ ParticleOut vs_particle(uint vid : SV_VulkanVertexID, uint iid : SV_VulkanInstan
 }
 
 [shader("fragment")]
-float4 fs_particle(ParticleOut i) : SV_Target {
+Pixel fs_particle(ParticleOut i) {
     WorldFrame* f = particle_push.frame;
     const Particle p = particle_push.particles[i.id];
     float4 color = unpack(p.color);
@@ -495,10 +490,7 @@ float4 fs_particle(ParticleOut i) : SV_Target {
     }
     const float3 away = i.at - f.eye.xyz, d = normalize(away);
     const float3 c = lerp(color.rgb * i.lit, sky(f, normalize(float3(d.x, max(d.y, 0.02), d.z))), haze(f, away));
-    if (color.a < dither(i.position)) { // last, see shade()
-        discard;
-    }
-    return float4(c, 1.0);
+    return pixel(float4(c, 1.0), color.a < dither(i.position));
 }
 
 // The land beyond the chunks (render/far_land.h): cells as columns, a top and the walls that are seen.
@@ -554,7 +546,7 @@ FarOut vs_far(uint vid : SV_VulkanVertexID, uint iid : SV_VulkanInstanceID) {
 }
 
 [shader("fragment")]
-float4 fs_far(FarOut i) : SV_Target {
+Pixel fs_far(FarOut i) {
     WorldFrame* f = far_push.frame;
     FarFrame* far = far_push.far;
     bool gone = false;
@@ -574,10 +566,7 @@ float4 fs_far(FarOut i) : SV_Target {
     const float grain = (float(h & 255) / 255.0 - 0.5) * 0.24 * saturate(1.0 - length(away) / 1024.0);
     const float3 lit = i.color * (1.0 + grain) * (ambient + sun);
     const float3 seen = lerp(lit, sky(f, normalize(float3(d.x, max(d.y, 0.02), d.z))), haze(f, away));
-    if (gone) { // last, see shade()
-        discard;
-    }
-    return float4(seen, 1.0);
+    return pixel(float4(seen, 1.0), gone);
 }
 
 // Boxes around chunks and tiles, only to ask whether any of their pixels would be seen (render/occlusion.h).

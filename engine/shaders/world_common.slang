@@ -2,6 +2,19 @@
 module world_common;
 import common;
 
+// A pixel that may be left out: holes in leaves, the edge of the far land. By the mask and never by `discard`:
+// an integrated AMD card hung in the pass that had it (docs/architecture/05-rendering.md).
+public struct Pixel {
+    public float4 color : SV_Target;
+    public uint mask : SV_Coverage;
+};
+public Pixel pixel(float4 color, bool gone) {
+    Pixel p;
+    p.color = color;
+    p.mask = gone ? 0 : 1;
+    return p;
+}
+
 public struct Item { // render/world_meshes.h
     public int3 origin; // of the chunk, relative to WorldFrame.anchor
     public uint kind;   // 0 cubes, 1 lid of the cut, 2 block models, 3 fluids

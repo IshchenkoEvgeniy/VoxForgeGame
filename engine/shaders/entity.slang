@@ -147,7 +147,7 @@ float4 light_at(Brick k, float3 at) {
 }
 
 [shader("fragment")]
-float4 fs_main(VsOut i) : SV_Target {
+Pixel fs_main(VsOut i) {
     WorldFrame* f = push.frame;
     const Brick k = push.bricks[i.brick];
     const uint entry = (k.palette + i.color) * 2;
@@ -169,10 +169,7 @@ float4 fs_main(VsOut i) : SV_Target {
     const float3 away = i.at - f.eye.xyz;
     const float3 d = normalize(away);
     c = lerp(c, sky(f, normalize(float3(d.x, max(d.y, 0.02), d.z))), haze(f, away));
-    if (i.at.y >= float(f.anchor.w)) { // last, see world.slang
-        discard;
-    }
-    return float4(c, 1.0);
+    return pixel(float4(c, 1.0), i.at.y >= float(f.anchor.w));
 }
 
 struct ShadowOut {
