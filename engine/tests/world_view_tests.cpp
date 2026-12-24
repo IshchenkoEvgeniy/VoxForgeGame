@@ -8,6 +8,7 @@
 #include "test.h"
 #include "voxel/volume.h"
 #include "world/light.h"
+#include "world/light_probe.h"
 
 #include <algorithm>
 #include <format>
@@ -150,6 +151,32 @@ void light_matches_reference(test::Runner& t) {
             }
         }
         VF_CHECK(t, wrong == 0);
+
+        // Voxel by voxel, without the chunk around it: the same.
+        ChannelRegistry channels;
+        VoxelWorld w{channels};
+        std::vector<u32> wide(voxel::kBrickVolume);
+        for (i32 i = 0; i < 27; ++i) {
+            Chunk* c = w.resolve(w.create_chunk({i % 3, i / 9, i / 3 % 3}));
+            if (around[i]) {
+                around[i]->decode(values.data());
+                std::copy(values.begin(), values.end(), wide.begin());
+                c->assign(channels, kBlocks, wide.data());
+            }
+        }
+        LightProbe probe(w, traits);
+        u32 differ = 0;
+        for (i32 k = 0; k < 6000; ++k) {
+            const i32 x = static_cast<i32>(rng.next() % 32), y = static_cast<i32>(rng.next() % 32),
+                      z = static_cast<i32>(rng.next() % 32);
+            u8 l[4];
+            differ += !probe.read({x + 32, y + 32, z + 32}, l);
+            const u16 want = uniform ? out[0] : out[light_index(x, y, z)];
+            differ += static_cast<u16>(l[0] | l[1] << 4 | l[2] << 8 | l[3] << 12) != want;
+        }
+        VF_CHECK(t, differ == 0);
+        u8 l[4] = {9, 9, 9, 9};
+        VF_CHECK(t, !probe.read({-1, 0, 0}, l) && l[0] == 0 && l[3] == 0); // not loaded
     }
 }
 

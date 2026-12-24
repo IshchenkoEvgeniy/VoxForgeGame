@@ -25,6 +25,7 @@
 #include "platform/platform.h"
 #include "render/renderer.h"
 #include "world/light.h"
+#include "world/light_probe.h"
 
 #include <algorithm>
 #include <cmath>
@@ -1093,6 +1094,44 @@ std::vector<Case> cases() {
              }
              b.quads +=
                  !vf::world::compute_light(around, b.roof.data(), b.traits, &b.light_scratch, b.light.data());
+         },
+         200, 10},
+        {"light.points_64", "light at 64 places: on the ground and in rooms below it, some with a lamp", 1.0,
+         [](Bench& b) { // an open plain over 256 rooms of 12 x 4 x 12
+             const std::string packs[] = {"examples/content/nature"};
+             std::string error;
+             vf::world::VoxelState stone = 0, lamp = 0;
+             if (!vf::load_voxel_content(b.e, packs) ||
+                 !b.e.voxels.registry.find_state("nature:stone", &stone, &error) ||
+                 !b.e.voxels.registry.find_state("nature:lamp", &lamp, &error)) {
+                 return;
+             }
+             for (int i = 0; i < 256; ++i) {
+                 (void)b.e.voxels.world.create_chunk({i % 8, i / 64, i / 8 % 8});
+             }
+             vf::world::EditBuffer edits;
+             edits.fill({{{0, 0, 0}, {255, 63, 255}}, vf::world::kBlocks, stone});
+             for (int i = 0; i < 256; ++i) {
+                 const vf::IVec3 p{i % 16 * 16 + 2, 40, i / 16 * 16 + 2};
+                 edits.fill({{p, p + vf::IVec3{11, 3, 11}}, vf::world::kBlocks, 0});
+                 if (i % 3 == 0) {
+                     edits.fill({{p, p}, vf::world::kBlocks, lamp});
+                 }
+             }
+             const vf::world::EditBuffer* list[] = {&edits};
+             (void)vf::apply_voxel_edits(b.e, list);
+         },
+         [](Bench& b, u64 runs) { return b.quads >= runs * 32 * 15; },
+         [](Bench& b) {
+             vf::world::LightProbe probe(b.e.voxels.world, b.e.voxels.light);
+             for (u32 i = 0; i < 64; ++i) {
+                 const u32 h = static_cast<u32>(b.iteration * 64 + i) * 0x9E3779B1u;
+                 const int x = static_cast<int>(h >> 28) * 16 + 7,
+                           z = static_cast<int>(h >> 24 & 15) * 16 + 7;
+                 vf::u8 l[4];
+                 probe.read({x, i % 2 == 0 ? 64 : 41, z}, l);
+                 b.quads += l[0];
+             }
          },
          200, 10},
         {"entities.tick_1k", "1000 entities walk and play clips: a whole tick with the search index", 1.0,

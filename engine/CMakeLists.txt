@@ -89,6 +89,7 @@ add_library(vfengine_lib STATIC
     src/entity/spatial.cpp
     src/world/collision.cpp
     src/world/cells.cpp
+    src/world/light_probe.cpp
     src/nav/path.cpp
     src/sim/fluids.cpp
     src/render/fluid_mesh.cpp

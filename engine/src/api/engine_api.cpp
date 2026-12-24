@@ -729,6 +729,28 @@ VfResult api_voxels_read_points(VfSystemCtx* ctx, VfChannelId channel, const VfI
                : fail(VF_ERR_NOT_LOADED, "voxels_read_points: some points are not loaded (read as default)");
 }
 
+VfResult api_voxels_light(VfSystemCtx* ctx, const VfIVec3* pos, VfLight* out, uint32_t n) {
+    if (const VfResult r = check_voxels("voxels_light", ctx, world::kBlocks, false); r != VF_OK) {
+        return r;
+    }
+    if (n > 0 && (!pos || !out)) {
+        return fail(VF_ERR_INVALID_ARG, "voxels_light: pos and out must not be NULL");
+    }
+    if (n == 0) {
+        return VF_OK;
+    }
+    const VoxelRuntime& v = ctx->engine->voxels;
+    world::LightProbe probe(v.world, v.light);
+    bool loaded = true;
+    for (uint32_t i = 0; i < n; ++i) {
+        u8 l[4];
+        loaded = probe.read({pos[i].x, pos[i].y, pos[i].z}, l) && loaded;
+        out[i] = {l[0], l[1], l[2], l[3]};
+    }
+    return loaded ? VF_OK
+                  : fail(VF_ERR_NOT_LOADED, "voxels_light: some points are not loaded (read as dark)");
+}
+
 VfResult apply_now(const char* fn, VfSystemCtx* ctx, const world::EditBuffer& edits) {
     const world::EditBuffer* list[] = {&edits};
     const world::EditStats stats = apply_voxel_edits(*ctx->engine, list);
@@ -1186,6 +1208,9 @@ VfEngineApi make_api() {
     a.content_schema_register = api_content_schema_register;
     a.content_rows = api_content_rows;
     a.voxels_info = api_voxels_info;
+
+    // v0.16
+    a.voxels_light = api_voxels_light;
     return a;
 }
 

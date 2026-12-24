@@ -202,6 +202,7 @@ int main(void) {
     F(VfEngineApi, input_read);
     F(VfEngineApi, content_rows);
     F(VfEngineApi, voxels_info);
+    F(VfEngineApi, voxels_light);
 
     S(VfSimTime);
     F(VfSimTime, tick);
@@ -326,6 +327,11 @@ int main(void) {
     F(VfVoxelInfo, kind);
     F(VfVoxelInfo, hardness);
     F(VfVoxelInfo, flags);
+    S(VfLight);
+    F(VfLight, sky);
+    F(VfLight, r);
+    F(VfLight, g);
+    F(VfLight, b);
 
     S(VfRayQuery);
     F(VfRayQuery, origin);

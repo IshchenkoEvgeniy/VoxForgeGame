@@ -228,6 +228,7 @@
 | [`world.hash`](#worldhash) | query | engine | Deterministic hash of the world state (saved components of all entities, game resources and saved voxel channels, generated chunks included). `saved` covers what world.save keeps: without generated chunks, equal after world.load. Equal seeds and command journals must give equal hashes. |
 | [`world.interest.remove`](#worldinterestremove) | command | engine | Removes a source of interest. |
 | [`world.interest.set`](#worldinterestset) | command | engine | Adds or moves a source of interest: chunks around it are loaded while the simulation ticks, nearest first, and chunks that no source wants are unloaded (edited ones are kept aside with their contents). Without sources nothing is loaded or unloaded by itself. With 'entity' instead of 'pos' the source goes with that entity and ends with it. |
+| [`world.light`](#worldlight) | query | engine | The light at a voxel, 0..15: sky (as by day), lamps [r, g, b]; level: how bright it is now, the brighter of the sky times daylight and the lamps. The voxel of a solid block is dark: ask for the air beside it. |
 | [`world.load`](#worldload) | command | engine | Replaces the world by a save: voxels, all entities, resources, tick and seed; on any error the running world stays. Entities get new ids and keep their numbers. Fields of resources set by content packs or saved by resource.save keep their values. Sources of interest are not part of a save. An old save with voxels only (entities: null) leaves the rest as it is. Voxel subscribers get no changes for it. |
 | [`world.place`](#worldplace) | command | engine | Places one block the way a person would: turned by the `orient` rules of its type (properties written in 'state' stay), doors with both halves, then the neighbours connect. look: the horizontal direction the person looks in; face: the side of the block that was clicked; hit_y: how high on it. Returns the state the block got, 'changed' and 'settled' (voxels the neighbour rules changed). |
 | [`world.raycast`](#worldraycast) | query | engine | First voxel on a ray that is neither air nor fluid, with the face the ray enters. Chunks that are not loaded count as air. |
@@ -2863,6 +2864,16 @@ Adds or moves a source of interest: chunks around it are loaded while the simula
 | `name` | string | **обязателен** |  |
 | `pos` | array of integer | — | voxel |
 | `radius` | integer 0..64 | `8` | horizontal, in chunks |
+
+## `world.light`
+
+The light at a voxel, 0..15: sky (as by day), lamps [r, g, b]; level: how bright it is now, the brighter of the sky times daylight and the lamps. The voxel of a solid block is dark: ask for the air beside it.
+
+Вид: query · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `pos` | array of integer | **обязателен** |  |
 
 ## `world.load`
 

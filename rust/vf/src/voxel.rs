@@ -143,6 +143,28 @@ pub fn info(states: &[u32]) -> Result<Vec<VoxelInfo>> {
         .collect())
 }
 
+/// Light at a voxel, see [`Voxels::light`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[repr(transparent)]
+pub struct Light(pub sys::VfLight);
+
+impl Light {
+    /// Of the sky by day, 0..=15; 15 under the open sky.
+    pub fn sky(self) -> u8 {
+        self.0.sky
+    }
+
+    /// Of lamps, whatever their colour, 0..=15.
+    pub fn lamp(self) -> u8 {
+        self.0.r.max(self.0.g).max(self.0.b)
+    }
+
+    /// How bright it is at this hour, 0..=15: `daylight` of [`Day`](crate::Day).
+    pub fn level(self, daylight: f32) -> f32 {
+        (f32::from(self.0.sky) * daylight).max(f32::from(self.lamp()))
+    }
+}
+
 /// A ray for [`Voxels::raycast`]. `max_dist` is at most 4096.
 #[derive(Clone, Copy, Debug)]
 pub struct Ray {
@@ -189,6 +211,18 @@ impl Voxels<'_> {
         }
         // SAFETY: both slices are valid for `pos.len()` elements (checked above).
         loaded(unsafe { read(self.raw, channel, pos.as_ptr(), out.as_mut_ptr(), pos.len() as u32) })
+    }
+
+    /// The light at voxels: `out[i]` at `pos[i]`. Returns `false` if some of them are not loaded; those are
+    /// dark. A few microseconds a point: ask for the places in question, not for whole areas.
+    pub fn light(&self, pos: &[sys::VfIVec3], out: &mut [Light]) -> Result<bool> {
+        let api = crate::engine::api().ok_or_else(|| Error::not_implemented("engine connection"))?;
+        let read = api.voxels_light.ok_or_else(|| Error::not_implemented("voxels_light"))?;
+        if out.len() < pos.len() {
+            return Err(too_small(pos.len(), out.len()));
+        }
+        // SAFETY: both slices are valid for `pos.len()` elements (checked above); Light is a transparent VfLight.
+        loaded(unsafe { read(self.raw, pos.as_ptr(), out.as_mut_ptr().cast(), pos.len() as u32) })
     }
 
     /// The first voxel on each ray that is neither air nor fluid; `None` where nothing is hit.
@@ -306,6 +340,12 @@ mod tests {
         assert_eq!(box_volume(area([-1, 0, 0], [1, 3, 4])), 24);
         assert_eq!(box_volume(area([5, 0, 0], [1, 3, 4])), 0);
         assert_eq!(box_volume(area([i32::MIN; 3], [i32::MAX; 3])), usize::MAX);
+    }
+
+    #[test]
+    fn a_lamp_is_as_bright_at_night() {
+        let l = Light(sys::VfLight { sky: 15, r: 7, g: 3, b: 0 });
+        assert_eq!((l.level(1.0), l.level(0.0)), (15.0, 7.0));
     }
 
     #[test]

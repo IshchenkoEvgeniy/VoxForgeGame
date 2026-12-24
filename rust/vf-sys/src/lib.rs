@@ -348,6 +348,16 @@ pub struct VfEmitter {
     pub pitch: f32,
 }
 
+/// Light at a voxel, 0..15 each: of the sky and of lamps.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct VfLight {
+    pub sky: u8,
+    pub r: u8,
+    pub g: u8,
+    pub b: u8,
+}
+
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]
 pub struct VfBurst {
@@ -844,6 +854,9 @@ pub struct VfEngineApi {
 
     // --- v0.12 ---
     pub voxels_info: Option<unsafe extern "C" fn(E, *const u32, u32, *mut VfVoxelInfo) -> VfResult>,
+    // v0.16
+    pub voxels_light:
+        Option<unsafe extern "C" fn(*mut VfSystemCtx, *const VfIVec3, *mut VfLight, u32) -> VfResult>,
 }
 
 // ===================================================================================== game API
@@ -1038,7 +1051,8 @@ pub mod layout {
                 action_register,
                 input_read,
                 content_rows,
-                voxels_info
+                voxels_info,
+                voxels_light
             }
         );
         s!(o, VfSimTime { tick, dt, speed, paused, tick_rate });
@@ -1063,6 +1077,7 @@ pub mod layout {
         s!(o, VfViewModel { of });
         s!(o, VfMark { voxel, on, cracks });
         s!(o, VfVoxelInfo { kind, hardness, flags });
+        s!(o, VfLight { sky, r, g, b });
         s!(o, VfRayQuery { origin, dir, max, ignore, flags, pad });
         s!(o, VfRayHit { entity, voxel, state, kind, face, distance, pad });
         s!(

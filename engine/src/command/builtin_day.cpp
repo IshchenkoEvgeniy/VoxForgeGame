@@ -4,6 +4,7 @@
 #include "command/commands.h"
 #include "command/params.h"
 
+#include <algorithm>
 #include <cmath>
 #include <format>
 #include <numbers>
@@ -76,6 +77,45 @@ VfResult world_time_set(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string
     return VF_OK;
 }
 
+VfResult world_light(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* error) {
+    if (!params::check_keys(p, {"pos"}, error)) {
+        return VF_ERR_INVALID_ARG;
+    }
+    yyjson_val* v = params::get(p, "pos");
+    i32 at[3] = {};
+    bool ok = yyjson_is_arr(v) && yyjson_arr_size(v) == 3;
+    for (usize i = 0; ok && i < 3; ++i) {
+        yyjson_val* n = yyjson_arr_get(v, i);
+        ok = yyjson_is_int(n) && std::abs(yyjson_get_num(n)) < voxel::kCoordLimit;
+        at[i] = ok ? static_cast<i32>(yyjson_get_num(n)) : 0;
+    }
+    if (!ok) {
+        *error = "'pos' must be [x, y, z], the integer position of a voxel";
+        return VF_ERR_INVALID_ARG;
+    }
+    u8 l[4];
+    if (!world::LightProbe(e.voxels.world, e.voxels.light).read({at[0], at[1], at[2]}, l)) {
+        *error = "the voxel is not loaded";
+        return VF_ERR_NOT_LOADED;
+    }
+    const f64 daylight = static_cast<f64>(day_of(e)->daylight);
+    out.begin_object();
+    out.key("sky");
+    out.u64(l[0]);
+    out.key("lamps");
+    out.begin_array();
+    for (u32 c = 1; c < 4; ++c) {
+        out.u64(l[c]);
+    }
+    out.end_array();
+    out.key("daylight");
+    out.f64(std::round(daylight * 1e3) / 1e3);
+    out.key("level");
+    out.f64(std::round(std::max(l[0] * daylight, static_cast<f64>(std::max({l[1], l[2], l[3]}))) * 10) / 10);
+    out.end_object();
+    return VF_OK;
+}
+
 } // namespace
 
 void register_day_commands(VfEngine& e) {
@@ -84,6 +124,13 @@ void register_day_commands(VfEngine& e) {
          "The time of day (resource core:day): on: the clock goes; hour 0..24, day, length of a day in "
          "seconds, daylight 0 (night) .. 1, sun_height in degrees (below 0: under the horizon).",
          R"({"type":"object","properties":{},"additionalProperties":false})", world_time});
+    e.commands.add_native(
+        {"world.light", CmdKind::Query, VF_CMD_FLAG_AI_EXPOSED,
+         "The light at a voxel, 0..15: sky (as by day), lamps [r, g, b]; level: how bright it is now, the "
+         "brighter of the sky times daylight and the lamps. The voxel of a solid block is dark: ask for the "
+         "air beside it.",
+         R"({"type":"object","properties":{"pos":{"type":"array","items":{"type":"integer"},"minItems":3,"maxItems":3}},"required":["pos"],"additionalProperties":false})",
+         world_light});
     e.commands.add_native(
         {"world.time.set", CmdKind::Command, VF_CMD_FLAG_AI_EXPOSED,
          "Sets the time of day; what is left out stays. A world begins with on = false: the clock stands and "

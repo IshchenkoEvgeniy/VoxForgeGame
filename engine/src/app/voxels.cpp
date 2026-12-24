@@ -27,6 +27,7 @@ bool load_voxel_content(VfEngine& e, std::span<const std::string> packs) {
         e.voxels.blocks.load(loaded, e.voxels.registry, &errors) &&
         e.entities.models.load(loaded, &e.jobs, &errors)) {
         e.voxels.fluids.load(e.voxels.registry);
+        e.voxels.light = world::light_traits(e.voxels.registry);
         for (const std::string& w : e.voxels.blocks.warnings()) {
             VF_WARN("content", "{}", w);
         }

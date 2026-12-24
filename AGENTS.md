@@ -95,6 +95,7 @@ boolean, hollow, thicken, smooth, noise, twist, bend, taper, recolor: правк
 Из Rust: `app.mode`, `app.action`, `ctx.input()`, `.mode("…")` у системы. Числа игры — `<пак>/resources/*.toml`, `resource.reload`.
 Таблицы игры (ADR-063): `content.list {kind}`, `content.get {kind, name}` — строки `<пак>/<вид>/*.toml`; из Rust `app.content`, `ctx.content`.
 Время суток (ADR-081, глава 03): `world.time`, `world.time.set {hour, day, length, on}`; по умолчанию часы стоят. Из Rust: `ctx.resource::<vf::Day>()`.
+Свет для игры (ADR-082, глава 06): `world.light {pos}` — небо, лампы и яркость в этот час. Из Rust: `ctx.voxels().light(&pos, &mut out)`, `Light::level(daylight)`.
 Поиск пути (ADR-078, глава 06): `core:walk {goal, speed}` вместе с `core:body` и `core:velocity`; `nav.path {from, to}`, `nav.status {entity}`. Из Rust: `vf::Walk`
 (`walk.go(pos)`, `walk.arrived()`).
 Жидкости (ADR-079, глава 06): `flow = { reach, every, renews }` у типа вокселя, состояния `nature:water[level=source|1..7|falling]`; течёт ли ещё —

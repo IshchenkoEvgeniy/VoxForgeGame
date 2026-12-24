@@ -484,6 +484,12 @@ typedef struct VfVoxelInfo {
     uint32_t flags; /* VF_VOXEL_*                                                         */
 } VfVoxelInfo;
 
+/* v0.16: light at a voxel (voxels_light), 0..15 each. */
+typedef struct VfLight {
+    uint8_t sky;
+    uint8_t r, g, b; /* of lamps                                                          */
+} VfLight;
+
 /* An animation reached one of the events of its clip ("step", "hit"). */
 #define VF_EVENT_CLIP "core:clip_event"
 typedef struct VfClipEvent {
@@ -825,6 +831,11 @@ typedef struct VfEngineApi {
 
     /* --- v0.12 --- what the states of voxels are; unknown ones give an empty type. */
     VfResult (*voxels_info)(VfEngine* e, const uint32_t* states, uint32_t n, VfVoxelInfo* out);
+
+    /* --- v0.16 --- the light at voxels, as of the last sync point; access as for voxels_read_points. The sky
+     * is that of the day: times VfDay::daylight for what comes at this hour. VF_ERR_NOT_LOADED: some points
+     * are not loaded (dark), the others are filled. */
+    VfResult (*voxels_light)(VfSystemCtx* ctx, const VfIVec3* pos, VfLight* out, uint32_t n);
 } VfEngineApi;
 
 /* ===================================================================================== */

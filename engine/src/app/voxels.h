@@ -7,6 +7,7 @@
 #include "core/types.h"
 #include "sim/fluids.h"
 #include "world/edits.h"
+#include "world/light_probe.h"
 #include "world/voxel_content.h"
 #include "world/voxel_world.h"
 #include "world/world_save.h"
@@ -62,6 +63,8 @@ struct VoxelRuntime {
     // its phase has run, so it covers one tick (or one pause: it is bounded by the touched chunks).
     world::ChangeLog logs[VF_PHASE_END_TICK + 1];
     world::EditApplier applier;
+    std::vector<world::LightTraits> light{
+        {}};                    // by state, what it does to light; fixed after the content is loaded
     blocks::WorldBlocks blocks; // models and neighbour rules of the types
     world::ChangeLog rule_log;  // what the rules have not looked at yet; empty between calls
     world::EditBuffer rule_edits;

@@ -8076,6 +8076,33 @@
     },
     {
       "cost": "cheap",
+      "doc": "The light at a voxel, 0..15: sky (as by day), lamps [r, g, b]; level: how bright it is now, the brighter of the sky times daylight and the lamps. The voxel of a solid block is dark: ask for the air beside it.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "query",
+      "name": "world.light",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "pos": {
+            "items": {
+              "type": "integer"
+            },
+            "maxItems": 3,
+            "minItems": 3,
+            "type": "array"
+          }
+        },
+        "required": [
+          "pos"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
       "doc": "Replaces the world by a save: voxels, all entities, resources, tick and seed; on any error the running world stays. Entities get new ids and keep their numbers. Fields of resources set by content packs or saved by resource.save keep their values. Sources of interest are not part of a save. An old save with voxels only (entities: null) leaves the rest as it is. Voxel subscribers get no changes for it.",
       "flags": [
         "ai_exposed",

@@ -61,5 +61,5 @@ pub use sound::{Emitter, Sound};
 pub use system::{Day, Phase, Resource, SimTime, SysCtx, SystemFn};
 pub use vf_macros::Schema;
 pub use vf_sys as sys;
-pub use voxel::{ChannelStorage, VoxelChange, VoxelChannel, VoxelEdit};
+pub use voxel::{ChannelStorage, Light, VoxelChange, VoxelChannel, VoxelEdit};
 pub use walk::Walk;
