@@ -141,6 +141,12 @@ void WorldMeshes::shutdown(const Gpu& gpu) {
     m_states.destroy(gpu);
     m_texels.destroy(gpu);
     m_quads.destroy(gpu);
+    for (auto& maps : m_caster_slots) {
+        for (Slot& s : maps) {
+            s.items.destroy(gpu);
+            s.commands.destroy(gpu);
+        }
+    }
     for (Slot& s : m_slots) {
         s.items.destroy(gpu);
         s.commands.destroy(gpu);
@@ -1415,6 +1421,138 @@ u32 WorldMeshes::cull(const Gpu& gpu, u32 slot, const WorldScene& scene, const M
     s.commands.flush(gpu, 0, cmd_count * sizeof(VkDrawIndexedIndirectCommand));
     m_stats.cull_ms = static_cast<f64>(platform::now_ns() - t0) / 1e6;
     return cmd_count;
+}
+
+WorldMeshes::Casters WorldMeshes::casters(const Gpu& gpu, u32 slot, u32 map, const Mat4& vp, Vec3 forward,
+                                          IVec3 anchor, bool holes) {
+    constexpr f32 kEdge = static_cast<f32>(kSize);
+    const Mat4 back = inverse(vp);
+    Vec3 low{1e9f, 1e9f, 1e9f}, high{-1e9f, -1e9f, -1e9f};
+    for (u32 i = 0; i < 8; ++i) {
+        const Vec4 p = back * Vec4{(i & 1) != 0 ? 1.0f : -1.0f, (i & 2) != 0 ? 1.0f : -1.0f,
+                                   (i & 4) != 0 ? 1.0f : 0.0f, 1.0f};
+        low = {std::min(low.x, p.x), std::min(low.y, p.y), std::min(low.z, p.z)};
+        high = {std::max(high.x, p.x), std::max(high.y, p.y), std::max(high.z, p.z)};
+    }
+    Vec4 planes[6]; // no perspective: w is 1
+    for (i32 i = 0; i < 6; ++i) {
+        const f32 k = i % 2 == 0 ? 1.0f : -1.0f;
+        planes[i] = {k * vp.at(i / 2, 0), k * vp.at(i / 2, 1), k * vp.at(i / 2, 2),
+                     k * vp.at(i / 2, 3) + (i == 4 ? 0.0f : 1.0f)}; // z: 0..1
+    }
+    const auto corner = [&](IVec3 chunk) {
+        const IVec3 o = IVec3{chunk.x * kSize, chunk.y * kSize, chunk.z * kSize} - anchor;
+        return Vec3{static_cast<f32>(o.x), static_cast<f32>(o.y), static_cast<f32>(o.z)};
+    };
+    m_casting.clear();
+    const auto take = [&](const Entry& e) {
+        // Nothing of it sees the sky: neither does the sun see it, and what is above it gives the shadow.
+        const bool buried = e.lit && e.light.words == 0 && (e.light_value & 15) == 0;
+        if (buried || (e.range.words == 0 && e.model_quads == 0)) {
+            return;
+        }
+        const Vec3 lo = corner(e.chunk);
+        for (const Vec4& p : planes) {
+            if (p.x * (lo.x + (p.x > 0 ? kEdge : 0)) + p.y * (lo.y + (p.y > 0 ? kEdge : 0)) +
+                    p.z * (lo.z + (p.z > 0 ? kEdge : 0)) + p.w <
+                0) {
+                return;
+            }
+        }
+        m_casting.push_back(&e);
+    };
+    if (m_grid.empty()) {
+        for (const auto& [key, e] : m_chunks) {
+            take(e);
+        }
+    } else {
+        const auto cell = [](f32 v, i32 a, i32 from, i32 size) {
+            return std::clamp(static_cast<i32>(std::floor(v / kEdge)) + (a >> voxel::kBrickShift) - from, 0,
+                              size - 1);
+        };
+        const IVec3 from{cell(low.x, anchor.x, m_grid_low.x, m_grid_size.x),
+                         cell(low.y, anchor.y, m_grid_low.y, m_grid_size.y),
+                         cell(low.z, anchor.z, m_grid_low.z, m_grid_size.z)};
+        const IVec3 to{cell(high.x, anchor.x, m_grid_low.x, m_grid_size.x),
+                       cell(high.y, anchor.y, m_grid_low.y, m_grid_size.y),
+                       cell(high.z, anchor.z, m_grid_low.z, m_grid_size.z)};
+        for (i32 y = from.y; y <= to.y; ++y) {
+            for (i32 z = from.z; z <= to.z; ++z) {
+                for (i32 x = from.x; x <= to.x; ++x) {
+                    if (const Entry* e =
+                            m_grid[static_cast<usize>(x + m_grid_size.x * (z + m_grid_size.z * y))]) {
+                        take(*e);
+                    }
+                }
+            }
+        }
+    }
+    m_items.clear();
+    m_commands.clear();
+    const auto faces_light = [&](u32 f) {
+        const u32 a = f >> 1;
+        const f32 dir = a == 0 ? forward.x : a == 1 ? forward.y : forward.z;
+        return (f & 1) == 0 ? dir < 0 : dir > 0;
+    };
+    Casters r;
+    for (const bool solid : {true, false}) {
+        for (const Entry* entry : m_casting) {
+            const Entry& e = *entry;
+            const IVec3 o = IVec3{e.chunk.x * kSize, e.chunk.y * kSize, e.chunk.z * kSize} - anchor;
+            const auto draw = [&](const Range& range, u32 kind, u32 first, u32 count) {
+                const u64 data = m_pages[range.page]->buffer.address + u64{range.base} * 4;
+                const i32 begin = static_cast<i32>(first * 4);
+                if (!m_commands.empty() && m_items.back().data == data) {
+                    VkDrawIndexedIndirectCommand& last = m_commands.back();
+                    if (last.vertexOffset + static_cast<i32>(last.indexCount / 6 * 4) == begin &&
+                        last.indexCount / 6 + count <= kMostQuads) {
+                        last.indexCount += count * 6;
+                        return;
+                    }
+                } else {
+                    m_items.push_back({{o.x, o.y, o.z}, kind, data, 0, 0, {}});
+                }
+                m_commands.push_back({count * 6, 1, 0, begin, static_cast<u32>(m_items.size() - 1)});
+            };
+            const u32 first_kind = solid ? 0 : 1, end_kind = solid ? (holes ? 1 : 2) : (holes ? 2 : 1);
+            for (u32 k = first_kind * 6; k < end_kind * 6 && e.range.words != 0; ++k) {
+                if (faces_light(k % 6) && e.face_count[k / 6][k % 6] != 0) {
+                    draw(e.range, 0, e.face_start[k / 6][k % 6], e.face_count[k / 6][k % 6]);
+                }
+            }
+            for (u32 f = 0; f < 7 && !solid && e.model_quads != 0; ++f) { // without plants
+                if (f == 6 || faces_light(f)) {
+                    for (u32 first = e.model_start[f]; first < e.model_start[f + 1]; first += kMostQuads) {
+                        draw(e.models, 2, first, std::min(e.model_start[f + 1] - first, kMostQuads));
+                    }
+                }
+            }
+        }
+        (solid ? r.solid : r.all) = static_cast<u32>(m_commands.size());
+    }
+    if (m_commands.empty()) {
+        return {};
+    }
+    Slot& s = m_caster_slots[slot][map];
+    const usize items = m_items.size() * sizeof(Item),
+                commands = m_commands.size() * sizeof(VkDrawIndexedIndirectCommand);
+    std::string error;
+    const auto fill = [&](HostBuffer* b, const void* from, usize bytes, VkBufferUsageFlags usage) {
+        if (b->size < bytes) { // the slot's previous frame is done
+            b->destroy(gpu);
+            if (!b->create(gpu, bytes * 2, usage, &error)) {
+                VF_ERROR("render", "draw list of the shadows: {}", error);
+                return false;
+            }
+        }
+        std::memcpy(b->mapped, from, bytes);
+        b->flush(gpu, 0, bytes);
+        return true;
+    };
+    return fill(&s.items, m_items.data(), items, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT) &&
+                   fill(&s.commands, m_commands.data(), commands, VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT)
+               ? r
+               : Casters{};
 }
 
 } // namespace vf::render

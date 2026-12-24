@@ -21,12 +21,13 @@ namespace vf::render {
 
 class WorldMeshes;
 
-struct EntityPart {   // a part of a model where the pose of one entity puts it
-    u32 source = 0;   // index into EntityScene::sources
-    IVec3 cell{};     // the voxel whose chunk lights it
-    model::Affine to; // model voxels -> metres relative to EntityScene::origin
-    u32 palette = 0;  // its first colour in EntityScene::palette
-    u32 layer = 0;    // of two parts with a face at the same place the one with the higher layer is seen
+struct EntityPart {    // a part of a model where the pose of one entity puts it
+    u32 source = 0;    // index into EntityScene::sources
+    IVec3 cell{};      // the voxel whose chunk lights it
+    model::Affine to;  // model voxels -> metres relative to EntityScene::origin
+    u32 palette = 0;   // its first colour in EntityScene::palette
+    bool casts = true; // a shadow of the sun
+    u32 layer = 0;     // of two parts with a face at the same place the one with the higher layer is seen
 };
 struct EntityShadow { // a square metre of the ground (shaders/entity.slang)
     f32 corner[3];    // relative to EntityScene::origin
@@ -63,6 +64,9 @@ class EntityMeshes {
                  bool all, jobs::Pool& pool, u64 frame, u64 completed);
     void draw(VkCommandBuffer cmd, VkPipelineLayout layout, VkShaderStageFlags stages, const Pipelines& p,
               u64 world_frame, u32 slot) const;
+    // Into a shadow map; `world_frame` has its projection.
+    void draw_casters(VkCommandBuffer cmd, VkPipelineLayout layout, VkShaderStageFlags stages, VkPipeline p,
+                      u64 world_frame, u32 slot) const;
     const EntityStats& stats() const { return m_stats; }
 
   private:

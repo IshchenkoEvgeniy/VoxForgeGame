@@ -83,8 +83,15 @@ struct WorldFrame { // world.slang
     f32 fluid[4];
     f32 to_sun[4], direct[4], below[4], above[4], ground[4], horizon[4], zenith[4], dusk[4]; // render/sky.h
     u64 items, states, texels, quads;
+    u64 shadow_map, shadow_pad;
+    f32 shadow_proj[WorldMeshes::kShadowMaps][16];
+    f32 shadow[4];
+    u32 shadow_size[4];
 };
-struct GlowPush { // glow.slang
+// A frame slot keeps the camera's and one for every shadow map.
+constexpr usize kWorldFrameStep = (sizeof(WorldFrame) + 255) & ~usize{255};
+constexpr f32 kCascadeReach[WorldMeshes::kShadowMaps] = {24, 72, 200}; // metres around the eye
+struct GlowPush {                                                      // glow.slang
     u64 source;
     u32 size[2];
     f32 origin[2], extent[2];
@@ -355,7 +362,8 @@ bool Renderer::create_frames(std::string* error) {
         }
         if (!f.frame_data.create(m_gpu, kLightFrame + sizeof(FrameData), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
                                  error) ||
-            !f.world_data.create(m_gpu, sizeof(WorldFrame), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, error) ||
+            !f.world_data.create(m_gpu, kWorldFrameStep * (1 + WorldMeshes::kShadowMaps),
+                                 VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, error) ||
             !f.palette.create(m_gpu, kPaletteEntries * 8, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, error)) {
             return false;
         }
@@ -601,6 +609,37 @@ bool Renderer::create_pipelines(std::string* error) {
          {.module = VK_NULL_HANDLE, .fragment = "fs_sky", .vertex = "vs_sky"},
          &m_sky_pipeline,
          "sky"},
+        {shaders::k_world,
+         shaders::k_world_size,
+         {.module = VK_NULL_HANDLE,
+          .depth_test = true,
+          .depth_write = true,
+          .cull = true,
+          .fragment = "fs_cast",
+          .no_color = true},
+         &m_cast_pipeline,
+         "shadows of blocks"},
+        {shaders::k_world,
+         shaders::k_world_size,
+         {.module = VK_NULL_HANDLE,
+          .depth_test = true,
+          .depth_write = true,
+          .cull = true,
+          .fragment = "fs_cast_holes",
+          .no_color = true},
+         &m_cast_holes_pipeline,
+         "shadows of leaves"},
+        {shaders::k_entity,
+         shaders::k_entity_size,
+         {.module = VK_NULL_HANDLE,
+          .depth_test = true,
+          .depth_write = true,
+          .cull = true,
+          .fragment = "fs_cast",
+          .no_color = true,
+          .vertex = "vs_cast"},
+         &m_cast_entity_pipeline,
+         "shadows of entities"},
         {shaders::k_entity,
          shaders::k_entity_size,
          {.module = VK_NULL_HANDLE, .depth_test = true, .depth_write = true, .cull = true},
@@ -658,6 +697,9 @@ void Renderer::destroy_pipelines() {
                           &m_glass_pipeline,
                           &m_floor_pipeline,
                           &m_shadow_pipeline,
+                          &m_cast_pipeline,
+                          &m_cast_holes_pipeline,
+                          &m_cast_entity_pipeline,
                           &m_glow_pipeline,
                           &m_glow_add_pipeline,
                           &m_blur_pipeline,
@@ -734,12 +776,17 @@ bool Renderer::ensure_shadow(std::string* error) {
     if (m_shadow_buffer.buffer != VK_NULL_HANDLE) {
         return true;
     }
-    return create_image(&m_shadow, kDepthFormat, {kShadowSize, kShadowSize},
-                        VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
-                        VK_IMAGE_ASPECT_DEPTH_BIT, error) &&
+    return ensure_shadow_image(error) &&
            m_shadow_buffer.create_device(
                m_gpu, usize{kShadowSize} * kShadowSize * 4,
                VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT, error);
+}
+
+bool Renderer::ensure_shadow_image(std::string* error) {
+    return m_shadow.image != VK_NULL_HANDLE ||
+           create_image(&m_shadow, kDepthFormat, {kShadowSize, kShadowSize},
+                        VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
+                        VK_IMAGE_ASPECT_DEPTH_BIT, error);
 }
 
 bool Renderer::ensure_glow(VkExtent2D size, std::string* error) {
@@ -881,7 +928,7 @@ void memory_barrier(VkCommandBuffer cmd, VkPipelineStageFlags2 src, VkAccessFlag
 
 void copy_to_buffer(VkCommandBuffer cmd, VkImage image, VkImageAspectFlags aspect, VkImageLayout layout,
                     VkPipelineStageFlags2 stage, VkAccessFlags2 access, VkBuffer buffer, VkExtent2D size,
-                    VkPipelineStageFlags2 readers) {
+                    VkPipelineStageFlags2 readers, usize offset = 0) {
     image_barrier(cmd, image, aspect, layout, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, stage, access,
                   VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_READ_BIT);
     // The frame before may still read the buffer.
@@ -889,6 +936,7 @@ void copy_to_buffer(VkCommandBuffer cmd, VkImage image, VkImageAspectFlags aspec
                    VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT, VK_PIPELINE_STAGE_2_COPY_BIT,
                    VK_ACCESS_2_TRANSFER_WRITE_BIT);
     VkBufferImageCopy copy{};
+    copy.bufferOffset = offset;
     copy.imageSubresource = {aspect, 0, 0, 1};
     copy.imageExtent = {size.width, size.height, 1};
     vkCmdCopyImageToBuffer(cmd, image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, buffer, 1, &copy);
@@ -907,6 +955,126 @@ void Renderer::record_shadow(VkCommandBuffer cmd, const ModelPass& pass, const S
                    VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
                    VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT, m_shadow_buffer.buffer, m_shadow.extent,
                    VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT);
+}
+
+void Renderer::place_cascades(const Scene& scene, Vec3 eye, IVec3 anchor, Vec3 to_light, u32 slot,
+                              bool offscreen) {
+    const WorldScene& w = scene.world;
+    m_cascade_count = 0;
+    const u32 count = std::min(w.shadows, WorldMeshes::kShadowMaps);
+    // The moon is too weak for them. A cut and a plan show rooms and need none.
+    if (!w.world || !w.clock || count == 0 || w.to_sun.y <= 0 || w.cut || w.scale != 1.0f ||
+        scene.camera.ortho) {
+        for (Cascade& c : m_cascades) {
+            c.valid = false;
+        }
+        return;
+    }
+    if (m_cascade_room < count) {
+        vkDeviceWaitIdle(m_gpu.device());
+        m_cascade_buffer.destroy(m_gpu);
+        m_cascade_room = 0;
+        std::string error;
+        if (!ensure_shadow_image(&error) ||
+            !m_cascade_buffer.create_device(
+                m_gpu, usize{kShadowSize} * kShadowSize * 4 * count,
+                VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT, &error)) {
+            if (!m_cascade_failed) {
+                VF_WARN("render", "shadows of the sun: {}", error);
+            }
+            m_cascade_failed = true;
+            return;
+        }
+        m_cascade_room = count;
+        for (Cascade& c : m_cascades) {
+            c.valid = false;
+        }
+    }
+    if (w.epoch != m_cascade_epoch) {
+        m_cascade_epoch = w.epoch;
+        for (Cascade& c : m_cascades) {
+            c.valid = false;
+        }
+    }
+    // The sun goes in small steps, or all edges would crawl all the time: 0.1 degrees are 2 cm for a tree.
+    if (offscreen || length(to_light - m_cascade_sun) > 0.0017f) {
+        m_cascade_sun = to_light;
+    }
+    const Vec3 sun = m_cascade_sun, forward = sun * -1.0f;
+    const Vec3 up = std::abs(sun.y) > 0.99f ? Vec3{0, 0, 1} : Vec3{0, 1, 0};
+    const Vec3 side = normalize(cross(forward, up)), over = cross(side, forward);
+    m_cascade_count = count;
+    for (u32 i = 0; i < count; ++i) {
+        Cascade& c = m_cascades[i];
+        const f32 reach = kCascadeReach[i];
+        const IVec3 moved = anchor - c.anchor;
+        const Vec3 shift{static_cast<f32>(moved.x), static_cast<f32>(moved.y), static_cast<f32>(moved.z)};
+        // Far ones in turns: the second in every other frame, the third in every fourth.
+        const bool turn = i == 0 || (m_frame_count + i) % (i == 1 ? 2 : 4) == 0;
+        c.draw = offscreen || !c.valid || turn || length(eye + shift - c.eye) > reach * 0.03f;
+        if (!c.draw) { // as it was, seen from the new anchor
+            for (int r = 0; r < 3; ++r) {
+                c.to_map.at(r, 3) +=
+                    c.to_map.at(r, 0) * shift.x + c.to_map.at(r, 1) * shift.y + c.to_map.at(r, 2) * shift.z;
+            }
+            c.eye = c.eye - shift;
+            c.anchor = anchor;
+            continue;
+        }
+        // In whole samples of the map, counted from the origin of the world: edges stand still when the eye
+        // moves.
+        const f64 grain = 2.0 * static_cast<f64>(reach) / kShadowSize;
+        const auto snap = [&](Vec3 axis) {
+            const f64 at = static_cast<f64>(axis.x) * (anchor.x + static_cast<f64>(eye.x)) +
+                           static_cast<f64>(axis.y) * (anchor.y + static_cast<f64>(eye.y)) +
+                           static_cast<f64>(axis.z) * (anchor.z + static_cast<f64>(eye.z));
+            return static_cast<f32>(std::floor(at / grain) * grain - at);
+        };
+        const Vec3 middle = eye + side * snap(side) + over * snap(over);
+        constexpr f32 kBefore = 160; // metres towards the sun from where something may give a shadow
+        c.to_map = ortho_reverse_z(reach, 1.0f, 0.0f, reach * 2 + kBefore) *
+                   look_at(middle + sun * (reach + kBefore), middle, up);
+        c.anchor = anchor;
+        c.eye = eye;
+        c.valid = !offscreen; // a picture has a camera of its own
+        c.casters = m_world.casters(m_gpu, slot, i, c.to_map, forward, anchor, i == 0);
+    }
+}
+
+void Renderer::record_cascades(VkCommandBuffer cmd, const Frame& f, u32 slot) {
+    for (u32 i = 0; i < m_cascade_count; ++i) {
+        const Cascade& c = m_cascades[i];
+        if (!c.draw) {
+            continue;
+        }
+        const u64 frame = f.world_data.address + kWorldFrameStep * (1 + i);
+        depth_target_barrier(cmd, m_shadow.image);
+        begin_pass(cmd, VK_NULL_HANDLE, m_shadow.view, true, m_shadow.extent);
+        vkCmdPushConstants(cmd, m_layout, kStages, 0, sizeof(frame), &frame);
+        vkCmdBindIndexBuffer(cmd, m_quad_indices.buffer, 0, VK_INDEX_TYPE_UINT32);
+        const auto run = [&](VkPipeline pipeline, u32 first, u32 end) {
+            if (first < end) {
+                vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
+            }
+            while (first < end) {
+                const u32 n = std::min(end - first, m_limits.maxDrawIndirectCount);
+                vkCmdDrawIndexedIndirect(cmd, m_world.caster_commands(slot, i),
+                                         u64{first} * sizeof(VkDrawIndexedIndirectCommand), n,
+                                         sizeof(VkDrawIndexedIndirectCommand));
+                ++m_stats.draws;
+                first += n;
+            }
+        };
+        run(m_cast_pipeline, 0, c.casters.solid);
+        run(m_cast_holes_pipeline, c.casters.solid, c.casters.all);
+        m_entities.draw_casters(cmd, m_layout, kStages, m_cast_entity_pipeline, frame, slot);
+        vkCmdEndRendering(cmd);
+        copy_to_buffer(cmd, m_shadow.image, VK_IMAGE_ASPECT_DEPTH_BIT,
+                       VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL, VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
+                       VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT, m_cascade_buffer.buffer,
+                       m_shadow.extent, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
+                       usize{kShadowSize} * kShadowSize * 4 * i);
+    }
 }
 
 void Renderer::record_glow(VkCommandBuffer cmd, const ModelPass& pass, const Scene& scene, VkExtent2D size) {
@@ -1215,8 +1383,22 @@ void Renderer::record_scene(Frame& f, Scene& scene, VkImage color, VkImageView c
         wf.texels = m_world.texels();
         wf.quads = m_world.quads();
         wf.options[3] = scene.world.cut ? 1u : 0u;
+        place_cascades(scene, weye, anchor, air.to_light, static_cast<u32>(frame % kFramesInFlight),
+                       offscreen);
+        wf.shadow_size[0] = m_cascade_count, wf.shadow_size[1] = kShadowSize;
+        wf.shadow_map = m_cascade_buffer.address;
+        wf.shadow[3] = std::min(1.0f, air.direct.y * 2.0f);
+        for (u32 i = 0; i < m_cascade_count; ++i) {
+            wf.shadow[i] = kCascadeReach[i];
+            std::memcpy(wf.shadow_proj[i], m_cascades[i].to_map.m, sizeof(wf.shadow_proj[i]));
+        }
         std::memcpy(f.world_data.mapped, &wf, sizeof(wf));
-        f.world_data.flush(m_gpu, 0, sizeof(wf));
+        for (u32 i = 0; i < m_cascade_count; ++i) {
+            std::memcpy(wf.view_proj, m_cascades[i].to_map.m, sizeof(wf.view_proj));
+            wf.items = m_world.caster_items(static_cast<u32>(frame % kFramesInFlight), i);
+            std::memcpy(f.world_data.mapped + kWorldFrameStep * (1 + i), &wf, sizeof(wf));
+        }
+        f.world_data.flush(m_gpu, 0, kWorldFrameStep * (1 + m_cascade_count));
     }
 
     vkResetFences(dev, 1, &f.done);
@@ -1245,6 +1427,10 @@ void Renderer::record_scene(Frame& f, Scene& scene, VkImage color, VkImageView c
         p.forward = light * -1.0f;
         p.ortho = true;
         record_shadow(cmd, p, scene);
+    }
+    m_stats.shadow_maps = scene.world.world ? m_cascade_count : 0;
+    if (scene.world.world) {
+        record_cascades(cmd, f, slot);
     }
     if (glow) {
         record_glow(cmd, view_pass, scene, glow_size);
@@ -1576,6 +1762,9 @@ bool Renderer::frame(Scene& scene, const Overlay* overlay, std::vector<u8>* capt
     if ((r = vkQueueSubmit2(m_gpu.queue(), 1, &submit, f.done)) != VK_SUCCESS) {
         VF_ERROR("render", "vkQueueSubmit2: {}", vk_result_name(r));
         m_lost = r == VK_ERROR_DEVICE_LOST;
+        if (const std::string why = m_lost ? m_gpu.fault() : ""; !why.empty()) {
+            VF_ERROR("render", "the driver about the lost card: {}", why);
+        }
         return false;
     }
     VkPresentInfoKHR present{VK_STRUCTURE_TYPE_PRESENT_INFO_KHR};
@@ -1754,7 +1943,8 @@ void Renderer::shutdown() {
          {&m_off_color, &m_off_depth, &m_low_color, &m_low_depth, &m_shadow, &m_glow, &m_glow_depth}) {
         destroy_image(img);
     }
-    for (HostBuffer* b : {&m_readback, &m_shadow_buffer, &m_glow_buffer[0], &m_glow_buffer[1]}) {
+    for (HostBuffer* b :
+         {&m_readback, &m_shadow_buffer, &m_cascade_buffer, &m_glow_buffer[0], &m_glow_buffer[1]}) {
         b->destroy(m_gpu);
     }
     destroy_swapchain();

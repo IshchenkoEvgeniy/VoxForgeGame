@@ -381,6 +381,8 @@ void show_entities(VfEngine& e, render::Scene* scene) {
     s.origin = {static_cast<i32>(std::floor(eye.x)), static_cast<i32>(std::floor(eye.y)),
                 static_cast<i32>(std::floor(eye.z))};
     const Poser poser(e);
+    // Behind the camera, but the shadow may lie before it.
+    const f32 behind = scene->world.clock && scene->world.shadows != 0 ? 16.0f : 0.0f;
     std::vector<Drawn> list;
     const auto shows_hands = [&](VfEntity id) {
         const auto* v = static_cast<const VfViewModel*>(e.world.get(id, *e.world.component(r.view_model)));
@@ -411,7 +413,7 @@ void show_entities(VfEngine& e, render::Scene* scene) {
                 distance = x * x + y * y + z * z;
                 const f32 size = m->radius * std::abs(at[i].scale) + static_cast<f32>(kJump);
                 const f32 ahead = x * forward.x + y * forward.y + z * forward.z;
-                if (!(distance < kFarthest * kFarthest) || (!scene->camera.ortho && ahead < -size) ||
+                if (!(distance < kFarthest * kFarthest) || (!scene->camera.ortho && ahead < -size - behind) ||
                     (scene->world.cut && at[i].pos.y >= static_cast<f64>(scene->world.cut_y))) {
                     continue;
                 }
@@ -488,6 +490,7 @@ void show_entities(VfEngine& e, render::Scene* scene) {
                     out.cell = cell;
                     out.palette = d.look ? d.look->palette : w.view->palette_of[out.source];
                     out.layer = n;
+                    out.casts = !d.hands;
                     out.to = bone != ~0u ? to * scratch.bones[bone] : to;
                 }
             }

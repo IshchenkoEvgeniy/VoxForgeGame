@@ -127,7 +127,7 @@ boolean, hollow, thicken, smooth, noise, twist, bend, taper, recolor: правк
 Мир в окне (5a, ADR-053): `vfhost --content examples/content/nature --world nature:valley` (`--world` — новый мир, растёт вокруг камеры);
 `view.world {show, cut, fly}` (мир во вьюпорте, срез по высоте, полёт), `world.place` (блок как ставит человек: поворот, обе половины двери), `world.use` (открыть или закрыть: дверь, люк, ADR-070),
 правила соседей срабатывают после правок сами (`settled` в ответе). Клавиши: Tab — полёт, PageUp/PageDown — срез, End — без среза.
-Настройки игрока (ADR-067): `view.settings` (vsync, fullscreen, max_fps, scale, plants, leaves — с какого расстояния листва без дырок (0 — вся, быстрее), ADR-074, far — упрощённая даль за чанками, ADR-068, ao, ui_scale), `resource.save` (ресурс в файл игрока, только в окне),
+Настройки игрока (ADR-067): `view.settings` (vsync, fullscreen, max_fps, scale, plants, leaves — с какого расстояния листва без дырок (0 — вся, быстрее), ADR-074, far — упрощённая даль за чанками, ADR-068, ao, shadows — тени солнца, пока идут часы: 0, 2 или 3 карты, ADR-083, ui_scale), `resource.save` (ресурс в файл игрока, только в окне),
 `input.capture` (следующая клавиша — действию), `input.bind {take, like}`; другая видеокарта — `vfhost --gpu <часть имени>`.
 Профилирование: `profiler.tick_stats` (время тика), `profiler.frame_stats` (кадры вьюпорта).
 Появятся позже (см. `docs/roadmap.md`): автосейв, реплеи.

@@ -37,6 +37,8 @@ class Gpu {
     bool create_device(VkSurfaceKHR surface, std::string_view name, std::string* error);
     void destroy();
 
+    // After VK_ERROR_DEVICE_LOST: what the driver says about it, "" if nothing.
+    std::string fault() const;
     bool ready() const { return m_device != VK_NULL_HANDLE; }
     VkInstance instance() const { return m_instance; }
     VkPhysicalDevice physical() const { return m_physical; }
@@ -53,6 +55,7 @@ class Gpu {
     VkPhysicalDevice m_physical = VK_NULL_HANDLE;
     VkDevice m_device = VK_NULL_HANDLE;
     VkQueue m_queue = VK_NULL_HANDLE;
+    bool m_tells_faults = false; // VK_EXT_device_fault
     u32 m_queue_family = 0;
     VmaAllocator m_allocator = VK_NULL_HANDLE;
     GpuInfo m_info;

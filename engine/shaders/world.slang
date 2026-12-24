@@ -148,12 +148,8 @@ float4 smooth_light(Item item, float3 local, uint face) {
 }
 
 float4 texel(WorldFrame* f, uint layer, uint level, float2 uv) {
-    const uint side = max(f.options.y >> level, 1u);
-    uint at = layer * f.options.z;
-    for (uint i = 0; i < level; ++i) {
-        const uint s = f.options.y >> i;
-        at += s * s;
-    }
+    const uint whole = f.options.y, side = max(whole >> level, 1u);
+    const uint at = layer * f.options.z + (whole * whole - side * side) / 3 * 4; // the larger levels lie before it
     const uint2 p = min(uint2(uv * float(side)), uint2(side - 1));
     return unpack(f.texels[at + p.y * side + p.x]);
 }
@@ -187,10 +183,11 @@ float4 shade<let kSolid : bool>(VsOut i) {
     const float3 n = i.normal;
     const int3 inside = model ? i.cell : int3(floor(i.local - n * 0.5));
     const int3 cell = inside + item.origin;
+    bool gone = false;
     const float3 dx = ddx(i.local), dy = ddy(i.local);
     const float2 uvx = ddx(i.uv), uvy = ddy(i.uv);
     if (!kSolid && (cell.y >= f.anchor.w || is_far(f, i.local + float3(item.origin) - f.eye.xyz, i.position))) {
-        discard;
+        gone = true;
     }
     const StateLook look = f.states[i.state];
     const uint entry = model ? i.layer : look.face[i.face];
@@ -219,7 +216,7 @@ float4 shade<let kSolid : bool>(VsOut i) {
         }
         // Glass and far leaves: some of the pixels, in a fixed pattern on the screen.
         if (!kSolid && (model || (look.light >> 24 & 1) != 0) && color.a < dither(i.position)) {
-            discard;
+            gone = true;
         }
     }
     const float3 at = i.local + float3(item.origin);
@@ -246,7 +243,7 @@ float4 shade<let kSolid : bool>(VsOut i) {
     const float strongest = max(light.r, max(light.g, light.b));
     level.rgb = (light.rgb + 1.0 - strongest) * strongest * (0.25 + 0.75 * strongest);
     // The sun reaches only what sees the sky.
-    const float3 sun = direct_light(f, n, light.a);
+    const float3 sun = sun_light(f, at, n, light.a);
     const float dark = f.options.w != 0 ? 0.30 : 0.035; // rooms opened by the cut stay readable
     float3 c = color.rgb * (max(ambient * level.a, float3(dark)) + sun + level.rgb * 1.15) * ao;
     if (!kSolid && item.kind == 1) { // cut stone: flat and dark, so that rooms stand out
@@ -257,6 +254,9 @@ float4 shade<let kSolid : bool>(VsOut i) {
     const float3 away = at - f.eye.xyz;
     const float3 d = normalize(away);
     c = lerp(c, sky(f, normalize(float3(d.x, max(d.y, 0.02), d.z))), haze(f, away));
+    if (!kSolid && gone) { // last: an AMD driver hangs when it goes on to read buffers after a discard
+        discard;
+    }
     return float4(c, 1.0);
 }
 
@@ -267,6 +267,33 @@ float4 fs_main(VsOut i) : SV_Target {
 [shader("fragment")]
 float4 fs_solid(VsOut i) : SV_Target {
     return shade<true>(i);
+}
+
+// Into the shadow maps: cubes, and what has holes in its picture.
+[shader("fragment")]
+void fs_cast() {
+}
+[shader("fragment")]
+void fs_cast_holes(VsOut i) {
+    WorldFrame* f = frame;
+    const Item item = f.items[i.item];
+    const bool model = item.kind == 2;
+    const uint entry = model ? i.layer : f.states[i.state].face[i.face];
+    if ((entry & 0xFFFF) == kNoLayer) {
+        return;
+    }
+    const int3 cell = (model ? i.cell : int3(floor(i.local - i.normal * 0.5))) + item.origin;
+    const uint h = hash(cell + f.anchor.xyz, i.state); // the picture and its turn as in shade()
+    float2 uv = model ? clamp(i.uv, 0.0, 0.99999)
+                      : frac(float2(dot(i.local, kRight[i.face]), dot(i.local, kDown[i.face])));
+    if ((entry & (2u << 24)) != 0) {
+        uv = uv.yx;
+    }
+    const uint turn = (entry & (1u << 24)) != 0 ? (h >> 8) & 3 : 0;
+    uv = turn == 1 ? float2(uv.y, 1.0 - uv.x) : turn == 2 ? 1.0 - uv : turn == 3 ? float2(1.0 - uv.y, uv.x) : uv;
+    if (texel(f, (entry & 0xFFFF) + h % max((entry >> 16) & 255, 1u), 0, uv).a < 0.5) {
+        discard;
+    }
 }
 
 // The surface of water and other fluids (render/fluid_mesh.h).
@@ -341,13 +368,11 @@ float4 fs_fluid(FluidOut i) : SV_Target {
     const Item item = f.items[i.item];
     const float3 at = i.local + float3(item.origin), away = at - f.eye.xyz;
     const int3 inside = int3(floor(i.local - kNormal[i.face] * 0.01));
-    if (inside.y + item.origin.y >= f.anchor.w || is_far(f, away, i.position)) {
-        discard;
-    }
+    bool gone = inside.y + item.origin.y >= f.anchor.w || is_far(f, away, i.position);
     const bool top = i.face == 2;
     // Walls are seen from outside, or all of them from within.
     if (!top && f.fluid.w == 0 && dot(kNormal[i.face], away) > 0) {
-        discard;
+        gone = true;
     }
     const StateLook look = f.states[i.state];
     const bool clear = (look.light >> 24 & 1) != 0;
@@ -382,7 +407,7 @@ float4 fs_fluid(FluidOut i) : SV_Target {
     const float4 level = light * (0.25 + 0.75 * light);
     const float3 ambient = ambient_light(f, n.y);
     const float sunny = smoothstep(0.86, 1.0, light.a);
-    const float3 sun = direct_light(f, n, light.a);
+    const float3 sun = sun_light(f, at, n, light.a);
     float3 c = color * (max(ambient * level.a, float3(f.options.w != 0 ? 0.30 : 0.035)) + sun + level.rgb * 1.15);
     const float3 glow = float3(look.light & 255, (look.light >> 8) & 255, (look.light >> 16) & 255) / 15.0;
     if (any(glow > 0.0)) { // lava: bright cracks in a darker crust
@@ -401,7 +426,11 @@ float4 fs_fluid(FluidOut i) : SV_Target {
         c += edge * (0.3 + sunny) * level.a * f.above.w;
     }
     c = lerp(c, sky(f, normalize(float3(d.x, max(d.y, 0.02), d.z))), haze(f, away));
-    return float4(c, max(alpha, haze(f, away)));
+    const float cover = max(alpha, haze(f, away));
+    if (gone) { // last, see shade()
+        discard;
+    }
+    return float4(c, cover);
 }
 
 // Particles (render/particle_draw.h): squares towards the camera.
@@ -462,16 +491,14 @@ float4 fs_particle(ParticleOut i) : SV_Target {
     if ((entry & 0xFFFF) != kNoLayer) { // a quarter of the picture in both directions
         const float2 uv = (float2(p.piece & 3, p.piece >> 2 & 3) + clamp(i.uv, 0.0, 0.999)) / 4.0;
         const float4 t = texel(f, (entry & 0xFFFF) + (p.piece >> 4) % max((entry >> 16) & 255, 1u), 0, uv);
-        if (t.a < 0.5) {
-            discard;
-        }
-        color.rgb = t.rgb;
-    }
-    if (color.a < dither(i.position)) {
-        discard;
+        color = float4(t.rgb, t.a < 0.5 ? -1.0 : color.a);
     }
     const float3 away = i.at - f.eye.xyz, d = normalize(away);
-    return float4(lerp(color.rgb * i.lit, sky(f, normalize(float3(d.x, max(d.y, 0.02), d.z))), haze(f, away)), 1.0);
+    const float3 c = lerp(color.rgb * i.lit, sky(f, normalize(float3(d.x, max(d.y, 0.02), d.z))), haze(f, away));
+    if (color.a < dither(i.position)) { // last, see shade()
+        discard;
+    }
+    return float4(c, 1.0);
 }
 
 // The land beyond the chunks (render/far_land.h): cells as columns, a top and the walls that are seen.
@@ -530,11 +557,12 @@ FarOut vs_far(uint vid : SV_VulkanVertexID, uint iid : SV_VulkanInstanceID) {
 float4 fs_far(FarOut i) : SV_Target {
     WorldFrame* f = far_push.frame;
     FarFrame* far = far_push.far;
+    bool gone = false;
     const int2 c = int2(floor(i.at.xz - i.normal.xz * 0.5)) - far.corner >> 5;
     if (all(c >= 0) && all(c < 96)) {
         const uint bit = uint(c.x + c.y * 96);
         if (((far.mask[bit >> 5] >> (bit & 31)) & 1) != 0 && !is_far(f, i.at - f.eye.xyz, i.position)) {
-            discard; // the chunks themselves are there
+            gone = true; // the chunks themselves are there
         }
     }
     const float3 ambient = ambient_light(f, i.normal.y);
@@ -545,7 +573,11 @@ float4 fs_far(FarOut i) : SV_Target {
     const uint h = hash(int3(floor(i.at - i.normal * 0.5)) + f.anchor.xyz, 9);
     const float grain = (float(h & 255) / 255.0 - 0.5) * 0.24 * saturate(1.0 - length(away) / 1024.0);
     const float3 lit = i.color * (1.0 + grain) * (ambient + sun);
-    return float4(lerp(lit, sky(f, normalize(float3(d.x, max(d.y, 0.02), d.z))), haze(f, away)), 1.0);
+    const float3 seen = lerp(lit, sky(f, normalize(float3(d.x, max(d.y, 0.02), d.z))), haze(f, away));
+    if (gone) { // last, see shade()
+        discard;
+    }
+    return float4(seen, 1.0);
 }
 
 // Boxes around chunks and tiles, only to ask whether any of their pixels would be seen (render/occlusion.h).

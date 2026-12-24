@@ -46,6 +46,12 @@ public struct WorldFrame { // render/renderer.cpp
     public StateLook* states;
     public uint* texels;
     public ModelQuad* quads;
+    // Shadows of the sun (render/renderer.cpp, ADR-083).
+    public float* shadow_map; // the maps one after another
+    public uint2 shadow_pad;
+    public float4x4 shadow_proj[3];
+    public float4 shadow; // xyz: metres around the eye that each map covers; w: how much round shadows fade
+    public uint4 shadow_size; // x: how many maps, 0: none; y: side of one
 };
 public float4 light_of(uint v) { // rgb of lamps, a: sky
     return float4((v >> 4) & 15, (v >> 8) & 15, (v >> 12) & 15, v & 15) / 15.0;
@@ -58,6 +64,55 @@ public float3 ambient_light(WorldFrame* f, float up) {
 // Of the sun or the moon. It reaches only what sees the sky; `open`: how much of the sky, light_of().a.
 public float3 direct_light(WorldFrame* f, float3 n, float open) {
     return f.direct.rgb * saturate(dot(n, f.light.xyz)) * smoothstep(0.86, 1.0, open);
+}
+
+// How much of the sun the shadow maps let through to a point, 0..1. `known`: how far that counts, it fades
+// towards the end of the last map.
+float sun_visible(WorldFrame* f, float3 p, float3 n, float away, out float known) {
+    known = 0.0;
+    const uint count = f.shadow_size.x, side = f.shadow_size.y;
+    const float3 reach = f.shadow.xyz;
+    const uint i = away < reach.x * 0.95 ? 0 : away < reach.y * 0.95 ? 1 : 2;
+    const float far = i == 0 ? reach.x : i == 1 ? reach.y : reach.z;
+    if (i >= count || away >= far * 0.95) {
+        return 1.0;
+    }
+    known = i + 1 == count ? 1.0 - smoothstep(0.75, 0.95, away / far) : 1.0;
+    // Off the face by as much as the samples lie aside: a face never shades itself.
+    const float4 q = float4(p + n * (2.0 * far / float(side) * 2.2 + 0.01), 1.0);
+    const float3 c = i == 0 ? mul(f.shadow_proj[0], q).xyz : i == 1 ? mul(f.shadow_proj[1], q).xyz : mul(f.shadow_proj[2], q).xyz;
+    const float2 at = (c.xy * 0.5 + 0.5) * float(side) - 0.5;
+    const float2 base = floor(at + 0.5), part = at + 0.5 - base;
+    // 2 x 2 samples wide, sliding. The sphere of `far` lies inside of the map.
+    const uint2 t = uint2(clamp(base, 1.0, float(side - 2)));
+    const uint first = i * side * side + t.y * side + t.x;
+    float sum = 0.0;
+    for (int y = -1; y <= 1; ++y) {
+        const uint row = uint(int(first) + y * int(side));
+        const float w = y < 0 ? 1.0 - part.y : y > 0 ? part.y : 1.0;
+        const float3 depth = float3(f.shadow_map[row - 1], f.shadow_map[row], f.shadow_map[row + 1]);
+        sum += dot(float3(c.z >= depth), float3(1.0 - part.x, 1.0, part.x)) * w;
+    }
+    return sum / 4.0;
+}
+// How far shadow maps say what is in the sun here.
+public float shadows_known(WorldFrame* f, float away) {
+    return f.shadow_size.x == 0 ? 0.0 : 1.0 - smoothstep(0.75, 0.95, away / f.shadow[f.shadow_size.x - 1]);
+}
+// direct_light with the shadows at a point relative to the anchor. Where they are known, the sun also comes in
+// from the side: under trees and through windows, but not deep into caves.
+public float3 sun_light(WorldFrame* f, float3 p, float3 n, float open) {
+    const float front = saturate(dot(n, f.light.xyz));
+    if (front <= 0.0 || open <= 0.2) {
+        return float3(0.0);
+    }
+    float part = smoothstep(0.86, 1.0, open);
+    if (f.shadow_size.x != 0) {
+        float known;
+        const float seen = sun_visible(f, p, n, length(p - f.eye.xyz), known);
+        part = lerp(part, smoothstep(0.2, 0.5, open) * seen, known);
+    }
+    return f.direct.rgb * front * part;
 }
 
 public float4 unpack(uint c) {

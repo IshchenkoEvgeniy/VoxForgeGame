@@ -3,6 +3,13 @@
 #include <format>
 
 namespace vf::render {
+namespace {
+
+// Structures in buffers hold pointers and vectors, and shaders read them as aligned. The driver only asks
+// for what a descriptor needs: 4 bytes on AMD, too few for a pointer.
+constexpr VkDeviceSize kAlignment = 256;
+
+} // namespace
 
 bool HostBuffer::create(const Gpu& gpu, usize bytes, VkBufferUsageFlags usage, std::string* error,
                         bool readback) {
@@ -15,7 +22,8 @@ bool HostBuffer::create(const Gpu& gpu, usize bytes, VkBufferUsageFlags usage, s
                          : VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT) |
                VMA_ALLOCATION_CREATE_MAPPED_BIT;
     VmaAllocationInfo info{};
-    const VkResult r = vmaCreateBuffer(gpu.allocator(), &bi, &ai, &buffer, &allocation, &info);
+    const VkResult r =
+        vmaCreateBufferWithAlignment(gpu.allocator(), &bi, &ai, kAlignment, &buffer, &allocation, &info);
     if (r != VK_SUCCESS) {
         *error = std::format("cannot allocate a {} KB GPU buffer: {}", bytes / 1024, vk_result_name(r));
         return false;
@@ -34,7 +42,8 @@ bool HostBuffer::create_device(const Gpu& gpu, usize bytes, VkBufferUsageFlags u
     bi.usage = usage | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
     VmaAllocationCreateInfo ai{};
     ai.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
-    const VkResult r = vmaCreateBuffer(gpu.allocator(), &bi, &ai, &buffer, &allocation, nullptr);
+    const VkResult r =
+        vmaCreateBufferWithAlignment(gpu.allocator(), &bi, &ai, kAlignment, &buffer, &allocation, nullptr);
     if (r != VK_SUCCESS) {
         *error = std::format("cannot allocate a {} KB GPU buffer: {}", bytes / 1024, vk_result_name(r));
         return false;

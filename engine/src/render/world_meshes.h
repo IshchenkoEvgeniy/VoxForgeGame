@@ -57,6 +57,7 @@ struct WorldScene {
     f32 leaves = 96;            // metres from which leaves are drawn without holes, like solid cubes
     f32 fade_end = 0, fade = 0; // metres aside where the far land takes over, and over how many; 0: at once
     f64 seconds = 0;            // moves the waves
+    u32 shadows = 0;            // shadow maps of the sun, up to 3; only with `clock`
     bool clock = false;         // the sky goes by `to_sun`; otherwise day, the sun as in Lighting
     Vec3 to_sun{};
     u32 eye_in = 0; // the state of the fluid around the eye; 0: none
@@ -96,6 +97,16 @@ class WorldMeshes {
     // Returns the number of indirect commands.
     u32 cull(const Gpu& gpu, u32 slot, const WorldScene& scene, const Mat4& view_proj, Vec3 eye, bool ortho,
              Vec3 forward, IVec3 anchor, Occlusion& occlusion);
+    // The same for shadow map `map` (0..2) of a slot, after cull(): what stands in the way of the light that
+    // goes along `forward`. Solid cubes first, then what has holes. `holes`: leaves have some.
+    struct Casters {
+        u32 solid = 0, all = 0; // commands
+    };
+    static constexpr u32 kShadowMaps = 3;
+    Casters casters(const Gpu& gpu, u32 slot, u32 map, const Mat4& view_proj, Vec3 forward, IVec3 anchor,
+                    bool holes);
+    VkBuffer caster_commands(u32 slot, u32 map) const { return m_caster_slots[slot][map].commands.buffer; }
+    VkDeviceAddress caster_items(u32 slot, u32 map) const { return m_caster_slots[slot][map].items.address; }
     VkBuffer commands(u32 slot) const { return m_slots[slot].commands.buffer; }
     VkDeviceAddress items(u32 slot) const { return m_slots[slot].items.address; }
     VkDeviceAddress states() const { return m_states.address; }
@@ -297,6 +308,7 @@ class WorldMeshes {
     std::vector<world::LightTraits> m_traits;
     const blocks::WorldBlocks* m_blocks = nullptr;
     Slot m_slots[2]; // kFramesInFlight
+    Slot m_caster_slots[2][kShadowMaps];
     WorldStats m_stats;
 
     // Reused between frames.
@@ -310,6 +322,7 @@ class WorldMeshes {
     std::vector<u64> m_plant;                                                // bit per state: kLookPlant
     std::vector<Item> m_items;
     std::vector<VkDrawIndexedIndirectCommand> m_commands;
+    std::vector<const Entry*> m_casting;
     std::vector<LightJob> m_light_jobs;
     std::unordered_map<u64, std::unique_ptr<MeshFlight>> m_mesh_flights; // by chunk
     std::unordered_map<u64, std::unique_ptr<LightFlight>> m_light_flights;

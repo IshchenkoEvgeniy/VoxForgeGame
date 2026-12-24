@@ -103,6 +103,7 @@ struct FrameStats {
     WorldStats world;
     FarStats far;
     u32 occlusion_asked = 0, occlusion_hid = 0; // chunks and tiles
+    u32 shadow_maps = 0;                        // of the sun, in use
     EntityStats entities;
 };
 
@@ -188,12 +189,16 @@ class Renderer {
     Frame& begin_slot();
     bool upload_pictures(const Scene& scene, u64 frame, u64 completed);
     bool ensure_shadow(std::string* error);
+    bool ensure_shadow_image(std::string* error);
     bool ensure_glow(VkExtent2D extent, std::string* error);
     void draw_part(VkCommandBuffer cmd, const ModelPass& pass, const ModelMeshes& meshes, u32 part,
                    usize index, const model::Affine& m);
     void draw_model(VkCommandBuffer cmd, const ModelPass& pass, const Scene& scene, VkPipeline pipeline,
                     bool ghosts = false);
     void record_shadow(VkCommandBuffer cmd, const ModelPass& pass, const Scene& scene);
+    // Shadows of the sun in the world (ADR-083): says which maps to draw in this frame.
+    void place_cascades(const Scene& scene, Vec3 eye, IVec3 anchor, Vec3 to_light, u32 slot, bool offscreen);
+    void record_cascades(VkCommandBuffer cmd, const Frame& f, u32 slot);
     void record_glow(VkCommandBuffer cmd, const ModelPass& pass, const Scene& scene, VkExtent2D size);
     void record_overlay(Frame& f, const Overlay& overlay, VkImage color, VkImageView view, VkExtent2D extent);
     void record_scene(Frame& f, Scene& scene, VkImage color, VkImageView color_view, const Image& depth,
@@ -248,6 +253,22 @@ class Renderer {
     VkPipeline m_blur_pipeline = VK_NULL_HANDLE; // compute
     Image m_shadow;
     HostBuffer m_shadow_buffer; // the shadow map as the shaders read it (no descriptors)
+    struct Cascade {
+        Mat4 to_map; // from metres relative to `anchor`
+        IVec3 anchor{};
+        Vec3 eye{}; // relative to it
+        bool valid = false, draw = false;
+        WorldMeshes::Casters casters;
+    };
+    Cascade m_cascades[WorldMeshes::kShadowMaps];
+    u32 m_cascade_count = 0; // of this frame
+    u32 m_cascade_room = 0;  // maps that the buffer holds
+    u32 m_cascade_epoch = 0;
+    bool m_cascade_failed = false; // no memory: said once
+    Vec3 m_cascade_sun{};
+    HostBuffer m_cascade_buffer;
+    VkPipeline m_cast_pipeline = VK_NULL_HANDLE, m_cast_holes_pipeline = VK_NULL_HANDLE,
+               m_cast_entity_pipeline = VK_NULL_HANDLE;
     Image m_glow, m_glow_depth; // a quarter of the view; grow only
     HostBuffer m_glow_buffer[2];
 

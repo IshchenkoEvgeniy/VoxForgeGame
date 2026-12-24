@@ -156,7 +156,7 @@ void EntityMeshes::prepare(const Gpu& gpu, const EntityScene& scene, const World
             b.base = d.base;
             world.light_of(chunk, &b.light, &b.light_value);
             b.palette = p.palette;
-            b.layer = p.layer;
+            b.layer = p.layer | (p.casts ? 0 : 1u << 31);
             b.chunk[0] = chunk.x * 32 - anchor.x;
             b.chunk[1] = chunk.y * 32 - anchor.y;
             b.chunk[2] = chunk.z * 32 - anchor.z;
@@ -174,6 +174,20 @@ void EntityMeshes::prepare(const Gpu& gpu, const EntityScene& scene, const World
     s.shadows.flush(gpu, 0, usize{m_shadow_count} * sizeof(EntityShadow));
     m_stats.parts = static_cast<u32>(scene.parts.size());
     m_stats.draws = static_cast<u32>(m_draws.size()) + (m_shadow_count != 0 ? 1 : 0);
+}
+
+void EntityMeshes::draw_casters(VkCommandBuffer cmd, VkPipelineLayout layout, VkShaderStageFlags stages,
+                                VkPipeline p, u64 world_frame, u32 slot) const {
+    if (m_draws.empty()) {
+        return;
+    }
+    const Push push{world_frame, m_slots[slot].bricks.address, m_meshes.arena_address(),
+                    m_slots[slot].palette.address, m_slots[slot].shadows.address};
+    vkCmdPushConstants(cmd, layout, stages, 0, sizeof(push), &push);
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, p);
+    for (const Draw& d : m_draws) {
+        vkCmdDraw(cmd, d.vertices, d.instances, 0, d.first);
+    }
 }
 
 void EntityMeshes::draw(VkCommandBuffer cmd, VkPipelineLayout layout, VkShaderStageFlags stages,

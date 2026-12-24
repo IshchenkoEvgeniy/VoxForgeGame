@@ -7554,7 +7554,7 @@
     },
     {
       "cost": "cheap",
-      "doc": "The picture as this computer can draw it: vsync, fullscreen, max_fps (0: no limit), scale (the world is drawn smaller and stretched, the interface stays sharp; the window only), plants (metres at which grass and flowers are gone, 0: never), leaves (metres from which leaves are drawn without holes, which is faster; 0: all of them), far (metres of simplified land beyond the loaded chunks, 0: none), ao (soft shadows in corners), ui_scale (of the game's screens). Only the view changes. Without params returns the current values.",
+      "doc": "The picture as this computer can draw it: vsync, fullscreen, max_fps (0: no limit), scale (the world is drawn smaller and stretched, the interface stays sharp; the window only), plants (metres at which grass and flowers are gone, 0: never), leaves (metres from which leaves are drawn without holes, which is faster; 0: all of them), far (metres of simplified land beyond the loaded chunks, 0: none), ao (soft shadows in corners), shadows (of the sun while the clock runs: 0 none, 2 up to 72 m, 3 up to 200 m), ui_scale (of the game's screens). Only the view changes. Without params returns the current values.",
       "flags": [
         "ai_exposed"
       ],
@@ -7594,6 +7594,14 @@
             "maximum": 1,
             "minimum": 0.25,
             "type": "number"
+          },
+          "shadows": {
+            "enum": [
+              0,
+              2,
+              3
+            ],
+            "type": "integer"
           },
           "ui_scale": {
             "maximum": 2,

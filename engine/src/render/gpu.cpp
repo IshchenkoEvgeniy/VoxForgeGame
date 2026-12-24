@@ -163,7 +163,12 @@ bool Gpu::create_device(VkSurfaceKHR surface, std::string_view name, std::string
         *error = std::format("no graphics card with '{}' in its name; there are: {}", name, names);
         return false;
     }
-    vkb::DeviceBuilder device_builder(*phys);
+    vkb::PhysicalDevice chosen = *phys;
+    VkPhysicalDeviceFaultFeaturesEXT faults{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FAULT_FEATURES_EXT};
+    faults.deviceFault = VK_TRUE;
+    m_tells_faults = chosen.enable_extension_if_present(VK_EXT_DEVICE_FAULT_EXTENSION_NAME) &&
+                     chosen.enable_extension_features_if_present(faults);
+    vkb::DeviceBuilder device_builder(chosen);
     auto dev = device_builder.build();
     if (!dev) {
         *error = std::format("cannot create the Vulkan device: {}", dev.error().message());
@@ -211,6 +216,34 @@ bool Gpu::create_device(VkSurfaceKHR surface, std::string_view name, std::string
             VK_API_VERSION_MAJOR(m_info.api_version), VK_API_VERSION_MINOR(m_info.api_version),
             VK_API_VERSION_PATCH(m_info.api_version), m_info.driver);
     return true;
+}
+
+std::string Gpu::fault() const {
+    if (!m_tells_faults || !vkGetDeviceFaultInfoEXT) {
+        return {};
+    }
+    VkDeviceFaultCountsEXT counts{VK_STRUCTURE_TYPE_DEVICE_FAULT_COUNTS_EXT};
+    if (vkGetDeviceFaultInfoEXT(m_device, &counts, nullptr) != VK_SUCCESS) {
+        return {};
+    }
+    std::vector<VkDeviceFaultAddressInfoEXT> addresses(counts.addressInfoCount);
+    std::vector<VkDeviceFaultVendorInfoEXT> vendor(counts.vendorInfoCount);
+    counts.vendorBinarySize = 0;
+    VkDeviceFaultInfoEXT info{VK_STRUCTURE_TYPE_DEVICE_FAULT_INFO_EXT};
+    info.pAddressInfos = addresses.data();
+    info.pVendorInfos = vendor.data();
+    if (vkGetDeviceFaultInfoEXT(m_device, &counts, &info) < 0) {
+        return {};
+    }
+    std::string s = info.description;
+    for (const VkDeviceFaultAddressInfoEXT& a : addresses) {
+        s += std::format("; address {:#x} within {:#x}, type {}", a.reportedAddress, a.addressPrecision,
+                         static_cast<int>(a.addressType));
+    }
+    for (const VkDeviceFaultVendorInfoEXT& v : vendor) {
+        s += std::format("; {} {:#x} {:#x}", v.description, v.vendorFaultCode, v.vendorFaultData);
+    }
+    return s;
 }
 
 void Gpu::destroy() {

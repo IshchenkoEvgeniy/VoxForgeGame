@@ -13,7 +13,7 @@ struct Brick { // render/entity_meshes.cpp, one per instance and brick
     uint light_value;
     uint palette;     // first colour of the model
     int3 chunk;       // corner of that chunk relative to the anchor
-    uint layer;       // render::EntityPart::layer
+    uint layer;       // render::EntityPart::layer; bit 31: gives no shadow
 };
 struct Shadow { // render/entity_meshes.h: a square of the ground
     float3 corner;
@@ -68,7 +68,7 @@ VsOut vs_main(uint vid : SV_VulkanVertexID, uint iid : SV_VulkanInstanceID) {
     // the precision of the depth, and 0.02 mm for that of the positions: hands are half a metre away.
     const float4 eye = push.frame.eye;
     const float3 nearer = eye.w != 0 ? -push.frame.forward.xyz * 20.0 : eye.xyz - o.at;
-    o.position = mul(push.frame.view_proj, float4(o.at + nearer * (float(k.layer) * (4e-6 + 2e-5 / max(length(nearer), 0.01))), 1.0));
+    o.position = mul(push.frame.view_proj, float4(o.at + nearer * (float(k.layer & 0x7FFFFFFF) * (4e-6 + 2e-5 / max(length(nearer), 0.01))), 1.0));
     const float3 c0 = cross(k.row[1].xyz, k.row[2].xyz), c1 = cross(k.row[2].xyz, k.row[0].xyz),
                  c2 = cross(k.row[0].xyz, k.row[1].xyz);
     const float3 n = kNormal[face];
@@ -77,6 +77,20 @@ VsOut vs_main(uint vid : SV_VulkanVertexID, uint iid : SV_VulkanInstanceID) {
     o.color = b & 0xFFFF;
     o.brick = iid;
     return o;
+}
+
+// Into the shadow maps.
+struct CastOut {
+    float4 position : SV_Position;
+};
+[shader("vertex")]
+CastOut vs_cast(uint vid : SV_VulkanVertexID, uint iid : SV_VulkanInstanceID) {
+    CastOut o;
+    o.position = push.bricks[iid].layer >> 31 != 0 ? float4(0.0, 0.0, -1.0, 1.0) : vs_main(vid, iid).position;
+    return o;
+}
+[shader("fragment")]
+void fs_cast() {
 }
 
 bool occupied(Brick k, int3 padded) {
@@ -136,9 +150,6 @@ float4 light_at(Brick k, float3 at) {
 float4 fs_main(VsOut i) : SV_Target {
     WorldFrame* f = push.frame;
     const Brick k = push.bricks[i.brick];
-    if (i.at.y >= float(f.anchor.w)) {
-        discard;
-    }
     const uint entry = (k.palette + i.color) * 2;
     const float4 color = unpack(push.palette[entry]);
     const uint material = push.palette[entry + 1];
@@ -149,7 +160,7 @@ float4 fs_main(VsOut i) : SV_Target {
     float4 level = light * (0.25 + 0.75 * light);
     const float strongest = max(light.r, max(light.g, light.b));
     level.rgb = (light.rgb + 1.0 - strongest) * strongest * (0.25 + 0.75 * strongest);
-    const float3 sun = direct_light(f, n, light.a);
+    const float3 sun = sun_light(f, i.at, n, light.a);
     const float dark = f.options.w != 0 ? 0.30 : 0.035;
     float3 c = color.rgb * (max(ambient * level.a, float3(dark)) + sun + level.rgb * 1.15) * ao;
     if ((material & 255) == 2) { // model::Material::Emissive
@@ -158,6 +169,9 @@ float4 fs_main(VsOut i) : SV_Target {
     const float3 away = i.at - f.eye.xyz;
     const float3 d = normalize(away);
     c = lerp(c, sky(f, normalize(float3(d.x, max(d.y, 0.02), d.z))), haze(f, away));
+    if (i.at.y >= float(f.anchor.w)) { // last, see world.slang
+        discard;
+    }
     return float4(c, 1.0);
 }
 
@@ -165,6 +179,7 @@ struct ShadowOut {
     float4 position : SV_Position;
     float2 uv;
     nointerpolation float strength;
+    float away : AWAY;
 };
 [shader("vertex")]
 ShadowOut vs_shadow(uint vid : SV_VulkanVertexID) {
@@ -172,12 +187,16 @@ ShadowOut vs_shadow(uint vid : SV_VulkanVertexID) {
     static const float2 kCorners[6] = { float2(0, 0), float2(0, 1), float2(1, 1), float2(0, 0), float2(1, 1), float2(1, 0) };
     const float2 c = kCorners[vid % 6];
     ShadowOut o;
-    o.position = mul(push.frame.view_proj, float4(s.corner + float3(c.x, 0.0, c.y), 1.0));
+    const float3 at = s.corner + float3(c.x, 0.0, c.y);
+    o.position = mul(push.frame.view_proj, float4(at, 1.0));
+    o.away = length(at - push.frame.eye.xyz);
     o.uv = s.uv + c * s.size;
     o.strength = s.strength;
     return o;
 }
 [shader("fragment")]
 float4 fs_shadow(ShadowOut i) : SV_Target {
-    return float4(0.0, 0.0, 0.0, i.strength * (1.0 - smoothstep(0.35, 1.0, length(i.uv))));
+    // Where the sun gives a real one, only a hint of contact with the ground stays.
+    const float real = shadows_known(push.frame, i.away) * push.frame.shadow.w;
+    return float4(0.0, 0.0, 0.0, i.strength * (1.0 - 0.7 * real) * (1.0 - smoothstep(0.35, 1.0, length(i.uv))));
 }
