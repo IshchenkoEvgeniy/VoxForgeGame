@@ -32,7 +32,7 @@ bool plays(std::string_view name) {
         return false;
     }
     constexpr std::string_view kGroups[] = {"world.", "entity.", "resource.", "mode.",
-                                            "input.", "events.", "ui."};
+                                            "input.", "events.", "ui.",       "creature."};
     return std::ranges::any_of(kGroups, [&](std::string_view g) { return name.starts_with(g); });
 }
 

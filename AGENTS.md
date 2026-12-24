@@ -105,6 +105,8 @@ boolean, hollow, thicken, smooth, noise, twist, bend, taper, recolor: правк
 Живые блоки (ADR-088, глава 06): `changes = [{ every, next | to | structure | spread | burn | ignite | without, … }]` и `flammable` у типа вокселя;
 `world.growth`, `world.grow {box, seconds}` (прожить сразу). Сколько проспали чанк и сущность — события `core:chunk_loaded`, `core:chunk_unloaded`,
 `core:woke`; из Rust `ctx.events::<vf::Woke>()`, `vf::ChunkLoaded`, `vf::ChunkUnloaded`.
+Существа (ADR-089, глава 06): `<пак>/creatures/*.toml` (чувства, `behaviour`, `spawn`); `creature.list/spawn/status`. Кого замечают — `core:side`, память — `core:mind`,
+шум и испуг — события `core:noise`, `core:scare`, появление — `core:spawned`. Из Rust: `vf::Mind` (`mind.close()`, `mind.is_doing("chase")`), `vf::Side`, `vf::Noise`, `vf::Scare`, `vf::Spawned`.
 Частицы (ADR-080, глава 05): `<пак>/particles/*.toml`; `particles.list/burst/status`. Из Rust:
 `ctx.send(&[vf::Burst::new("игра:осколки").at(pos).block(state)])`, дым — `vf::Particles` на сущности.
 Звук (ADR-077, глава 12): `<пак>/sounds/*.toml` + `.wav`; `audio.list/play/log/status/settings/stop`. Что прозвучало, показывает `audio.log` (и headless).

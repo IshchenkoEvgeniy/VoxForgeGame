@@ -1,0 +1,17 @@
+# Creatures: docs/architecture/06-world-systems.md, "Существа". Whoever shall be noticed needs core:side.
+[slime]
+model = "nature:slime"
+side = "slime"
+width = 0.8
+height = 0.8
+sight = 12
+angle = 360
+hearing = 1
+despawn = 96
+clips = { idle = "idle", walk = "hop" }
+behaviour = [
+  { do = "flee", scared = true, speed = 4, within = 20 },
+  { do = "chase", who = "hero", speed = 2.5, keep = 1.2 },
+  { do = "wander", radius = 8, speed = 1.2 },
+]
+spawn = { on = ["nature:grass"], distance = [20, 40], most = 6, every = 5 }

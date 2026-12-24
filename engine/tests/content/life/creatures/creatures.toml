@@ -1,0 +1,44 @@
+# For tests: engine/tests/creature_tests.cpp, scenarios/engine/creatures.scenario.toml
+[sheep]
+side = "prey"
+width = 0.8
+height = 1.0
+sight = 12
+angle = 300
+hearing = 1
+despawn = 80
+behaviour = [
+  { do = "flee", scared = true, speed = 5, within = 30 },
+  { do = "flee", who = ["hunter", "wolf"], within = 8, until = 14, speed = 5 },
+  { do = "wander", radius = 6, pause = [1, 3], speed = 1.5 },
+]
+spawn = { light = 9, on = "soil", distance = [12, 30], most = 4, every = 2, group = [2, 3] }
+
+[wolf]
+side = "wolf"
+width = 0.8
+height = 1.0
+sight = 20
+angle = 160
+in_dark = 0.5
+hearing = 1
+calls = 12
+behaviour = [
+  { do = "chase", who = "hunter", speed = 5, keep = 1.5, surround = true },
+  { do = "search", who = "hunter", speed = 3, lose = 8 },
+  { do = "rest", hours = [8, 18], name = "sleep" },
+  { do = "wander", speed = 2 },
+]
+
+[archer]
+side = "wolf"
+sight = 24
+angle = 360
+behaviour = [{ do = "chase", who = "hunter", speed = 4, keep = [6, 10] }]
+
+[bat]
+side = "wolf"
+height = 0.8
+despawn = 60
+behaviour = [{ do = "wander", speed = 2 }]
+spawn = { dark = 5, distance = [12, 30], most = 3, every = 1 }

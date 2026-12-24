@@ -1,0 +1,75 @@
+description = "Creatures from the content pack: sheep appear by day and flee, bats only in the dark, a wolf hunts, loses and forgets"
+
+[setup]
+game = "none"
+seed = 5
+args = ["--content", "engine/tests/content/life"]
+commands = [
+    { cmd = "world.create", args = { terrain = "life:field", seed = 5 } },
+    { cmd = "world.interest.set", args = { name = "here", pos = [0, 2, 0], radius = 2, height = 1 } },
+]
+
+[[step]]
+run_until = { query = "world.stream_status", expect = { idle = true }, max_ticks = 200 }
+
+[[step]]
+cmd = "creature.list"
+expect = { count = 4 }
+
+# Somebody to appear around.
+[[step]]
+cmd = "entity.spawn"
+args = { components = { "core:transform" = { pos = [0.5, 3, 0.5] }, "core:velocity" = {}, "core:body" = {}, "core:awake" = {}, "core:side" = { side = "hunter" } } }
+save = { hero = "/ids/0" }
+
+[[step]]
+run_ticks = 600
+
+[[step]]
+cmd = "ecs.query"
+args = { with = ["core:mind"] }
+expect = { total = 4 }
+
+# Night: bats come, and never more than three.
+[[step]]
+cmd = "world.time.set"
+args = { hour = 0, on = true, length = 86400 }
+
+[[step]]
+run_ticks = 600
+
+[[step]]
+cmd = "creature.status"
+expect = { living = 7, spawned_min = 7 }
+
+# A wolf in the light of day sees the hunter and comes close.
+[[step]]
+cmd = "world.time.set"
+args = { hour = 12 }
+
+[[step]]
+cmd = "creature.spawn"
+args = { kind = "life:wolf", pos = [0.5, 3, -11.5], yaw = 0 }
+save = { wolf = "/id" }
+
+[[step]]
+run_until = { query = "creature.status", args = { entity = "$wolf" }, expect = { doing = "chase", close = true }, max_ticks = 300 }
+
+# The hunter is gone: it searches, then sleeps by day.
+[[step]]
+cmd = "entity.set"
+args = { id = "$hero", components = { "core:transform" = { pos = [40.5, 3, 40.5] } } }
+
+[[step]]
+run_until = { query = "creature.status", args = { entity = "$wolf" }, expect = { doing = "search" }, max_ticks = 200 }
+
+[[step]]
+run_until = { query = "creature.status", args = { entity = "$wolf" }, expect = { doing = "sleep" }, max_ticks = 400 }
+
+# A noise far from its eyes.
+[[step]]
+cmd = "events.send"
+args = { name = "core:noise", events = [{ who = "$hero", pos = [5, 3, 5], loud = 60 }] }
+
+[[step]]
+run_until = { query = "creature.status", args = { entity = "$wolf" }, expect = { doing = "chase" }, max_ticks = 5 }

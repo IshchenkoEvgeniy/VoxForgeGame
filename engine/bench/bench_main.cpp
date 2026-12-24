@@ -1236,6 +1236,27 @@ std::vector<Case> cases() {
              vf::run_life(b.e);
          },
          500, 50},
+        {"creatures.think_200", "a tick of 200 creatures that see, chase and flee, all threads", 2.0,
+         [](Bench& b) {
+             bench_bodies(b, 0);
+             b.e.args.content = {"engine/tests/content/life"};
+             std::string error;
+             if (!vf::load_voxel_content(b.e, b.e.args.content) || !vf::load_creatures(b.e, &error)) {
+                 return;
+             }
+             const char* kinds[] = {"life:sheep", "life:wolf"};
+             for (int i = 0; i < 200; ++i) {
+                 (void)vf::spawn_creature(b.e, b.e.creatures.kinds.at(kinds[i % 2]),
+                                          {i % 20 * 3 + 2.5, 66, i / 20 * 6 + 2.5}, 0, &error);
+             }
+         },
+         [](Bench& b, u64 runs) { return b.e.creatures.thoughts >= runs * 30; },
+         [](Bench& b) {
+             b.e.events.begin_tick(++b.e.tick);
+             vf::begin_entity_tick(b.e);
+             b.e.systems.run_phase(b.e, VF_PHASE_POST_TICK, b.e.tick, b.e.dt);
+         },
+         500, 50},
         {"nav.search_60m", "one way of 60 m over rough ground with 1500 blocks on it", 5.0,
          [](Bench& b) { bench_bodies(b, 0); }, [](Bench& b, u64 runs) { return b.quads >= runs * 50; },
          [](Bench& b) {

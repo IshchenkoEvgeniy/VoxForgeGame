@@ -97,7 +97,7 @@ pub struct VfIBox {
 // ===================================================================================== constants
 
 pub const VF_ABI_MAJOR: u32 = 0;
-pub const VF_ABI_MINOR: u32 = 17;
+pub const VF_ABI_MINOR: u32 = 18;
 
 pub const VF_OK: VfResult = 0;
 pub const VF_ERR_UNKNOWN: VfResult = 1;
@@ -255,6 +255,15 @@ pub const VF_EVENT_BURST: &str = "core:burst";
 pub const VF_EVENT_CHUNK_LOADED: &str = "core:chunk_loaded";
 pub const VF_EVENT_CHUNK_UNLOADED: &str = "core:chunk_unloaded";
 pub const VF_EVENT_WOKE: &str = "core:woke";
+pub const VF_COMPONENT_MIND: &str = "core:mind";
+pub const VF_COMPONENT_SIDE: &str = "core:side";
+pub const VF_EVENT_NOISE: &str = "core:noise";
+pub const VF_EVENT_SCARE: &str = "core:scare";
+pub const VF_EVENT_SPAWNED: &str = "core:spawned";
+pub const VF_MIND_SEES: u32 = 2;
+pub const VF_MIND_HEARS: u32 = 4;
+pub const VF_MIND_CLOSE: u32 = 8;
+pub const VF_MIND_OFF: u32 = 256;
 pub const VF_COMPONENT_PARTICLES: &str = "core:particles";
 pub const VF_COMPONENT_WALK: &str = "core:walk";
 pub const VF_WALK_IDLE: u32 = 0;
@@ -337,6 +346,57 @@ pub struct VfChunkEvent {
 pub struct VfWoke {
     pub who: u64,
     pub slept: u64,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct VfMind {
+    pub target: u64,
+    pub known: VfDVec3,
+    pub home: VfDVec3,
+    pub dice: u64,
+    pub kind: u32,
+    pub doing: u32,
+    pub since: f32,
+    pub scared: f32,
+    pub time: f32,
+    pub wait: f32,
+    pub think: u32,
+    pub flags: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct VfSide {
+    pub side: u32,
+    pub visible: f32,
+    pub loud: f32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct VfNoise {
+    pub pos: VfDVec3,
+    pub who: u64,
+    pub loud: f32,
+    pub pad: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct VfScare {
+    pub who: u64,
+    pub from: u64,
+    pub seconds: f32,
+    pub pad: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct VfSpawned {
+    pub who: u64,
+    pub kind: u32,
+    pub pad: u32,
 }
 
 #[repr(C)]
@@ -1084,6 +1144,11 @@ pub mod layout {
         s!(o, VfClipEvent { who, name, clip });
         s!(o, VfChunkEvent { chunk, fresh, slept });
         s!(o, VfWoke { who, slept });
+        s!(o, VfMind { target, known, home, dice, kind, doing, since, scared, time, wait, think, flags });
+        s!(o, VfSide { side, visible, loud });
+        s!(o, VfNoise { pos, who, loud, pad });
+        s!(o, VfScare { who, from, seconds, pad });
+        s!(o, VfSpawned { who, kind, pad });
         s!(o, VfSound { pos, at, sound, volume, pitch, pad });
         s!(o, VfWalk { goal, speed, near, jump, drop, turn, on, state, pad });
         s!(o, VfEmitter { sound, volume, pitch });
@@ -1122,6 +1187,10 @@ pub mod layout {
         k!(o, VF_ABI_MAJOR, VF_ABI_MINOR);
         k!(
             o,
+            VF_MIND_SEES,
+            VF_MIND_HEARS,
+            VF_MIND_CLOSE,
+            VF_MIND_OFF,
             VF_BODY_GROUND,
             VF_BODY_WALL,
             VF_BODY_CEILING,

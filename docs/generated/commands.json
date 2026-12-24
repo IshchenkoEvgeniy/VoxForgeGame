@@ -1196,6 +1196,81 @@
     },
     {
       "cost": "cheap",
+      "doc": "Kinds of creatures of the content packs (<pack>/creatures/*.toml), their behaviour in order and how many live.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "query",
+      "name": "creature.list",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "A creature of this kind at pos (feet), with all components its file names.",
+      "flags": [
+        "ai_exposed",
+        "dev_only",
+        "cheat"
+      ],
+      "kind": "command",
+      "name": "creature.spawn",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "description": "pack:name",
+            "type": "string"
+          },
+          "pos": {
+            "items": {
+              "type": "number"
+            },
+            "maxItems": 3,
+            "minItems": 3,
+            "type": "array"
+          },
+          "yaw": {
+            "default": 0,
+            "maximum": 360,
+            "minimum": -360,
+            "type": "number"
+          }
+        },
+        "required": [
+          "kind",
+          "pos"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "What all creatures do, how many appeared and went. entity: what it does, whom it has in mind, whether it sees or hears them, seconds since it noticed them.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "query",
+      "name": "creature.status",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "entity": {
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
       "doc": "Lists component types (engine and game) with size, tag flag and live entity count; with schema=true also their JSON Schema.",
       "flags": [
         "ai_exposed"

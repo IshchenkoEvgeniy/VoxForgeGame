@@ -46,6 +46,9 @@
 | [`cmd.list`](#cmdlist) | query | engine | Lists all commands and queries (engine and game) with one-line docs, sorted by name. |
 | [`content.get`](#contentget) | query | engine | One row of a table of the game, with defaults. |
 | [`content.list`](#contentlist) | query | engine | Tables of the game that content packs fill (<pack>/<kind>/*.toml): the kinds and how many rows each has; with kind the names of its rows and the schema of a row. |
+| [`creature.list`](#creaturelist) | query | engine | Kinds of creatures of the content packs (<pack>/creatures/*.toml), their behaviour in order and how many live. |
+| [`creature.spawn`](#creaturespawn) | command | engine | A creature of this kind at pos (feet), with all components its file names. |
+| [`creature.status`](#creaturestatus) | query | engine | What all creatures do, how many appeared and went. entity: what it does, whom it has in mind, whether it sees or hears them, seconds since it noticed them. |
 | [`ecs.components`](#ecscomponents) | query | engine | Lists component types (engine and game) with size, tag flag and live entity count; with schema=true also their JSON Schema. |
 | [`ecs.query`](#ecsquery) | query | engine | Finds entities that have all `with` and none of `without` components, sorted by id. Returns `total` and a page (offset/limit) with the values of `fields` (default: all components). |
 | [`engine.crashes`](#enginecrashes) | query | engine | Reports about crashes and lost graphics cards of engines with this log folder, newest first (10 are kept): the text (what, tick, stack), the command journal for `vfctl replay`, a minidump. |
@@ -672,6 +675,36 @@ Tables of the game that content packs fill (<pack>/<kind>/*.toml): the kinds and
 | Параметр | Тип | По умолчанию | Описание |
 |---|---|---|---|
 | `kind` | string | — | items |
+
+## `creature.list`
+
+Kinds of creatures of the content packs (<pack>/creatures/*.toml), their behaviour in order and how many live.
+
+Вид: query · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+Без параметров.
+
+## `creature.spawn`
+
+A creature of this kind at pos (feet), with all components its file names.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed, dev_only, cheat
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `kind` | string | **обязателен** | pack:name |
+| `pos` | array of number | **обязателен** |  |
+| `yaw` | number -360..360 | `0` |  |
+
+## `creature.status`
+
+What all creatures do, how many appeared and went. entity: what it does, whom it has in mind, whether it sees or hears them, seconds since it noticed them.
+
+Вид: query · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `entity` | integer ≥ 1 | — |  |
 
 ## `ecs.components`
 

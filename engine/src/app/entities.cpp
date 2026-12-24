@@ -303,6 +303,79 @@ void leave_unloaded(VfEngine& e) {
 
 } // namespace
 
+void register_creature_types(VfEngine& e) {
+    EntityRuntime& r = e.entities;
+    CreatureRuntime& c = e.creatures;
+    std::string error;
+    const std::vector<VfFieldDesc> mind = {
+        field("target", VF_FIELD_ENTITY, offsetof(VfMind, target), "engine: whom it is about"),
+        field("known", VF_FIELD_DVEC3, offsetof(VfMind, known), "engine: where it noticed the target last"),
+        field("home", VF_FIELD_DVEC3, offsetof(VfMind, home), "wanders around it"),
+        field("dice", VF_FIELD_U64, offsetof(VfMind, dice), "engine"),
+        field("kind", VF_FIELD_STRING_ID, offsetof(VfMind, kind), "pack:name, see creature.list"),
+        field("doing", VF_FIELD_STRING_ID, offsetof(VfMind, doing), "engine: the rule it follows"),
+        field("since", VF_FIELD_F32, offsetof(VfMind, since),
+              "engine: seconds since it noticed the target; below 0: never"),
+        field("scared", VF_FIELD_F32, offsetof(VfMind, scared), "seconds it still is"),
+        field("time", VF_FIELD_F32, offsetof(VfMind, time), "engine: seconds it does this"),
+        field("wait", VF_FIELD_F32, offsetof(VfMind, wait), "engine"),
+        field("think", VF_FIELD_U32, offsetof(VfMind, think), "engine: ticks to its next thought"),
+        field("flags", VF_FIELD_U32, offsetof(VfMind, flags),
+              "engine: 2 sees the target, 4 hears it, 8 is as close as it wants; the game sets 256: off")};
+    const std::vector<VfFieldDesc> side = {
+        field("side", VF_FIELD_STRING_ID, offsetof(VfSide, side), "the name that the rules of creatures use"),
+        field("visible", VF_FIELD_F32, offsetof(VfSide, visible), "times the distance it is seen from",
+              &kOne),
+        field("loud", VF_FIELD_F32, offsetof(VfSide, loud),
+              "times the distance its steps are heard from; 0: sneaks", &kOne)};
+    VF_VERIFY(e.world.register_component(
+                  describe(VF_COMPONENT_MIND, sizeof(VfMind), alignof(VfMind), 0, mind,
+                           "What a creature has in mind (<pack>/creatures). Needs core:walk, core:body and "
+                           "core:velocity."),
+                  &c.mind, &error) == VF_OK &&
+                  e.world.register_component(describe(VF_COMPONENT_SIDE, sizeof(VfSide), alignof(VfSide), 0,
+                                                      side, "Creatures can notice this entity."),
+                                             &c.side, &error) == VF_OK,
+              "a component of the creatures was rejected");
+    const std::vector<VfFieldDesc> noise = {
+        field("pos", VF_FIELD_DVEC3, offsetof(VfNoise, pos), "metres"),
+        field("who", VF_FIELD_ENTITY, offsetof(VfNoise, who), "who made it; needs a core:side"),
+        field("loud", VF_FIELD_F32, offsetof(VfNoise, loud), "heard so many metres away")};
+    const std::vector<VfFieldDesc> scare = {
+        field("who", VF_FIELD_ENTITY, offsetof(VfScare, who), "the creature"),
+        field("from", VF_FIELD_ENTITY, offsetof(VfScare, from), "who did it, or 0"),
+        field("seconds", VF_FIELD_F32, offsetof(VfScare, seconds), "")};
+    const std::vector<VfFieldDesc> spawned = {
+        field("who", VF_FIELD_ENTITY, offsetof(VfSpawned, who), ""),
+        field("kind", VF_FIELD_STRING_ID, offsetof(VfSpawned, kind), "pack:name")};
+    VF_VERIFY(e.events.add(describe(VF_EVENT_NOISE, sizeof(VfNoise), alignof(VfNoise), 0, noise,
+                                    "Creatures that care for the side of 'who' hear it."),
+                           1024, &c.noise, &error) == VF_OK &&
+                  e.events.add(describe(VF_EVENT_SCARE, sizeof(VfScare), alignof(VfScare), 0, scare,
+                                        "A creature was hit: its rules with scared = true hold for a while."),
+                               1024, &c.scare, &error) == VF_OK &&
+                  e.events.add(describe(VF_EVENT_SPAWNED, sizeof(VfSpawned), alignof(VfSpawned), 0, spawned,
+                                        "A creature has appeared."),
+                               1024, &c.spawned, &error) == VF_OK,
+              "an event of the creatures was rejected");
+    const auto query = [&](std::initializer_list<ecs::QueryTerm> terms) {
+        const u32 q = e.world.query_create(terms.begin(), static_cast<u32>(terms.size()), &error);
+        VF_VERIFY(q != 0, "a query of the creatures was rejected");
+        return q;
+    };
+    c.q_minds = query({{c.mind, VF_ACCESS_WRITE},
+                       {r.walk, VF_ACCESS_WRITE},
+                       {r.transform, VF_ACCESS_READ},
+                       {r.velocity, VF_ACCESS_WRITE},
+                       {r.body, VF_ACCESS_READ},
+                       {r.anim, VF_ACCESS_OPTIONAL_WRITE}});
+    c.q_sides = query({{c.side, VF_ACCESS_READ},
+                       {r.transform, VF_ACCESS_READ},
+                       {r.body, VF_ACCESS_OPTIONAL_READ},
+                       {r.velocity, VF_ACCESS_OPTIONAL_READ}});
+    c.q_awake = query({{r.transform, VF_ACCESS_READ}, {r.awake, VF_ACCESS_WITH}});
+}
+
 void register_entity_types(VfEngine& e) {
     EntityRuntime& r = e.entities;
     const auto add = [&](const VfTypeDesc& d, VfComponentId* id) {
@@ -528,7 +601,9 @@ void register_entity_types(VfEngine& e) {
                        {r.anim, VF_ACCESS_OPTIONAL_READ},
                        {r.attach, VF_ACCESS_OPTIONAL_READ},
                        {r.view_model, VF_ACCESS_OPTIONAL_READ}});
-    // First: it sets the velocities of this tick.
+    register_creature_types(e);
+    // First: they set the velocities of this tick.
+    add_system(e, "core:mind", {}, mind_system, VF_SYSTEM_FLAG_EXCLUSIVE | VF_SYSTEM_FLAG_VOXEL_READ);
     add_system(e, "core:walk", {}, walk_system, VF_SYSTEM_FLAG_EXCLUSIVE | VF_SYSTEM_FLAG_VOXEL_READ);
     add_system(e, "core:move",
                {{r.transform, VF_ACCESS_WRITE},

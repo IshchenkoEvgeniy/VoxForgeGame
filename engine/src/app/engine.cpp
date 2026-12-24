@@ -571,6 +571,7 @@ void run_tick(VfEngine& e) {
     move_followers(e);
     e.voxels.streamer.tick(e.voxels.world, e.jobs); // chunks come and go only here
     begin_entity_tick(e);
+    run_spawns(e);
     for (VfPhaseId phase : kPhases) {
         if (phase == VF_PHASE_WORLD_UPDATE) {
             run_fluids(e);
@@ -723,8 +724,8 @@ int engine_run() {
             exit_code = 2;
         }
     }
-    if (exit_code == 0 &&
-        (!load_sounds(e, &error) || !load_particles(e, &error))) { // before the tables that name them
+    if (exit_code == 0 && (!load_sounds(e, &error) || !load_particles(e, &error) ||
+                           !load_creatures(e, &error))) { // before the tables that name them
         VF_ERROR("content", "{}", error);
         exit_code = 2;
     }

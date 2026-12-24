@@ -20,7 +20,7 @@
 #include <stdint.h>
 
 #define VF_ABI_MAJOR 0u
-#define VF_ABI_MINOR 17u
+#define VF_ABI_MINOR 18u
 
 #if defined(_WIN32)
 #define VF_DLL_EXPORT __declspec(dllexport)
@@ -568,6 +568,61 @@ typedef struct VfWoke {
     VfEntity who;
     uint64_t slept; /* ticks; 0: unknown                                                    */
 } VfWoke;
+
+/* --- v0.18: creatures (docs/architecture/06-world-systems.md) ---
+ * <pack>/creatures/ "pack:name" says what they notice and do; the engine writes all of this. */
+#define VF_COMPONENT_MIND "core:mind"
+#define VF_MIND_SEES      2u
+#define VF_MIND_HEARS     4u
+#define VF_MIND_CLOSE     8u   /* chase: sees the target, as near as the rule wants              */
+#define VF_MIND_OFF       256u /* set by the game: it moves the creature itself                  */
+typedef struct VfMind {
+    VfEntity target; /* whom it is about                                                    */
+    VfDVec3 known;   /* where it noticed the target last                                    */
+    VfDVec3 home;    /* wanders around it                                                   */
+    uint64_t dice;
+    VfStringId kind;
+    VfStringId doing; /* the rule it follows: its name, or what it does                     */
+    float since;      /* seconds since it noticed the target; below 0: never                */
+    float scared;     /* seconds it still is                                                */
+    float time;       /* seconds it does this                                               */
+    float wait;
+    uint32_t think;
+    uint32_t flags; /* VF_MIND_*                                                            */
+} VfMind;
+
+/* Creatures can notice this entity. */
+#define VF_COMPONENT_SIDE "core:side"
+typedef struct VfSide {
+    VfStringId side; /* the name that rules use                                             */
+    float visible;   /* times the distance it is seen from; default 1                       */
+    float loud;      /* times the distance its steps are heard from; default 1              */
+} VfSide;
+
+/* Send this: whoever cares for the side of `who` hears it `loud` metres away. */
+#define VF_EVENT_NOISE "core:noise"
+typedef struct VfNoise {
+    VfDVec3 pos;
+    VfEntity who;
+    float loud;
+    uint32_t pad;
+} VfNoise;
+
+/* Send this to a creature that was hit: rules with scared = true hold for so long. */
+#define VF_EVENT_SCARE "core:scare"
+typedef struct VfScare {
+    VfEntity who;
+    VfEntity from; /* who did it, or 0                                                      */
+    float seconds;
+    uint32_t pad;
+} VfScare;
+
+#define VF_EVENT_SPAWNED "core:spawned"
+typedef struct VfSpawned {
+    VfEntity who;
+    VfStringId kind;
+    uint32_t pad;
+} VfSpawned;
 
 /* Particles that come out of the entity while it has this: smoke, sparks. Needs core:transform. */
 #define VF_COMPONENT_PARTICLES "core:particles"
