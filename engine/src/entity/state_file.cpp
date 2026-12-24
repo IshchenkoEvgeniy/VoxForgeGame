@@ -100,8 +100,8 @@ struct Decoder {
                 slot = strings::intern(texts[text]);
             } else {
                 world::VoxelState s = world::kAir;
-                std::string why;
-                if (!texts[text].empty() && !registry.find_state(texts[text], &s, &why)) {
+                bool exact = false;
+                if (!texts[text].empty() && !registry.find_saved_state(texts[text], &s, &exact)) {
                     missing->push_back(texts[text]);
                     s = world::kAir;
                 }

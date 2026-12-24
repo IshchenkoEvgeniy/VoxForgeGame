@@ -138,6 +138,7 @@ struct LoadReport {
     bool has_state = false; // false: a save of format 1, voxels only
     StateCounts counts;
     std::vector<std::string> missing;
+    std::vector<std::string> lost; // voxel states that the content does not know: kept under their names
 };
 // Replaces the voxels, entities, resources, the tick and the seed by those of a save (format 1: the voxels
 // alone). On failure the running world stays as it is.

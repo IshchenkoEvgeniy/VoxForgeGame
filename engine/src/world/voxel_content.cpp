@@ -31,6 +31,30 @@ struct Pack {
     std::vector<std::string> depends;
 };
 
+bool is_version(std::string_view s) { // 1, 1.2, 1.2.3
+    bool digit = false;
+    for (const char c : s) {
+        if (c == '.' ? !digit : c < '0' || c > '9') {
+            return false;
+        }
+        digit = c != '.';
+    }
+    return digit && s.size() <= 32;
+}
+
+// "nature >= 0.2" or "nature".
+bool parse_dependency(std::string_view text, std::string* name, std::string* version) {
+    const usize at = text.find(">=");
+    const auto trimmed = [](std::string_view s) {
+        const usize first = s.find_first_not_of(' '), last = s.find_last_not_of(' ');
+        return first == std::string_view::npos ? std::string()
+                                               : std::string(s.substr(first, last - first + 1));
+    };
+    *name = trimmed(text.substr(0, at));
+    *version = at == std::string_view::npos ? std::string() : trimmed(text.substr(at + 2));
+    return is_voxel_identifier(*name) && (at == std::string_view::npos || is_version(*version));
+}
+
 // A type as written in the file: only the keys that are present. Inheritance fills the rest.
 struct RawType {
     std::string name;
@@ -79,8 +103,8 @@ class Loader {
                 if (key == "name") {
                     pack.name = identifier(node, "name");
                 } else if (key == "version") {
-                    if (!node.is_string()) {
-                        fail(node, "'version' must be a string");
+                    if (!is_version(node.value_or(std::string()))) {
+                        fail(node, "'version' must be a string of numbers: \"1.2.0\"");
                     }
                 } else if (key == "depends") {
                     const toml::array* arr = node.as_array();
@@ -89,7 +113,12 @@ class Loader {
                         continue;
                     }
                     for (const toml::node& e : *arr) {
-                        pack.depends.push_back(identifier(e, "depends"));
+                        std::string name, version;
+                        if (!parse_dependency(e.value_or(std::string()), &name, &version)) {
+                            fail(e, "'depends' takes names of packs: \"nature\" or \"nature >= 0.2\"");
+                            continue;
+                        }
+                        pack.depends.push_back(std::move(name));
                     }
                 } else {
                     fail(node, std::format("unknown key '{}' (allowed: name, version, depends)", key.str()));
@@ -110,8 +139,7 @@ class Loader {
     void check_depends(std::span<const ContentPack> sources) {
         for (usize i = 0; i < packs.size(); ++i) {
             for (const std::string& d : packs[i].depends) {
-                if (!d.empty() &&
-                    std::none_of(packs.begin(), packs.end(), [&](const Pack& p) { return p.name == d; })) {
+                if (std::ranges::find(packs, d, &Pack::name) == packs.end()) {
                     m_errors->push_back(std::format("{}: pack '{}' depends on '{}', which is not loaded",
                                                     sources[i].manifest.path, packs[i].name, d));
                 }
@@ -783,13 +811,27 @@ bool read_content_folder(const std::string& folder, std::vector<ContentFile>* ou
     return true;
 }
 
-bool read_content_pack(std::string_view dir, ContentPack* out, std::string* error) {
+bool read_pack_manifest(std::string_view dir, ContentPack* out, std::string* error) {
     const std::string base(dir);
     ContentPack pack;
     pack.dir = base;
     pack.manifest.path = base + "/pack.toml";
     if (!platform::file_read_all(pack.manifest.path, &pack.manifest.text, kMaxContentFile, error)) {
         *error = std::format("{}: {}", pack.manifest.path, *error);
+        return false;
+    }
+    if (const toml::parse_result m = toml::parse(pack.manifest.text); m) {
+        pack.name = m.table()["name"].value_or(std::string());
+        pack.version = m.table()["version"].value_or(std::string());
+    }
+    *out = std::move(pack);
+    return true;
+}
+
+bool read_content_pack(std::string_view dir, ContentPack* out, std::string* error) {
+    const std::string base(dir);
+    ContentPack pack;
+    if (!read_pack_manifest(dir, &pack, error)) {
         return false;
     }
     const std::pair<const char*, std::vector<ContentFile>*> folders[] = {{"/voxels/", &pack.voxels},
@@ -812,8 +854,78 @@ bool read_content_pack(std::string_view dir, ContentPack* out, std::string* erro
     return true;
 }
 
+int compare_versions(std::string_view a, std::string_view b) {
+    while (!a.empty() || !b.empty()) {
+        u64 n[2] = {};
+        for (std::string_view* s : {&a, &b}) {
+            const usize dot = std::min(s->find('.'), s->size());
+            (void)std::from_chars(s->data(), s->data() + dot, n[s == &b]);
+            s->remove_prefix(std::min(dot + 1, s->size()));
+        }
+        if (n[0] != n[1]) {
+            return n[0] < n[1] ? -1 : 1;
+        }
+    }
+    return 0;
+}
+
+bool order_content_packs(std::vector<ContentPack>* packs, std::vector<std::string>* errors) {
+    const usize before = errors->size();
+    std::vector<ContentPack>& all = *packs;
+    std::ranges::stable_sort(all, {}, &ContentPack::name);
+    std::vector<std::vector<usize>> needs(all.size());
+    for (usize i = 0; i < all.size(); ++i) {
+        const toml::parse_result parsed = toml::parse(all[i].manifest.text);
+        const toml::array* list = parsed ? parsed.table()["depends"].as_array() : nullptr;
+        for (usize k = 0; list && k < list->size(); ++k) {
+            std::string name, version;
+            if (!parse_dependency((*list)[k].value_or(std::string()), &name, &version)) {
+                continue; // load_voxel_types reports it
+            }
+            const auto fail = [&](const std::string& why) {
+                errors->push_back(std::format("{}:{}: pack '{}' depends on '{}', {}", all[i].manifest.path,
+                                              (*list)[k].source().begin.line, all[i].name, name, why));
+            };
+            const auto it = std::ranges::find(all, name, &ContentPack::name);
+            if (it == all.end()) {
+                fail("which is not loaded");
+            } else if (!version.empty() && compare_versions(it->version, version) < 0) {
+                fail(std::format("version {} or newer, but it is {}", version,
+                                 it->version.empty() ? "without a version" : it->version));
+            } else {
+                needs[i].push_back(static_cast<usize>(it - all.begin()));
+            }
+        }
+    }
+    std::vector<ContentPack> out;
+    std::vector<bool> placed(all.size());
+    while (errors->size() == before && out.size() < all.size()) {
+        usize next = 0;
+        while (next < all.size() &&
+               (placed[next] || !std::ranges::all_of(needs[next], [&](usize n) { return placed[n]; }))) {
+            ++next;
+        }
+        if (next == all.size()) {
+            std::string names;
+            for (usize i = 0; i < all.size(); ++i) {
+                names += placed[i] ? "" : (names.empty() ? "" : ", ") + all[i].name;
+            }
+            errors->push_back(std::format("content packs depend on each other in a circle: {}", names));
+            break;
+        }
+        placed[next] = true;
+        out.push_back(all[next]);
+    }
+    if (errors->size() != before) {
+        return false;
+    }
+    all = std::move(out);
+    return true;
+}
+
 bool load_voxel_types(std::span<const ContentPack> packs, VoxelRegistry* out,
-                      std::vector<std::string>* errors) {
+                      std::vector<std::string>* errors, const VoxelRegistry* before,
+                      std::vector<VoxelType> lost, std::vector<VoxelRegistry::Moved>* moved) {
     const usize errors_before = errors->size();
     Loader loader(errors);
     for (const ContentPack& p : packs) {
@@ -842,8 +954,13 @@ bool load_voxel_types(std::span<const ContentPack> packs, VoxelRegistry* out,
     if (errors->size() != errors_before) {
         return false;
     }
+    for (VoxelType& t : lost) {
+        if (!loader.types.contains(t.name)) {
+            types.push_back(std::move(t));
+        }
+    }
     std::string error;
-    if (!out->build(std::move(types), &error)) {
+    if (!out->rebuild(std::move(types), before, moved, &error)) {
         errors->push_back(error);
         return false;
     }

@@ -11,8 +11,9 @@ L2. Зависит от `core/`, `platform/` (чтение паков), `jobs/` 
 
 ## API
 - `voxel_registry.h`: `VoxelType`, `VoxelRegistry` — `find_state("core:log[axis=y]")`,
-  `state_name(id)`, таблицы `flags`, `light_filter`.
-- `voxel_content.h`: `read_content_pack` (папка), `load_voxel_types` (разбор и проверка паков).
+  `state_name(id)`, таблицы `flags`, `light_filter`; `rebuild` — новые типы на прежних номерах, `lost_types` — заглушки
+  для имён из сейва (ADR-091).
+- `voxel_content.h`: `read_content_pack` (папка), `order_content_packs` (зависимости и версии), `load_voxel_types` (разбор и проверка паков).
 - `channel.h`: `ChannelRegistry`, `ChannelData` — значения одного канала в одном чанке.
 - `voxel_world.h`: `VoxelWorld` — создание и удаление чанков, `ChunkHandle`, `get`, `set`,
   `read_box`, `fill_box`, `for_loaded`, `hash`, `park_chunk` (отложить изменённый чанк); `raycast` — DDA через чанки;
@@ -28,7 +29,7 @@ L2. Зависит от `core/`, `platform/` (чтение паков), `jobs/` 
   (их смысл знает `entity/state_file.h`).
 
 ## Инварианты
-1. id состояний зависят только от набора типов, `core:air` = 0. id не сохраняются в файлы.
+1. id состояний при запуске зависят только от набора типов, после `rebuild` — ещё и от прежнего реестра; `core:air` = 0. id не сохраняются в файлы.
 2. `core:blocks` — всегда канал 0.
 3. Канал, равный default во всём чанке, не хранится. Исключение — палитра Raw16: она
    распознаётся как однородная только при заполнении целого чанка или после `compact`.

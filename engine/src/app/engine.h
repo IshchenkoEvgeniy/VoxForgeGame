@@ -2,6 +2,7 @@
 
 #include "app/args.h"
 #include "app/boxes.h"
+#include "app/content_reload.h"
 #include "app/content_tables.h"
 #include "app/creatures.h"
 #include "app/day.h"
@@ -71,6 +72,7 @@ struct VfEngine {
     vf::ecs::World world;
     vf::ecs::CommandBuffer command_buffer; // commands: direct mode (main thread, between ticks)
     vf::CommandRegistry commands;
+    vf::ContentRuntime packs;      // the content packs and what watches them
     vf::VoxelRuntime voxels;       // voxel types, channels, chunks (docs/architecture/04)
     vf::CreatureRuntime creatures; // what they have in mind is in core:mind (docs/architecture/06)
     vf::EntityRuntime entities;    // entities in the world: models, search, sleep (docs/architecture/03)

@@ -24,7 +24,8 @@ bool load_content_resources(VfEngine& e, std::string* error, std::vector<std::st
     std::vector<Loaded> all; // nothing changes if one of them is wrong
     for (const std::string& dir : e.args.content) {
         world::ContentPack pack;
-        if (!world::read_content_pack(dir, &pack, error)) {
+        if (!world::read_pack_manifest(dir, &pack, error) ||
+            !world::read_content_folder(dir + "/resources/", &pack.resources, error)) {
             return false;
         }
         for (const world::ContentFile& f : pack.resources) {

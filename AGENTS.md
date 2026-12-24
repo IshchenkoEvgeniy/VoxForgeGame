@@ -95,6 +95,8 @@ boolean, hollow, thicken, smooth, noise, twist, bend, taper, recolor: правк
 {entity | pos, dir} — на что смотрит, `physics.shape {state}` — коробки блока. Из Rust: `vf::Body`, `vf::Look`, `vf::Mark`, `ctx.rays`, `vf::voxel::info` (тип и твёрдость по состоянию). Тела друг друга не толкают.
 Ввод и режимы (ADR-058): `input.list`, `input.action {action, hold | motion}` (сыграть без клавиатуры), `input.bind`; `mode.list/push/pop/switch`.
 Из Rust: `app.mode`, `app.action`, `ctx.input()`, `.mode("…")` у системы. Числа игры — `<пак>/resources/*.toml`, `resource.reload`.
+Перезагрузка контента (ADR-091, глава 08): окно само перечитывает паки после правки файла, headless — `--watch-content`; `content.reload`, `content.check`
+(только проверить), `content.packs` (порядок, версии, заглушки удалённых типов, ошибки).
 Таблицы игры (ADR-063): `content.list {kind}`, `content.get {kind, name}` — строки `<пак>/<вид>/*.toml`; из Rust `app.content`, `ctx.content`.
 Время суток (ADR-081, глава 03): `world.time`, `world.time.set {hour, day, length, on}`; по умолчанию часы стоят. Из Rust: `ctx.resource::<vf::Day>()`.
 Свет для игры (ADR-082, глава 06): `world.light {pos}` — небо, лампы и яркость в этот час. Из Rust: `ctx.voxels().light(&pos, &mut out)`, `Light::level(daylight)`.

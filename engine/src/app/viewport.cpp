@@ -568,7 +568,8 @@ render::Scene viewport_scene(VfEngine& e, bool evaluate) {
         s.world.world = &e.voxels.world;
         s.world.registry = &e.voxels.registry;
         s.world.blocks = &e.voxels.blocks;
-        s.world.background = true; // the content of the engine is loaded once
+        s.world.epoch = e.packs.epoch == 0 ? 0 : 0x8000'0000u + e.packs.epoch; // the stands count from 1
+        s.world.background = true; // a reload of the content waits for the jobs
         s.world.cut = e.view.cut;
         s.world.cut_y = e.view.cut_y;
         if (e.view.follow != 0) {

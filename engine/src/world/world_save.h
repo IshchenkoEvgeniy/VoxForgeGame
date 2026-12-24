@@ -35,6 +35,11 @@ struct SavedGenerator {
     u64 fingerprint = 0; // of the recipe: another one would not fit to the saved chunks
 };
 
+struct SavedPack {
+    std::string name, version;
+    bool operator==(const SavedPack&) const = default;
+};
+
 struct SaveManifest {
     std::string name;
     u64 seed = 0;
@@ -42,7 +47,8 @@ struct SaveManifest {
     u32 generation = 0;               // number of this save, grows by one or more
     std::vector<SavedRegion> regions; // by Y, Z, X
     SavedGenerator generator;
-    u32 state = 0; // number of the save that wrote the state file; 0: voxels only
+    u32 state = 0;                  // number of the save that wrote the state file; 0: voxels only
+    std::vector<SavedPack> packs{}; // the content it was played with; none: from before ADR-091
 };
 
 std::string manifest_to_toml(const SaveManifest& m);
@@ -88,6 +94,7 @@ struct LoadedWorld {
     std::vector<std::unique_ptr<Chunk>> chunks; // by region
     std::string state;                          // contents of the state file; empty: none
     std::vector<std::string> missing;           // allow_missing: what was replaced or dropped
+    std::vector<std::string> lost;              // of them the voxel states
 };
 
 // Reads and checks the whole save; the running world is not touched.

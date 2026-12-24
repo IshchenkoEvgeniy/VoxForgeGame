@@ -78,22 +78,23 @@ HurryResult apply(VfEngine& e) {
 
 } // namespace
 
-bool load_life(VfEngine& e, std::vector<std::string>* errors) {
-    LifeRuntime& l = e.voxels.living;
-    if (!l.life.load(e.voxels.registry, e.args.tick_rate, errors)) {
+bool load_life(const world::VoxelRegistry& registry, u32 tick_rate, const worldgen::StructureSet& all,
+               sim::Life* life, std::vector<const std::vector<worldgen::Structure>*>* grown,
+               std::vector<std::string>* errors) {
+    if (!life->load(registry, tick_rate, errors)) {
         return false;
     }
-    l.structures.clear();
-    for (const std::string& name : l.life.structures()) {
-        const auto it = l.all_structures.find(name);
-        if (it == l.all_structures.end()) {
+    grown->clear();
+    for (const std::string& name : life->structures()) {
+        const auto it = all.find(name);
+        if (it == all.end()) {
             errors->push_back(
                 std::format("'changes': unknown structure '{}' (<pack>/structures/*.toml)", name));
             continue;
         }
-        l.structures.push_back(&it->second);
+        grown->push_back(&it->second);
     }
-    return l.structures.size() == l.life.structures().size();
+    return grown->size() == life->structures().size();
 }
 
 bool chunks_changed(VfEngine& e) {

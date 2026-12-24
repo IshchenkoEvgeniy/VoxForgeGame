@@ -127,7 +127,7 @@ bool load_content_tables(VfEngine& e, std::string* error) {
     std::vector<std::pair<world::ContentPack, std::string>> packs; // and their names
     for (const std::string& dir : e.args.content) {
         world::ContentPack pack;
-        if (!world::read_content_pack(dir, &pack, error)) {
+        if (!world::read_pack_manifest(dir, &pack, error)) {
             return false;
         }
         const toml::parse_result manifest = toml::parse(pack.manifest.text, pack.manifest.path);

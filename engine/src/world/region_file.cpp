@@ -342,11 +342,13 @@ bool decode_region(const DecodeContext& ctx, IVec3 region, std::string_view data
     const ChannelRegistry& channels = *ctx.channels;
     std::vector<u32> states(table.states.size(), kNone);
     std::vector<bool> reported(table.states.size() + table.channels.size());
+    std::vector<bool> other(table.states.size()); // the type has other properties now
     for (usize i = 0; i < states.size(); ++i) {
         VoxelState s = kAir;
-        std::string why;
-        if (ctx.registry->find_state(table.states[i], &s, &why)) {
+        bool exact = false;
+        if (ctx.registry->find_saved_state(table.states[i], &s, &exact)) {
             states[i] = s;
+            other[i] = !exact;
         }
     }
     const auto missing = [&](usize slot, const std::string& what) {
@@ -401,8 +403,14 @@ bool decode_region(const DecodeContext& ctx, IVec3 region, std::string_view data
                             }
                             mapped = states[v];
                             if (mapped == kNone) {
+                                if (!reported[v]) {
+                                    out->lost.push_back(table.states[v]);
+                                }
                                 missing(v, table.states[v]);
                                 mapped = kAir;
+                            } else if (other[v] && !reported[v]) {
+                                reported[v] = true;
+                                out->lost.push_back(table.states[v]);
                             }
                         }
                         v = mapped;

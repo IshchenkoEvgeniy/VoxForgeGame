@@ -44,8 +44,11 @@
 | [`box.undo`](#boxundo) | command | engine | Undoes the last change of the box model. |
 | [`cmd.describe`](#cmddescribe) | query | engine | Full description of one command: doc, flags, cost and the JSON Schema of its params. |
 | [`cmd.list`](#cmdlist) | query | engine | Lists all commands and queries (engine and game) with one-line docs, sorted by name. |
+| [`content.check`](#contentcheck) | query | engine | Checks the files of the content packs as content.reload does, without using them: ok and errors with file and line. Screens (ui) are not checked, see ui.reload. |
 | [`content.get`](#contentget) | query | engine | One row of a table of the game, with defaults. |
 | [`content.list`](#contentlist) | query | engine | Tables of the game that content packs fill (<pack>/<kind>/*.toml): the kinds and how many rows each has; with kind the names of its rows and the schema of a row. |
+| [`content.packs`](#contentpacks) | query | engine | The content packs in the order in which they are read (after those they depend on), with versions; lost: voxel types that only the world still has; watching: files are read again when they change (the window, --watch-content); errors: of the last content.reload. |
+| [`content.reload`](#contentreload) | command | engine | Reads every kind of content of the packs again (types and models of blocks, textures, terrains, entity models, sounds, particles, creatures, tables, resources, screens). All or nothing: with an error in a file nothing changes and the error names file and line. Voxels keep their types; those of a type that is gone stay as placeholders ('lost') and return with the file ('back'). moved: states renumbered because their type got other properties. Runs by itself when files change, see content.packs. |
 | [`creature.list`](#creaturelist) | query | engine | Kinds of creatures of the content packs (<pack>/creatures/*.toml), their behaviour in order and how many live. |
 | [`creature.spawn`](#creaturespawn) | command | engine | A creature of this kind at pos (feet), with all components its file names. |
 | [`creature.status`](#creaturestatus) | query | engine | What all creatures do, how many appeared and went. entity: what it does, whom it has in mind, whether it sees or hears them, seconds since it noticed them. |
@@ -655,6 +658,14 @@ Lists all commands and queries (engine and game) with one-line docs, sorted by n
 | `full` | boolean | `false` | also return flags and the params JSON Schema of each command |
 | `prefix` | string | — | only names starting with this, e.g. "sim." |
 
+## `content.check`
+
+Checks the files of the content packs as content.reload does, without using them: ok and errors with file and line. Screens (ui) are not checked, see ui.reload.
+
+Вид: query · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+Без параметров.
+
 ## `content.get`
 
 One row of a table of the game, with defaults.
@@ -675,6 +686,22 @@ Tables of the game that content packs fill (<pack>/<kind>/*.toml): the kinds and
 | Параметр | Тип | По умолчанию | Описание |
 |---|---|---|---|
 | `kind` | string | — | items |
+
+## `content.packs`
+
+The content packs in the order in which they are read (after those they depend on), with versions; lost: voxel types that only the world still has; watching: files are read again when they change (the window, --watch-content); errors: of the last content.reload.
+
+Вид: query · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+Без параметров.
+
+## `content.reload`
+
+Reads every kind of content of the packs again (types and models of blocks, textures, terrains, entity models, sounds, particles, creatures, tables, resources, screens). All or nothing: with an error in a file nothing changes and the error names file and line. Voxels keep their types; those of a type that is gone stay as placeholders ('lost') and return with the file ('back'). moved: states renumbered because their type got other properties. Runs by itself when files change, see content.packs.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+Без параметров.
 
 ## `creature.list`
 
@@ -2969,7 +2996,7 @@ Replaces the world by a save: voxels, all entities, resources, tick and seed; on
 
 | Параметр | Тип | По умолчанию | Описание |
 |---|---|---|---|
-| `allow_missing` | boolean | `false` | read voxel states that are not in the loaded content as air and drop unknown channels, components and resources instead of failing |
+| `allow_missing` | boolean | `false` | drop channels, components and resources that are not loaded instead of failing. Voxel states that the content does not have never fail: they stay as placeholders under their names, see 'lost' in the answer |
 | `path` | string | **обязателен** | folder of the save |
 
 ## `world.place`

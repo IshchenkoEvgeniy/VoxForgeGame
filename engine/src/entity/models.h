@@ -76,6 +76,12 @@ class ModelLibrary {
     }
     std::deque<EntityModel>& all() { return m_models; }
     const std::deque<EntityModel>& all() const { return m_models; }
+    // Changes places with a library that was read later (or is put back): both get a new revision.
+    void exchange(ModelLibrary& other) {
+        const u32 revision = std::max(m_revision, other.m_revision) + 1;
+        std::swap(*this, other);
+        m_revision = other.m_revision = revision;
+    }
     u32 part_count() const { return m_parts; }
     u32 revision() const { return m_revision; } // changes with the models
 

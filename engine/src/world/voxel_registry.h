@@ -2,6 +2,7 @@
 
 #include "core/types.h"
 
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -102,6 +103,9 @@ struct VoxelType {
     VoxelFlow flow;
     std::vector<VoxelChangeRule> changes;
     u8 flammable = 0; // percent: how easily fire takes it
+    // The content has no such type any more: a plain cube that keeps the name for the voxels that are there
+    // (docs/architecture/08-persistence-content.md, "Перезагрузка"; ADR-091). Nobody can place it.
+    bool lost = false;
     // Assigned by VoxelRegistry::build.
     VoxelState first_state = 0;
     u32 state_count = 1;
@@ -117,13 +121,30 @@ class VoxelRegistry {
 
     // Replaces the content. Types are sorted by name, so equal sets give equal ids. core:air is
     // added by the registry and must not be in `types`. On error the registry is unchanged.
-    [[nodiscard]] bool build(std::vector<VoxelType> types, std::string* error);
+    [[nodiscard]] bool build(std::vector<VoxelType> types, std::string* error) {
+        return rebuild(std::move(types), nullptr, nullptr, error);
+    }
+    struct Moved {
+        VoxelState from, to;
+    };
+    // The same, but the states of `before` keep their numbers and new ones follow behind; types that are
+    // not among `types` stay as lost ones. A type with other properties than before cannot keep its
+    // numbers: `moved` says what each of its old states is now, sorted by `from`.
+    [[nodiscard]] bool rebuild(std::vector<VoxelType> types, const VoxelRegistry* before,
+                               std::vector<Moved>* moved, std::string* error);
 
     // "core:log[axis=y]"; omitted properties take their defaults, "core:log" is the default state.
     [[nodiscard]] bool find_state(std::string_view name, VoxelState* out, std::string* error) const;
     // Canonical full name with every property; empty for an unknown id.
     std::string state_name(u32 state) const;
     const VoxelType* find_type(std::string_view name) const;
+    // For voxels that are there already (saves): also states of lost types. Properties and values that the
+    // type does not have are passed over; `exact` says whether there were any. False: no such type.
+    [[nodiscard]] bool find_saved_state(std::string_view name, VoxelState* out, bool* exact) const;
+    // A number that stands for a state. Types that got other properties leave unused ones behind.
+    bool is_state(u32 state) const {
+        return state == kAir || (state < state_count() && m_type_of[state] != 0);
+    }
 
     const std::vector<VoxelType>& types() const { return m_types; } // air first, then by name
     u32 state_count() const { return static_cast<u32>(m_flags.size()); }
@@ -134,11 +155,17 @@ class VoxelRegistry {
     const VoxelType& type_of(VoxelState state) const { return m_types[m_type_of[state]]; }
 
   private:
+    VoxelRegistry(std::vector<VoxelType> types, u32 states); // numbered types
+    const VoxelType* find_any_type(std::string_view name) const;
     std::vector<VoxelType> m_types;
     std::vector<u16> m_type_of; // state -> index in m_types
     std::vector<u8> m_flags;
     std::vector<u8> m_light_filter;
 };
+
+// Types for voxels whose names (state_name) the registry does not know, with the properties and values that
+// the names have; together with those of lost types that it has already. For VoxelRegistry::rebuild.
+std::vector<VoxelType> lost_types(const VoxelRegistry& registry, std::span<const std::string> states);
 
 // How high the fluid stands in its cell, 0..1; `covered`: the same fluid lies above it.
 f32 fluid_height(const VoxelRegistry& registry, u32 state, bool covered);

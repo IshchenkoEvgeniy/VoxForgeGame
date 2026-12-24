@@ -34,6 +34,7 @@ const char* usage() {
            "  --tick-rate <n>           simulation ticks per second (default 30)\n"
            "  --log-dir <dir>           directory for latest.jsonl (default: logs)\n"
            "  --no-hot-reload           do not watch the game module for changes\n"
+           "  --watch-content           read content packs again when their files change (the window does)\n"
            "  --force-reload-every <n>  reload the game module every n ticks (testing)\n"
            "  --no-sound                do not open the sound card (audio.log works all the same)\n"
            "  --gpu <name>              use the graphics card with this in its name (see gpu.info)\n"
@@ -151,6 +152,8 @@ bool parse_args(const std::vector<std::string>& argv, LaunchArgs* out, std::stri
             out->log_dir = *v;
         } else if (a == "--no-hot-reload") {
             out->hot_reload = false;
+        } else if (a == "--watch-content") {
+            out->watch_content = true;
         } else if (a == "--force-reload-every") {
             if (!number("--force-reload-every", &out->force_reload_every)) {
                 return false;

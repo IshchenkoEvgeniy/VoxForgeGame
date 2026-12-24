@@ -603,6 +603,12 @@ VfResult world_load(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* er
         out.string(name);
     }
     out.end_array();
+    out.key("lost");
+    out.begin_array();
+    for (const std::string& name : report.lost) {
+        out.string(name);
+    }
+    out.end_array();
     out.end_object();
     return VF_OK;
 }
@@ -1453,7 +1459,7 @@ void register_world_commands(VfEngine& e) {
          "resources set by content packs or saved by resource.save keep their values. Sources of "
          "interest are not part of a save. An old save with voxels only (entities: null) leaves "
          "the rest as it is. Voxel subscribers get no changes for it.",
-         R"({"type":"object","properties":{"path":{"type":"string","description":"folder of the save"},"allow_missing":{"type":"boolean","default":false,"description":"read voxel states that are not in the loaded content as air and drop unknown channels, components and resources instead of failing"}},"required":["path"],"additionalProperties":false})",
+         R"({"type":"object","properties":{"path":{"type":"string","description":"folder of the save"},"allow_missing":{"type":"boolean","default":false,"description":"drop channels, components and resources that are not loaded instead of failing. Voxel states that the content does not have never fail: they stay as placeholders under their names, see 'lost' in the answer"}},"required":["path"],"additionalProperties":false})",
          world_load},
         {"world.grow", CmdKind::Command, kEdit,
          "The blocks in the box live through that many seconds at once (rules 'changes' of the types): "
@@ -1488,8 +1494,7 @@ void register_world_commands(VfEngine& e) {
          "Counts voxels of a type (any state) or of one exact state in a box or in the whole "
          "loaded world. "
          "Returns `count`, their `bounds` and the first `limit` positions.",
-         R"({"type":"object","properties":{"type":{"type":"string","description":"voxel type, e.g. \"core:log\""},"state":{"type":"string","description":"exact state; omitted properties take their defaults"},)" VF_BOX_SCHEMA
-         R"(,"limit":{"type":"integer","minimum":0,"maximum":65536,"default":100}},"additionalProperties":false})",
+         R"({"type":"object","properties":{"type":{"type":"string","description":"voxel type, e.g. \"core:log\""},"state":{"type":"string","description":"exact state; omitted properties take their defaults"},)" VF_BOX_SCHEMA R"(,"limit":{"type":"integer","minimum":0,"maximum":65536,"default":100}},"additionalProperties":false})",
          world_find_voxels},
         {"world.raycast", CmdKind::Query, VF_CMD_FLAG_AI_EXPOSED,
          "First voxel on a ray that is neither air nor fluid, with the face the ray enters. "

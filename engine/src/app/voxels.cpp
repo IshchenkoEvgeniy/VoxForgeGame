@@ -1,7 +1,7 @@
 #include "app/voxels.h"
 
+#include "app/content_reload.h"
 #include "app/engine.h"
-#include "blocks/block_voxels.h"
 #include "core/assert.h"
 #include "core/log.h"
 #include "core/profiler.h"
@@ -14,46 +14,40 @@
 namespace vf {
 
 bool load_voxel_content(VfEngine& e, std::span<const std::string> packs) {
-    std::vector<world::ContentPack> loaded(packs.size());
+    VoxelContent c;
     std::vector<std::string> errors;
-    for (usize i = 0; i < packs.size(); ++i) {
-        std::string error;
-        if (!world::read_content_pack(packs[i], &loaded[i], &error)) {
-            errors.push_back(error);
+    if (!read_packs(packs, &c.packs, &errors) ||
+        !build_content(e.args.tick_rate, &e.jobs, nullptr, {}, true, &c, &errors)) {
+        for (const std::string& error : errors) {
+            VF_ERROR("content", "{}", error);
         }
+        return false;
     }
-    if (errors.empty() && world::load_voxel_types(loaded, &e.voxels.registry, &errors) &&
-        worldgen::load_terrains(loaded, e.voxels.registry, &e.voxels.terrains, &errors,
-                                &e.voxels.living.all_structures) &&
-        e.voxels.blocks.load(loaded, e.voxels.registry, &errors) && load_life(e, &errors) &&
-        e.entities.models.load(loaded, &e.jobs, &errors)) {
-        e.voxels.fluids.load(e.voxels.registry);
-        e.voxels.light = world::light_traits(e.voxels.registry);
-        for (const std::string& w : e.voxels.blocks.warnings()) {
-            VF_WARN("content", "{}", w);
-        }
-        if (!packs.empty()) {
-            VF_INFO("content", "{} content pack(s): {} voxel types, {} states, {} terrains, {} entity models",
-                    packs.size(), e.voxels.registry.types().size(), e.voxels.registry.state_count(),
-                    e.voxels.terrains.size(), e.entities.models.all().size());
-        }
-        // Every block is also a model: on the ground, in a hand, as an icon.
-        std::map<std::string, model::Image> images;
-        for (const world::VoxelType& t : e.voxels.registry.types()) {
-            std::string error;
-            if (t.default_state != 0 &&
-                !e.entities.models.add("block:" + t.name, blocks::block_voxels(t, e.voxels.blocks, &images),
-                                       &e.jobs, &error)) {
-                VF_ERROR("content", "{}", error);
-                return false;
-            }
-        }
-        return true;
+    VoxelRuntime& v = e.voxels;
+    v.registry = std::move(c.registry);
+    v.terrains = std::move(c.terrains);
+    v.blocks = std::move(c.blocks);
+    v.light = std::move(c.light);
+    v.living.life = std::move(c.life);
+    v.living.all_structures = std::move(c.structures);
+    v.living.structures = std::move(c.grown);
+    v.fluids.load(v.registry);
+    e.entities.models.exchange(c.models);
+    for (const std::string& w : v.blocks.warnings()) {
+        VF_WARN("content", "{}", w);
     }
-    for (const std::string& error : errors) {
-        VF_ERROR("content", "{}", error);
+    if (!packs.empty()) {
+        VF_INFO("content", "{} content pack(s): {} voxel types, {} states, {} terrains, {} entity models",
+                packs.size(), v.registry.types().size(), v.registry.state_count(), v.terrains.size(),
+                e.entities.models.all().size());
     }
-    return false;
+    std::vector<std::string> dirs; // the other kinds of content are read in this order too
+    for (const world::ContentPack& p : c.packs) {
+        dirs.push_back(p.dir);
+    }
+    e.packs.packs = std::move(c.packs);
+    e.args.content = std::move(dirs);
+    return true;
 }
 
 const worldgen::Terrain* VoxelRuntime::find_terrain(std::string_view name) const {
@@ -296,6 +290,9 @@ VfResult start_world_save(VfEngine& e, std::string_view dir, bool overwrite, boo
     if (const worldgen::Terrain* t = e.voxels.streamer.terrain()) {
         job->request.meta.generator = {t->name, e.voxels.streamer.seed(), t->fingerprint};
     }
+    for (const world::ContentPack& p : e.packs.packs) {
+        job->request.meta.packs.push_back({p.name, p.version});
+    }
     job->request.base_generation = same ? s.generation : 0;
     job->request.overwrite = overwrite;
     job->request.registry = &e.voxels.registry;
@@ -338,9 +335,43 @@ VfResult load_world(VfEngine& e, std::string_view dir, bool allow_missing, LoadR
         return VF_ERR_NOT_FOUND;
     }
     world::LoadedWorld loaded;
-    const world::DecodeContext ctx{&v.registry, &v.channels, allow_missing};
-    if (!world::read_save(path, ctx, v.world.height(), &e.jobs, &loaded, error)) {
+    entity::WorldState state;
+    std::vector<std::string> lost, unknown; // voxel states; components and resources
+    const auto read = [&] {
+        loaded = {};
+        state = {};
+        lost.clear();
+        const world::DecodeContext ctx{&v.registry, &v.channels, true}; // refused below
+        if (!world::read_save(path, ctx, v.world.height(), &e.jobs, &loaded, error)) {
+            return false;
+        }
+        if (!loaded.state.empty() && !entity::decode_state(loaded.state, v.registry, &state, &lost, error)) {
+            *error = std::format("{}: state.{}.vfs: {}", path, loaded.manifest.state, *error);
+            return false;
+        }
+        std::erase_if(loaded.missing, [&](const std::string& name) {
+            return std::ranges::find(loaded.lost, name) != loaded.lost.end();
+        });
+        lost.insert(lost.end(), loaded.lost.begin(), loaded.lost.end());
+        std::ranges::sort(lost);
+        lost.erase(std::unique(lost.begin(), lost.end()), lost.end());
+        return true;
+    };
+    if (!read()) {
         return VF_ERR_UNKNOWN;
+    }
+    const auto listed = [](const std::vector<std::string>& all) {
+        std::string names;
+        for (usize i = 0; i < all.size() && i < 8; ++i) {
+            names += (i ? ", " : "") + all[i];
+        }
+        return names + (all.size() > 8 ? ", ..." : "");
+    };
+    if (!loaded.missing.empty() && !allow_missing) {
+        *error = std::format("the save uses {} channel(s) that are not loaded: {}. Start the engine with its "
+                             "game, or use allow_missing: true to drop them",
+                             loaded.missing.size(), listed(loaded.missing));
+        return VF_ERR_NOT_FOUND;
     }
     const world::SavedGenerator& g = loaded.manifest.generator;
     const worldgen::Terrain* terrain = v.find_terrain(g.terrain);
@@ -356,28 +387,36 @@ VfResult load_world(VfEngine& e, std::string_view dir, bool allow_missing, LoadR
         }
         loaded.missing.push_back(std::format("terrain {} ({})", g.terrain, why));
     }
-    entity::WorldState state;
     report->has_state = !loaded.state.empty();
     if (report->has_state) {
-        std::vector<std::string> unknown;
-        if (!entity::decode_state(loaded.state, v.registry, &state, &unknown, error)) {
-            *error = std::format("{}: state.{}.vfs: {}", path, loaded.manifest.state, *error);
-            return VF_ERR_UNKNOWN;
-        }
         check_state(e, state, &unknown);
         if (!unknown.empty() && !allow_missing) {
-            std::string names;
-            for (usize i = 0; i < unknown.size() && i < 8; ++i) {
-                names += (i ? ", " : "") + unknown[i];
-            }
-            *error =
-                std::format("entities and resources of the save use {} name(s) that are not loaded: {}{}. "
-                            "Start the engine with their game and content pack, or use allow_missing: "
-                            "true to drop them",
-                            unknown.size(), names, unknown.size() > 8 ? ", ..." : "");
+            *error = std::format("entities and resources of the save use {} name(s) that are not loaded: {}. "
+                                 "Start the engine with their game and content pack, or use allow_missing: "
+                                 "true to drop them",
+                                 unknown.size(), listed(unknown));
             return VF_ERR_NOT_FOUND;
         }
-        loaded.missing.insert(loaded.missing.end(), unknown.begin(), unknown.end());
+    }
+    // Voxels of types that are gone keep their names, so the next save has them again (ADR-091).
+    const std::vector<std::string> placeholders = lost;
+    std::vector<std::string> gone = std::move(loaded.missing); // the second reading lists the channels again
+    if (!lost.empty()) {
+        if (!keep_lost_states(e, lost, error) || !read()) {
+            return VF_ERR_UNKNOWN;
+        }
+        terrain = v.find_terrain(g.terrain); // the content was built anew
+    }
+    loaded.missing = std::move(gone);
+    loaded.missing.insert(loaded.missing.end(), unknown.begin(), unknown.end());
+    for (const world::SavedPack& p : loaded.manifest.packs) {
+        const auto now = std::ranges::find(e.packs.packs, p.name, &world::ContentPack::name);
+        if (now == e.packs.packs.end()) {
+            VF_WARN("world", "the save was played with the content pack '{}', which is not loaded", p.name);
+        } else if (now->version != p.version) {
+            VF_WARN("world", "the content pack '{}' was {} when the world was saved, now it is {}", p.name,
+                    p.version, now->version);
+        }
     }
     // Nothing has changed until here, and nothing fails from here on.
     v.streamer.set_generator(terrain, g.seed, e.jobs);
@@ -412,6 +451,10 @@ VfResult load_world(VfEngine& e, std::string_view dir, bool allow_missing, LoadR
     for (const std::string& name : loaded.missing) {
         VF_WARN("world", "{} is missing or different", name);
     }
+    for (const std::string& name : placeholders) {
+        VF_WARN("world", "voxel state {} is not in the content: a placeholder keeps its name", name);
+    }
+    report->lost = placeholders;
     report->missing = std::move(loaded.missing);
     report->manifest = std::move(loaded.manifest);
     return VF_OK;
@@ -444,7 +487,7 @@ bool voxel_box(const VfIBox& in, i64 max_volume, IBox* out, std::string* error) 
 
 bool check_voxel_value(const VoxelRuntime& v, world::ChannelId channel, u32 value, std::string* error) {
     if (channel == world::kBlocks) {
-        if (value >= v.registry.state_count()) {
+        if (!v.registry.is_state(value)) {
             *error = std::format("{} is not a voxel state (there are {})", value, v.registry.state_count());
             return false;
         }

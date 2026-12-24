@@ -728,6 +728,7 @@ void register_builtin_commands(VfEngine& e) {
     register_day_commands(e);
     register_fluid_commands(e);
     register_particle_commands(e);
+    register_content_commands(e);
     register_creature_commands(e);
     register_input_commands(e);
     register_ui_commands(e);

@@ -124,7 +124,7 @@ bool load_game_ui(VfEngine& e, std::string* error) {
             continue;
         }
         world::ContentPack pack;
-        if (!world::read_content_pack(dir, &pack, error)) {
+        if (!world::read_pack_manifest(dir, &pack, error)) {
             return false;
         }
         for (const std::string& f : platform::dir_list(dir + "/ui/fonts")) {

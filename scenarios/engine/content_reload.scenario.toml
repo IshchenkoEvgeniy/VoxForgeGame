@@ -1,0 +1,44 @@
+description = "Content packs are read again without a loss; a save with voxel types that are gone keeps them as placeholders"
+
+[setup]
+game = "none"
+args = ["--content", "engine/tests/content/extra", "--content", "engine/tests/content/core"]
+commands = [{ cmd = "world.create_chunks", args = { box = [[0, 0, 0], [32, 32, 32]] } }]
+
+[[step]]
+cmd = "content.packs"
+expect = { packs = [{ name = "core" }, { name = "extra" }], lost = [], watching = false, errors = [] }
+
+[[step]]
+cmd = "world.fill_box"
+args = { box = [[0, 0, 0], [4, 4, 4]], state = "extra:marble" }
+expect = { changed = 64 }
+
+[[step]]
+cmd = "content.check"
+expect = { ok = true, errors = [] }
+
+[[step]]
+cmd = "content.reload"
+expect = { added = [], lost = [], moved = 0 }
+
+[[step]]
+cmd = "world.find_voxels"
+args = { type = "extra:marble", limit = 0 }
+expect = { count = 64 }
+
+# A world of another pack: its blocks are not known here.
+[[step]]
+cmd = "world.load"
+args = { path = "engine/tests/saves/format_2_lived", allow_missing = true }
+
+[[step]]
+run_ticks = 5
+
+[[step]]
+cmd = "world.save"
+args = { path = "target/scenario-files/content_reload", overwrite = true }
+
+[[step]]
+cmd = "content.reload"
+expect = { added = [], lost = [] }

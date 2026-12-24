@@ -432,6 +432,7 @@ int run_loop(VfEngine& e) {
             rpc::process_requests(e, e.rpc, kMaxRpcRequestsPerFrame); // between ticks
             update_time_resource(e);
         }
+        watch_content(e);
         if (e.input.paused() && !e.replay.playing) {
             apply_pending_commands(e); // no tick comes to do it: menus of the game would not answer
         }
@@ -775,6 +776,8 @@ int engine_run() {
         }
         replay_commands(e); // before the first tick
     }
+    e.packs.watch = !e.replay.on() && args.launcher.empty() && !args.content.empty() &&
+                    (args.watch_content || (e.window && args.hot_reload));
     if (exit_code == 0) {
         exit_code = run_loop(e);
     }

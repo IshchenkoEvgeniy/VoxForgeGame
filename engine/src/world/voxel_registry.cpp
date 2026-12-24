@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <format>
+#include <map>
 
 namespace vf::world {
 namespace {
@@ -25,7 +26,80 @@ std::string joined(const std::vector<std::string>& values) {
     return out;
 }
 
+// What is left of a type that the content does not have any more.
+VoxelType lost_type(std::string name, std::vector<VoxelProperty> properties) {
+    VoxelType t;
+    t.name = std::move(name);
+    t.properties = std::move(properties);
+    t.ascii = '?';
+    t.look.has_color = true;
+    t.look.color[0] = 200;
+    t.look.color[1] = 40;
+    t.look.color[2] = 200;
+    t.lost = true;
+    return t;
+}
+
+bool same_properties(const VoxelType& a, const VoxelType& b) { // the numbering; defaults may differ
+    return std::ranges::equal(a.properties, b.properties, [](const VoxelProperty& x, const VoxelProperty& y) {
+        return x.name == y.name && x.values == y.values;
+    });
+}
+
+// Calls fn(key, value) for the properties of "core:log[axis=y,lit=true]".
+template <class F> void each_property(std::string_view name, F&& fn) {
+    const usize open = name.find('[');
+    if (open == std::string_view::npos || name.back() != ']') {
+        return;
+    }
+    std::string_view rest = name.substr(open + 1, name.size() - open - 2);
+    while (!rest.empty()) {
+        const usize comma = std::min(rest.find(','), rest.size());
+        const std::string_view item = rest.substr(0, comma);
+        rest = rest.substr(std::min(comma + 1, rest.size()));
+        if (const usize eq = item.find('='); eq != std::string_view::npos) {
+            fn(item.substr(0, eq), item.substr(eq + 1));
+        }
+    }
+}
+
 } // namespace
+
+std::vector<VoxelType> lost_types(const VoxelRegistry& registry, std::span<const std::string> states) {
+    std::map<std::string, std::map<std::string, std::vector<std::string>>, std::less<>> found;
+    for (const VoxelType& t : registry.types()) {
+        for (const VoxelProperty& p : t.properties) {
+            if (t.lost) {
+                found[t.name][p.name] = p.values;
+            }
+        }
+        if (t.lost) {
+            (void)found[t.name];
+        }
+    }
+    for (const std::string& s : states) {
+        const std::string type = s.substr(0, s.find('['));
+        if (registry.find_type(type)) {
+            continue;
+        }
+        auto& properties = found[type];
+        each_property(s, [&](std::string_view key, std::string_view value) {
+            std::vector<std::string>& values = properties[std::string(key)];
+            if (std::ranges::find(values, value) == values.end()) {
+                values.emplace_back(value);
+            }
+        });
+    }
+    std::vector<VoxelType> out;
+    for (auto& [name, properties] : found) {
+        std::vector<VoxelProperty> list;
+        for (auto& [key, values] : properties) {
+            list.push_back({key, std::move(values), 0});
+        }
+        out.push_back(lost_type(name, std::move(list)));
+    }
+    return out;
+}
 
 bool is_voxel_identifier(std::string_view s) {
     return !s.empty() && std::all_of(s.begin(), s.end(), [](char c) {
@@ -38,12 +112,24 @@ VoxelRegistry::VoxelRegistry() {
     (void)build({}, &error); // cannot fail without types
 }
 
-bool VoxelRegistry::build(std::vector<VoxelType> types, std::string* error) {
+bool VoxelRegistry::rebuild(std::vector<VoxelType> types, const VoxelRegistry* before,
+                            std::vector<Moved>* moved, std::string* error) {
+    if (before) {
+        const usize given = types.size();
+        for (const VoxelType& old : before->m_types) {
+            if (old.first_state != kAir &&
+                std::none_of(types.begin(), types.begin() + static_cast<std::ptrdiff_t>(given),
+                             [&](const VoxelType& t) { return t.name == old.name; })) {
+                types.push_back(lost_type(old.name, old.properties));
+            }
+        }
+    }
     std::sort(types.begin(), types.end(),
               [](const VoxelType& a, const VoxelType& b) { return a.name < b.name; });
     types.insert(types.begin(), air_type());
 
-    u32 next = 0;
+    u32 next = before ? before->state_count() : 0;
+    std::vector<const VoxelType*> changed; // of `before`
     for (usize i = 0; i < types.size(); ++i) {
         VoxelType& t = types[i];
         if (i > 0 && (t.name == types[i - 1].name || t.name == types[0].name)) {
@@ -66,29 +152,50 @@ bool VoxelRegistry::build(std::vector<VoxelType> types, std::string* error) {
             count *= n;
             def = def * n + p.default_index; // the last property changes fastest
         }
-        if (count > kMaxVoxelStates - next) {
+        const VoxelType* old = before ? before->find_any_type(t.name) : nullptr;
+        const bool stays = old && same_properties(*old, t);
+        if (old && !stays) {
+            changed.push_back(old);
+        }
+        if (!stays && count > kMaxVoxelStates - next) {
             *error = std::format("too many voxel states: '{}' does not fit into the limit of {}", t.name,
                                  kMaxVoxelStates);
             return false;
         }
-        t.first_state = static_cast<VoxelState>(next);
+        t.first_state = stays ? old->first_state : static_cast<VoxelState>(next);
         t.state_count = count;
-        t.default_state = static_cast<VoxelState>(next + def);
+        t.default_state = static_cast<VoxelState>(t.first_state + def);
         t.flags = static_cast<u8>(t.flags & ~kVoxelOccludes);
         if ((t.flags & kVoxelOpaque) && (t.flags & kVoxelFullCube)) {
             t.flags |= kVoxelOccludes;
         }
-        next += count;
+        next += stays ? 0 : count;
     }
 
-    m_types = std::move(types);
-    m_type_of.clear();
-    m_flags.clear();
-    m_light_filter.clear();
+    VoxelRegistry built(std::move(types), next);
+    if (moved) {
+        moved->clear();
+        for (const VoxelType* t : changed) {
+            for (u32 i = 0; i < t->state_count; ++i) {
+                const auto from = static_cast<VoxelState>(t->first_state + i);
+                VoxelState to = kAir;
+                bool exact = false;
+                (void)built.find_saved_state(before->state_name(from), &to, &exact); // the type is there
+                moved->push_back({from, to});
+            }
+        }
+        std::ranges::sort(*moved, {}, &Moved::from);
+    }
+    *this = std::move(built);
+    return true;
+}
+
+VoxelRegistry::VoxelRegistry(std::vector<VoxelType> types, u32 states)
+    : m_types(std::move(types)), m_type_of(states), m_flags(states), m_light_filter(states) {
     for (usize i = 0; i < m_types.size(); ++i) {
         const VoxelType& t = m_types[i];
-        m_type_of.insert(m_type_of.end(), t.state_count, static_cast<u16>(i));
-        m_flags.insert(m_flags.end(), t.state_count, t.flags);
+        std::fill_n(m_type_of.begin() + t.first_state, t.state_count, static_cast<u16>(i));
+        std::fill_n(m_flags.begin() + t.first_state, t.state_count, t.flags);
         if ((t.flags & kVoxelClimbable) != 0 && !t.behavior.interact.empty()) { // a closed hatch is a floor
             u32 step = 1; // states between two values of the property
             for (usize p = t.properties.size(); p-- > 0;) {
@@ -101,12 +208,40 @@ bool VoxelRegistry::build(std::vector<VoxelType> types, std::string* error) {
                 step *= n;
             }
         }
-        m_light_filter.insert(m_light_filter.end(), t.state_count, t.light_filter);
+        std::fill_n(m_light_filter.begin() + t.first_state, t.state_count, t.light_filter);
     }
-    return true;
 }
 
 const VoxelType* VoxelRegistry::find_type(std::string_view name) const {
+    const VoxelType* t = find_any_type(name);
+    return t && !t->lost ? t : nullptr;
+}
+
+bool VoxelRegistry::find_saved_state(std::string_view name, VoxelState* out, bool* exact) const {
+    const VoxelType* t = find_any_type(name.substr(0, name.find('[')));
+    if (!t) {
+        return false;
+    }
+    *exact = true;
+    u32 offset = 0;
+    usize known = 0, given = 0;
+    each_property(name, [&](std::string_view, std::string_view) { ++given; });
+    for (const VoxelProperty& p : t->properties) {
+        u32 chosen = p.default_index;
+        each_property(name, [&](std::string_view key, std::string_view value) {
+            if (const auto it = std::ranges::find(p.values, value); key == p.name && it != p.values.end()) {
+                chosen = static_cast<u32>(it - p.values.begin());
+                ++known;
+            }
+        });
+        offset = offset * static_cast<u32>(p.values.size()) + chosen;
+    }
+    *exact = known == given;
+    *out = static_cast<VoxelState>(t->first_state + offset);
+    return true;
+}
+
+const VoxelType* VoxelRegistry::find_any_type(std::string_view name) const {
     if (name == m_types[0].name) {
         return &m_types[0];
     }
@@ -120,7 +255,9 @@ bool VoxelRegistry::find_state(std::string_view name, VoxelState* out, std::stri
     const std::string_view type_name = name.substr(0, open);
     const VoxelType* t = find_type(type_name);
     if (!t) {
-        *error = std::format("unknown voxel type '{}'", type_name);
+        *error = find_any_type(type_name)
+                     ? std::format("voxel type '{}' is not in the content any more", type_name)
+                     : std::format("unknown voxel type '{}'", type_name);
         return false;
     }
     if (open == std::string_view::npos) {

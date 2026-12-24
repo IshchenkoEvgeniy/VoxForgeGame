@@ -29,6 +29,7 @@ struct LaunchArgs {
 #else
     bool hot_reload = false;
 #endif
+    bool watch_content = false;          // --watch-content: also without a window (it does by itself)
     u64 force_reload_every = 0;          // --force-reload-every N (dev/test): reload the game every N ticks
     bool paused = false;                 // --paused: start with the simulation paused (drive it via sim.step)
     u64 seed = 0x5EED'0000'0000'0001ull; // --seed N: world seed (all RNG streams derive from it)

@@ -1148,6 +1148,21 @@
     },
     {
       "cost": "cheap",
+      "doc": "Checks the files of the content packs as content.reload does, without using them: ok and errors with file and line. Screens (ui) are not checked, see ui.reload.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "query",
+      "name": "content.check",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
       "doc": "One row of a table of the game, with defaults.",
       "flags": [
         "ai_exposed"
@@ -1191,6 +1206,36 @@
             "type": "string"
           }
         },
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "The content packs in the order in which they are read (after those they depend on), with versions; lost: voxel types that only the world still has; watching: files are read again when they change (the window, --watch-content); errors: of the last content.reload.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "query",
+      "name": "content.packs",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Reads every kind of content of the packs again (types and models of blocks, textures, terrains, entity models, sounds, particles, creatures, tables, resources, screens). All or nothing: with an error in a file nothing changes and the error names file and line. Voxels keep their types; those of a type that is gone stay as placeholders ('lost') and return with the file ('back'). moved: states renumbered because their type got other properties. Runs by itself when files change, see content.packs.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "command",
+      "name": "content.reload",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {},
         "type": "object"
       }
     },
@@ -8303,7 +8348,7 @@
         "properties": {
           "allow_missing": {
             "default": false,
-            "description": "read voxel states that are not in the loaded content as air and drop unknown channels, components and resources instead of failing",
+            "description": "drop channels, components and resources that are not loaded instead of failing. Voxel states that the content does not have never fail: they stay as placeholders under their names, see 'lost' in the answer",
             "type": "boolean"
           },
           "path": {

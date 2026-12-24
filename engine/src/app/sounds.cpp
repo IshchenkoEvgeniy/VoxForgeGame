@@ -221,7 +221,7 @@ bool load_sounds(VfEngine& e, std::string* error) {
     for (const std::string& dir : e.args.content) {
         world::ContentPack pack;
         std::vector<world::ContentFile> files;
-        if (!world::read_content_pack(dir, &pack, error) ||
+        if (!world::read_pack_manifest(dir, &pack, error) ||
             !world::read_content_folder(dir + "/sounds/", &files, error)) {
             return false;
         }

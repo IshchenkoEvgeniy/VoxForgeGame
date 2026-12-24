@@ -64,6 +64,7 @@ struct DecodeContext {
 struct DecodedRegion {
     std::vector<std::unique_ptr<Chunk>> chunks;
     std::vector<std::string> missing; // names of used states and channels that the engine does not know
+    std::vector<std::string> lost;    // of them the states, and those whose type has other properties now
 };
 
 // Errors: damaged data, a newer format. Unknown names are listed in `missing`; without

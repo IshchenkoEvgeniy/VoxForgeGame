@@ -126,6 +126,12 @@ std::string manifest_to_toml(const SaveManifest& m) {
                            "[generator]\nterrain = {}\nseed = \"{}\"\nfingerprint = \"{}\"\n",
                            quote(m.generator.terrain), m.generator.seed, m.generator.fingerprint);
     }
+    if (!m.packs.empty()) {
+        out += "\n# The content packs it was played with.\n";
+    }
+    for (const SavedPack& p : m.packs) {
+        out += std::format("[[pack]]\nname = {}\nversion = {}\n", quote(p.name), quote(p.version));
+    }
     return out;
 }
 
@@ -179,6 +185,14 @@ bool manifest_from_toml(std::string_view text, std::string_view path, SaveManife
             return false;
         }
         m.generator.terrain = *terrain;
+    }
+    if (const toml::array* packs = t["pack"].as_array()) {
+        for (const toml::node& p : *packs) {
+            if (const toml::table* pt = p.as_table()) {
+                m.packs.push_back(
+                    {(*pt)["name"].value_or(std::string()), (*pt)["version"].value_or(std::string())});
+            }
+        }
     }
     std::set<u64> seen;
     for (const toml::node& n : *regions) {
@@ -359,7 +373,8 @@ bool write_save(const SaveRequest& req, const WorldSnapshot& snapshot, jobs::Poo
                        generation,
                        {},
                        req.meta.generator,
-                       req.state.empty() ? 0 : generation};
+                       req.state.empty() ? 0 : generation,
+                       req.meta.packs};
     std::set<std::string> live;
     for (const auto& [key, r] : regions) {
         result.manifest.regions.push_back(r);
@@ -426,13 +441,14 @@ bool read_save(std::string_view dir, const DecodeContext& ctx, WorldHeight heigh
                                         work[i].region.chunks.size(), r.chunks);
         }
     });
-    std::set<std::string> missing;
+    std::set<std::string> missing, lost;
     for (Work& w : work) {
         if (!w.error.empty()) {
             *error = w.error;
             return false;
         }
         missing.insert(w.region.missing.begin(), w.region.missing.end());
+        lost.insert(w.region.lost.begin(), w.region.lost.end());
         for (std::unique_ptr<Chunk>& c : w.region.chunks) {
             const i32 y = c->coord().y * voxel::kBrickSize;
             if (y < height.min_y || y > height.max_y) {
@@ -444,6 +460,7 @@ bool read_save(std::string_view dir, const DecodeContext& ctx, WorldHeight heigh
         }
     }
     world.missing.assign(missing.begin(), missing.end());
+    world.lost.assign(lost.begin(), lost.end());
     if (!world.missing.empty() && !ctx.allow_missing) {
         std::string names;
         for (usize i = 0; i < std::min(world.missing.size(), kMaxListedNames); ++i) {

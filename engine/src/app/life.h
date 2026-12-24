@@ -29,7 +29,11 @@ struct LifeRuntime {
     std::vector<u64> departures;
 };
 
-[[nodiscard]] bool load_life(VfEngine& e, std::vector<std::string>* errors);
+// The rules of the types, and in `grown` the structures (of `all`) that they grow into.
+[[nodiscard]] bool load_life(const world::VoxelRegistry& registry, u32 tick_rate,
+                             const worldgen::StructureSet& all, sim::Life* life,
+                             std::vector<const std::vector<worldgen::Structure>*>* grown,
+                             std::vector<std::string>* errors);
 // Start of a tick: chunks that came and went since the last one, for the living blocks and as events.
 // Fills EntityRuntime::arrivals; returns true if there were too many to list.
 bool chunks_changed(VfEngine& e);
