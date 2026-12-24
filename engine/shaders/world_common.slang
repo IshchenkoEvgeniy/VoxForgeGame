@@ -29,7 +29,7 @@ public struct WorldFrame { // render/renderer.cpp
     public float4x4 inv_view_proj;
     public float4 eye;     // relative to the anchor; w: 1 = orthographic
     public float4 forward; // w: distance at which haze is strong
-    public float4 sun;     // towards it
+    public float4 light;   // towards the sun or the moon, whichever lights the world
     public int4 anchor;    // w: voxels at this height and above are cut away (relative)
     public float4 fog;     // x: metres aside, y: metres up and down at which it hides everything; 0: none; z: metres aside where chunks end
                            // and the far land takes over, w: how wide the change is, 0: at once
@@ -37,6 +37,11 @@ public struct WorldFrame { // render/renderer.cpp
     public int4 mark;      // xyz: the marked voxel, relative; w: 1 = there is one
     public float4 cracks;  // x: 0 none .. 1 about to break; y: metres at which plants are gone, 0: never; z: seconds, for waves
     public float4 fluid;   // rgb: of the fluid the eye is in; w: how much of it a metre hides, 0: in the air
+    // The sky (render/sky.h).
+    public float4 to_sun;  // w: how bright its disc is
+    public float4 direct;  // rgb: of the light; w: stars and the moon
+    public float4 below, above; // rgb: light from everywhere on faces that look down and up; above.w: brightness of the whole
+    public float4 ground, horizon, zenith, dusk; // rgb
     public Item* items;
     public StateLook* states;
     public uint* texels;
@@ -44,6 +49,15 @@ public struct WorldFrame { // render/renderer.cpp
 };
 public float4 light_of(uint v) { // rgb of lamps, a: sky
     return float4((v >> 4) & 15, (v >> 8) & 15, (v >> 12) & 15, v & 15) / 15.0;
+}
+
+// What comes from the whole sky to a face; `up`: y of its normal.
+public float3 ambient_light(WorldFrame* f, float up) {
+    return lerp(f.below.rgb, f.above.rgb, up * 0.5 + 0.5);
+}
+// Of the sun or the moon. It reaches only what sees the sky; `open`: how much of the sky, light_of().a.
+public float3 direct_light(WorldFrame* f, float3 n, float open) {
+    return f.direct.rgb * saturate(dot(n, f.light.xyz)) * smoothstep(0.86, 1.0, open);
 }
 
 public float4 unpack(uint c) {
@@ -85,8 +99,44 @@ public float3 sky(WorldFrame* f, float3 d) {
 }
 public float3 open_sky(WorldFrame* f, float3 d) {
     const float up = saturate(d.y);
-    float3 c = lerp(float3(0.62, 0.74, 0.86), float3(0.16, 0.34, 0.68), pow(up, 0.6));
-    c = lerp(c, float3(0.42, 0.47, 0.52), saturate(-d.y * 3.0)); // below the horizon
-    const float k = saturate(dot(d, f.sun.xyz));
-    return c + float3(1.0, 0.85, 0.6) * (pow(k, 64.0) * 0.25 + smoothstep(0.9994, 0.9997, k) * 4.0);
+    const float side = dot(d, f.to_sun.xyz);
+    float3 c = lerp(f.horizon.rgb, f.zenith.rgb, pow(up, 0.6));
+    c = lerp(c, f.dusk.rgb, pow(saturate(side * 0.5 + 0.5), 3.0) * pow(1.0 - up, 5.0) * saturate(dot(f.dusk.rgb, float3(1.0))) * 0.85);
+    c = lerp(c, f.ground.rgb, saturate(-d.y * 3.0)); // below the horizon
+    const float k = saturate(side);
+    return c + float3(1.0, 0.85, 0.6) * (pow(k, 64.0) * 0.25 + smoothstep(0.9994, 0.9997, k) * 4.0) * f.to_sun.w;
+}
+// The moon and the stars; only where nothing stands before the sky.
+public float3 night_sky(WorldFrame* f, float3 d) {
+    if (f.direct.w <= 0.0 || f.fluid.w > 0) {
+        return float3(0.0);
+    }
+    const float3 m = -f.to_sun.xyz;
+    const float3 right = normalize(cross(float3(0.0, 0.0, 1.0), m)), over = cross(m, right);
+    const float2 at = float2(dot(d, right), dot(d, over)) / 0.042; // -1..1 over the disc
+    const float k = dot(d, m), disc = k > 0.0 ? 1.0 - smoothstep(0.94, 1.0, length(at)) : 0.0;
+    float dark = 0.0; // seas
+    dark = max(dark, 1.0 - smoothstep(0.20, 0.42, length(at - float2(-0.30, 0.28))));
+    dark = max(dark, 1.0 - smoothstep(0.16, 0.34, length(at - float2(0.34, 0.10))));
+    dark = max(dark, 1.0 - smoothstep(0.10, 0.30, length(at - float2(-0.02, -0.46))));
+    float3 c = float3(0.80, 0.84, 0.90) * (1.0 - 0.35 * dark) * disc + float3(0.10, 0.13, 0.20) * pow(saturate(k), 90.0) * 0.5;
+    // A star in some cells of a cube around the eye. They go with the sky, from east to west.
+    const float3 q = float3(dot(d, right), dot(d, over), dot(d, m));
+    const float3 a = abs(q);
+    const float most = max(a.x, max(a.y, a.z));
+    const uint side = most == a.x ? (q.x > 0 ? 0 : 1) : most == a.y ? (q.y > 0 ? 2 : 3) : (q.z > 0 ? 4 : 5);
+    const float2 uv = (side < 2 ? q.yz : side < 4 ? q.xz : q.xy) / most * 48.0;
+    const int2 cell = int2(floor(uv));
+    uint h = uint(cell.x + 64) * 0x9E3779B1u ^ uint(cell.y + 64) * 0x85EBCA77u ^ (side + 1) * 0xC2B2AE3Du;
+    h = (h ^ (h >> 15)) * 0x2C1B3C6Du;
+    h = (h ^ (h >> 12)) * 0x297A2D39u;
+    h ^= h >> 15;
+    if ((h & 7) == 0) {
+        const float2 middle = 0.2 + 0.6 * float2(float(h >> 3 & 255), float(h >> 11 & 255)) / 255.0;
+        const float size = float(h >> 19 & 255) / 255.0;
+        const float near = 1.0 - smoothstep(0.03, 0.05 + 0.05 * size, length(uv - float2(cell) - middle));
+        const float3 tint = lerp(float3(0.75, 0.85, 1.0), float3(1.0, 0.9, 0.75), float(h >> 27) / 31.0);
+        c += tint * near * (0.15 + 0.75 * size * size) * (1.0 - disc);
+    }
+    return c * f.direct.w * smoothstep(-0.02, 0.12, d.y);
 }

@@ -4,6 +4,7 @@
 #include "model/model.h"
 #include "platform/platform.h"
 #include "platform/window.h"
+#include "render/sky.h"
 #include "render/world_textures.h"
 #include "shaders/background.spv.h"
 #include "shaders/blur.spv.h"
@@ -73,13 +74,14 @@ struct BlurPush { // blur.slang
 struct WorldFrame { // world.slang
     f32 view_proj[16];
     f32 inv_view_proj[16];
-    f32 eye[4], forward[4], sun[4];
+    f32 eye[4], forward[4], light[4];
     i32 anchor[4];
     f32 fog[4];
     u32 options[4];
     i32 mark[4];
     f32 cracks[4];
     f32 fluid[4];
+    f32 to_sun[4], direct[4], below[4], above[4], ground[4], horizon[4], zenith[4], dusk[4]; // render/sky.h
     u64 items, states, texels, quads;
 };
 struct GlowPush { // glow.slang
@@ -1163,8 +1165,20 @@ void Renderer::record_scene(Frame& f, Scene& scene, VkImage color, VkImageView c
         wf.forward[0] = f_dir.x, wf.forward[1] = f_dir.y, wf.forward[2] = f_dir.z;
         wf.forward[3] = 900.0f + scene.camera.distance * 2.0f / scale; // what the camera looks at stays clear
         const f32 sc = std::cos(scene.light.sun_pitch);
-        wf.sun[0] = std::sin(scene.light.sun_yaw) * sc, wf.sun[1] = std::sin(scene.light.sun_pitch);
-        wf.sun[2] = std::cos(scene.light.sun_yaw) * sc;
+        const SkyLight air =
+            scene.world.clock ? sky_at(scene.world.to_sun)
+                              : day_sky({std::sin(scene.light.sun_yaw) * sc, std::sin(scene.light.sun_pitch),
+                                         std::cos(scene.light.sun_yaw) * sc});
+        const auto put = [](f32* to, Vec3 v, f32 w) { to[0] = v.x, to[1] = v.y, to[2] = v.z, to[3] = w; };
+        put(wf.light, air.to_light, 0);
+        put(wf.to_sun, air.to_sun, air.sun);
+        put(wf.direct, air.direct, air.stars);
+        put(wf.below, air.below, 0);
+        put(wf.above, air.above, air.brightness);
+        put(wf.ground, air.ground, 0);
+        put(wf.horizon, air.horizon, 0);
+        put(wf.zenith, air.zenith, 0);
+        put(wf.dusk, air.dusk, 0);
         wf.fog[2] = fade[0], wf.fog[3] = fade[1];
         wf.fog[0] = scene.world.fog_end[0], wf.fog[1] = scene.world.fog_end[1];
         if (far) { // the land goes on: only its own end is hidden
@@ -1181,8 +1195,12 @@ void Renderer::record_scene(Frame& f, Scene& scene, VkImage color, VkImageView c
         wf.cracks[2] = static_cast<f32>(std::fmod(scene.world.seconds, 4096.0));
         if (scene.world.eye_in != 0 && !scene.camera.ortho) {
             const u32 c = m_world.color_of(scene.world.eye_in);
+            const bool shines =
+                scene.world.registry->type_of(static_cast<world::VoxelState>(scene.world.eye_in)).light[0] !=
+                0;
+            const f32 lit_by = shines ? 1.0f : air.brightness; // lava is as bright at night
             for (u32 i = 0; i < 3; ++i) {
-                wf.fluid[i] = srgb_to_linear(static_cast<f32>(c >> (8 * i) & 255) / 255.0f) * 0.6f;
+                wf.fluid[i] = srgb_to_linear(static_cast<f32>(c >> (8 * i) & 255) / 255.0f) * 0.6f * lit_by;
             }
             const bool clear =
                 (scene.world.registry->flags(static_cast<world::VoxelState>(scene.world.eye_in)) &

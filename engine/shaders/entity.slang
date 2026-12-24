@@ -144,12 +144,12 @@ float4 fs_main(VsOut i) : SV_Target {
     const uint material = push.palette[entry + 1];
     const float3 n = i.normal;
     const float ao = f.options.x != 0 ? 0.45 + 0.55 * ambient_occlusion(k, i.local, i.face) : 1.0;
-    const float3 ambient = lerp(float3(0.30, 0.28, 0.26), float3(0.46, 0.53, 0.64), n.y * 0.5 + 0.5);
+    const float3 ambient = ambient_light(f, n.y);
     const float4 light = light_at(k, i.at + n * 0.3);
     float4 level = light * (0.25 + 0.75 * light);
     const float strongest = max(light.r, max(light.g, light.b));
     level.rgb = (light.rgb + 1.0 - strongest) * strongest * (0.25 + 0.75 * strongest);
-    const float3 sun = float3(1.0, 0.93, 0.8) * 0.85 * saturate(dot(n, f.sun.xyz)) * smoothstep(0.86, 1.0, light.a);
+    const float3 sun = direct_light(f, n, light.a);
     const float dark = f.options.w != 0 ? 0.30 : 0.035;
     float3 c = color.rgb * (max(ambient * level.a, float3(dark)) + sun + level.rgb * 1.15) * ao;
     if ((material & 255) == 2) { // model::Material::Emissive

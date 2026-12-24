@@ -238,7 +238,7 @@ float4 shade<let kSolid : bool>(VsOut i) {
     if ((kSolid || item.kind == 0) && f.options.x != 0) {
         ao = 0.45 + 0.55 * ambient_occlusion(item, i.local, i.face, f.anchor.w);
     }
-    const float3 ambient = lerp(float3(0.30, 0.28, 0.26), float3(0.46, 0.53, 0.64), n.y * 0.5 + 0.5);
+    const float3 ambient = ambient_light(f, n.y);
     const float4 light = kSolid || item.kind == 0 ? smooth_light(item, i.local, i.face) : light_of(light_bits(item, inside));
     float4 level = light * (0.25 + 0.75 * light); // dark falls off faster than linear
     // All channels lose the same per step, so a warm lamp would turn red far away: give back what the
@@ -246,7 +246,7 @@ float4 shade<let kSolid : bool>(VsOut i) {
     const float strongest = max(light.r, max(light.g, light.b));
     level.rgb = (light.rgb + 1.0 - strongest) * strongest * (0.25 + 0.75 * strongest);
     // The sun reaches only what sees the sky.
-    const float3 sun = float3(1.0, 0.93, 0.8) * 0.85 * saturate(dot(n, f.sun.xyz)) * smoothstep(0.86, 1.0, light.a);
+    const float3 sun = direct_light(f, n, light.a);
     const float dark = f.options.w != 0 ? 0.30 : 0.035; // rooms opened by the cut stay readable
     float3 c = color.rgb * (max(ambient * level.a, float3(dark)) + sun + level.rgb * 1.15) * ao;
     if (!kSolid && item.kind == 1) { // cut stone: flat and dark, so that rooms stand out
@@ -380,9 +380,9 @@ float4 fs_fluid(FluidOut i) : SV_Target {
     color *= lerp(1.0, 0.72 + 0.56 * wave, 0.35 + 0.65 * calm);
     const float4 light = light_of(light_bits(item, top ? inside + int3(0, 1, 0) : inside + int3(kNormal[i.face])));
     const float4 level = light * (0.25 + 0.75 * light);
-    const float3 ambient = lerp(float3(0.30, 0.28, 0.26), float3(0.46, 0.53, 0.64), n.y * 0.5 + 0.5);
+    const float3 ambient = ambient_light(f, n.y);
     const float sunny = smoothstep(0.86, 1.0, light.a);
-    const float3 sun = float3(1.0, 0.93, 0.8) * 0.85 * saturate(dot(n, f.sun.xyz)) * sunny;
+    const float3 sun = direct_light(f, n, light.a);
     float3 c = color * (max(ambient * level.a, float3(f.options.w != 0 ? 0.30 : 0.035)) + sun + level.rgb * 1.15);
     const float3 glow = float3(look.light & 255, (look.light >> 8) & 255, (look.light >> 16) & 255) / 15.0;
     if (any(glow > 0.0)) { // lava: bright cracks in a darker crust
@@ -398,7 +398,7 @@ float4 fs_fluid(FluidOut i) : SV_Target {
         c = lerp(c, mirror, shine);
         alpha = from_below ? 0.45 : lerp(0.66, 0.96, fresnel);
         const float edge = steep > 0.01 || axis != 1 ? smoothstep(0.66, 0.9, wave) * 0.22 : 0.0; // foam of streams
-        c += edge * (0.3 + sunny) * level.a;
+        c += edge * (0.3 + sunny) * level.a * f.above.w;
     }
     c = lerp(c, sky(f, normalize(float3(d.x, max(d.y, 0.02), d.z))), haze(f, away));
     return float4(c, max(alpha, haze(f, away)));
@@ -448,8 +448,8 @@ ParticleOut vs_particle(uint vid : SV_VulkanVertexID, uint iid : SV_VulkanInstan
     const float4 light = light_of(light_bits(item, int3(floor(p.pos)) - p.chunk));
     const float4 level = light * (0.25 + 0.75 * light);
     o.lit = p.glow != 0 ? float3(1.3)
-                        : max(float3(0.42, 0.46, 0.52) * level.a, float3(0.035)) +
-                              float3(1.0, 0.93, 0.8) * 0.5 * smoothstep(0.86, 1.0, light.a) + level.rgb * 1.15;
+                        : max(ambient_light(f, 0.5) * level.a, float3(0.035)) +
+                              f.direct.rgb * 0.59 * smoothstep(0.86, 1.0, light.a) + level.rgb * 1.15;
     return o;
 }
 
@@ -537,8 +537,8 @@ float4 fs_far(FarOut i) : SV_Target {
             discard; // the chunks themselves are there
         }
     }
-    const float3 ambient = lerp(float3(0.30, 0.28, 0.26), float3(0.46, 0.53, 0.64), i.normal.y * 0.5 + 0.5);
-    const float3 sun = float3(1.0, 0.93, 0.8) * 0.85 * saturate(dot(i.normal, f.sun.xyz));
+    const float3 ambient = ambient_light(f, i.normal.y);
+    const float3 sun = direct_light(f, i.normal, 1.0);
     const float3 away = i.at - f.eye.xyz;
     const float3 d = normalize(away);
     // Blocks differ a little from each other; far off they are smaller than a pixel.
@@ -589,5 +589,5 @@ float4 fs_sky(SkyOut i) : SV_Target {
     WorldFrame* f = frame;
     const float4 a = mul(f.inv_view_proj, float4(i.ndc, 1.0, 1.0)), b = mul(f.inv_view_proj, float4(i.ndc, 0.0, 1.0));
     const float3 d = f.eye.w != 0 ? f.forward.xyz : normalize(b.xyz / b.w - a.xyz / a.w);
-    return float4(sky(f, d), 1.0);
+    return float4(sky(f, d) + night_sky(f, d), 1.0);
 }

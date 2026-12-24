@@ -92,6 +92,7 @@ add_library(vfengine_lib STATIC
     src/nav/path.cpp
     src/sim/fluids.cpp
     src/render/fluid_mesh.cpp
+    src/render/sky.cpp
     src/command/builtin_fluids.cpp
     src/app/particles.cpp
     src/render/particle_draw.cpp

@@ -57,7 +57,9 @@ struct WorldScene {
     f32 leaves = 96;            // metres from which leaves are drawn without holes, like solid cubes
     f32 fade_end = 0, fade = 0; // metres aside where the far land takes over, and over how many; 0: at once
     f64 seconds = 0;            // moves the waves
-    u32 eye_in = 0;             // the state of the fluid around the eye; 0: none
+    bool clock = false;         // the sky goes by `to_sun`; otherwise day, the sun as in Lighting
+    Vec3 to_sun{};
+    u32 eye_in = 0; // the state of the fluid around the eye; 0: none
     f32 fog_end[2] =
         {}; // metres aside and up: from there on only the sky, over the edge of the world; 0: none
 };

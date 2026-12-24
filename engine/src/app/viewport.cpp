@@ -585,6 +585,13 @@ render::Scene viewport_scene(VfEngine& e, bool evaluate) {
         }
         s.world.seconds =
             (static_cast<f64>(e.tick) + static_cast<f64>(e.view.tick_part)) * static_cast<f64>(e.dt);
+        if (const VfDay* day = day_of(e); day && day->on != 0) {
+            const f64 since = static_cast<f64>(e.view.tick_part) * static_cast<f64>(e.dt); // of the last tick
+            const SunPlace sun =
+                sun_at(std::fmod(day->hour + 24 * since / static_cast<f64>(day->length), 24));
+            s.world.clock = true;
+            s.world.to_sun = {sun.x, sun.y, sun.z};
+        }
         const render::Vec3 eye = s.camera.eye();
         const IVec3 in{static_cast<i32>(std::floor(eye.x)), static_cast<i32>(std::floor(eye.y)),
                        static_cast<i32>(std::floor(eye.z))};
