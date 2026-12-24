@@ -472,7 +472,7 @@ GTX 1050 Ti; копание блока видно в следующем кадр
 одной сцены.
 
 ## Фаза 5b. Визуал VS-уровня (параллельно с 6–7)
-- ✅ День и ночь: часы, небо, луна (ADR-081), сценарии `day_time`, `day_sky`. Свет для игры (ADR-082, `light_points`), тени солнца (ADR-083, `sun_shadows`). Дальше — включить в VoxColony (D5): `docs/plans/2026-12-24-day-night-design.md`.
+- ✅ День и ночь: часы, небо, луна (ADR-081), сценарии `day_time`, `day_sky`. Свет для игры (ADR-082, `light_points`), тени солнца (ADR-083, `sun_shadows`). Включено в VoxColony (`day_night`): `docs/plans/2026-12-24-day-night-design.md`.
 - CSM-тени, небо с рассеянием, туман, ветер, инстансинг растительности,
   connected textures, погода.
 - ✅ Вода с волнами и вид из-под воды (ADR-079), частицы (ADR-080), сценарии `water`, `particles`.
