@@ -251,22 +251,28 @@ VfResult entity_inspect(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string
 VfResult world_hash(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* error) {
     if (!check_keys(p, {}, error))
         return VF_ERR_INVALID_ARG;
-    u64 h = e.world.hash();
+    const ecs::EntityNames names = entity_names(e); // numbers: the same after world.load
+    u64 h = e.world.hash(&names);
     // Game resources are world state too; engine-owned core:* resources (time, speed) are not.
     for (const ResourceEntry* r : e.resources.all()) {
         if (r->type.name.starts_with("core:") || (r->type.flags & VF_TYPE_FLAG_NO_SAVE)) {
             continue;
         }
         h = ecs::hash_bytes(r->type.name.data(), r->type.name.size(), h);
-        h = ecs::hash_value(r->type, r->data, h);
+        h = ecs::hash_value(r->type, r->data, h, &names);
     }
     h = e.entities.sleep.hash(h);
+    const worldgen::Terrain* terrain = e.voxels.streamer.terrain();
+    const u64 land[] = {terrain ? terrain->fingerprint : 0, terrain ? e.voxels.streamer.seed() : 0};
+    const u64 saved = e.voxels.world.hash(ecs::hash_bytes(land, sizeof(land), h), true);
     h = e.voxels.world.hash(h);
     out.begin_object();
     out.key("tick");
     out.u64(e.tick);
     out.key("hash");
     out.string(std::format("{:016x}", h)); // string: JSON numbers lose precision above 2^53
+    out.key("saved"); // without generated chunks: equal before world.save and after world.load
+    out.string(std::format("{:016x}", saved));
     out.key("entities");
     out.u64(e.world.entity_count());
     out.end_object();
@@ -554,7 +560,8 @@ void register_ecs_commands(VfEngine& e) {
          events_send},
         {"world.hash", CmdKind::Query, VF_CMD_FLAG_AI_EXPOSED,
          "Deterministic hash of the world state (saved components of all entities, game resources and "
-         "saved voxel channels). "
+         "saved voxel channels, generated chunks included). `saved` covers what world.save keeps: without "
+         "generated chunks, equal after world.load. "
          "Equal seeds and command journals must give equal hashes.",
          kNoParams, world_hash},
         {"entity.spawn", CmdKind::Command, kEdit,

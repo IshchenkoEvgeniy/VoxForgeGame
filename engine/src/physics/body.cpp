@@ -101,25 +101,6 @@ f64 to_edge(Cells& cells, const VfBody& body, const f64 pos[3], u32 axis, f64 wa
 
 } // namespace
 
-bool Cells::state(IVec3 p, u32* out) {
-    const IVec3 c = world::VoxelWorld::chunk_of(p);
-    if (!m_known || !(c == m_at)) {
-        m_known = true;
-        m_at = c;
-        m_in_world = m_world->chunk_in_world(c);
-        m_chunk = m_in_world ? m_world->resolve(m_world->find_chunk(c)) : nullptr;
-    }
-    if (!m_chunk) {
-        *out = 0;
-        return !m_in_world;
-    }
-    *out = m_chunk->get(m_world->channels(), world::kBlocks,
-                        voxel::local_index(static_cast<u32>(p.x & voxel::kBrickMask),
-                                           static_cast<u32>(p.y & voxel::kBrickMask),
-                                           static_cast<u32>(p.z & voxel::kBrickMask)));
-    return true;
-}
-
 void move_body(Cells& cells, const VfBody& body, f32 dt, Move* m) {
     f64 pos[3] = {m->pos.x, m->pos.y, m->pos.z};
     f64 vel[3] = {static_cast<f64>(m->vel.x), static_cast<f64>(m->vel.y), static_cast<f64>(m->vel.z)};

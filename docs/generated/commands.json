@@ -2,6 +2,165 @@
   "commands": [
     {
       "cost": "cheap",
+      "doc": "Sounds of the content packs (<pack>/sounds/*.toml): files, group, volume, pitch, vary (of the pitch, both ways), range (metres to silence; 0: heard everywhere), loop.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "query",
+      "name": "audio.list",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Which sounds have played, the newest last (512 are kept; works headless, too): number, tick, file, pos, distance to the listener, volume there, heard. The listener is the entity that view.world follows, else the camera of the world. since: only after this number; by_sound counts all found.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "query",
+      "name": "audio.log",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "limit": {
+            "default": 50,
+            "maximum": 512,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "since": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "sound": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Plays a sound once, as the event core:sound does: at pos, or along with the entity 'at' (pos counts from it). Without both: right at the ears, to listen to it. Returns what audio.log keeps. Loops belong to entities: core:emitter.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "control",
+      "name": "audio.play",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "at": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "pitch": {
+            "maximum": 10,
+            "minimum": 0.1,
+            "type": "number"
+          },
+          "pos": {
+            "items": {
+              "type": "number"
+            },
+            "maxItems": 3,
+            "minItems": 3,
+            "type": "array"
+          },
+          "sound": {
+            "type": "string"
+          },
+          "volume": {
+            "maximum": 4,
+            "minimum": 0,
+            "type": "number"
+          }
+        },
+        "required": [
+          "sound"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Volumes of the player, 0..1: master and the groups effects, ambient, music, ui. Without params returns the current ones.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "control",
+      "name": "audio.settings",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "ambient": {
+            "maximum": 1,
+            "minimum": 0,
+            "type": "number"
+          },
+          "effects": {
+            "maximum": 1,
+            "minimum": 0,
+            "type": "number"
+          },
+          "master": {
+            "maximum": 1,
+            "minimum": 0,
+            "type": "number"
+          },
+          "music": {
+            "maximum": 1,
+            "minimum": 0,
+            "type": "number"
+          },
+          "ui": {
+            "maximum": 1,
+            "minimum": 0,
+            "type": "number"
+          }
+        },
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "The sound card (null: headless, --no-sound or none), playing voices, the loudest value since the last call (peak, 0..1), volumes.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "query",
+      "name": "audio.status",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Everything that plays fades out. Loops of core:emitter begin again.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "control",
+      "name": "audio.stop",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
       "doc": "A layer of the stand as text, a character per block.",
       "flags": [
         "ai_exposed"
@@ -5894,6 +6053,92 @@
     },
     {
       "cost": "cheap",
+      "doc": "The way over the blocks for a body: points in the middles of cells, how it gets there if not by walking (jump, drop, climb). found: path, nearest (the goal cannot be reached: to the closest place) or none. At most 256 points are listed, 'points' counts all.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "query",
+      "name": "nav.path",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "climb": {
+            "default": true,
+            "type": "boolean"
+          },
+          "drop": {
+            "default": 3,
+            "type": "number"
+          },
+          "from": {
+            "items": {
+              "type": "number"
+            },
+            "maxItems": 3,
+            "minItems": 3,
+            "type": "array"
+          },
+          "height": {
+            "default": 1.8,
+            "type": "number"
+          },
+          "jump": {
+            "default": 1.1,
+            "maximum": 1.25,
+            "minimum": 0,
+            "type": "number"
+          },
+          "near": {
+            "default": 0.5,
+            "type": "number"
+          },
+          "step": {
+            "default": 0.6,
+            "type": "number"
+          },
+          "to": {
+            "items": {
+              "type": "number"
+            },
+            "maxItems": 3,
+            "minItems": 3,
+            "type": "array"
+          },
+          "width": {
+            "default": 0.6,
+            "type": "number"
+          }
+        },
+        "required": [
+          "from",
+          "to"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Entities with core:walk: how many are idle, searching, walking, arrived or without a way; searches that wait or run, and how many cells all searches looked at. entity: the state and the rest of its path.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "query",
+      "name": "nav.status",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "entity": {
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
       "doc": "The first thing along a ray: a block by its real shape (over a slab, through an open door) or an entity with a core:body. From the eye of an entity along its core:look, or from pos along dir. Returns hit (none, block, entity), distance, the face it came through, point.",
       "flags": [
         "ai_exposed"
@@ -7629,7 +7874,7 @@
     },
     {
       "cost": "cheap",
-      "doc": "Deterministic hash of the world state (saved components of all entities, game resources and saved voxel channels). Equal seeds and command journals must give equal hashes.",
+      "doc": "Deterministic hash of the world state (saved components of all entities, game resources and saved voxel channels, generated chunks included). `saved` covers what world.save keeps: without generated chunks, equal after world.load. Equal seeds and command journals must give equal hashes.",
       "flags": [
         "ai_exposed"
       ],
@@ -7721,7 +7966,7 @@
     },
     {
       "cost": "cheap",
-      "doc": "Replaces the voxels of the world by a save; on any error the running world stays. Entities, resources, tick and seed of the engine do not change. Voxel subscribers get no changes for it.",
+      "doc": "Replaces the world by a save: voxels, all entities, resources, tick and seed; on any error the running world stays. Entities get new ids and keep their numbers. Fields of resources set by content packs or saved by resource.save keep their values. Sources of interest are not part of a save. An old save with voxels only (entities: null) leaves the rest as it is. Voxel subscribers get no changes for it.",
       "flags": [
         "ai_exposed",
         "dev_only",
@@ -7735,7 +7980,7 @@
         "properties": {
           "allow_missing": {
             "default": false,
-            "description": "read voxel states that are not in the loaded content as air and drop unknown channels instead of failing",
+            "description": "read voxel states that are not in the loaded content as air and drop unknown channels, components and resources instead of failing",
             "type": "boolean"
           },
           "path": {
@@ -7856,7 +8101,7 @@
     },
     {
       "cost": "cheap",
-      "doc": "Saves the voxels of the world into a folder; after the first time only changed chunks are written. Without 'path' saves where the world was saved or loaded last. An interrupted save leaves the previous one intact. background: true returns at once, see world.save_status. Entities and game resources are not saved yet.",
+      "doc": "Saves the world into a folder: voxels, entities with core:persistent (awake and asleep), resources of the game, tick and seed. After the first time only changed chunks are written. Without 'path' saves where the world was saved or loaded last. An interrupted save leaves the previous one intact. background: true returns at once, see world.save_status. left_out: living entities without core:persistent, they are not part of the world. Events on their way are not saved.",
       "flags": [
         "ai_exposed",
         "dev_only",

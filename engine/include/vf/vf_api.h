@@ -20,7 +20,7 @@
 #include <stdint.h>
 
 #define VF_ABI_MAJOR 0u
-#define VF_ABI_MINOR 13u
+#define VF_ABI_MINOR 14u
 
 #if defined(_WIN32)
 #define VF_DLL_EXPORT __declspec(dllexport)
@@ -480,6 +480,48 @@ typedef struct VfClipEvent {
     VfStringId name;
     VfStringId clip;
 } VfClipEvent;
+
+/* --- v0.14: sounds (docs/architecture/12-audio.md) ---
+ * Send this event and the engine plays <pack>/sounds/ "pack:name". Nothing of the simulation depends on it.
+ */
+#define VF_EVENT_SOUND "core:sound"
+typedef struct VfSound {
+    VfDVec3 pos;      /* metres; with `at`: from the origin of that entity                 */
+    VfEntity at;      /* 0, or the entity the sound goes along with                        */
+    VfStringId sound; /* "pack:name", not a loop                                           */
+    float volume;     /* 1: as in its file                                                 */
+    float pitch;      /* 1: as in its file, 2: twice as fast                               */
+    uint32_t pad;
+} VfSound;
+
+/* A loop that plays while the entity has it: a fire, the wind, music (a sound with range 0 needs no
+ * core:transform). Another `sound` fades in while the old one fades out. */
+#define VF_COMPONENT_EMITTER "core:emitter"
+typedef struct VfEmitter {
+    VfStringId sound;
+    float volume; /* 0: silent */
+    float pitch;
+} VfEmitter;
+
+/* The engine finds a way to `goal` over the blocks and moves the entity along it: writes the sideways part
+ * of its core:velocity, jumps, climbs ladders. Needs core:body. The game writes the upper part, any time. */
+#define VF_COMPONENT_WALK "core:walk"
+#define VF_WALK_IDLE      0u
+#define VF_WALK_SEARCHING 1u
+#define VF_WALK_WALKING   2u
+#define VF_WALK_ARRIVED   3u
+#define VF_WALK_NO_WAY    4u /* stands where the goal is closest; tries again by itself     */
+typedef struct VfWalk {
+    VfDVec3 goal;   /* metres: feet                                                          */
+    float speed;    /* metres per second; default 3                                          */
+    float near;     /* arrived so close to the goal; default 0.5                             */
+    float jump;     /* jumps up so high, up to 1.25; 0: does not jump; default 1.1           */
+    float drop;     /* goes down an edge so high; default 3                                  */
+    float turn;     /* degrees per second towards its way; 0: the game turns it; default 540 */
+    uint32_t on;    /* 0: stands still                                                       */
+    uint32_t state; /* engine: VF_WALK_*                                                   */
+    uint32_t pad;
+} VfWalk;
 
 /* entities_near: the entities with a transform within `radius` of `center`. */
 #define VF_NEAR_MAX_RADIUS 256.0f

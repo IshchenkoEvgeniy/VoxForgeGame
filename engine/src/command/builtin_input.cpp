@@ -365,7 +365,8 @@ VfResult resource_reload(VfEngine& e, yyjson_val* p, JsonWriter& out, std::strin
     }
     std::vector<std::string> names;
     // The tables first: they change nothing if a file is wrong.
-    if (!load_content_tables(e, error) || !load_content_resources(e, error, &names)) {
+    if (!load_sounds(e, error) || !load_content_tables(e, error) ||
+        !load_content_resources(e, error, &names)) {
         return VF_ERR_VALIDATION;
     }
     out.begin_object();

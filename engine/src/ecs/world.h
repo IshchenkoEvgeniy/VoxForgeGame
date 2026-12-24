@@ -41,6 +41,12 @@ struct ComponentValue {
     const void* data = nullptr;
 };
 
+// What stands for an entity in a hash instead of its id, which differs after a load. 0: a dead one.
+struct EntityNames {
+    u64 (*name_of)(void* user, VfEntity e) = nullptr;
+    void* user = nullptr;
+};
+
 class World {
   public:
     World();
@@ -97,8 +103,8 @@ class World {
                     u32 without_count, Fn&& fn) const;
 
     // Deterministic 64-bit hash of all saved component data (VF_TYPE_FLAG_NO_SAVE excluded),
-    // entities in id order, fields by schema (padding never hashed).
-    u64 hash() const;
+    // entities in the order of their names (none given: ids), fields by schema (padding never hashed).
+    u64 hash(const EntityNames* names = nullptr) const;
 
     ecs_world_t* raw() const { return m_world; }
 
@@ -146,7 +152,7 @@ template <typename Fn> void World::query_each(QueryId q, Fn&& fn) const {
 }
 
 // Hash helper shared with resources: hashes `src` field by field (no padding).
-u64 hash_value(const reflect::TypeInfo& type, const void* src, u64 h);
+u64 hash_value(const reflect::TypeInfo& type, const void* src, u64 h, const EntityNames* names = nullptr);
 u64 hash_bytes(const void* data, usize size, u64 h);
 
 } // namespace vf::ecs

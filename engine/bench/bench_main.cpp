@@ -697,6 +697,35 @@ std::vector<Case> cases() {
          },
          [](Bench& b, u64) { return b.changes == 0; },
          [](Bench& b) { b.changes = vf::world::take_snapshot(b.e.voxels.world, false).chunks.size(); }},
+        {"world.capture_state", "main-thread part of a save: 10k awake and 50k sleeping entities", 15.0,
+         [](Bench& b) {
+             vf::register_entity_types(b.e);
+             vf::EntityRuntime& r = b.e.entities;
+             const auto spawn = [&](u32 n) {
+                 const vf::ecs::ComponentEntry* comps[] = {
+                     b.e.world.component(r.transform), b.e.world.component(r.velocity),
+                     b.e.world.component(r.body),      b.e.world.component(r.model),
+                     b.e.world.component(r.anim),      b.e.world.component(r.persistent)};
+                 std::vector<VfEntity> ids(n);
+                 b.e.world.create_with(n, comps, nullptr, 6, ids.data());
+                 vf::number_entities(b.e);
+                 return ids;
+             };
+             const vf::entity::References refs = vf::entity_references(b.e);
+             int i = 0;
+             for (const VfEntity id : spawn(50000)) {
+                 r.sleep.put(b.e.world, id, refs.number_of(refs.user, id), {i % 100, 0, i / 100}, refs);
+                 b.e.world.destroy(id);
+                 ++i;
+             }
+             (void)spawn(10000);
+         },
+         [](Bench& b, u64) { return b.changes == 60000; },
+         [](Bench& b) {
+             vf::StateCounts counts;
+             (void)vf::capture_state(b.e, &counts);
+             b.changes = counts.entities;
+         }},
         {"world.encode_region", "one region file of 512 chunks (background thread): palettes, zstd level 3",
          0,
          [](Bench& b) {
@@ -1079,6 +1108,67 @@ std::vector<Case> cases() {
          [](Bench& b) {
              b.e.events.begin_tick(++b.e.tick);
              b.e.systems.run_phase(b.e, VF_PHASE_POST_TICK, b.e.tick, b.e.dt);
+         },
+         500, 50},
+        {"nav.search_60m", "one way of 60 m over rough ground with 1500 blocks on it", 5.0,
+         [](Bench& b) { bench_bodies(b, 0); }, [](Bench& b, u64 runs) { return b.quads >= runs * 50; },
+         [](Bench& b) {
+             vf::nav::Search s;
+             s.start({}, {2.5, 64, 2.5}, {61.5, 64, 61.5}, 0.5f);
+             vf::world::Cells cells(b.e.voxels.world, b.e.voxels.registry, b.e.voxels.blocks.collision());
+             if (s.run(cells, vf::nav::Search::kMaxNodes) == vf::nav::Found::Path) {
+                 b.quads += s.path().size();
+             }
+         },
+         100, 10},
+        {"nav.walk_100", "a tick of 100 walkers that get a new goal every second, all threads", 2.0,
+         [](Bench& b) {
+             bench_bodies(b, 100);
+             b.e.world.query_each(b.e.entities.q_transform, [&](const VfEntity* ids, u32 n, void* const*) {
+                 b.spawned.insert(b.spawned.end(), ids, ids + n);
+             });
+             for (const VfEntity id : b.spawned) {
+                 VfWalk w{{}, 4, 0.5f, 1.1f, 3, 540, 0, 0, 0};
+                 b.e.world.set(id, *b.e.world.component(b.e.entities.walk), &w);
+             }
+         },
+         [](Bench& b, u64) { return b.e.walk.searches > 100; },
+         [](Bench& b) {
+             ++b.e.tick;
+             for (size_t i = b.e.tick % 30; i < b.spawned.size(); i += 30) {
+                 const VfWalk* now = static_cast<const VfWalk*>(
+                     b.e.world.get(b.spawned[i], *b.e.world.component(b.e.entities.walk)));
+                 VfWalk w = *now;
+                 const vf::u64 r = (b.e.tick * 31 + i) * 2654435761u;
+                 w.goal = {static_cast<double>(r % 60) + 2.5, 64, static_cast<double>(r / 97 % 60) + 2.5};
+                 w.on = 1;
+                 b.e.world.set(b.spawned[i], *b.e.world.component(b.e.entities.walk), &w);
+             }
+             b.e.systems.run_phase(b.e, VF_PHASE_POST_TICK, b.e.tick, b.e.dt);
+         },
+         1000, 60},
+        {"audio.mix_64", "10 ms of sound of 64 voices in different places, on the thread of the card", 0.5,
+         [](Bench& b) {
+             auto clip = std::make_shared<vf::audio::Clip>();
+             for (u32 i = 0; i < vf::audio::kRate; ++i) {
+                 clip->samples.push_back(static_cast<float>(i % 109) / 500.0f);
+             }
+             b.e.sounds.mixer.set_listener({{0, 0, 0}, {1, 0, 0}, true});
+             for (u32 i = 0; i < vf::audio::Mixer::kMaxVoices; ++i) {
+                 vf::audio::Voice v;
+                 v.clip = clip;
+                 v.pos[0] = static_cast<double>(i % 9) - 4;
+                 v.pos[2] = static_cast<double>(i / 9) - 4;
+                 v.range = 20;
+                 v.pitch = 0.9f + static_cast<float>(i) * 0.003f;
+                 v.loop = true;
+                 b.quads += b.e.sounds.mixer.play(v) != 0;
+             }
+         },
+         [](Bench& b, u64) { return b.quads == 64 && b.e.sounds.mixer.take_peak() > 0.1f; },
+         [](Bench& b) {
+             float out[960];
+             b.e.sounds.mixer.mix(out, 480);
          },
          500, 50},
         {"physics.rays_300", "300 rays of 16 m through blocks and 300 bodies", 1.0,

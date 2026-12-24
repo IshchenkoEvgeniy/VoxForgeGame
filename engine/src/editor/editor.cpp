@@ -92,6 +92,8 @@ struct SettingsAccess {
             ed->m_library.folder = line + 8;
         } else if (std::strncmp(line, "plan=", 5) == 0) {
             ed->m_plan.last_path = line + 5;
+        } else if (std::sscanf(line, "sounds=%d", &i) == 1) {
+            ed->m_show_sounds = i != 0;
         } else if (std::sscanf(line, "show_library=%d", &i) == 1) {
             ed->m_show_library = i != 0;
         } else if (std::sscanf(line, "autosave_minutes=%d", &i) == 1) {
@@ -119,6 +121,7 @@ struct SettingsAccess {
         buf->appendf("timeline=%d\ncurves=%d\nauto_key=%d\n", ed->m_show_timeline ? 1 : 0,
                      ed->m_tl_curves ? 1 : 0, ed->m_auto_key ? 1 : 0);
         buf->appendf("tools=%d\n", ed->m_show_tools ? 1 : 0);
+        buf->appendf("sounds=%d\n", ed->m_show_sounds ? 1 : 0);
         buf->appendf("library=%s\nshow_library=%d\n", ed->m_library.folder.c_str(),
                      ed->m_show_library ? 1 : 0);
         buf->appendf("plan=%s\n", ed->m_plan.last_path.c_str());
@@ -257,6 +260,9 @@ void Editor::frame(VfEngine& e, const platform::WindowEvents& ev) {
     }
     if (!plan_shown && m_show_history) {
         history(e);
+    }
+    if (!plan_shown && m_show_sounds) {
+        sounds_panel(e);
     }
     if (!plan_shown && m_show_library) {
         library(e);
@@ -605,6 +611,7 @@ void Editor::main_menu(VfEngine& e) {
         ImGui::MenuItem(tr("Palette"), nullptr, &m_show_palette);
         ImGui::MenuItem(tr("History"), nullptr, &m_show_history);
         ImGui::MenuItem(tr("Library"), nullptr, &m_show_library);
+        ImGui::MenuItem(tr("Sounds"), nullptr, &m_show_sounds);
         if (ImGui::MenuItem(tr("Project Plan"), key_hint(Action::TogglePlan), e.plan.shown)) {
             toggle_plan(e);
         }

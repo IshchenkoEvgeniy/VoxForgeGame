@@ -238,7 +238,7 @@ void damaged(test::Runner& t) {
     const std::string text = manifest_to_toml(r.result.manifest);
     VF_CHECK(t, manifest_from_toml(text, "w", &m, &r.error) && manifest_to_toml(m) == text);
     std::string newer = text;
-    newer.replace(newer.find("format = 1"), 10, "format = 9");
+    newer.replace(newer.find("format = 2"), 10, "format = 9");
     VF_CHECK(t, !manifest_from_toml(newer, "w", &m, &r.error) && r.error.find("newer") != std::string::npos);
     VF_CHECK(t, !manifest_from_toml("format = 1\nname = \"a\"", "w", &m, &r.error));
 }
@@ -306,6 +306,33 @@ void copy_on_write(test::Runner& t) {
     VF_CHECK(t, r.save() && r.disk_hash() == r.world.hash(1));
 }
 
+void state_file(test::Runner& t) {
+    t.begin("save: the state file goes with its save, an interrupted one leaves the previous");
+    Rig r("state");
+    r.create();
+    LoadedWorld l;
+    const auto write = [&](const char* state, bool stop) {
+        SaveRequest q = r.request();
+        q.state = state;
+        q.stop_before_commit = stop;
+        const bool ok =
+            write_save(q, take_snapshot(r.world, r.generation == 0), nullptr, &r.result, &r.error);
+        r.generation = ok ? r.result.manifest.generation : r.generation;
+        return ok;
+    };
+    const auto read = [&] {
+        l = {};
+        return read_save(r.dir, {&r.registry, &r.channels, false}, {}, nullptr, &l, &r.error) ? l.state
+                                                                                              : "failed";
+    };
+    VF_CHECK(t, write("first", false) && read() == "first");
+    VF_CHECK(t, !write("second", true) && read() == "first");
+    VF_CHECK(t, write("third", false) && read() == "third" && r.generation == 3);
+    VF_CHECK(t, platform::dir_list(r.dir).size() == 2); // world.toml and one state
+    VF_CHECK(t, platform::file_delete(r.dir + "/state.3.vfs") && read() == "failed");
+    VF_CHECK(t, write("", false) && read().empty() && l.manifest.state == 0);
+}
+
 } // namespace
 
 void run_world_save_tests(test::Runner& t) {
@@ -314,4 +341,5 @@ void run_world_save_tests(test::Runner& t) {
     damaged(t);
     unknown_names(t);
     copy_on_write(t);
+    state_file(t);
 }

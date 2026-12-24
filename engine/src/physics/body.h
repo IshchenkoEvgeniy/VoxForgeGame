@@ -4,6 +4,7 @@
 
 #include "core/math.h"
 #include "core/types.h"
+#include "world/cells.h"
 #include "world/collision.h"
 #include "world/voxel_world.h"
 
@@ -11,26 +12,7 @@
 // what it meets. Pure functions of the world and the arguments: any number of threads.
 namespace vf::physics {
 
-// Voxel states around a body. Remembers the chunk it read last. Use within one call: it holds pointers.
-class Cells {
-  public:
-    Cells(const world::VoxelWorld& w, const world::VoxelRegistry& registry,
-          const world::CollisionShapes& shapes)
-        : m_world(&w), m_registry(&registry), m_shapes(&shapes) {}
-
-    // False: the cell belongs to a chunk that is not loaded. Outside of the world is air.
-    bool state(IVec3 p, u32* out);
-    const world::CollisionShapes& shapes() const { return *m_shapes; }
-    u8 flags(u32 state) const { return m_registry->flags(static_cast<world::VoxelState>(state)); }
-
-  private:
-    const world::VoxelWorld* m_world;
-    const world::VoxelRegistry* m_registry;
-    const world::CollisionShapes* m_shapes;
-    const world::Chunk* m_chunk = nullptr;
-    IVec3 m_at{};
-    bool m_known = false, m_in_world = false;
-};
+using world::Cells;
 
 struct Move {
     VfDVec3 pos;    // feet, in the middle

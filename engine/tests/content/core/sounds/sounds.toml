@@ -1,0 +1,16 @@
+# Sounds of the engine's tests.
+[knock]
+files = ["knock_1", "knock_2", "knock_3"]
+vary = 0.1
+range = 20
+
+[click]
+files = ["knock_1"]
+group = "ui"
+range = 0
+
+[hum]
+files = ["hum"]
+group = "ambient"
+range = 10
+loop = true

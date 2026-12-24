@@ -187,6 +187,7 @@ class Editor {
     bool modifier_param(const model::Model& m, const model::Part& part, const model::ParamDesc& d,
                         model::ParamValue* v);
     void palette(VfEngine& e);
+    void sounds_panel(VfEngine& e); // sounds.cpp (ADR-077)
     void history(VfEngine& e);
     void settings_window(VfEngine& e);
     void interface_settings();
@@ -455,7 +456,9 @@ class Editor {
 
     BoxUi m_box;
     LibraryUi m_library;
+    char m_sound_filter[64] = {};
     bool m_show_library = false;
+    bool m_show_sounds = false;
     PlanUi m_plan;
 
     // Shift+A primitive and its "last operation" panel: changing a value redoes the primitive.

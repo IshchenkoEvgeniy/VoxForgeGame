@@ -1,0 +1,144 @@
+description = "100 entities find their way through a wall with two gaps, over steps and up a ladder; the tick stays in its budget, a closed gap sends them another way"
+
+[setup]
+game = "none"
+args = ["--content", "examples/content/nature"]
+
+[perf]
+max_tick_ms_mean = 4
+max_tick_ms_p99 = 10
+
+[[step]]
+cmd = "world.create_chunks"
+args = { box = [[-64, -32, -64], [64, 32, 64]] }
+
+[[step]]
+cmd = "world.fill_box"
+args = { box = [[-64, -4, -64], [64, 0, 64]], state = "nature:stone" }
+
+[[step]]
+cmd = "world.fill_box"
+args = { box = [[0, 0, -64], [1, 3, 64]], state = "nature:stone" }
+
+[[step]]
+cmd = "world.fill_box"
+args = { box = [[0, 0, -10], [1, 3, -8]], state = "core:air" }
+
+[[step]]
+cmd = "world.fill_box"
+args = { box = [[0, 0, 30], [1, 3, 32]], state = "core:air" }
+
+# The goal lies on a hill of two steps.
+[[step]]
+cmd = "world.fill_box"
+args = { box = [[20, 0, -64], [64, 1, 64]], state = "nature:stone" }
+
+[[step]]
+cmd = "world.fill_box"
+args = { box = [[24, 1, -64], [64, 2, 64]], state = "nature:stone" }
+
+[[step]]
+cmd = "nav.path"
+args = { from = [-20.5, 0, 0.5], to = [30.5, 2, 0.5] }
+expect = { found = "path" }
+
+[[step]]
+cmd = "nav.path"
+args = { from = [-20.5, 0, 0.5], to = [30.5, 2, 0.5], jump = 0 }
+expect = { found = "nearest" }
+
+[[step]]
+cmd = "entity.spawn"
+args = { count = 5, components = { "core:transform" = { pos = [-40.5, 0, -11.5] }, "core:velocity" = {}, "core:body" = {}, "core:persistent" = {}, "core:walk" = { goal = [26.5, 2, -14.5], speed = 3, near = 1 } } }
+
+[[step]]
+cmd = "entity.spawn"
+args = { count = 5, components = { "core:transform" = { pos = [-39, 0, -4.5] }, "core:velocity" = {}, "core:body" = {}, "core:persistent" = {}, "core:walk" = { goal = [29.5, 2, -9.5], speed = 3.5, near = 1 } } }
+
+[[step]]
+cmd = "entity.spawn"
+args = { count = 5, components = { "core:transform" = { pos = [-37.5, 0, 2.5] }, "core:velocity" = {}, "core:body" = {}, "core:persistent" = {}, "core:walk" = { goal = [32.5, 2, -4.5], speed = 4, near = 1 } } }
+
+[[step]]
+cmd = "entity.spawn"
+args = { count = 5, components = { "core:transform" = { pos = [-36, 0, 9.5] }, "core:velocity" = {}, "core:body" = {}, "core:persistent" = {}, "core:walk" = { goal = [35.5, 2, 0.5], speed = 4.5, near = 1 } } }
+
+[[step]]
+cmd = "entity.spawn"
+args = { count = 5, components = { "core:transform" = { pos = [-34.5, 0, -6.5] }, "core:velocity" = {}, "core:body" = {}, "core:persistent" = {}, "core:walk" = { goal = [38.5, 2, 5.5], speed = 3, near = 1 } } }
+
+[[step]]
+cmd = "entity.spawn"
+args = { count = 5, components = { "core:transform" = { pos = [-33, 0, 0.5] }, "core:velocity" = {}, "core:body" = {}, "core:persistent" = {}, "core:walk" = { goal = [41.5, 2, 10.5], speed = 3.5, near = 1 } } }
+
+[[step]]
+cmd = "entity.spawn"
+args = { count = 5, components = { "core:transform" = { pos = [-31.5, 0, 7.5] }, "core:velocity" = {}, "core:body" = {}, "core:persistent" = {}, "core:walk" = { goal = [44.5, 2, -14.5], speed = 4, near = 1 } } }
+
+[[step]]
+cmd = "entity.spawn"
+args = { count = 5, components = { "core:transform" = { pos = [-30, 0, -8.5] }, "core:velocity" = {}, "core:body" = {}, "core:persistent" = {}, "core:walk" = { goal = [26.5, 2, -9.5], speed = 4.5, near = 1 } } }
+
+[[step]]
+cmd = "entity.spawn"
+args = { count = 5, components = { "core:transform" = { pos = [-28.5, 0, -1.5] }, "core:velocity" = {}, "core:body" = {}, "core:persistent" = {}, "core:walk" = { goal = [29.5, 2, -4.5], speed = 3, near = 1 } } }
+
+[[step]]
+cmd = "entity.spawn"
+args = { count = 5, components = { "core:transform" = { pos = [-27, 0, 5.5] }, "core:velocity" = {}, "core:body" = {}, "core:persistent" = {}, "core:walk" = { goal = [32.5, 2, 0.5], speed = 3.5, near = 1 } } }
+
+[[step]]
+cmd = "entity.spawn"
+args = { count = 5, components = { "core:transform" = { pos = [-25.5, 0, -10.5] }, "core:velocity" = {}, "core:body" = {}, "core:persistent" = {}, "core:walk" = { goal = [35.5, 2, 5.5], speed = 4, near = 1 } } }
+
+[[step]]
+cmd = "entity.spawn"
+args = { count = 5, components = { "core:transform" = { pos = [-24, 0, -3.5] }, "core:velocity" = {}, "core:body" = {}, "core:persistent" = {}, "core:walk" = { goal = [38.5, 2, 10.5], speed = 4.5, near = 1 } } }
+
+[[step]]
+cmd = "entity.spawn"
+args = { count = 5, components = { "core:transform" = { pos = [-22.5, 0, 3.5] }, "core:velocity" = {}, "core:body" = {}, "core:persistent" = {}, "core:walk" = { goal = [41.5, 2, -14.5], speed = 3, near = 1 } } }
+
+[[step]]
+cmd = "entity.spawn"
+args = { count = 5, components = { "core:transform" = { pos = [-21, 0, 10.5] }, "core:velocity" = {}, "core:body" = {}, "core:persistent" = {}, "core:walk" = { goal = [44.5, 2, -9.5], speed = 3.5, near = 1 } } }
+
+[[step]]
+cmd = "entity.spawn"
+args = { count = 5, components = { "core:transform" = { pos = [-19.5, 0, -5.5] }, "core:velocity" = {}, "core:body" = {}, "core:persistent" = {}, "core:walk" = { goal = [26.5, 2, -4.5], speed = 4, near = 1 } } }
+
+[[step]]
+cmd = "entity.spawn"
+args = { count = 5, components = { "core:transform" = { pos = [-18, 0, 1.5] }, "core:velocity" = {}, "core:body" = {}, "core:persistent" = {}, "core:walk" = { goal = [29.5, 2, 0.5], speed = 4.5, near = 1 } } }
+
+[[step]]
+cmd = "entity.spawn"
+args = { count = 5, components = { "core:transform" = { pos = [-16.5, 0, 8.5] }, "core:velocity" = {}, "core:body" = {}, "core:persistent" = {}, "core:walk" = { goal = [32.5, 2, 5.5], speed = 3, near = 1 } } }
+
+[[step]]
+cmd = "entity.spawn"
+args = { count = 5, components = { "core:transform" = { pos = [-15, 0, -7.5] }, "core:velocity" = {}, "core:body" = {}, "core:persistent" = {}, "core:walk" = { goal = [35.5, 2, 10.5], speed = 3.5, near = 1 } } }
+
+[[step]]
+cmd = "entity.spawn"
+args = { count = 5, components = { "core:transform" = { pos = [-13.5, 0, -0.5] }, "core:velocity" = {}, "core:body" = {}, "core:persistent" = {}, "core:walk" = { goal = [38.5, 2, -14.5], speed = 4, near = 1 } } }
+
+[[step]]
+cmd = "entity.spawn"
+args = { count = 5, components = { "core:transform" = { pos = [-12, 0, 6.5] }, "core:velocity" = {}, "core:body" = {}, "core:persistent" = {}, "core:walk" = { goal = [41.5, 2, -9.5], speed = 4.5, near = 1 } } }
+
+[[step]]
+run_ticks = 120
+
+# One gap closes: who has not passed it goes to the other one.
+[[step]]
+cmd = "world.fill_box"
+args = { box = [[0, 0, -10], [1, 3, -8]], state = "nature:stone" }
+
+[[step]]
+run_until = { query = "nav.status", expect = { arrived = 100, queue = 0 }, max_ticks = 2400, every = 30 }
+
+[[step]]
+cmd = "nav.status"
+args = {}
+expect = { arrived = 100, walking = 0, no_way = 0 }

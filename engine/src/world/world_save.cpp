@@ -22,6 +22,22 @@ std::string region_name(IVec3 c, u32 generation) {
     return std::format("r.{}.{}.{}.{}.vfr", c.x, c.y, c.z, generation);
 }
 
+std::string state_name(u32 generation) {
+    return std::format("state.{}.vfs", generation);
+}
+
+bool parse_state_name(std::string_view s, u32* generation) {
+    if (s.ends_with(".tmp")) {
+        s.remove_suffix(4);
+    }
+    if (!s.starts_with("state.") || !s.ends_with(".vfs")) {
+        return false;
+    }
+    s = s.substr(6, s.size() - 10);
+    const auto [end, ec] = std::from_chars(s.data(), s.data() + s.size(), *generation);
+    return ec == std::errc{} && end == s.data() + s.size() && *generation >= 1 && *generation <= INT32_MAX;
+}
+
 std::string regions_dir(std::string_view dir) {
     return std::string(dir) + "/regions";
 }
@@ -102,6 +118,9 @@ std::string manifest_to_toml(const SaveManifest& m) {
             std::format("  [{}, {}, {}, {}, {}],\n", r.coord.x, r.coord.y, r.coord.z, r.generation, r.chunks);
     }
     out += "]\n";
+    if (m.state != 0) {
+        out += std::format("\n# Entities and resources: state.{}.vfs\nstate = {}\n", m.state, m.state);
+    }
     if (!m.generator.terrain.empty()) {
         out += std::format("\n# Chunks that are not in the regions are generated again from this.\n"
                            "[generator]\nterrain = {}\nseed = \"{}\"\nfingerprint = \"{}\"\n",
@@ -119,7 +138,7 @@ bool manifest_from_toml(std::string_view text, std::string_view path, SaveManife
     }
     const toml::table& t = parsed.table();
     const i64 format = t["format"].value_or(i64{0});
-    if (format != kSaveFormatVersion) {
+    if (format < 1 || format > kSaveFormatVersion) {
         *error = format > kSaveFormatVersion
                      ? std::format("{}: save format {} is newer than this engine ({})", path, format,
                                    kSaveFormatVersion)
@@ -143,7 +162,13 @@ bool manifest_from_toml(std::string_view text, std::string_view path, SaveManife
             std::format("{}: 'name', 'seed', 'tick', 'generation' or 'regions' is missing or wrong", path);
         return false;
     }
-    SaveManifest m{*name, seed_value, static_cast<u64>(tick), static_cast<u32>(generation), {}, {}};
+    SaveManifest m{*name, seed_value, static_cast<u64>(tick), static_cast<u32>(generation), {}, {}, 0};
+    const i64 state = t["state"].value_or(i64{0});
+    if (state < 0 || state > generation || (t.contains("state") && state == 0)) {
+        *error = std::format("{}: 'state' is wrong", path);
+        return false;
+    }
+    m.state = static_cast<u32>(state);
     if (const toml::node* g = t.get("generator")) {
         const toml::table* gt = g->as_table();
         const auto terrain = gt ? (*gt)["terrain"].value<std::string>() : std::nullopt;
@@ -254,6 +279,13 @@ bool write_save(const SaveRequest& req, const WorldSnapshot& snapshot, jobs::Poo
             generation = std::max(generation, g);
         }
     }
+    const std::vector<std::string> present_states = platform::dir_list(req.dir);
+    for (const std::string& file : present_states) {
+        u32 g = 0;
+        if (parse_state_name(file, &g)) {
+            generation = std::max(generation, g);
+        }
+    }
     if (generation == INT32_MAX) {
         *error = "the save counter is exhausted: save to another path";
         return false;
@@ -311,11 +343,23 @@ bool write_save(const SaveRequest& req, const WorldSnapshot& snapshot, jobs::Poo
         regions[voxel::brick_key(w->coord)] = {w->coord, generation, w->total};
         result.bytes += w->bytes;
     }
+    if (!req.state.empty()) {
+        if (!platform::file_write_atomic(req.dir + "/" + state_name(generation), req.state, error)) {
+            return false;
+        }
+        result.bytes += req.state.size();
+    }
     if (req.stop_before_commit) {
         *error = "stopped before the commit";
         return false;
     }
-    result.manifest = {req.meta.name, req.meta.seed, req.meta.tick, generation, {}, req.meta.generator};
+    result.manifest = {req.meta.name,
+                       req.meta.seed,
+                       req.meta.tick,
+                       generation,
+                       {},
+                       req.meta.generator,
+                       req.state.empty() ? 0 : generation};
     std::set<std::string> live;
     for (const auto& [key, r] : regions) {
         result.manifest.regions.push_back(r);
@@ -332,6 +376,12 @@ bool write_save(const SaveRequest& req, const WorldSnapshot& snapshot, jobs::Poo
             (void)platform::file_delete(folder + "/" + file);
         }
     }
+    for (const std::string& file : present_states) {
+        u32 g = 0;
+        if (parse_state_name(file, &g) && file != state_name(result.manifest.state)) {
+            (void)platform::file_delete(req.dir + "/" + file);
+        }
+    }
     result.bytes += text.size();
     result.regions = static_cast<u32>(work.size());
     result.chunks = static_cast<u32>(snapshot.chunks.size());
@@ -345,6 +395,16 @@ bool read_save(std::string_view dir, const DecodeContext& ctx, WorldHeight heigh
     LoadedWorld world;
     if (!read_manifest(dir, &world.manifest, error)) {
         return false;
+    }
+    if (world.manifest.state != 0) {
+        const std::string path = std::string(dir) + "/" + state_name(world.manifest.state);
+        if (!platform::file_read_all(path, &world.state, kMaxRegionBytes, error)) {
+            return false;
+        }
+        if (world.state.empty()) {
+            *error = path + " is empty";
+            return false;
+        }
     }
     struct Work {
         DecodedRegion region;

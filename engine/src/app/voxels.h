@@ -2,6 +2,7 @@
 
 #include "vf/vf_api.h"
 
+#include "app/world_state.h"
 #include "blocks/world_blocks.h"
 #include "core/types.h"
 #include "world/edits.h"
@@ -24,6 +25,9 @@ struct SaveJob {
     u64 handle = 0;
     world::SaveRequest request;
     world::WorldSnapshot snapshot;
+    entity::WorldState state;
+    bool has_state = false; // false: tests without entities
+    StateCounts counts;
     world::SaveResult result;
     std::string error;
     bool ok = false;
@@ -40,6 +44,7 @@ struct WorldSaveState {
     bool has_last = false;
     std::string last_error; // empty: it succeeded
     world::SaveResult last;
+    StateCounts last_counts;
     f64 last_ms = 0;
 };
 
@@ -108,8 +113,15 @@ VfResult start_world_save(VfEngine& e, std::string_view dir, bool overwrite, boo
                           std::string* error);
 // Takes over the result of a finished background save. `wait`: blocks until it is finished.
 void poll_world_save(VfEngine& e, bool wait);
-// Replaces the voxel world by a save. On failure the running world stays as it is.
-VfResult load_world(VfEngine& e, std::string_view dir, bool allow_missing, std::vector<std::string>* missing,
-                    world::SaveManifest* manifest, std::string* error);
+struct LoadReport {
+    world::SaveManifest manifest;
+    bool has_state = false; // false: a save of format 1, voxels only
+    StateCounts counts;
+    std::vector<std::string> missing;
+};
+// Replaces the voxels, entities, resources, the tick and the seed by those of a save (format 1: the voxels
+// alone). On failure the running world stays as it is.
+VfResult load_world(VfEngine& e, std::string_view dir, bool allow_missing, LoadReport* report,
+                    std::string* error);
 
 } // namespace vf

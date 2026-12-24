@@ -54,6 +54,9 @@ class EventRegistry {
     // Tick start: forgets events older than the previous tick and resets per-tick capacity.
     void begin_tick(u64 tick);
 
+    // Forgets all retained events: the world was replaced.
+    void drop_all();
+
     // Generation of the latest merge (0 = none yet).
     u64 generation() const { return m_gen; }
 

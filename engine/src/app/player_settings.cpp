@@ -50,6 +50,7 @@ void load_file(VfEngine& e, const std::string& path) {
                                  static_cast<const u8*>(r->data) + r->type.size);
             if (doc && reflect::decode_json_merge(r->type, yyjson_doc_get_root(doc), next.data(), &error)) {
                 std::copy(next.begin(), next.end(), static_cast<u8*>(r->data));
+                r->configured.emplace(field.str());
             } else {
                 VF_WARN("settings", "{}: '{}' is left out: {}", path, field.str(), error);
             }
@@ -75,10 +76,13 @@ bool keeps_player_files(const VfEngine& e) {
 }
 
 bool save_player_resource(VfEngine& e, std::string_view name, std::string* path, std::string* error) {
-    const ResourceEntry* r = e.resources.find(name);
+    ResourceEntry* r = e.resources.find(name);
     if (!r || name.starts_with("core:")) {
         *error = std::format("no resource '{}' of the game (see resource.list)", name);
         return false;
+    }
+    for (const reflect::FieldInfo& f : r->type.fields) {
+        r->configured.insert(f.name); // the player's from now on: loading a world does not change them
     }
     if (!keeps_player_files(e)) {
         path->clear();

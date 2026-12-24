@@ -43,6 +43,8 @@ void run_box_tests(vf::test::Runner& t);
 void run_plan_tests(vf::test::Runner& t);
 void run_launcher_tests(vf::test::Runner& t);
 void run_entity_tests(vf::test::Runner& t);
+void run_nav_tests(vf::test::Runner& t);
+void run_audio_tests(vf::test::Runner& t);
 void run_physics_tests(vf::test::Runner& t);
 void run_game_ui_tests(vf::test::Runner& t);
 void run_world_view_tests(vf::test::Runner& t);

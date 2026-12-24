@@ -45,11 +45,11 @@ run_ticks = 10
 
 [[assert]]
 query = "engine.status"
-expect = { entities = 5, components = 13 }
+expect = { entities = 5, components = 15 }
 
 [[assert]]
 query = "ecs.components"
-expect = { count = 13 } # the engine's own core:*
+expect = { count = 15 } # the engine's own core:*
 
 [[assert]]
 query = "world.hash"

@@ -11,6 +11,8 @@ add_library(vfengine_lib STATIC
     src/platform/platform_win32.cpp
     src/platform/process_win32.cpp
     src/platform/window_sdl.cpp
+    src/platform/audio_sdl.cpp
+    src/audio/mixer.cpp
     src/reflect/reflect.cpp
     src/ecs/world.cpp
     src/ecs/command_buffer.cpp
@@ -81,13 +83,20 @@ add_library(vfengine_lib STATIC
     src/app/systems.cpp
     src/app/viewport.cpp
     src/app/voxels.cpp
+    src/app/world_state.cpp
     src/app/entities.cpp
     src/app/entity_view.cpp
     src/entity/spatial.cpp
     src/world/collision.cpp
+    src/world/cells.cpp
+    src/nav/path.cpp
+    src/app/walk.cpp
+    src/command/builtin_nav.cpp
     src/physics/body.cpp
     src/app/input.cpp
     src/app/player_settings.cpp
+    src/app/sounds.cpp
+    src/command/builtin_audio.cpp
     src/app/content_resources.cpp
     src/app/content_tables.cpp
     src/app/game_ui.cpp
@@ -97,6 +106,7 @@ add_library(vfengine_lib STATIC
     src/command/builtin_input.cpp
     src/entity/models.cpp
     src/entity/sleep.cpp
+    src/entity/state_file.cpp
     src/app/stand.cpp
     src/app/stand_game.cpp
     src/app/boxes.cpp
@@ -112,6 +122,7 @@ add_library(vfengine_lib STATIC
     src/editor/stand.cpp
     src/editor/boxes.cpp
     src/editor/library.cpp
+    src/editor/sounds.cpp
     src/editor/plan_page.cpp
     src/editor/launcher_window.cpp
     src/editor/sculpt.cpp
@@ -165,7 +176,7 @@ add_executable(vf_engine_tests tests/engine_tests.cpp tests/ecs_tests.cpp tests/
     tests/events_tests.cpp tests/voxel_tests.cpp tests/model_tests.cpp tests/file_tests.cpp tests/mesh_tests.cpp
     tests/ui_tests.cpp tests/world_tests.cpp tests/world_edit_tests.cpp tests/world_view_tests.cpp tests/world_save_tests.cpp
     tests/worldgen_tests.cpp tests/modifier_tests.cpp tests/generate_tests.cpp tests/mesh_file_tests.cpp tests/rig_tests.cpp tests/render_tests.cpp tests/blocks_tests.cpp
-    tests/box_tests.cpp tests/plan_tests.cpp tests/launcher_tests.cpp tests/entity_tests.cpp
+    tests/box_tests.cpp tests/plan_tests.cpp tests/launcher_tests.cpp tests/entity_tests.cpp tests/audio_tests.cpp tests/nav_tests.cpp
     tests/physics_tests.cpp tests/game_ui_tests.cpp)
 target_link_libraries(vf_engine_tests PRIVATE vfengine_lib)
 vf_set_compile_options(vf_engine_tests)

@@ -7,6 +7,7 @@
 
 #include <string>
 #include <string_view>
+#include <unordered_set>
 #include <vector>
 
 namespace vf {
@@ -18,6 +19,9 @@ struct ResourceEntry {
     VfResourceId id = 0;
     reflect::TypeInfo type;
     void* data = nullptr; // type.size bytes, aligned to type.align
+    // Fields set by content packs or by the player's files. They belong to the installed game, not to the
+    // world: loading a save keeps them.
+    std::unordered_set<std::string> configured;
 };
 
 class ResourceRegistry {

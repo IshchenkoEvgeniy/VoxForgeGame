@@ -48,7 +48,7 @@ u64 hash_bytes(const void* data, usize size, u64 h) {
     return h;
 }
 
-u64 hash_value(const reflect::TypeInfo& type, const void* src, u64 h) {
+u64 hash_value(const reflect::TypeInfo& type, const void* src, u64 h, const EntityNames* names) {
     const auto* base = static_cast<const u8*>(src);
     for (const reflect::FieldInfo& f : type.fields) {
         if (f.type == VF_FIELD_STRING_ID) { // the text: ids depend on what was interned before
@@ -58,6 +58,15 @@ u64 hash_value(const reflect::TypeInfo& type, const void* src, u64 h) {
                 const std::string_view s = strings::get(id);
                 h = hash_bytes(s.data(), s.size(), h);
                 h = hash_bytes("", 1, h);
+            }
+            continue;
+        }
+        if (f.type == VF_FIELD_ENTITY && names) {
+            for (u32 i = 0; i < f.array_len; ++i) {
+                u64 e;
+                std::memcpy(&e, base + f.offset + usize{i} * sizeof(e), sizeof(e));
+                e = e == 0 ? 0 : names->name_of(names->user, e);
+                h = hash_bytes(&e, sizeof(e), h);
             }
             continue;
         }
@@ -458,23 +467,28 @@ void World::each_table_raw(const ComponentEntry* const* with, u32 with_count,
     ecs_query_fini(q);
 }
 
-u64 World::hash() const {
+u64 World::hash(const EntityNames* names) const {
     struct Row {
-        VfEntity entity;
+        u64 name;
+        VfEntity entity; // two entities may carry the same number
         const void* data;
     };
+    const auto by_name = [](const Row& a, const Row& b) {
+        return a.name != b.name ? a.name < b.name : a.entity < b.entity;
+    };
+    const auto name = [&](VfEntity e) { return names ? names->name_of(names->user, e) : e; };
     u64 h = kFnvOffset;
     std::vector<Row> rows;
 
     // Entity set: catches entities without saved components and id drift.
     each_table(nullptr, 0, nullptr, 0, [&](const VfEntity* ents, u32 count, void* const*) {
         for (u32 i = 0; i < count; ++i) {
-            rows.push_back(Row{ents[i], nullptr});
+            rows.push_back(Row{name(ents[i]), ents[i], nullptr});
         }
     });
-    std::sort(rows.begin(), rows.end(), [](const Row& a, const Row& b) { return a.entity < b.entity; });
+    std::sort(rows.begin(), rows.end(), by_name);
     for (const Row& r : rows) {
-        h = hash_bytes(&r.entity, sizeof(r.entity), h);
+        h = hash_bytes(&r.name, sizeof(r.name), h);
     }
 
     for (const ComponentEntry* c : m_components) {
@@ -486,15 +500,16 @@ u64 World::hash() const {
         each_table(with, 1, nullptr, 0, [&](const VfEntity* ents, u32 count, void* const* columns) {
             const auto* bytes = static_cast<const u8*>(columns[0]);
             for (u32 i = 0; i < count; ++i) {
-                rows.push_back(Row{ents[i], bytes ? bytes + static_cast<usize>(i) * c->type.size : nullptr});
+                rows.push_back(Row{name(ents[i]), ents[i],
+                                   bytes ? bytes + static_cast<usize>(i) * c->type.size : nullptr});
             }
         });
-        std::sort(rows.begin(), rows.end(), [](const Row& a, const Row& b) { return a.entity < b.entity; });
+        std::sort(rows.begin(), rows.end(), by_name);
         h = hash_bytes(c->type.name.data(), c->type.name.size(), h);
         for (const Row& r : rows) {
-            h = hash_bytes(&r.entity, sizeof(r.entity), h);
+            h = hash_bytes(&r.name, sizeof(r.name), h);
             if (r.data) {
-                h = hash_value(c->type, r.data, h);
+                h = hash_value(c->type, r.data, h, names);
             }
         }
     }

@@ -490,7 +490,7 @@ usize VoxelWorld::memory_bytes() const {
     return n;
 }
 
-u64 VoxelWorld::hash(u64 seed) const {
+u64 VoxelWorld::hash(u64 seed, bool modified_only) const {
     // By channel name: registration order must not matter.
     std::vector<std::pair<std::string_view, ChannelId>> order;
     for (ChannelId ch = 0; ch < m_registry.count(); ++ch) {
@@ -502,6 +502,9 @@ u64 VoxelWorld::hash(u64 seed) const {
     std::vector<u16> scratch(voxel::kBrickVolume);
     u64 h = seed ^ 0x6A09E667F3BCC908ull;
     for (const Chunk* c : all_chunks()) {
+        if (modified_only && !c->modified()) {
+            continue;
+        }
         for (const auto& [name, ch] : order) {
             const ChannelData* d = c->channel(ch);
             if (!d || d->is_default()) {

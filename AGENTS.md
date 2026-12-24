@@ -66,7 +66,7 @@ ECS (фаза 2): `ecs.components`, `ecs.query`, `entity.inspect/spawn/set/remov
 `systems.list`, события `events.list/read/send`.
 Воксельный мир (фаза 4): паки типов — `vfhost --content <папка>` (можно несколько раз); `world.create_chunks` (без
 загруженных чанков правки невозможны), `world.fill_box/set_voxels`, `world.get_voxels/find_voxels/raycast/stats/voxel_types`,
-`view.ascii_slice`; сохранения вокселей (без сущностей и ресурсов) — `world.save/load/save_status`; область — `box: [[min],[max]]`, max не включается. Рельеф из паков (`worldgen/*.toml`): `world.terrains`, `world.create {terrain, seed}`, биомы и деревья — там же и в `structures/*.toml` (ADR-066), `world.biome {pos, find}`, `world.generate {box}`;
+`view.ascii_slice`; сохранения мира (воксели, сущности с `core:persistent`, ресурсы, tick, seed; ADR-076) — `world.save/load/save_status`, проверка — поле `saved` в `world.hash`; область — `box: [[min],[max]]`, max не включается. Рельеф из паков (`worldgen/*.toml`): `world.terrains`, `world.create {terrain, seed}`, биомы и деревья — там же и в `structures/*.toml` (ADR-066), `world.biome {pos, find}`, `world.generate {box}`;
 стриминг: `world.interest.set/remove` ({entity} — за сущностью, край мира в тумане), `world.stream_status`. Из Rust: `ctx.voxels()`, `ctx.voxels_mut()`,
 `app.channel`, `app.on_voxel_change`.
 Модели (фаза 3, E0): `model.new/list/close`, `model.palette.*`, `model.part.*`, правка
@@ -94,6 +94,10 @@ boolean, hollow, thicken, smooth, noise, twist, bend, taper, recolor: правк
 Ввод и режимы (ADR-058): `input.list`, `input.action {action, hold | motion}` (сыграть без клавиатуры), `input.bind`; `mode.list/push/pop/switch`.
 Из Rust: `app.mode`, `app.action`, `ctx.input()`, `.mode("…")` у системы. Числа игры — `<пак>/resources/*.toml`, `resource.reload`.
 Таблицы игры (ADR-063): `content.list {kind}`, `content.get {kind, name}` — строки `<пак>/<вид>/*.toml`; из Rust `app.content`, `ctx.content`.
+Поиск пути (ADR-078, глава 06): `core:walk {goal, speed}` вместе с `core:body` и `core:velocity`; `nav.path {from, to}`, `nav.status {entity}`. Из Rust: `vf::Walk`
+(`walk.go(pos)`, `walk.arrived()`).
+Звук (ADR-077, глава 12): `<пак>/sounds/*.toml` + `.wav`; `audio.list/play/log/status/settings/stop`. Что прозвучало, показывает `audio.log` (и headless).
+Из Rust: `ctx.send(&[vf::Sound::new("игра:удар").at(pos)])`, петли — `vf::Emitter` на сущности. Окно без звука — `vfhost --no-sound`.
 Экраны игры (ADR-064): `<пак>/ui/*.rml`, `ui.read` (что на экране, текстом), `ui.click {id, button, shift}`, `ui.hover`, `ui.reload`; картинка с
 интерфейсом — `view.screenshot {ui: true}`. Любой блок — модель `block:<тип>`.
 Камера за героем — `view.world {follow, distance, fov, bob}`; `distance: 0` — вид из глаз: вместо героя видны руки, сущность с
@@ -120,7 +124,7 @@ boolean, hollow, thicken, smooth, noise, twist, bend, taper, recolor: правк
 Настройки игрока (ADR-067): `view.settings` (vsync, fullscreen, max_fps, scale, plants, leaves — с какого расстояния листва без дырок (0 — вся, быстрее), ADR-074, far — упрощённая даль за чанками, ADR-068, ao, ui_scale), `resource.save` (ресурс в файл игрока, только в окне),
 `input.capture` (следующая клавиша — действию), `input.bind {take, like}`; другая видеокарта — `vfhost --gpu <часть имени>`.
 Профилирование: `profiler.tick_stats` (время тика), `profiler.frame_stats` (кадры вьюпорта).
-Появятся позже (см. `docs/roadmap.md`): сохранение сущностей и ресурсов, реплеи.
+Появятся позже (см. `docs/roadmap.md`): автосейв, реплеи.
 Если команды ещё нет, так и скажите: полный список существующих — `cmd.list`.
 
 ## Как проверять свою работу в движке

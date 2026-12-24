@@ -1,0 +1,78 @@
+description = "Sounds: files of a pack, distance to the listener, events from outside, what audio.log tells"
+
+[setup]
+game = "none"
+args = ["--content", "engine/tests/content/core"]
+
+[[step]]
+cmd = "audio.list"
+args = {}
+expect = { sounds = [{ name = "core:click", group = "ui", range = 0 }, { name = "core:hum", loop = true }, { name = "core:knock" }] }
+
+[[step]]
+cmd = "audio.status"
+args = {}
+expect = { played = 0, master = 1 }
+
+# Nobody listens yet: a placed sound is not heard, one of the interface is.
+
+[[step]]
+cmd = "audio.play"
+args = { sound = "core:knock", pos = [0, 0, 0] }
+expect = { heard = false }
+
+[[step]]
+cmd = "audio.play"
+args = { sound = "core:click" }
+expect = { heard = true, volume = 1 }
+
+# Without a place: at the ears.
+[[step]]
+cmd = "audio.play"
+args = { sound = "core:knock" }
+expect = { heard = true, volume = 1 }
+
+[[step]]
+cmd = "entity.spawn"
+args = { components = { "core:transform" = { pos = [0, 40, 0] }, "core:look" = { eye = 1.0 }, "core:awake" = true } }
+save = { hero = "/ids/0" }
+
+[[step]]
+cmd = "view.world"
+args = { show = true, follow = "$hero" }
+
+[[step]]
+cmd = "events.send"
+args = { name = "core:sound", events = [{ sound = "core:knock", pos = [0, 41, 5] }] }
+
+[[step]]
+cmd = "events.send"
+args = { name = "core:sound", events = [{ sound = "core:knock", pos = [0, 41, 30] }] }
+
+[[step]]
+run_ticks = 1
+
+[[step]]
+cmd = "audio.log"
+args = { since = 3 }
+expect = { count = 2, by_sound = { "core:knock" = 2 }, sounds = [{ number = 4, distance = 5, heard = true }, { number = 5, distance = 30, heard = false }] }
+
+[[step]]
+cmd = "audio.play"
+args = { sound = "core:hum" }
+expect_error = "core:emitter"
+
+[[step]]
+cmd = "audio.play"
+args = { sound = "core:nothing" }
+expect_error = "no sound 'core:nothing'"
+
+[[step]]
+cmd = "audio.settings"
+args = { master = 0.5, music = 0 }
+expect = { master = 0.5, music = 0, effects = 1 }
+
+[[step]]
+cmd = "audio.settings"
+args = { master = 2 }
+expect_error = "0..1"

@@ -248,6 +248,27 @@ int main(void) {
     F(VfClipEvent, who);
     F(VfClipEvent, name);
     F(VfClipEvent, clip);
+    S(VfSound);
+    F(VfSound, pos);
+    F(VfSound, at);
+    F(VfSound, sound);
+    F(VfSound, volume);
+    F(VfSound, pitch);
+    F(VfSound, pad);
+    S(VfWalk);
+    F(VfWalk, goal);
+    F(VfWalk, speed);
+    F(VfWalk, near);
+    F(VfWalk, jump);
+    F(VfWalk, drop);
+    F(VfWalk, turn);
+    F(VfWalk, on);
+    F(VfWalk, state);
+    F(VfWalk, pad);
+    S(VfEmitter);
+    F(VfEmitter, sound);
+    F(VfEmitter, volume);
+    F(VfEmitter, pitch);
 
     S(VfNearQuery);
     F(VfNearQuery, center);

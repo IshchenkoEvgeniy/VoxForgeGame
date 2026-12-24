@@ -163,11 +163,16 @@ void finish_save(VfEngine& e, SaveJob& job) {
     s.name = job.request.meta.name;
     s.generation = job.result.manifest.generation;
     s.last = std::move(job.result);
-    VF_INFO("world", "saved {} chunks in {} regions to {} ({} bytes, {:.0f} ms)", s.last.chunks,
-            s.last.regions, s.dir, s.last.bytes, s.last_ms);
+    s.last_counts = job.counts;
+    VF_INFO("world", "saved {} chunks in {} regions and {} entities to {} ({} bytes, {:.0f} ms)",
+            s.last.chunks, s.last.regions, s.last_counts.entities, s.dir, s.last.bytes, s.last_ms);
 }
 
 void run_save(SaveJob& job, jobs::Pool* pool) {
+    if (job.has_state) {
+        job.request.state = entity::encode_state(job.state, *job.request.registry);
+        job.state = {};
+    }
     job.ok = world::write_save(job.request, job.snapshot, pool, &job.result, &job.error);
     job.finished_ns = platform::now_ns();
 }
@@ -213,7 +218,7 @@ VfResult start_world_save(VfEngine& e, std::string_view dir, bool overwrite, boo
     const std::string& path = job->request.dir;
     job->request.meta.name = path.substr(path.find_last_of("/\\") + 1);
     job->request.meta.seed = e.world_seed;
-    job->request.meta.tick = e.tick;
+    job->request.meta.tick = e.tick_open ? e.tick - 1 : e.tick; // the last one that is complete
     if (const worldgen::Terrain* t = e.voxels.streamer.terrain()) {
         job->request.meta.generator = {t->name, e.voxels.streamer.seed(), t->fingerprint};
     }
@@ -226,6 +231,10 @@ VfResult start_world_save(VfEngine& e, std::string_view dir, bool overwrite, boo
     }
     job->started_ns = platform::now_ns();
     job->snapshot = world::take_snapshot(e.voxels.world, !same);
+    if (e.entities.transform != 0) {
+        job->state = capture_state(e, &job->counts);
+        job->has_state = true;
+    }
     if (background) {
         s.job = std::move(job);
         s.job->handle = e.jobs.spawn(
@@ -242,8 +251,8 @@ VfResult start_world_save(VfEngine& e, std::string_view dir, bool overwrite, boo
     return VF_OK;
 }
 
-VfResult load_world(VfEngine& e, std::string_view dir, bool allow_missing, std::vector<std::string>* missing,
-                    world::SaveManifest* manifest, std::string* error) {
+VfResult load_world(VfEngine& e, std::string_view dir, bool allow_missing, LoadReport* report,
+                    std::string* error) {
     poll_world_save(e, true);
     VoxelRuntime& v = e.voxels;
     std::string path = platform::path_absolute(dir);
@@ -273,6 +282,30 @@ VfResult load_world(VfEngine& e, std::string_view dir, bool allow_missing, std::
         }
         loaded.missing.push_back(std::format("terrain {} ({})", g.terrain, why));
     }
+    entity::WorldState state;
+    report->has_state = !loaded.state.empty();
+    if (report->has_state) {
+        std::vector<std::string> unknown;
+        if (!entity::decode_state(loaded.state, v.registry, &state, &unknown, error)) {
+            *error = std::format("{}: state.{}.vfs: {}", path, loaded.manifest.state, *error);
+            return VF_ERR_UNKNOWN;
+        }
+        check_state(e, state, &unknown);
+        if (!unknown.empty() && !allow_missing) {
+            std::string names;
+            for (usize i = 0; i < unknown.size() && i < 8; ++i) {
+                names += (i ? ", " : "") + unknown[i];
+            }
+            *error =
+                std::format("entities and resources of the save use {} name(s) that are not loaded: {}{}. "
+                            "Start the engine with their game and content pack, or use allow_missing: "
+                            "true to drop them",
+                            unknown.size(), names, unknown.size() > 8 ? ", ..." : "");
+            return VF_ERR_NOT_FOUND;
+        }
+        loaded.missing.insert(loaded.missing.end(), unknown.begin(), unknown.end());
+    }
+    // Nothing has changed until here, and nothing fails from here on.
     v.streamer.set_generator(terrain, g.seed, e.jobs);
     v.world.clear();
     e.entities.sleep.clear();
@@ -282,15 +315,27 @@ VfResult load_world(VfEngine& e, std::string_view dir, bool allow_missing, std::
     for (std::unique_ptr<world::Chunk>& c : loaded.chunks) {
         VF_VERIFY(v.world.insert_chunk(std::move(c)), "read_save checked the chunk coordinates");
     }
+    if (report->has_state) {
+        report->counts = apply_state(e, std::move(state), path == v.save.dir);
+        e.events.drop_all();
+        forget_sounds(e);
+        e.walk = {}; // ids mean other entities now
+        e.world_seed = loaded.manifest.seed;
+        e.tick = loaded.manifest.tick + (e.tick_open ? 1 : 0);
+        v.next_warning_tick = 0;
+        log::set_tick(e.tick);
+        update_time_resource(e);
+    }
     v.save.dir = path;
     v.save.name = loaded.manifest.name;
     v.save.generation = loaded.manifest.generation;
-    VF_INFO("world", "loaded {} chunks from {}", v.world.chunk_count(), path);
+    VF_INFO("world", "loaded {} chunks and {} entities from {}", v.world.chunk_count(),
+            report->counts.entities, path);
     for (const std::string& name : loaded.missing) {
         VF_WARN("world", "{} is missing or different", name);
     }
-    *missing = std::move(loaded.missing);
-    *manifest = std::move(loaded.manifest);
+    report->missing = std::move(loaded.missing);
+    report->manifest = std::move(loaded.manifest);
     return VF_OK;
 }
 

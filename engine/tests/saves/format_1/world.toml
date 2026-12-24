@@ -1,0 +1,12 @@
+# VoxForge world save. Written by the engine: world.save, world.load.
+format = 1
+name = "format_1"
+seed = "77"
+tick = 5
+generation = 1
+
+# [x, y, z, generation, chunks] of regions/r.x.y.z.generation.vfr
+regions = [
+  [-1, 0, 0, 1, 1],
+  [0, 0, 0, 1, 1],
+]

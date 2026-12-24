@@ -15,6 +15,7 @@
 | [09-ai-integration](architecture/09-ai-integration.md) | команды, JSON-RPC, MCP, ASCII-зрение, сценарии, реплеи |
 | [10-game-modes](architecture/10-game-modes.md) | режимы, вариативность, игры в отдельных репозиториях |
 | [11-voxel-editor](architecture/11-voxel-editor.md) | редактор воксельных моделей: функции, команды для ИИ, этапы (план) |
+| [12-audio](architecture/12-audio.md) | звук: паки, события, источники, микшер, проверка через `audio.log` |
 
 ## Правила (как писать код)
 [C++](rules/cpp.md) · [Rust](rules/rust.md) · [FFI](rules/ffi.md) ·

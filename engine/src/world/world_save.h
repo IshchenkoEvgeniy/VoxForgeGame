@@ -12,12 +12,14 @@
 // Saves of a voxel world (docs/architecture/08-persistence-content.md, ADR-042):
 //   <dir>/world.toml                 name, seed, tick, generation and the list of region files
 //   <dir>/regions/r.X.Y.Z.G.vfr      region (X, Y, Z) as written by save number G
+//   <dir>/state.G.vfs                entities and resources (entity/state_file.h), whole every time
 // Region files are never changed: a save writes new ones and then replaces world.toml atomically.
 // Whenever the process or the machine stops, world.toml names a complete set of files; the leftovers
 // are removed by the next save.
 namespace vf::world {
 
-constexpr i64 kSaveFormatVersion = 1;
+// 1: voxels only (ADR-042). 2: may name a state file (ADR-076). Both are read, 2 is written.
+constexpr i64 kSaveFormatVersion = 2;
 constexpr std::string_view kSaveManifest = "world.toml";
 
 struct SavedRegion {
@@ -40,6 +42,7 @@ struct SaveManifest {
     u32 generation = 0;               // number of this save, grows by one or more
     std::vector<SavedRegion> regions; // by Y, Z, X
     SavedGenerator generator;
+    u32 state = 0; // number of the save that wrote the state file; 0: voxels only
 };
 
 std::string manifest_to_toml(const SaveManifest& m);
@@ -72,6 +75,7 @@ struct SaveRequest {
     u32 base_generation = 0; // > 0: add to this save; 0: the snapshot is the whole world
     bool overwrite = false;  // base 0: may replace another save in `dir`
     const VoxelRegistry* registry = nullptr;
+    std::string state;               // contents of the state file; empty: the save has none
     bool stop_before_commit = false; // tests: as if the process died just before the switch
 };
 
@@ -82,6 +86,7 @@ struct SaveRequest {
 struct LoadedWorld {
     SaveManifest manifest;
     std::vector<std::unique_ptr<Chunk>> chunks; // by region
+    std::string state;                          // contents of the state file; empty: none
     std::vector<std::string> missing;           // allow_missing: what was replaced or dropped
 };
 

@@ -5,6 +5,12 @@
 
 | Команда | Вид | Владелец | Описание |
 |---|---|---|---|
+| [`audio.list`](#audiolist) | query | engine | Sounds of the content packs (<pack>/sounds/*.toml): files, group, volume, pitch, vary (of the pitch, both ways), range (metres to silence; 0: heard everywhere), loop. |
+| [`audio.log`](#audiolog) | query | engine | Which sounds have played, the newest last (512 are kept; works headless, too): number, tick, file, pos, distance to the listener, volume there, heard. The listener is the entity that view.world follows, else the camera of the world. since: only after this number; by_sound counts all found. |
+| [`audio.play`](#audioplay) | control | engine | Plays a sound once, as the event core:sound does: at pos, or along with the entity 'at' (pos counts from it). Without both: right at the ears, to listen to it. Returns what audio.log keeps. Loops belong to entities: core:emitter. |
+| [`audio.settings`](#audiosettings) | control | engine | Volumes of the player, 0..1: master and the groups effects, ambient, music, ui. Without params returns the current ones. |
+| [`audio.status`](#audiostatus) | query | engine | The sound card (null: headless, --no-sound or none), playing voices, the loudest value since the last call (peak, 0..1), volumes. |
+| [`audio.stop`](#audiostop) | control | engine | Everything that plays fades out. Loops of core:emitter begin again. |
 | [`bench.ascii_slice`](#benchascii_slice) | query | engine | A layer of the stand as text, a character per block. |
 | [`bench.check`](#benchcheck) | query | engine | Looks for mistakes: in every state of the families on the stand (or of `family`) empty or badly turned geometry, slots that flicker, low collision; on the stand one-sided connections, lost door halves, unknown blocks. `coverage`: how many states of each block the stand shows. |
 | [`bench.clear`](#benchclear) | command | engine | Empties the stand (one undo step). |
@@ -162,6 +168,8 @@
 | [`model.transform_selection`](#modeltransform_selection) | command | engine | Moves the selected voxels: mirror along an axis, rotate by quarter turns (right-hand rule) around the selection centre, then move by an offset; copy=true keeps the originals. The selection follows. |
 | [`model.tube`](#modeltube) | command | engine | A round tube through points: pipes, ropes, horns, branches. Each point may have its own radius. |
 | [`model.undo`](#modelundo) | command | engine | Undoes the last `steps` changes of the model (each editing command is one step). |
+| [`nav.path`](#navpath) | query | engine | The way over the blocks for a body: points in the middles of cells, how it gets there if not by walking (jump, drop, climb). found: path, nearest (the goal cannot be reached: to the closest place) or none. At most 256 points are listed, 'points' counts all. |
+| [`nav.status`](#navstatus) | query | engine | Entities with core:walk: how many are idle, searching, walking, arrived or without a way; searches that wait or run, and how many cells all searches looked at. entity: the state and the rest of its path. |
 | [`physics.raycast`](#physicsraycast) | query | engine | The first thing along a ray: a block by its real shape (over a slab, through an open door) or an entity with a core:body. From the eye of an entity along its core:look, or from pos along dir. Returns hit (none, block, entity), distance, the face it came through, point. |
 | [`physics.shape`](#physicsshape) | query | engine | What a voxel state is to a core:body (solid) and to a ray (outline): boxes [[min], [max]] in blocks. A fence is 1.5 high to a body. |
 | [`plan.get`](#planget) | query | engine | Everything about some cards: tasks, notes, arrows, place. |
@@ -213,13 +221,13 @@
 | [`world.find_voxels`](#worldfind_voxels) | query | engine | Counts voxels of a type (any state) or of one exact state in a box or in the whole loaded world. Returns `count`, their `bounds` and the first `limit` positions. |
 | [`world.generate`](#worldgenerate) | command | engine | Loads the chunks (32^3) that a box touches now, from the terrain of the world; loaded chunks stay as they are. At most 131072 chunks per call. |
 | [`world.get_voxels`](#worldget_voxels) | query | engine | Voxels of a box (up to 2^18) that differ from the channel default (air), ordered by y, z, x. `loaded` is false if a part of the box is not loaded. |
-| [`world.hash`](#worldhash) | query | engine | Deterministic hash of the world state (saved components of all entities, game resources and saved voxel channels). Equal seeds and command journals must give equal hashes. |
+| [`world.hash`](#worldhash) | query | engine | Deterministic hash of the world state (saved components of all entities, game resources and saved voxel channels, generated chunks included). `saved` covers what world.save keeps: without generated chunks, equal after world.load. Equal seeds and command journals must give equal hashes. |
 | [`world.interest.remove`](#worldinterestremove) | command | engine | Removes a source of interest. |
 | [`world.interest.set`](#worldinterestset) | command | engine | Adds or moves a source of interest: chunks around it are loaded while the simulation ticks, nearest first, and chunks that no source wants are unloaded (edited ones are kept aside with their contents). Without sources nothing is loaded or unloaded by itself. With 'entity' instead of 'pos' the source goes with that entity and ends with it. |
-| [`world.load`](#worldload) | command | engine | Replaces the voxels of the world by a save; on any error the running world stays. Entities, resources, tick and seed of the engine do not change. Voxel subscribers get no changes for it. |
+| [`world.load`](#worldload) | command | engine | Replaces the world by a save: voxels, all entities, resources, tick and seed; on any error the running world stays. Entities get new ids and keep their numbers. Fields of resources set by content packs or saved by resource.save keep their values. Sources of interest are not part of a save. An old save with voxels only (entities: null) leaves the rest as it is. Voxel subscribers get no changes for it. |
 | [`world.place`](#worldplace) | command | engine | Places one block the way a person would: turned by the `orient` rules of its type (properties written in 'state' stay), doors with both halves, then the neighbours connect. look: the horizontal direction the person looks in; face: the side of the block that was clicked; hit_y: how high on it. Returns the state the block got, 'changed' and 'settled' (voxels the neighbour rules changed). |
 | [`world.raycast`](#worldraycast) | query | engine | First voxel on a ray that is neither air nor fluid, with the face the ray enters. Chunks that are not loaded count as air. |
-| [`world.save`](#worldsave) | command | engine | Saves the voxels of the world into a folder; after the first time only changed chunks are written. Without 'path' saves where the world was saved or loaded last. An interrupted save leaves the previous one intact. background: true returns at once, see world.save_status. Entities and game resources are not saved yet. |
+| [`world.save`](#worldsave) | command | engine | Saves the world into a folder: voxels, entities with core:persistent (awake and asleep), resources of the game, tick and seed. After the first time only changed chunks are written. Without 'path' saves where the world was saved or loaded last. An interrupted save leaves the previous one intact. background: true returns at once, see world.save_status. left_out: living entities without core:persistent, they are not part of the world. Events on their way are not saved. |
 | [`world.save_status`](#worldsave_status) | query | engine | The folder of the world, the number of unsaved chunks, whether a background save runs and how the last save ended. |
 | [`world.set_voxels`](#worldset_voxels) | command | engine | Writes single voxels, up to 65536 per call; the last write of a voxel wins. Returns how many writes changed a voxel. Fails without changes if a voxel is not loaded. |
 | [`world.stats`](#worldstats) | query | engine | Loaded chunks and their bounds, memory, non-air voxels, edit counters and the voxel channels. |
@@ -227,6 +235,70 @@
 | [`world.terrains`](#worldterrains) | query | engine | Terrains of the loaded content packs (<pack>/worldgen/*.toml). |
 | [`world.use`](#worlduse) | command | engine | Uses a block the way a hand would: opens or closes a door (both halves), a gate, a hatch. What it switches is 'interact' of the type in voxels/*.toml. Returns the new state. |
 | [`world.voxel_types`](#worldvoxel_types) | query | engine | Voxel types of the loaded content packs with their properties, flags and slice symbols. |
+
+## `audio.list`
+
+Sounds of the content packs (<pack>/sounds/*.toml): files, group, volume, pitch, vary (of the pitch, both ways), range (metres to silence; 0: heard everywhere), loop.
+
+Вид: query · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+Без параметров.
+
+## `audio.log`
+
+Which sounds have played, the newest last (512 are kept; works headless, too): number, tick, file, pos, distance to the listener, volume there, heard. The listener is the entity that view.world follows, else the camera of the world. since: only after this number; by_sound counts all found.
+
+Вид: query · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `limit` | integer 1..512 | `50` |  |
+| `since` | integer ≥ 0 | — |  |
+| `sound` | string | — |  |
+
+## `audio.play`
+
+Plays a sound once, as the event core:sound does: at pos, or along with the entity 'at' (pos counts from it). Without both: right at the ears, to listen to it. Returns what audio.log keeps. Loops belong to entities: core:emitter.
+
+Вид: control · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `at` | integer ≥ 0 | — |  |
+| `pitch` | number 0.1..10 | — |  |
+| `pos` | array of number | — |  |
+| `sound` | string | **обязателен** |  |
+| `volume` | number 0..4 | — |  |
+
+## `audio.settings`
+
+Volumes of the player, 0..1: master and the groups effects, ambient, music, ui. Without params returns the current ones.
+
+Вид: control · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `ambient` | number 0..1 | — |  |
+| `effects` | number 0..1 | — |  |
+| `master` | number 0..1 | — |  |
+| `music` | number 0..1 | — |  |
+| `ui` | number 0..1 | — |  |
+
+## `audio.status`
+
+The sound card (null: headless, --no-sound or none), playing voices, the loudest value since the last call (peak, 0..1), volumes.
+
+Вид: query · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+Без параметров.
+
+## `audio.stop`
+
+Everything that plays fades out. Loops of core:emitter begin again.
+
+Вид: control · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+Без параметров.
 
 ## `bench.ascii_slice`
 
@@ -2098,6 +2170,34 @@ Undoes the last `steps` changes of the model (each editing command is one step).
 | `model` | integer ≥ 1 | — | model id (default: the active model) |
 | `steps` | integer ≥ 1 | `1` |  |
 
+## `nav.path`
+
+The way over the blocks for a body: points in the middles of cells, how it gets there if not by walking (jump, drop, climb). found: path, nearest (the goal cannot be reached: to the closest place) or none. At most 256 points are listed, 'points' counts all.
+
+Вид: query · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `climb` | boolean | `true` |  |
+| `drop` | number | `3` |  |
+| `from` | array of number | **обязателен** |  |
+| `height` | number | `1.8` |  |
+| `jump` | number 0..1.25 | `1.1` |  |
+| `near` | number | `0.5` |  |
+| `step` | number | `0.6` |  |
+| `to` | array of number | **обязателен** |  |
+| `width` | number | `0.6` |  |
+
+## `nav.status`
+
+Entities with core:walk: how many are idle, searching, walking, arrived or without a way; searches that wait or run, and how many cells all searches looked at. entity: the state and the rest of its path.
+
+Вид: query · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `entity` | integer ≥ 1 | — |  |
+
 ## `physics.raycast`
 
 The first thing along a ray: a block by its real shape (over a slab, through an open door) or an entity with a core:body. From the eye of an entity along its core:look, or from pos along dir. Returns hit (none, block, entity), distance, the face it came through, point.
@@ -2685,7 +2785,7 @@ Voxels of a box (up to 2^18) that differ from the channel default (air), ordered
 
 ## `world.hash`
 
-Deterministic hash of the world state (saved components of all entities, game resources and saved voxel channels). Equal seeds and command journals must give equal hashes.
+Deterministic hash of the world state (saved components of all entities, game resources and saved voxel channels, generated chunks included). `saved` covers what world.save keeps: without generated chunks, equal after world.load. Equal seeds and command journals must give equal hashes.
 
 Вид: query · владелец: engine · стоимость: cheap · флаги: ai_exposed
 
@@ -2717,13 +2817,13 @@ Adds or moves a source of interest: chunks around it are loaded while the simula
 
 ## `world.load`
 
-Replaces the voxels of the world by a save; on any error the running world stays. Entities, resources, tick and seed of the engine do not change. Voxel subscribers get no changes for it.
+Replaces the world by a save: voxels, all entities, resources, tick and seed; on any error the running world stays. Entities get new ids and keep their numbers. Fields of resources set by content packs or saved by resource.save keep their values. Sources of interest are not part of a save. An old save with voxels only (entities: null) leaves the rest as it is. Voxel subscribers get no changes for it.
 
 Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed, dev_only, cheat
 
 | Параметр | Тип | По умолчанию | Описание |
 |---|---|---|---|
-| `allow_missing` | boolean | `false` | read voxel states that are not in the loaded content as air and drop unknown channels instead of failing |
+| `allow_missing` | boolean | `false` | read voxel states that are not in the loaded content as air and drop unknown channels, components and resources instead of failing |
 | `path` | string | **обязателен** | folder of the save |
 
 ## `world.place`
@@ -2754,7 +2854,7 @@ First voxel on a ray that is neither air nor fluid, with the face the ray enters
 
 ## `world.save`
 
-Saves the voxels of the world into a folder; after the first time only changed chunks are written. Without 'path' saves where the world was saved or loaded last. An interrupted save leaves the previous one intact. background: true returns at once, see world.save_status. Entities and game resources are not saved yet.
+Saves the world into a folder: voxels, entities with core:persistent (awake and asleep), resources of the game, tick and seed. After the first time only changed chunks are written. Without 'path' saves where the world was saved or loaded last. An interrupted save leaves the previous one intact. background: true returns at once, see world.save_status. left_out: living entities without core:persistent, they are not part of the world. Events on their way are not saved.
 
 Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed, dev_only, cheat
 

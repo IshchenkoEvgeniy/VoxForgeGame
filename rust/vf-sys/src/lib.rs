@@ -97,7 +97,7 @@ pub struct VfIBox {
 // ===================================================================================== constants
 
 pub const VF_ABI_MAJOR: u32 = 0;
-pub const VF_ABI_MINOR: u32 = 13;
+pub const VF_ABI_MINOR: u32 = 14;
 
 pub const VF_OK: VfResult = 0;
 pub const VF_ERR_UNKNOWN: VfResult = 1;
@@ -232,6 +232,14 @@ pub const VF_COMPONENT_BODY: &str = "core:body";
 pub const VF_COMPONENT_LOOK: &str = "core:look";
 pub const VF_COMPONENT_VIEW_MODEL: &str = "core:view_model";
 pub const VF_EVENT_CLIP: &str = "core:clip_event";
+pub const VF_EVENT_SOUND: &str = "core:sound";
+pub const VF_COMPONENT_EMITTER: &str = "core:emitter";
+pub const VF_COMPONENT_WALK: &str = "core:walk";
+pub const VF_WALK_IDLE: u32 = 0;
+pub const VF_WALK_SEARCHING: u32 = 1;
+pub const VF_WALK_WALKING: u32 = 2;
+pub const VF_WALK_ARRIVED: u32 = 3;
+pub const VF_WALK_NO_WAY: u32 = 4;
 pub const VF_NEAR_MAX_RADIUS: f32 = 256.0;
 
 #[repr(C)]
@@ -300,6 +308,39 @@ pub struct VfClipEvent {
     pub who: u64,
     pub name: u32,
     pub clip: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct VfSound {
+    pub pos: VfDVec3,
+    pub at: VfEntity,
+    pub sound: VfStringId,
+    pub volume: f32,
+    pub pitch: f32,
+    pub pad: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct VfEmitter {
+    pub sound: VfStringId,
+    pub volume: f32,
+    pub pitch: f32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct VfWalk {
+    pub goal: VfDVec3,
+    pub speed: f32,
+    pub near: f32,
+    pub jump: f32,
+    pub drop: f32,
+    pub turn: f32,
+    pub on: u32,
+    pub state: u32,
+    pub pad: u32,
 }
 
 #[repr(C)]
@@ -969,6 +1010,9 @@ pub mod layout {
         s!(o, VfAttach { to, bone, offset, rot, scale });
         s!(o, VfPersistent { number });
         s!(o, VfClipEvent { who, name, clip });
+        s!(o, VfSound { pos, at, sound, volume, pitch, pad });
+        s!(o, VfWalk { goal, speed, near, jump, drop, turn, on, state, pad });
+        s!(o, VfEmitter { sound, volume, pitch });
         s!(o, VfNearQuery { center, radius, max });
         s!(o, VfNearHit { entity, distance, pad });
         s!(o, VfBody { width, height, step, gravity, climb, flags, landed });

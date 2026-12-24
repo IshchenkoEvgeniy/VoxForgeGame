@@ -1,0 +1,127 @@
+description = "A whole save: entities awake and asleep, references, tick and seed come back with the same hash of what is saved; two loads go on alike"
+
+[setup]
+game = "none"
+args = ["--content", "examples/content/nature"]
+
+[[step]]
+cmd = "world.create"
+args = { terrain = "nature:valley", seed = 7 }
+
+[[step]]
+cmd = "world.interest.set"
+args = { name = "here", pos = [0, 40, 0], radius = 2, height = 2 }
+
+[[step]]
+run_until = { query = "world.stream_status", expect = { idle = true }, max_ticks = 2000, every = 10 }
+
+[[step]]
+cmd = "world.fill_box"
+args = { box = [[-24, 40, -24], [24, 72, 24]], state = "core:air" }
+
+[[step]]
+cmd = "world.fill_box"
+args = { box = [[-24, 39, -24], [24, 40, 24]], state = "nature:stone" }
+
+# The hero never sleeps, the slime in the hand is part of the world, the arrow is not.
+[[step]]
+cmd = "entity.spawn"
+args = { components = { "core:transform" = { pos = [0.5, 40, 0.5] }, "core:model" = { model = "nature:miner" }, "core:anim" = { clip = "walk" }, "core:awake" = true, "core:persistent" = {} } }
+save = { hero = "/ids/0" }
+
+[[step]]
+cmd = "entity.spawn"
+args = { components = { "core:transform" = {}, "core:model" = { model = "nature:slime" }, "core:attach" = { to = "$hero", bone = "hand.L", scale = 0.4 }, "core:persistent" = {} } }
+
+[[step]]
+cmd = "entity.spawn"
+args = { count = 40, components = { "core:transform" = { pos = [3, 60, 3] }, "core:velocity" = { linear = [0.4, 0, -0.7], turn = 9 }, "core:body" = {}, "core:model" = { model = "nature:slime" }, "core:anim" = { clip = "hop" }, "core:persistent" = {} } }
+
+[[step]]
+cmd = "entity.spawn"
+args = { components = { "core:transform" = { pos = [5, 45, 5] } } }
+save = { arrow = "/ids/0" }
+
+# Far away: asleep.
+[[step]]
+cmd = "entity.spawn"
+args = { count = 3, components = { "core:transform" = { pos = [5000, 45, 5] }, "core:persistent" = {} } }
+
+[[step]]
+run_ticks = 30
+
+[[step]]
+cmd = "world.save"
+args = { path = "target/scenario-files/world_save_entities", overwrite = true }
+expect = { entities = 45, left_out = 1, resources = 0 }
+
+[[step]]
+cmd = "entity.destroy"
+args = { ids = ["$arrow"] }
+
+[[step]]
+cmd = "world.hash"
+args = {}
+save = { saved = "/saved", tick = "/tick" }
+
+# Spoil everything: the hero is gone, the ground is gone, time goes on.
+[[step]]
+cmd = "entity.destroy"
+args = { ids = ["$hero"] }
+
+[[step]]
+cmd = "world.fill_box"
+args = { box = [[-24, 39, -24], [24, 40, 24]], state = "core:air" }
+
+[[step]]
+run_ticks = 60
+
+[[step]]
+cmd = "world.load"
+args = { path = "target/scenario-files/world_save_entities" }
+expect = { entities = 45, asleep = 3, missing = { count = 0 } }
+
+[[step]]
+cmd = "world.hash"
+args = {}
+expect = { saved = "$saved", tick = "$tick" }
+
+[[step]]
+cmd = "entity.find"
+args = { number = 1 }
+expect = { asleep = false }
+
+# New ones never take a number that was given.
+[[step]]
+cmd = "entity.stats"
+args = {}
+expect = { entities = 42, asleep = 3, next_number = 46 }
+
+[[step]]
+run_ticks = 45
+
+[[step]]
+cmd = "world.hash"
+args = {}
+save = { later = "/hash" }
+
+[[step]]
+cmd = "world.load"
+args = { path = "target/scenario-files/world_save_entities" }
+
+[[step]]
+run_ticks = 45
+
+[[step]]
+cmd = "world.hash"
+args = {}
+expect = { hash = "$later" }
+
+# In the background, while it goes on.
+[[step]]
+cmd = "world.save"
+args = { background = true }
+expect = { running = true, entities = 45 }
+
+[[step]]
+run_until = { query = "world.save_status", expect = { running = false, last = { ok = true } }, max_ticks = 5000, every = 10 }

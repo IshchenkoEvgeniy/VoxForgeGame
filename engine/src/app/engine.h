@@ -12,10 +12,12 @@
 #include "app/plan_doc.h"
 #include "app/player_settings.h"
 #include "app/resources.h"
+#include "app/sounds.h"
 #include "app/stand.h"
 #include "app/systems.h"
 #include "app/viewport.h"
 #include "app/voxels.h"
+#include "app/walk.h"
 #include "command/commands.h"
 #include "core/types.h"
 #include "ecs/command_buffer.h"
@@ -86,11 +88,15 @@ struct VfEngine {
     // --editor with a window: the editor interface (panels around the viewport, phase 3 E2).
     vf::editor::Editor* editor = nullptr;
     vf::editor::LauncherWindow* launcher_window = nullptr; // --launcher with a window
+    vf::WalkRuntime walk;                                  // who goes where (docs/architecture/06)
+    vf::SoundRuntime sounds;                               // docs/architecture/12-audio.md
     vf::UiRuntime ui;                                      // screens of the game (docs/architecture/10)
     vf::PictureSettings picture;                           // of the player (view.settings)
     vf::ViewState view; // camera and overlays of the model viewport (window and screenshots)
 
     vf::u64 tick = 0;
+    bool tick_open = false; // `tick` has begun, its systems have not run yet: commands of the game
+    vf::u64 ticks_run = 0;  // by this process; `tick` belongs to the world and changes with world.load
     float dt = 1.0f / 30.0f;
     vf::u64 world_seed = 0x5EED'0000'0000'0001ull;
     vf::u64 start_ns = 0;
@@ -113,6 +119,7 @@ int engine_run();
 
 // Runs exactly one simulation tick (also used by sim.step).
 void run_tick(VfEngine& e);
+void update_time_resource(VfEngine& e); // core:time
 
 constexpr usize kMaxPendingCommands = 4096;
 } // namespace vf

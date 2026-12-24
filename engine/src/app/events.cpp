@@ -96,6 +96,15 @@ void EventRegistry::begin_tick(u64 tick) {
     }
 }
 
+void EventRegistry::drop_all() {
+    for (EventChannel* c : m_channels) {
+        c->data.clear();
+        c->count = 0;
+        c->batches.clear();
+        c->last_warn_tick = 0; // ticks may start again from a smaller one
+    }
+}
+
 void EventRegistry::begin_merge(u64 tick) {
     m_merging = true;
     m_merged_any = false;

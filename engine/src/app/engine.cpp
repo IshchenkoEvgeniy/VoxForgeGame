@@ -111,8 +111,13 @@ void register_engine_resources(VfEngine& e) {
               "core:time registration failed");
 }
 
+} // namespace
+
 void update_time_resource(VfEngine& e) {
     ResourceEntry* r = e.resources.get(e.time_resource);
+    if (!r) {
+        return; // tests without it
+    }
     auto* t = static_cast<VfSimTime*>(r->data);
     t->tick = e.tick;
     t->dt = e.dt;
@@ -120,6 +125,8 @@ void update_time_resource(VfEngine& e) {
     t->paused = e.paused ? 1u : 0u;
     t->tick_rate = e.args.tick_rate;
 }
+
+namespace {
 
 // ---- pending commands submitted by game code ----
 
@@ -439,6 +446,7 @@ int run_loop(VfEngine& e) {
                 run_tick(e);
             }
         }
+        update_sounds(e);
         if (e.args.max_seconds > 0.0 &&
             static_cast<double>(platform::now_ns() - start) / 1e9 >= e.args.max_seconds) {
             VF_INFO("engine", "reached --max-seconds {}", e.args.max_seconds);
@@ -487,8 +495,8 @@ int run_loop(VfEngine& e) {
             }
             const u64 t = platform::now_ns();
             if (!e.launcher_window && t - title_time >= 500'000'000ull) {
-                const double tps =
-                    static_cast<double>(e.tick - title_tick) / (static_cast<double>(t - title_time) / 1e9);
+                const double tps = static_cast<double>(e.ticks_run - title_tick) /
+                                   (static_cast<double>(t - title_time) / 1e9);
                 const u64 frames = e.renderer->stats().frames;
                 const double fps =
                     static_cast<double>(frames - title_frames) / (static_cast<double>(t - title_time) / 1e9);
@@ -502,7 +510,7 @@ int run_loop(VfEngine& e) {
                                                        tps, fps, e.paused ? " — paused" : "");
                 platform::window_set_title(e.window, title.c_str());
                 title_time = t;
-                title_tick = e.tick;
+                title_tick = e.ticks_run;
             }
         } else if (e.paused || e.input.paused()) {
             platform::sleep_ns(kRpcPollNs);
@@ -524,10 +532,13 @@ void run_tick(VfEngine& e) {
     VF_PROFILE_SCOPE("tick");
     const u64 t0 = platform::now_ns(); // profiling only (profiler.tick_stats)
     ++e.tick;
+    ++e.ticks_run;
     log::set_tick(e.tick);
     update_time_resource(e);
     e.events.begin_tick(e.tick); // events live two ticks
+    e.tick_open = true;
     apply_pending_commands(e);
+    e.tick_open = false;
     e.input.publish(); // the actions of this tick
     move_followers(e);
     e.voxels.streamer.tick(e.voxels.world, e.jobs); // chunks come and go only here
@@ -536,6 +547,7 @@ void run_tick(VfEngine& e) {
         // Includes the sync point: structural changes of the phase become visible to the next one.
         e.systems.run_phase(e, phase, e.tick, e.dt);
     }
+    hear_events(e);
     e.tick_times.push(static_cast<float>(static_cast<double>(platform::now_ns() - t0) / 1e6));
 
     // Tick boundary: the only place where the game module may be swapped. Never while a command
@@ -551,7 +563,7 @@ void run_tick(VfEngine& e) {
         }
     }
 
-    if (e.args.max_ticks != 0 && e.tick >= e.args.max_ticks && !e.quit) {
+    if (e.args.max_ticks != 0 && e.ticks_run >= e.args.max_ticks && !e.quit) {
         VF_INFO("engine", "reached --max-ticks {}", e.args.max_ticks);
         e.quit = true;
     }
@@ -636,6 +648,10 @@ int engine_run() {
             exit_code = 2;
         }
     }
+    if (exit_code == 0 && !load_sounds(e, &error)) { // before the tables that name them
+        VF_ERROR("content", "{}", error);
+        exit_code = 2;
+    }
     if (exit_code == 0 && (!load_content_resources(e, &error) || !load_content_tables(e, &error))) {
         VF_ERROR("content", "{}", error);
         exit_code = 2;
@@ -673,11 +689,15 @@ int engine_run() {
         VF_ERROR("engine", "--start: {}", error);
         exit_code = 2;
     }
+    if (exit_code == 0 && e.window && args.launcher.empty() && !args.no_sound) {
+        open_sound(e);
+    }
     if (exit_code == 0) {
         exit_code = run_loop(e);
     }
 
     stop_rpc(e);
+    close_sound(e);
     e.voxels.streamer.restart(e.jobs); // no chunk job outlives the engine
     poll_world_save(e, true);          // a background save is finished, never cut off
     e.game.unload(e);

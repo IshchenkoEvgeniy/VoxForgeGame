@@ -1,13 +1,17 @@
 // Entities in the world: search, numbers, sleep, clips, held items (engine/src/entity, app/entities).
 #include "api/engine_api.h"
 #include "app/engine.h"
+#include "core/compress.h"
 #include "core/strings.h"
+#include "platform/platform.h"
 #include "render/renderer.h"
 #include "test.h"
 #include "voxel/volume.h"
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
+#include <cstring>
 #include <memory>
 #include <string>
 #include <vector>
@@ -497,6 +501,232 @@ void walking(Runner& t) {
     VF_CHECK(t, hashes[0] == hashes[1] && hashes[1] == hashes[2]);
 }
 
+VfStr text(const char* s) {
+    return VfStr{s, std::char_traits<char>::length(s)};
+}
+
+VfFieldDesc field(const char* name, u32 type, u32 offset, u32 len = 1) {
+    VfFieldDesc f{};
+    f.name = text(name), f.type = type, f.offset = offset, f.array_len = len;
+    return f;
+}
+
+VfTypeDesc described(const char* name, u32 size, u32 align, const std::vector<VfFieldDesc>& fields) {
+    VfTypeDesc d{};
+    d.struct_size = sizeof(d), d.name = text(name), d.version = 1, d.size = size, d.align = align;
+    d.fields = fields.data(), d.field_count = static_cast<u32>(fields.size());
+    return d;
+}
+
+bool core_content(VfEngine& e) {
+    const std::string packs[] = {"engine/tests/content/core"};
+    return load_voxel_content(e, packs);
+}
+
+u64 whole_hash(VfEngine& e) { // world.hash
+    const ecs::EntityNames names = entity_names(e);
+    u64 h = e.world.hash(&names);
+    for (const ResourceEntry* r : e.resources.all()) {
+        h = ecs::hash_value(r->type, r->data, h, &names);
+    }
+    return e.voxels.world.hash(e.entities.sleep.hash(h));
+}
+
+struct Things { // every kind of field that does not go to the disk as it is; padding in between
+    u8 small;
+    VfEntity friends[2];
+    VfStringId words[3];
+    u32 state;
+};
+const std::vector<VfFieldDesc> kThings = {field("small", VF_FIELD_U8, offsetof(Things, small)),
+                                          field("friends", VF_FIELD_ENTITY, offsetof(Things, friends), 2),
+                                          field("words", VF_FIELD_STRING_ID, offsetof(Things, words), 3),
+                                          field("state", VF_FIELD_VOXEL_STATE, offsetof(Things, state))};
+
+void remove_save(const std::string& dir) {
+    for (const std::string& f : platform::dir_list(dir + "/regions")) {
+        (void)platform::file_delete(dir + "/regions/" + f);
+    }
+    for (const std::string& f : platform::dir_list(dir)) {
+        (void)platform::file_delete(dir + "/" + f);
+    }
+    (void)platform::dir_remove_empty(dir + "/regions");
+    (void)platform::dir_remove_empty(dir);
+}
+
+void saving(Runner& t) {
+    t.begin("entity: a save brings back entities, sleepers, resources, tick and seed");
+    const std::string dir =
+        platform::temp_dir() + "vf_state_" + std::to_string(platform::process_id()) + "_full";
+    std::string error;
+    VfComponentId things = 0;
+    VfResourceId table = 0;
+    const auto prepare = [&](World& w) {
+        VF_CHECK(t, core_content(w.e));
+        VF_CHECK(t,
+                 w.e.world.register_component(described("t:things", sizeof(Things), alignof(Things), kThings),
+                                              &things, &error) == VF_OK);
+        VF_CHECK(t, w.e.resources.add(described("t:table", sizeof(Things), alignof(Things), kThings), nullptr,
+                                      &table, &error) == VF_OK);
+    };
+    World a;
+    prepare(a);
+    a.e.tick = 1234;
+    a.e.world_seed = 99;
+    world::VoxelState log = 0;
+    VF_CHECK(t, a.e.voxels.registry.find_state("core:log[axis=x]", &log, &error));
+    (void)a.e.voxels.world.create_chunk({0, 0, 0});
+    const VfEntity one = a.spawn({1, 2, 3}), two = a.spawn({4, 5, 6}), three = a.spawn({7, 8, 9}),
+                   passing = a.spawn({1, 1, 1}), dead = a.spawn({1, 1, 1});
+    for (const VfEntity id : {one, two, three}) {
+        a.persistent(id);
+    }
+    a.e.world.set(one, a.c(a.e.entities.awake), nullptr);
+    a.e.world.destroy(dead);
+    a.set(one, things, Things{7, {two, dead}, {strings::intern("bread"), 0, strings::intern("хлеб")}, log});
+    a.set(two, things, Things{8, {one, passing}, {}, 0});
+    const Things value{9, {one, 0}, {strings::intern("gold"), 0, 0}, log};
+    std::memcpy(a.e.resources.get(table)->data, &value, sizeof(value));
+    begin_entity_tick(a.e);
+    a.e.entities.sleep.put(a.e.world, three, 3, {50, 0, 0}, entity_references(a.e));
+    a.e.world.destroy(three);
+    // Not part of the world: gone after the load, so gone before the hash.
+    VF_CHECK(t, start_world_save(a.e, dir, true, false, &error) == VF_OK);
+    VF_CHECK(t, a.e.voxels.save.last_counts.entities == 3 && a.e.voxels.save.last_counts.asleep == 1 &&
+                    a.e.voxels.save.last_counts.left_out == 1);
+    a.e.world.destroy(passing);
+    const u64 want = whole_hash(a.e);
+
+    World b; // another process: other ids, other texts, somebody already there
+    (void)strings::intern("another text first");
+    for (int i = 0; i < 5; ++i) {
+        b.persistent(b.spawn({0, 0, 0}));
+    }
+    prepare(b);
+    LoadReport report;
+    VF_CHECK(t, load_world(b.e, dir, false, &report, &error) == VF_OK);
+    VF_CHECK(t, whole_hash(b.e) == want);
+    VF_CHECK(t, b.e.tick == 1234 && b.e.world_seed == 99 && b.e.entities.next_number == 4);
+    VF_CHECK(t, b.e.world.entity_count() == 2 && b.e.entities.sleep.contains(3));
+    const VfEntity b1 = entity_by_number(b.e, 1), b2 = entity_by_number(b.e, 2);
+    const auto* got = b1 ? b.get<Things>(b1, things) : nullptr;
+    VF_CHECK(t, got && got->small == 7 && got->friends[0] == b2 && got->friends[1] == 0 &&
+                    strings::get(got->words[2]) == "хлеб" && got->state == log);
+    VF_CHECK(t, static_cast<const Things*>(b.e.resources.get(table)->data)->friends[0] == b1);
+    // Again over itself, the way a quick load does, with the camera on somebody.
+    b.e.view.follow = b2;
+    VF_CHECK(t, load_world(b.e, dir, false, &report, &error) == VF_OK && whole_hash(b.e) == want);
+    VF_CHECK(t, b.e.view.follow == entity_by_number(b.e, 2) && b.e.view.follow != b2);
+
+    t.begin("entity: fields of the content outlive a load, old fields find their new place");
+    {
+        World c;
+        VF_CHECK(t, core_content(c.e));
+        std::vector<VfFieldDesc> fields = {field("fresh", VF_FIELD_F32, 0), field("tiny", VF_FIELD_U8, 4),
+                                           field("friends", VF_FIELD_ENTITY, 8, 2)};
+        const f32 seven = 7;
+        fields[0].default_value = &seven;
+        fields[1].renamed_from = text("small");
+        struct Changed {
+            f32 fresh;
+            u8 tiny;
+            VfEntity friends[2];
+        };
+        VF_CHECK(t, c.e.world.register_component(described("t:things", sizeof(Changed), 8, fields), &things,
+                                                 &error) == VF_OK);
+        VF_CHECK(t, c.e.resources.add(described("t:table", sizeof(Things), alignof(Things), kThings), nullptr,
+                                      &table, &error) == VF_OK);
+        ResourceEntry& r = *c.e.resources.get(table);
+        static_cast<Things*>(r.data)->small = 77;
+        r.configured.insert("small");
+        VF_CHECK(t, load_world(c.e, dir, false, &report, &error) == VF_OK);
+        const auto* now = static_cast<const Things*>(r.data);
+        VF_CHECK(t, now->small == 77 && strings::get(now->words[0]) == "gold");
+        const VfEntity c1 = entity_by_number(c.e, 1);
+        const auto* changed = c1 ? c.get<Changed>(c1, things) : nullptr;
+        VF_CHECK(t, changed && changed->fresh == 7 && changed->tiny == 7 &&
+                        changed->friends[0] == entity_by_number(c.e, 2));
+    }
+
+    t.begin("entity: a load that fails changes nothing");
+    World d; // without the game
+    VF_CHECK(t, core_content(d.e));
+    d.persistent(d.spawn({0, 0, 0}));
+    begin_entity_tick(d.e);
+    const u64 before = whole_hash(d.e);
+    VF_CHECK(t, load_world(d.e, dir, false, &report, &error) != VF_OK &&
+                    error.find("component t:things") != std::string::npos &&
+                    error.find("resource t:table") != std::string::npos);
+    VF_CHECK(t, whole_hash(d.e) == before && d.e.tick == 0);
+    VF_CHECK(t, load_world(d.e, dir, true, &report, &error) == VF_OK && report.missing.size() == 2 &&
+                    d.e.world.entity_count() == 2);
+
+    const std::string file = dir + "/state.1.vfs";
+    std::string good;
+    VF_CHECK(t, platform::file_read_all(file, &good, 1u << 30, &error));
+    const u64 whole = whole_hash(b.e);
+    std::string body;
+    VF_CHECK(t, compress::zstd_decompress(std::string_view(good).substr(8), 1u << 30, &body, &error));
+    u64 seed = 3;
+    for (usize i = 0; i < 80; ++i) {
+        std::string bad = good;
+        if (i < 60) {
+            bad[i < 20 ? i : next(seed) % bad.size()] ^= static_cast<char>(1 << next(seed) % 8);
+        } else {
+            bad.resize(good.size() * (i - 60) / 20);
+        }
+        (void)platform::file_write_atomic(file, bad, &error);
+        if (load_world(b.e, dir, true, &report, &error) == VF_OK) {
+            // A few bits of a zstd frame mean nothing: then the contents are whole.
+            std::string same;
+            VF_CHECK(t, compress::zstd_decompress(std::string_view(bad).substr(8), 1u << 30, &same, &error) &&
+                            same == body);
+        }
+    }
+    VF_CHECK(t, whole_hash(b.e) == whole);
+    // Damage that the checksum does not see: the body itself is wrong. Only that nothing crashes.
+    for (int i = 0; i < 3000; ++i) {
+        std::string bad = body;
+        bad[next(seed) % bad.size()] = static_cast<char>(next(seed));
+        const std::string bytes = good.substr(0, 8) + compress::zstd_compress(bad, 1);
+        entity::WorldState out;
+        std::vector<std::string> missing;
+        (void)entity::decode_state(bytes, b.e.voxels.registry, &out, &missing, &error);
+    }
+
+    t.begin("entity: only the state of the last save stays on the disk");
+    (void)platform::file_write_atomic(file, good, &error);
+    VF_CHECK(t, start_world_save(a.e, "", false, false, &error) == VF_OK);
+    VF_CHECK(t, !platform::file_exists(file) && platform::file_exists(dir + "/state.2.vfs"));
+    VF_CHECK(t, load_world(b.e, dir, false, &report, &error) == VF_OK && whole_hash(b.e) == whole_hash(a.e));
+    remove_save(dir);
+}
+
+void old_saves(Runner& t) {
+    t.begin("entity: saves of every format open (engine/tests/saves)");
+    World w;
+    VF_CHECK(t, core_content(w.e));
+    w.persistent(w.spawn({0, 0, 0}));
+    begin_entity_tick(w.e);
+    LoadReport report;
+    std::string error;
+    VF_CHECK(t, load_world(w.e, "engine/tests/saves/format_1", false, &report, &error) == VF_OK);
+    VF_CHECK(t, !report.has_state && report.manifest.tick == 5 && w.e.voxels.world.chunk_count() == 2);
+    VF_CHECK(t, w.e.world.entity_count() == 1 && w.e.tick == 0); // voxels only: the rest stays
+    world::VoxelState log = 0;
+    u32 there = 0;
+    VF_CHECK(t, w.e.voxels.registry.find_state("core:log[axis=x]", &log, &error) &&
+                    w.e.voxels.world.get({-5, 9, 7}, world::kBlocks, &there) && there == log);
+
+    VF_CHECK(t, load_world(w.e, "engine/tests/saves/format_2", false, &report, &error) == VF_OK);
+    VF_CHECK(t, report.has_state && w.e.tick == 5 && w.e.world_seed == 77 && w.e.world.entity_count() == 2);
+    const VfEntity keeper = entity_by_number(w.e, 1), held = entity_by_number(w.e, 2);
+    VF_CHECK(t,
+             keeper && held && w.get<VfAttach>(held, w.e.entities.attach)->to == keeper &&
+                 w.get<VfTransform>(keeper, w.e.entities.transform)->pos.x == 3.5 &&
+                 strings::get(w.get<VfModelRef>(keeper, w.e.entities.model)->model) == "block:core:granite");
+}
+
 } // namespace
 
 void run_entity_tests(vf::test::Runner& t) {
@@ -507,4 +737,6 @@ void run_entity_tests(vf::test::Runner& t) {
     picture(t);
     looks(t);
     walking(t);
+    saving(t);
+    old_saves(t);
 }

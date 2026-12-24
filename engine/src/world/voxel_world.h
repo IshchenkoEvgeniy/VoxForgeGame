@@ -185,7 +185,8 @@ class VoxelWorld {
     usize memory_bytes() const;
     // Contents of the saved (not derived) channels, loaded and parked. Independent of storage and edit
     // history; chunks that hold only defaults do not count.
-    u64 hash(u64 seed = 0) const;
+    // `modified_only`: what a save holds; generated chunks come from the recipe again.
+    u64 hash(u64 seed = 0, bool modified_only = false) const;
 
   private:
     struct Slot {

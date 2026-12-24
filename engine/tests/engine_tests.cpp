@@ -61,6 +61,8 @@ int main(int argc, char** argv) {
         {"launcher", run_launcher_tests},
         {"entity", run_entity_tests},
         {"physics", run_physics_tests},
+        {"audio", run_audio_tests},
+        {"nav", run_nav_tests},
         {"game_ui", run_game_ui_tests},
     };
     for (const auto& g : groups) { // all, or the ones named on the command line

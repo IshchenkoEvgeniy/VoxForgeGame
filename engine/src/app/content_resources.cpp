@@ -15,6 +15,7 @@ namespace {
 struct Loaded {
     ResourceEntry* resource;
     std::vector<u8> value;
+    std::vector<std::string> fields;
 };
 
 } // namespace
@@ -54,7 +55,10 @@ bool load_content_resources(VfEngine& e, std::string* error, std::vector<std::st
                     std::find_if(all.begin(), all.end(), [&](const Loaded& l) { return l.resource == r; });
                 if (it == all.end()) {
                     const u8* now = static_cast<const u8*>(r->data);
-                    it = all.insert(all.end(), {r, std::vector<u8>(now, now + r->type.size)});
+                    it = all.insert(all.end(), {r, std::vector<u8>(now, now + r->type.size), {}});
+                }
+                for (const auto& [field, unused] : *node.as_table()) {
+                    it->fields.emplace_back(field.str());
                 }
                 JsonWriter json;
                 write_json(json, node);
@@ -72,6 +76,7 @@ bool load_content_resources(VfEngine& e, std::string* error, std::vector<std::st
     }
     for (const Loaded& l : all) {
         std::copy(l.value.begin(), l.value.end(), static_cast<u8*>(l.resource->data));
+        l.resource->configured.insert(l.fields.begin(), l.fields.end());
         if (names) {
             names->push_back(l.resource->type.name);
         }

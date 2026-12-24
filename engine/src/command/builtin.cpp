@@ -640,6 +640,8 @@ void register_builtin_commands(VfEngine& e) {
     register_ecs_commands(e);
     register_entity_commands(e);
     register_physics_commands(e);
+    register_audio_commands(e);
+    register_nav_commands(e);
     register_input_commands(e);
     register_ui_commands(e);
     register_model_commands(e);

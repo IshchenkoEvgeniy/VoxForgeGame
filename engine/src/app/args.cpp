@@ -31,6 +31,7 @@ const char* usage() {
            "  --log-dir <dir>           directory for latest.jsonl (default: logs)\n"
            "  --no-hot-reload           do not watch the game module for changes\n"
            "  --force-reload-every <n>  reload the game module every n ticks (testing)\n"
+           "  --no-sound                do not open the sound card (audio.log works all the same)\n"
            "  --gpu <name>              use the graphics card with this in its name (see gpu.info)\n"
            "  --paused                  start paused (advance with the sim.step command)\n"
            "  --seed <n>|random         world seed (default 0x5EED000000000001)\n"
@@ -83,6 +84,8 @@ bool parse_args(const std::vector<std::string>& argv, LaunchArgs* out, std::stri
                 return false;
             }
             out->world = *v;
+        } else if (a == "--no-sound") {
+            out->no_sound = true;
         } else if (a == "--gpu") {
             const std::string* v = value("--gpu");
             if (!v) {

@@ -21,6 +21,8 @@ constexpr VfStr str(std::string_view s) {
 
 constexpr f32 kOne = 1.0f, kFade = 0.2f;
 constexpr f32 kWidth = 0.6f, kHeight = 1.8f, kStep = 0.6f, kGravity = 24.0f, kClimb = 3.0f, kEye = 1.6f;
+constexpr f32 kWalkSpeed = 3.0f, kNear = 0.5f, kJump = 1.1f, kDrop = 3.0f, kTurn = 540.0f;
+constexpr u32 kOn = 1;
 
 VfFieldDesc field(const char* name, u32 type, usize offset, const char* doc, const void* def = nullptr) {
     VfFieldDesc f{};
@@ -194,24 +196,6 @@ void give_numbers(VfEngine& e, bool assign = true) {
     r.numbers_seen = seen;
 }
 
-entity::References references(VfEngine& e) {
-    entity::References refs;
-    refs.user = &e;
-    refs.number_of = [](void* user, VfEntity id) -> u64 {
-        const VfEngine& engine = *static_cast<VfEngine*>(user);
-        if (!engine.world.alive(id)) {
-            return 0;
-        }
-        const auto* p = static_cast<const VfPersistent*>(
-            engine.world.get(id, *engine.world.component(engine.entities.persistent)));
-        return p ? p->number : 0;
-    };
-    refs.entity_of = [](void* user, u64 number) {
-        return entity_by_number(*static_cast<VfEngine*>(user), number);
-    };
-    return refs;
-}
-
 void wake_arrived(VfEngine& e) {
     EntityRuntime& r = e.entities;
     const bool all = e.voxels.world.take_arrivals(&r.arrivals);
@@ -232,7 +216,7 @@ void wake_arrived(VfEngine& e) {
     }
     r.woken_total += r.woken.size();
     give_numbers(e); // the woken ones can be found now
-    const entity::References refs = references(e);
+    const entity::References refs = entity_references(e);
     for (const auto& [number, id] : r.woken) {
         entity::SleepStore::resolve(e.world, id, refs);
     }
@@ -300,7 +284,7 @@ void leave_unloaded(VfEngine& e) {
     std::sort(leaving.begin(), leaving.end(), [](const Leaving& a, const Leaving& b) {
         return a.number != b.number ? a.number < b.number : a.id < b.id;
     });
-    const entity::References refs = references(e);
+    const entity::References refs = entity_references(e);
     for (const Leaving& l : leaving) { // all are stored before the first one dies: they may be linked
         if (l.number != 0) {
             r.sleep.put(e.world, l.id, l.number, l.chunk, refs);
@@ -433,6 +417,31 @@ void register_entity_types(VfEngine& e) {
                  "A block with a frame and cracks, shown while view.world follows this entity."),
         &r.mark);
 
+    const std::vector<VfFieldDesc> walk = {
+        field("goal", VF_FIELD_DVEC3, offsetof(VfWalk, goal), "metres: where the feet shall stand"),
+        field("speed", VF_FIELD_F32, offsetof(VfWalk, speed), "metres per second", &kWalkSpeed),
+        field("near", VF_FIELD_F32, offsetof(VfWalk, near), "arrived so close to the goal, metres", &kNear),
+        field("jump", VF_FIELD_F32, offsetof(VfWalk, jump), "jumps up so high, up to 1.25; 0: does not jump",
+              &kJump),
+        field("drop", VF_FIELD_F32, offsetof(VfWalk, drop), "goes down an edge so high", &kDrop),
+        field("turn", VF_FIELD_F32, offsetof(VfWalk, turn),
+              "degrees per second towards its way; 0: the game turns it", &kTurn),
+        field("on", VF_FIELD_U32, offsetof(VfWalk, on), "0: stands still", &kOn),
+        field("state", VF_FIELD_U32, offsetof(VfWalk, state),
+              "engine: 0 idle, 1 searching, 2 walking, 3 arrived, 4 no way")};
+    add(describe(
+            VF_COMPONENT_WALK, sizeof(VfWalk), alignof(VfWalk), 0, walk,
+            "Finds a way to the goal over the blocks and goes it. Needs core:body and core:velocity. See "
+            "nav.status."),
+        &r.walk);
+    const std::vector<VfFieldDesc> emitter = {
+        field("sound", VF_FIELD_STRING_ID, offsetof(VfEmitter, sound), "a loop, see audio.list"),
+        field("volume", VF_FIELD_F32, offsetof(VfEmitter, volume), "0: silent", &kOne),
+        field("pitch", VF_FIELD_F32, offsetof(VfEmitter, pitch), "", &kOne)};
+    add(describe(VF_COMPONENT_EMITTER, sizeof(VfEmitter), alignof(VfEmitter), 0, emitter,
+                 "A loop that plays while the entity has it: a fire, the wind, music."),
+        &r.emitter);
+
     const std::vector<VfFieldDesc> clip = {
         field("who", VF_FIELD_ENTITY, offsetof(VfClipEvent, who), ""),
         field("name", VF_FIELD_STRING_ID, offsetof(VfClipEvent, name), "of the event: step, hit"),
@@ -442,6 +451,16 @@ void register_entity_types(VfEngine& e) {
                                     "An animation reached an event of its clip."),
                            8192, &r.clip_event, &error) == VF_OK,
               "core:clip_event was rejected");
+    const std::vector<VfFieldDesc> sound = {
+        field("pos", VF_FIELD_DVEC3, offsetof(VfSound, pos), "metres; with 'at': from its origin"),
+        field("at", VF_FIELD_ENTITY, offsetof(VfSound, at), "the entity the sound goes along with"),
+        field("sound", VF_FIELD_STRING_ID, offsetof(VfSound, sound), "see audio.list"),
+        field("volume", VF_FIELD_F32, offsetof(VfSound, volume), "", &kOne),
+        field("pitch", VF_FIELD_F32, offsetof(VfSound, pitch), "", &kOne)};
+    VF_VERIFY(e.events.add(describe(VF_EVENT_SOUND, sizeof(VfSound), alignof(VfSound), 0, sound,
+                                    "Plays a sound of the content packs once."),
+                           1024, &r.sound, &error) == VF_OK,
+              "core:sound was rejected");
 
     const auto query = [&](std::initializer_list<ecs::QueryTerm> terms) {
         const u32 q = e.world.query_create(terms.begin(), static_cast<u32>(terms.size()), &error);
@@ -452,6 +471,12 @@ void register_entity_types(VfEngine& e) {
     r.q_moved = query({{r.transform, VF_ACCESS_READ}, {r.previous, VF_ACCESS_WRITE}});
     r.q_new = query({{r.transform, VF_ACCESS_READ}, {r.previous, VF_ACCESS_WITHOUT}});
     r.q_numbers = query({{r.persistent, VF_ACCESS_READ}});
+    r.q_walkers = query({{r.walk, VF_ACCESS_WRITE},
+                         {r.transform, VF_ACCESS_READ},
+                         {r.velocity, VF_ACCESS_WRITE},
+                         {r.body, VF_ACCESS_READ},
+                         {r.attach, VF_ACCESS_WITHOUT}});
+    r.q_emitters = query({{r.emitter, VF_ACCESS_READ}, {r.transform, VF_ACCESS_OPTIONAL_READ}});
     r.q_attached = query({{r.transform, VF_ACCESS_WRITE}, {r.attach, VF_ACCESS_WITH}});
     r.q_drawn = query({{r.model, VF_ACCESS_READ},
                        {r.transform, VF_ACCESS_OPTIONAL_READ},
@@ -459,6 +484,8 @@ void register_entity_types(VfEngine& e) {
                        {r.anim, VF_ACCESS_OPTIONAL_READ},
                        {r.attach, VF_ACCESS_OPTIONAL_READ},
                        {r.view_model, VF_ACCESS_OPTIONAL_READ}});
+    // First: it sets the velocities of this tick.
+    add_system(e, "core:walk", {}, walk_system, VF_SYSTEM_FLAG_EXCLUSIVE | VF_SYSTEM_FLAG_VOXEL_READ);
     add_system(e, "core:move",
                {{r.transform, VF_ACCESS_WRITE},
                 {r.velocity, VF_ACCESS_READ},
@@ -494,6 +521,28 @@ void index_entities(VfEngine& e) {
     }
     give_numbers(e, false);
     build_index(e);
+}
+
+entity::References entity_references(VfEngine& e) {
+    entity::References refs;
+    refs.user = &e;
+    refs.number_of = [](void* user, VfEntity id) -> u64 {
+        const VfEngine& engine = *static_cast<VfEngine*>(user);
+        if (!engine.world.alive(id)) {
+            return 0;
+        }
+        const auto* p = static_cast<const VfPersistent*>(
+            engine.world.get(id, *engine.world.component(engine.entities.persistent)));
+        return p ? p->number : 0;
+    };
+    refs.entity_of = [](void* user, u64 number) {
+        return entity_by_number(*static_cast<VfEngine*>(user), number);
+    };
+    return refs;
+}
+
+void number_entities(VfEngine& e) {
+    give_numbers(e);
 }
 
 VfEntity entity_by_number(const VfEngine& e, u64 number) {

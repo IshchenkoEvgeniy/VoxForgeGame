@@ -559,6 +559,13 @@ VfResult world_save(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* er
         out.key("bytes");
         out.u64(s.last.bytes);
     }
+    const StateCounts& counts = background ? s.job->counts : s.last_counts;
+    out.key("entities");
+    out.u64(counts.entities);
+    out.key("left_out"); // without core:persistent
+    out.u64(counts.left_out);
+    out.key("resources");
+    out.u64(counts.resources);
     out.end_object();
     return VF_OK;
 }
@@ -570,23 +577,29 @@ VfResult world_load(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* er
         !params::get_bool(p, "allow_missing", false, &allow_missing, error)) {
         return VF_ERR_INVALID_ARG;
     }
-    std::vector<std::string> missing;
-    world::SaveManifest m;
-    if (const VfResult r = load_world(e, path, allow_missing, &missing, &m, error); r != VF_OK) {
+    LoadReport report;
+    if (const VfResult r = load_world(e, path, allow_missing, &report, error); r != VF_OK) {
         return r;
     }
+    const world::SaveManifest& m = report.manifest;
     out.begin_object();
     out.key("name");
     out.string(m.name);
     out.key("chunks");
     out.u64(e.voxels.world.chunk_count());
+    out.key("entities"); // null: an old save without them, those of the engine stay
+    report.has_state ? out.u64(report.counts.entities) : out.null();
+    out.key("asleep");
+    out.u64(report.counts.asleep);
+    out.key("resources");
+    out.u64(report.counts.resources);
     out.key("saved_tick");
     out.u64(m.tick);
     out.key("saved_seed");
     out.string(std::to_string(m.seed));
     out.key("missing");
     out.begin_array();
-    for (const std::string& name : missing) {
+    for (const std::string& name : report.missing) {
         out.string(name);
     }
     out.end_array();
@@ -1347,21 +1360,23 @@ void register_world_commands(VfEngine& e) {
                  R"({"type":"object","properties":{"pos":{"type":"array","items":{"type":"integer"},"minItems":3,"maxItems":3}},"required":["pos"],"additionalProperties":false})",
                  world_use},
                 {"world.save", CmdKind::Command, kEdit,
-                 "Saves the voxels of the world into a folder; after the first time only changed chunks "
+                 "Saves the world into a folder: voxels, entities with core:persistent (awake and asleep), "
+                 "resources of the game, tick and seed. After the first time only changed chunks "
                  "are written. "
                  "Without 'path' saves where the world was saved or loaded last. An interrupted save "
                  "leaves the "
-                 "previous one intact. background: true returns at once, see world.save_status. Entities "
-                 "and game "
-                 "resources are not saved yet.",
+                 "previous one intact. background: true returns at once, see world.save_status. left_out: "
+                 "living entities without core:persistent, they are not part of the world. Events on their "
+                 "way are not saved.",
                  R"({"type":"object","properties":{"path":{"type":"string","description":"folder of the save, e.g. \"saves/my_world\""},"overwrite":{"type":"boolean","default":false,"description":"replace another save in this folder"},"background":{"type":"boolean","default":false}},"additionalProperties":false})",
                  world_save},
                 {"world.load", CmdKind::Command, kEdit,
-                 "Replaces the voxels of the world by a save; on any error the running world stays. "
-                 "Entities, "
-                 "resources, tick and seed of the engine do not change. Voxel subscribers get no changes "
-                 "for it.",
-                 R"({"type":"object","properties":{"path":{"type":"string","description":"folder of the save"},"allow_missing":{"type":"boolean","default":false,"description":"read voxel states that are not in the loaded content as air and drop unknown channels instead of failing"}},"required":["path"],"additionalProperties":false})",
+                 "Replaces the world by a save: voxels, all entities, resources, tick and seed; on any "
+                 "error the running world stays. Entities get new ids and keep their numbers. Fields of "
+                 "resources set by content packs or saved by resource.save keep their values. Sources of "
+                 "interest are not part of a save. An old save with voxels only (entities: null) leaves "
+                 "the rest as it is. Voxel subscribers get no changes for it.",
+                 R"({"type":"object","properties":{"path":{"type":"string","description":"folder of the save"},"allow_missing":{"type":"boolean","default":false,"description":"read voxel states that are not in the loaded content as air and drop unknown channels, components and resources instead of failing"}},"required":["path"],"additionalProperties":false})",
                  world_load},
                 {"world.save_status", CmdKind::Query, VF_CMD_FLAG_AI_EXPOSED,
                  "The folder of the world, the number of unsaved chunks, whether a background save runs "

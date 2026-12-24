@@ -14,7 +14,7 @@ namespace vf {
 namespace {
 
 constexpr std::string_view kEngineFolders[] = {"voxels",   "models",    "textures", "worldgen", "structures",
-                                               "entities", "resources", "families", "ui"};
+                                               "entities", "resources", "families", "ui",       "sounds"};
 
 struct Row {
     std::string name, where; // "pack:name", "file:line"
@@ -47,6 +47,9 @@ bool known(const VfEngine& e, const std::vector<std::pair<const ContentTable*, s
     }
     if (registry == "entity_models") {
         return e.entities.models.find(strings::intern(name)) != nullptr;
+    }
+    if (registry == "sounds") {
+        return e.sounds.defs.contains(name);
     }
     for (const auto& [table, rows] : all) {
         if (table->kind == registry) {

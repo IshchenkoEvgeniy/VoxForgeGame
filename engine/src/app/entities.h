@@ -29,6 +29,11 @@ struct EntityRuntime {
     VfComponentId transform = 0, previous = 0, velocity = 0, model = 0, anim = 0, attach = 0, persistent = 0,
                   awake = 0, body = 0, look = 0, view_model = 0, variant = 0, mark = 0;
     VfEventId clip_event = 0;
+    VfComponentId emitter = 0; // sounds (app/sounds.h)
+    VfEventId sound = 0;
+    u32 q_emitters = 0;
+    VfComponentId walk = 0; // app/walk.h
+    u32 q_walkers = 0;
     u32 q_transform = 0, q_moved = 0, q_new = 0, q_numbers = 0, q_attached = 0, q_drawn = 0;
 
     entity::ModelLibrary models;
@@ -61,5 +66,7 @@ void index_entities(VfEngine& e);
 void show_entities(VfEngine& e, render::Scene* scene);
 
 VfEntity entity_by_number(const VfEngine& e, u64 number); // 0: unknown or asleep
+void number_entities(VfEngine& e);                        // gives new core:persistent entities their numbers
+entity::References entity_references(VfEngine& e);
 
 } // namespace vf
