@@ -536,6 +536,7 @@ VfResult plan_show(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* err
         e.plan.focus = card;
     }
     e.plan.shown = show;
+    e.wiki.shown = e.wiki.shown && !show; // one page at a time
     out.begin_object();
     out.key("shown");
     out.boolean(show);

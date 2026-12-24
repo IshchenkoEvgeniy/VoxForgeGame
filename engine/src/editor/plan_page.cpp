@@ -3,6 +3,7 @@
 #include "app/engine.h"
 #include "editor/editor.h"
 #include "editor/json.h"
+#include "editor/page.h"
 #include "platform/platform.h"
 
 #include <algorithm>
@@ -22,7 +23,7 @@ using plan::kCardW;
 using plan::Status;
 
 constexpr u64 kLookNs = 1'000'000'000ull; // how often the file is looked at
-constexpr f32 kPad = 24, kGroupTitle = 28, kHandle = 6;
+constexpr f32 kPad = 24, kGroupTitle = 28, kHandle = 6, kStub = 12;
 constexpr platform::FileFilter kPlanFilters[] = {{"VoxForge plan (*.vfplan.toml)", "toml"}};
 
 struct Look {
@@ -38,11 +39,6 @@ constexpr Look kLooks[plan::kStatusCount] = {
 };
 const Look& look(Status s) {
     return kLooks[static_cast<usize>(s)];
-}
-
-ImU32 faded(ImU32 c, f32 alpha) {
-    const u32 a = static_cast<u32>(static_cast<f32>(c >> IM_COL32_A_SHIFT) * alpha);
-    return (c & ~IM_COL32_A_MASK) | (a << IM_COL32_A_SHIFT);
 }
 
 void dashed(ImDrawList* dl, ImVec2 a, ImVec2 b, ImU32 color, f32 width) {
@@ -92,28 +88,7 @@ std::string lower(const std::string& s) { // Latin and Cyrillic (UTF-8)
     return out;
 }
 
-// A text field over a value: true when the person has finished changing it.
-bool field(const char* label, const std::string& value, usize max, std::string* out, bool lines = false) {
-    std::vector<char> buf(max + 1, '\0');
-    std::copy_n(value.begin(), std::min(value.size(), max), buf.begin());
-    if (lines) {
-        ImGui::InputTextMultiline(label, buf.data(), buf.size(), ImVec2(-1, ImGui::GetFontSize() * 9),
-                                  ImGuiInputTextFlags_WordWrap);
-    } else {
-        ImGui::InputText(label, buf.data(), buf.size());
-    }
-    if (!ImGui::IsItemDeactivatedAfterEdit() || value == buf.data()) {
-        return false;
-    }
-    *out = buf.data();
-    return true;
-}
-
 } // namespace
-
-bool Editor::plan_page_active(const VfEngine& e) const {
-    return e.plan.shown && m_modal == kModalNone;
-}
 
 void Editor::toggle_plan(VfEngine& e) {
     if (e.plan.shown) {
@@ -214,6 +189,11 @@ void Editor::plan_page(VfEngine& e) {
         toggle_plan(e);
     }
     tip(nullptr, Action::TogglePlan);
+    ImGui::SameLine();
+    if (ImGui::Button(tr("Encyclopedia"))) {
+        toggle_wiki(e);
+    }
+    tip(nullptr, Action::ToggleWiki, "wiki.show");
     ImGui::SameLine(0, ImGui::GetFontSize());
     if (ImGui::Button(tr("Open..."))) {
         platform::window_file_dialog(m_window, kDialogOpenPlan, false, kPlanFilters, 1, nullptr);
@@ -242,6 +222,11 @@ void Editor::plan_page(VfEngine& e) {
             u.fit = true;
         }
         tip(nullptr, Action::PlanFit);
+        ImGui::SameLine();
+        ImGui::Checkbox(tr("All Arrows"), &u.all_links);
+        tip(tr("Also the arrows between groups. Without it they show for the card under the mouse and the "
+               "chosen one"),
+            Action::None);
         ImGui::SameLine();
         char buf[128];
         std::snprintf(buf, sizeof(buf), "%s", u.filter.c_str());
@@ -487,8 +472,15 @@ void Editor::plan_canvas(VfEngine& e, f32 width, f32 height) {
                                      : ImVec2(right ? to.x : to.x + kCardW, to.y + kCardH / 2);
             const bool lit = (!u.selected.empty() && (c.id == u.selected || id == u.selected)) ||
                              (!u.hovered.empty() && (c.id == u.hovered || id == u.hovered));
-            // Between groups they cross the whole map: faint until one of their cards is asked about.
+            // Between groups they cross the whole map: hidden until one of their cards is asked about.
+            // A short stub at both cards tells that there is more.
             const bool far = p.find(id)->group != c.group;
+            if (far && !lit && !u.all_links) {
+                const f32 x0 = sx(from.x + kCardW * 0.8f), x1 = sx(to.x + kCardW * 0.2f);
+                dl->AddLine({x0, sy(from.y - kStub)}, {x0, sy(from.y)}, line, width1);
+                dl->AddLine({x1, sy(to.y + kCardH)}, {x1, sy(to.y + kCardH + kStub)}, line, width1);
+                continue;
+            }
             arrow(dl, {sx(a.x), sy(a.y)}, {sx(b.x), sy(b.y)}, upright,
                   lit   ? strong
                   : far ? faint
@@ -577,7 +569,7 @@ void Editor::plan_card(VfEngine& e) {
         ImGui::SetKeyboardFocusHere();
         u.edit_title = false;
     }
-    if (field("##title", c.title, plan::kMaxTitle * 2, &text)) {
+    if (text_field("##title", c.title, plan::kMaxTitle * 2, &text)) {
         change = ",\"title\":" + jstr(text);
     }
     ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0f);
@@ -619,7 +611,7 @@ void Editor::plan_card(VfEngine& e) {
         }
         ImGui::SameLine();
         ImGui::SetNextItemWidth(-ImGui::GetFrameHeight() - ImGui::GetStyle().ItemSpacing.x);
-        if (field("##text", c.tasks[i].text, 2000, &text)) {
+        if (text_field("##text", c.tasks[i].text, 2000, &text)) {
             std::string all;
             for (usize k = 0; k < c.tasks.size(); ++k) {
                 all += (k != 0 ? "," : "") + jstr(k == i ? text : c.tasks[k].text);
@@ -652,7 +644,7 @@ void Editor::plan_card(VfEngine& e) {
     }
 
     ImGui::SeparatorText(tr("Notes"));
-    if (field("##notes", c.notes, plan::kMaxNotes, &text, true)) {
+    if (text_field("##notes", c.notes, plan::kMaxNotes, &text, 9)) {
         change = ",\"notes\":" + jstr(text);
     }
 
@@ -688,6 +680,21 @@ void Editor::plan_card(VfEngine& e) {
         ImGui::EndCombo();
     }
 
+    bool told = false;
+    for (const wiki::Row& row : e.wiki.index.rows) { // the encyclopedia, if it is open too
+        if (row.entry && contains(row.entry->cards, c.id)) {
+            if (!told) {
+                ImGui::SeparatorText(tr("Encyclopedia"));
+                told = true;
+            }
+            if (ImGui::Selectable(
+                    std::format("{}: {}##{}", row.section->title, row.title, row.key()).c_str())) {
+                command = "wiki.show";
+                params = std::format("{{\"entry\":{}}}", jstr(row.key()));
+            }
+        }
+    }
+
     ImGui::SeparatorText(tr("Group"));
     const plan::Group* group = p.find_group(c.group);
     if (ImGui::BeginCombo("##group", group ? group->title.c_str() : "-")) {
@@ -713,7 +720,7 @@ void Editor::plan_card(VfEngine& e) {
     }
     if (group) {
         ImGui::PushID(group->id.c_str());
-        if (field(tr("Name"), group->title, plan::kMaxTitle, &text) && !text.empty()) {
+        if (text_field(tr("Name"), group->title, plan::kMaxTitle, &text) && !text.empty()) {
             command = "plan.set";
             params = std::format("{{\"groups\":[{{\"id\":{},\"title\":{}}}]}}", jstr(group->id), jstr(text));
         }

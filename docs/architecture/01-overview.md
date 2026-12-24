@@ -33,7 +33,7 @@
  L5  app/ editor/    главный цикл, режимы, загрузка игры, hot reload, headless; редактор моделей
  L4  command/ rpc/   реестр команд и запросов, консоль, JSON-RPC сервер, реплеи
  L3  render/ physics/ nav/ sim/ audio/ ui/ worldgen/ entity/ save/ net/  (подсистемы)
- L2  world/  ecs/  mesh/  assets/  voxel/  model/  blocks/  plan/  launcher/     (модель данных)
+ L2  world/  ecs/  mesh/  assets/  voxel/  model/  blocks/  plan/  wiki/  launcher/    (модель данных)
  L1  jobs/  platform/  reflect/                                       (инфраструктура)
  L0  core/   память, контейнеры, математика, строки, лог, профайлер, хэши
 ```

@@ -1,0 +1,75 @@
+# Encyclopedia of the project: open with `vfhost --editor <this file>` or wiki.open
+format = 1
+title = "Forest"
+plan = "../plans/house.vfplan.toml"
+
+[[section]]
+id = "monsters"
+title = "Monsters"
+fields = [
+    { id = "health", title = "Health", kind = "number" },
+    { id = "drops", title = "Drops", kind = "link", to = "items" },
+]
+
+[[section]]
+id = "items"
+title = "Items"
+source = ["content/items/*.toml"]
+variants = true
+groups = [
+    { id = "wood", title = "Wood", match = ["stick", "*_log"] },
+    { id = "light", title = "Light" },
+]
+fields = [
+    { id = "burns", title = "Burns, seconds", kind = "number" },
+    { id = "found", title = "Where it is found" },
+    { id = "tags", title = "Good as", optional = true, filter = true, names = { "light" = "A light", "wood" = "Firewood" } },
+]
+
+[[section]]
+id = "recipes"
+title = "Recipes"
+source = ["content/recipes/*.toml"]
+title_from = "makes"
+inside = "makes"
+fields = [
+    { id = "makes", title = "Makes", kind = "link", to = "items" },
+    { id = "needs", title = "Needs", kind = "link", to = "items", back = "Goes into" },
+    { id = "looks", title = "Looks like", kind = "link", to = "items", key = "shape.state" },
+]
+
+[[entry]]
+section = "monsters"
+id = "wolf"
+title = "Wolf"
+status = "planned"
+fields = { drops = "fang", health = "12" }
+cards = ["walls"]
+text = "Comes at night."
+
+[[entry]]
+section = "items"
+id = "fang"
+title = "Fang"
+status = "idea"
+text = "A wolf leaves it."
+
+[[entry]]
+section = "items"
+id = "stick"
+status = "in_game"
+fields = { found = "under oaks" }
+
+[[entry]]
+section = "items"
+id = "torch"
+status = "in_game"
+group = "light"
+
+[[entry]]
+section = "items"
+id = "rocks"
+title = "Rocks"
+status = "idea"
+parts = ["stone", "pebble"]
+text = "Everything of stone."

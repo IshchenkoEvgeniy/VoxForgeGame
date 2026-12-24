@@ -1,0 +1,4 @@
+[torch_by_hand]
+makes = "torch"
+needs = ["forest:stick", "stick", "coal"]
+shape = [{ state = "forest:torch[lit=true]", depth = 1 }]

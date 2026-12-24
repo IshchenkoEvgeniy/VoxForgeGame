@@ -1,0 +1,15 @@
+# Content of an imaginary game: the sections of ../forest.vfwiki.toml name these files.
+[stick]
+name = "Stick"
+about = "Falls from trees"
+
+[torch]
+name = "Torch"
+burns = 80.5
+tags = ["light", "wood"]
+
+[stone_1]
+name = "Stone"
+
+[stone_2]
+name = "Stone"

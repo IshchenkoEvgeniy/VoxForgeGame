@@ -237,8 +237,8 @@ struct PlanTestAccess {
         frame(false);
         const ImVec2 q = at(0, 0);
         VF_CHECK(t, ed.m_plan.zoom > zoom && std::abs(q.x - mouse.x) < 1 && std::abs(q.y - mouse.y) < 1);
-        VF_CHECK(t, Editor::plan_action_available(Action::Undo) &&
-                        !Editor::plan_action_available(Action::FileClose));
+        VF_CHECK(t, Editor::page_action_available(e, Action::Undo) &&
+                        !Editor::page_action_available(e, Action::FileClose));
     }
 };
 } // namespace vf::editor

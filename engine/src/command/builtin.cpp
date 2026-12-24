@@ -741,6 +741,7 @@ void register_builtin_commands(VfEngine& e) {
     register_blocks_commands(e);
     register_box_commands(e);
     register_plan_commands(e);
+    register_wiki_commands(e);
     register_launcher_commands(e);
     register_world_commands(e);
 }

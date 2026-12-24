@@ -8,6 +8,7 @@
 #include "model/model.h"
 #include "platform/window.h"
 #include "ui/ui.h"
+#include "wiki/wiki.h"
 
 #include <map>
 #include <string>
@@ -80,6 +81,7 @@ struct PlanUi {
     i32 settle = 0;              // frames that fit goes on for
     std::string path, last_path; // shown; the one of the last session
     std::string selected, next_selected, hovered, filter;
+    bool all_links = false;  // arrows between groups are drawn for every card, not only the asked one
     bool select = false;     // next_selected becomes selected at the end of the frame
     bool edit_title = false; // the title field takes the keyboard
     Drag drag = Drag::None;
@@ -88,6 +90,65 @@ struct PlanUi {
     f32 dx = 0, dy = 0; // of the dragged cards
     std::vector<Frame> frames;
     char task[512] = {};
+};
+
+// The Encyclopedia page (wiki_page.cpp, wiki_entry.cpp; its pictures: wiki_pictures.cpp).
+struct WikiPack;
+struct WikiUi {
+    struct Place {
+        std::string section; // empty: the main page
+        std::string group;   // of the section; empty: all
+        std::string entry;   // "section/id"; empty: none is open
+        friend bool operator==(const Place&, const Place&) = default;
+    };
+    std::string path, last_path;
+    Place at, next; // next: taken at the end of the frame with `go`
+    std::vector<Place> back, forward;
+    bool go = false;
+    bool edit_title = false, focus_filter = false;
+    u32 scroll = 0;        // frames in which the open entry is brought into view
+    bool problems = false; // the list shows what wiki.check finds
+    bool edit = false;     // the open entry is a form, not a page to read
+    bool open_setup = false;
+    bool setup = false; // the section itself: its name, groups and fields
+    bool tiles = true;  // or a list
+    std::string filter;
+    i32 status = -1; // only these
+
+    struct Option { // of a filter by a field
+        std::string value, title;
+        std::vector<u32> rows; // that have it
+    };
+    struct Choice {
+        std::string id, title;
+        std::vector<Option> options;
+        std::string value; // chosen; empty: any
+    };
+    std::vector<Choice> choices; // of the section
+    std::string choices_for;
+    struct Block { // entries under one heading
+        std::string key, title;
+        std::vector<u32> rows;
+    };
+    std::vector<Block> shown;
+    std::string shown_for;              // the choice they were found for
+    std::map<std::string, bool> closed; // blocks, by key
+    std::vector<wiki::Problem> found;   // by the check
+    u64 revision = 0;                   // of what is found
+
+    std::map<std::string, i32> pictures; // of entries, by key: places in the atlas
+    std::map<std::string, i32> files;    // by path
+    std::map<std::string, std::unique_ptr<WikiPack>> packs;
+    std::map<std::string, u64> pack_times;
+    std::vector<i32> fresh; // have to go to the GPU
+    i32 used = 0;           // places taken
+    u32 drawn = 0;          // in this frame
+    u64 draw_until = 0;
+    std::unique_ptr<ImTextureData> atlas;
+    char pick[128] = {};
+    u32 chips = 0; // in the row that is being drawn
+    WikiUi();
+    ~WikiUi();
 };
 
 class Editor {
@@ -120,6 +181,7 @@ class Editor {
     friend struct BoxTestAccess;    // engine/tests/box_tests.cpp
     friend struct StandTestAccess;  // engine/tests/blocks_tests.cpp
     friend struct PlanTestAccess;   // engine/tests/plan_tests.cpp
+    friend struct WikiTestAccess;   // engine/tests/wiki_tests.cpp
     // Pending action after the "unsaved changes" question.
     enum class Pending : u8 { None, Quit, Close };
     enum DialogTag : u32 {
@@ -135,7 +197,9 @@ class Editor {
         kDialogSaveBox,
         kDialogLibrary,
         kDialogOpenPlan,
-        kDialogNewPlan
+        kDialogNewPlan,
+        kDialogOpenWiki,
+        kDialogNewWiki
     };
 
     void dockspace(VfEngine& e, bool hidden);
@@ -147,7 +211,8 @@ class Editor {
     void hotkeys(VfEngine& e, const platform::WindowEvents& ev);
     void do_action(VfEngine& e, Action a, const platform::WindowEvents& ev);
     bool action_available(VfEngine& e, Action a) const; // in the current mode, with what it needs
-    static bool plan_action_available(Action a);        // while the Plan page is shown
+    static bool page_shown(const VfEngine& e);          // the plan or the encyclopedia covers the window
+    static bool page_action_available(const VfEngine& e, Action a); // while one of them does
     void select_tool(VfEngine& e, u8 tool);
     void repeat_last(VfEngine& e, const platform::WindowEvents& ev);
     void remember_repeat(std::string_view name, std::string_view params);
@@ -160,7 +225,6 @@ class Editor {
     const char* key_hint(Action a); // for menus: "" if unbound; valid until the next call
 
     // The Plan page over the whole window (plan_page.cpp, ADR-055).
-    bool plan_page_active(const VfEngine& e) const;
     void toggle_plan(VfEngine& e);
     void plan_file(VfEngine& e, std::string path, bool create);
     void plan_page(VfEngine& e);
@@ -169,6 +233,40 @@ class Editor {
     void plan_add(VfEngine& e, f32 x, f32 y, const std::string& after);
     bool plan_edit(VfEngine& e, const std::string& card, const std::string& fields);
     void plan_action(VfEngine& e, Action a);
+
+    // The Encyclopedia page over the whole window (wiki_page.cpp, ADR-090).
+    void toggle_wiki(VfEngine& e);
+    void wiki_file(VfEngine& e, std::string path, bool create);
+    void wiki_page(VfEngine& e);
+    void wiki_bar(VfEngine& e);
+    void wiki_sections(VfEngine& e, f32 width);
+    void wiki_home(VfEngine& e);
+    void wiki_collect(VfEngine& e); // what the list shows
+    void wiki_list(VfEngine& e);
+    void wiki_problems_list(VfEngine& e, usize limit);
+    bool wiki_block_head(const WikiUi::Block& b, bool many);
+    void wiki_tiles(VfEngine& e, const std::vector<u32>& rows);
+    void wiki_rows(VfEngine& e, const std::vector<u32>& rows, bool many);
+    void wiki_go(WikiUi::Place to);
+    void wiki_step(bool forward);                      // through what was open
+    void wiki_read(VfEngine& e, const wiki::Row& row); // wiki_entry.cpp
+    void wiki_grid(VfEngine& e, const wiki::Row& row, const std::vector<std::string>& cells);
+    void wiki_edit(VfEngine& e, const wiki::Row& row);
+    void wiki_section(VfEngine& e, const wiki::Section& s);
+    bool wiki_chip(VfEngine& e, const wiki::Row& row, const std::string& note = {});
+    void wiki_add(VfEngine& e);
+    void wiki_action(VfEngine& e, Action a);
+    void wiki_pictures_begin(); // wiki_pictures.cpp
+    void wiki_pictures_end();
+    bool wiki_may_draw();
+    void wiki_picture(VfEngine& e, const wiki::Row& row, f32 x, f32 y, f32 size);
+    i32 wiki_picture_slot(VfEngine& e, const wiki::Row& row, u32 depth);
+    i32 wiki_load_picture(const std::string& png); // place in the atlas; -1: none, -2: later
+    i32 wiki_model_picture(VfEngine& e, const std::string& file);
+    i32 wiki_block_picture(VfEngine& e, const std::string& pack, std::string_view id);
+    void wiki_forget_pictures();
+    bool wiki_draw_model(VfEngine& e, model::Model& m, const std::string& folder, const std::string& png);
+    bool wiki_pick(VfEngine& e, const char* label, std::string_view section, std::string* key);
 
     // F3 command search and the command form (command_search.cpp, E2.4).
     void command_search(VfEngine& e);
@@ -460,6 +558,7 @@ class Editor {
     bool m_show_library = false;
     bool m_show_sounds = false;
     PlanUi m_plan;
+    WikiUi m_wiki;
 
     // Shift+A primitive and its "last operation" panel: changing a value redoes the primitive.
     struct LastPrimitive {

@@ -7866,6 +7866,503 @@
     },
     {
       "cost": "cheap",
+      "doc": "What is wrong or not finished: links to nothing, entries without a text, empty fields of planned entries, cards the plan does not have, content files with mistakes.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "query",
+      "name": "wiki.check",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "limit": {
+            "default": 100,
+            "maximum": 5000,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "section": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Entries in short (entry: \"section/id\", title, status, group, part_of) by section, group, status and text in the title, id or description. found: how many there are in all.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "query",
+      "name": "wiki.find",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "group": {
+            "type": "string"
+          },
+          "limit": {
+            "default": 50,
+            "maximum": 1000,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "offset": {
+            "default": 0,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "section": {
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "idea",
+              "planned",
+              "in_game"
+            ],
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Everything about some entries: text, fields, links in both directions, cards of the plan. content: the file and line of the game it comes from.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "query",
+      "name": "wiki.get",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "entries": {
+            "description": "section/id",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "entries"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "The encyclopedia in short: sections with their fields and how many entries are an idea, planned or in the game. Start here, then wiki.find and wiki.get.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "query",
+      "name": "wiki.info",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Starts an encyclopedia of the project: sections (monsters, items, mechanics: whatever the game has) with entries. One text file in the repository of the project; every edit is written to it at once. plan: the *.vfplan.toml whose cards entries may name, relative to the file.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "command",
+      "name": "wiki.new",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "path": {
+            "description": "<name>.vfwiki.toml",
+            "type": "string"
+          },
+          "plan": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Opens an encyclopedia (*.vfwiki.toml).",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "command",
+      "name": "wiki.open",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "path": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Repeats what wiki.undo took back.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "command",
+      "name": "wiki.redo",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Removes entries with the links to them, and sections with their entries. Of an entry from the game's content only what was written about it goes.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "command",
+      "name": "wiki.remove",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "entries": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "sections": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Adds and changes entries and sections, all as one undo step; an error changes nothing. entry: \"section/id\"; an unknown one is new and needs a title; only \"section\" gives it a free id. Only given fields change; fields: {field: text, number, list or null}, a link holds ids of the section it goes to. rename: another id, links follow. An entry of the game's content gets its values and status from there, here only what the content does not say is added. sections: fields replaces the list; source: content files whose tables are entries (one '*' in the name), more: files that add values to them by id, key of a field: where it is in the content (\"surface.state\"). Many entries are easier to look through in groups of the section (match: ids with one '*'; group of an entry goes before it). parts of an entry: ids (one '*') shown inside it, as the leaves and the log of an oak.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "command",
+      "name": "wiki.set",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "entries": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "add_cards": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "add_links": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "add_parts": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "cards": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "entry": {
+                  "type": "string"
+                },
+                "fields": {
+                  "type": "object"
+                },
+                "group": {
+                  "type": "string"
+                },
+                "links": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "parts": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "picture": {
+                  "type": "string"
+                },
+                "remove_cards": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "remove_links": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "remove_parts": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "rename": {
+                  "type": "string"
+                },
+                "status": {
+                  "enum": [
+                    "idea",
+                    "planned",
+                    "in_game"
+                  ],
+                  "type": "string"
+                },
+                "text": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "entry"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "plan": {
+            "type": "string"
+          },
+          "sections": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "fields": {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "back": {
+                        "description": "a link seen from the other side: grows in",
+                        "type": "string"
+                      },
+                      "filter": {
+                        "description": "the page offers to choose by it",
+                        "type": "boolean"
+                      },
+                      "id": {
+                        "type": "string"
+                      },
+                      "key": {
+                        "type": "string"
+                      },
+                      "kind": {
+                        "description": "grid: every value is a row of cells, . empty, 1-9 a value of the first other link field",
+                        "enum": [
+                          "text",
+                          "number",
+                          "link",
+                          "grid"
+                        ],
+                        "type": "string"
+                      },
+                      "names": {
+                        "description": "value -> how people read it",
+                        "type": "object"
+                      },
+                      "optional": {
+                        "description": "wiki.check does not ask for it",
+                        "type": "boolean"
+                      },
+                      "title": {
+                        "type": "string"
+                      },
+                      "to": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "id"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "groups": {
+                  "description": "replaces the list",
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "id": {
+                        "type": "string"
+                      },
+                      "match": {
+                        "items": {
+                          "type": "string"
+                        },
+                        "type": "array"
+                      },
+                      "title": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "id"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "id": {
+                  "type": "string"
+                },
+                "inside": {
+                  "description": "a link field: entries are shown inside what it goes to, as a recipe in what it makes",
+                  "type": "string"
+                },
+                "list": {
+                  "description": "the entries are in this list of tables, e.g. hills.biomes",
+                  "type": "string"
+                },
+                "more": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "picture_from": {
+                  "description": "a link field",
+                  "type": "string"
+                },
+                "pictures": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "source": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "title": {
+                  "type": "string"
+                },
+                "title_from": {
+                  "description": "for entries without a name: a link field or a section with the same ids",
+                  "type": "string"
+                },
+                "variants": {
+                  "description": "den_1, den_2 are one entry",
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "id"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Shows the Encyclopedia page of the editor window, or with show = false the viewport again. entry: \"section/id\" or a section to go to, with edit as a form. text: what to search for.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "control",
+      "name": "wiki.show",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "edit": {
+            "default": false,
+            "type": "boolean"
+          },
+          "entry": {
+            "type": "string"
+          },
+          "show": {
+            "default": true,
+            "type": "boolean"
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Undoes the last change of the encyclopedia.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "command",
+      "name": "wiki.undo",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
       "doc": "Saves the world by itself, in the background: every `seconds` of the world (the time of a pause does not count; 0: off) and with on_exit when the engine closes. Goes to the folder the world was saved to or loaded from last; a world without one is not saved. Off at the start. Without params returns the current state.",
       "flags": [
         "ai_exposed"

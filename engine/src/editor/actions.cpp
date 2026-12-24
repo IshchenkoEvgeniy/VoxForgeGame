@@ -89,6 +89,8 @@ const char* context_label(ActionContext c) {
         return "Boxes";
     case ActionContext::Plan:
         return "Project Plan";
+    case ActionContext::Wiki:
+        return "Encyclopedia";
     case ActionContext::Pose:
         return "Pose Mode";
     default:
@@ -127,11 +129,12 @@ void Editor::hotkeys(VfEngine& e, const platform::WindowEvents& ev) {
     }
     for (u32 i = 0; i < ev.key_count; ++i) {
         const Action a =
-            e.plan.shown      ? m_keymap.find({ev.keys[i].key, ev.keys[i].mods}, ActionContext::Plan)
+            e.wiki.shown      ? m_keymap.find({ev.keys[i].key, ev.keys[i].mods}, ActionContext::Wiki)
+            : e.plan.shown    ? m_keymap.find({ev.keys[i].key, ev.keys[i].mods}, ActionContext::Plan)
             : stand_active(e) ? m_keymap.find({ev.keys[i].key, ev.keys[i].mods}, ActionContext::Stand)
             : boxes_active(e) ? m_keymap.find({ev.keys[i].key, ev.keys[i].mods}, ActionContext::Boxes)
                               : m_keymap.find({ev.keys[i].key, ev.keys[i].mods}, m_object_mode, m_pose_mode);
-        if (a != Action::None && (!e.plan.shown || plan_action_available(a))) {
+        if (a != Action::None && (!page_shown(e) || page_action_available(e, a))) {
             do_action(e, a, ev);
         }
         if (m_modal != kModalNone) {
@@ -140,16 +143,21 @@ void Editor::hotkeys(VfEngine& e, const platform::WindowEvents& ev) {
     }
 }
 
-// The model behind the Plan page must not change unseen.
-bool Editor::plan_action_available(Action a) {
-    return action_info(a).context == ActionContext::Plan || a == Action::TogglePlan || a == Action::Undo ||
-           a == Action::Redo || a == Action::CommandSearch || a == Action::FileOpen || a == Action::Quit;
+bool Editor::page_shown(const VfEngine& e) {
+    return e.plan.shown || e.wiki.shown;
+}
+
+// The model behind a page must not change unseen.
+bool Editor::page_action_available(const VfEngine& e, Action a) {
+    return action_info(a).context == (e.wiki.shown ? ActionContext::Wiki : ActionContext::Plan) ||
+           a == Action::TogglePlan || a == Action::ToggleWiki || a == Action::Undo || a == Action::Redo ||
+           a == Action::CommandSearch || a == Action::FileOpen || a == Action::Quit;
 }
 
 bool Editor::action_available(VfEngine& e, Action a) const {
     const ActionContext c = action_info(a).context;
-    if (e.plan.shown || c == ActionContext::Plan) {
-        return e.plan.shown && plan_action_available(a);
+    if (page_shown(e) || c == ActionContext::Plan || c == ActionContext::Wiki) {
+        return page_shown(e) && page_action_available(e, a);
     }
     if (stand_active(e) || c == ActionContext::Stand) {
         return stand_active(e) && (c == ActionContext::Global || c == ActionContext::Stand);
@@ -210,6 +218,16 @@ void Editor::do_action(VfEngine& e, Action a, const platform::WindowEvents& ev) 
     case Action::PlanDelete:
     case Action::PlanFit:
         plan_action(e, a);
+        break;
+    case Action::WikiAdd:
+    case Action::WikiDelete:
+    case Action::WikiFind:
+    case Action::WikiBack:
+    case Action::WikiForward:
+        wiki_action(e, a);
+        break;
+    case Action::ToggleWiki:
+        toggle_wiki(e);
         break;
     case Action::TogglePlan:
         toggle_plan(e);
@@ -582,7 +600,7 @@ void Editor::keys_settings(VfEngine& /*e*/) {
     ImGui::TableHeadersRow();
     const ActionContext order[] = {ActionContext::Global, ActionContext::Both, ActionContext::Edit,
                                    ActionContext::Object, ActionContext::Pose, ActionContext::Stand,
-                                   ActionContext::Boxes,  ActionContext::Plan};
+                                   ActionContext::Boxes,  ActionContext::Plan, ActionContext::Wiki};
     for (const ActionContext ctx : order) {
         bool header = false;
         for (u32 i = 1; i < kActionCount; ++i) {

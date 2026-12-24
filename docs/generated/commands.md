@@ -225,6 +225,17 @@
 | [`view.settings`](#viewsettings) | control | engine | The picture as this computer can draw it: vsync, fullscreen, max_fps (0: no limit), scale (the world is drawn smaller and stretched, the interface stays sharp; the window only), plants (metres at which grass and flowers are gone, 0: never), leaves (metres from which leaves are drawn without holes, which is faster; 0: all of them), far (metres of simplified land beyond the loaded chunks, 0: none), ao (soft shadows in corners), shadows (of the sun while the clock runs: 0 none, 2 up to 72 m, 3 up to 200 m), ui_scale (of the game's screens), safe (no shadows, no holes in leaves and no far land whatever the others say: turned on by itself after the graphics card failed). Only the view changes. Without params returns the current values. |
 | [`view.timeline`](#viewtimeline) | control | engine | What the viewport shows of the animation: clip (id or name; 0: none) at frame (fractions between frames), play (runs in real time), pose (false: the parts at rest), onion [before, after, step]: ghosts of nearby frames. Giving a clip or a frame turns pose on. view.screenshot and view.pick see the same. Without params returns the current state. |
 | [`view.world`](#viewworld) | control | engine | Shows the voxel world in the viewport instead of the active model (the window without --editor starts so). show; cut: a height, voxels at it and above are hidden and the cut stone gets a dark lid (false: off); fly: free flight (Tab in the window: WASD, Q, E, right button to look). The world has a camera of its own: view.camera moves the one that is shown, frame=true fits it to the first source of interest or to the loaded chunks. view.screenshot and view.pick follow. Only the view changes. follow: the camera hangs behind the eye of an entity with core:look, distance metres away or nearer if a block is in the way. Without params returns the current state. |
+| [`wiki.check`](#wikicheck) | query | engine | What is wrong or not finished: links to nothing, entries without a text, empty fields of planned entries, cards the plan does not have, content files with mistakes. |
+| [`wiki.find`](#wikifind) | query | engine | Entries in short (entry: "section/id", title, status, group, part_of) by section, group, status and text in the title, id or description. found: how many there are in all. |
+| [`wiki.get`](#wikiget) | query | engine | Everything about some entries: text, fields, links in both directions, cards of the plan. content: the file and line of the game it comes from. |
+| [`wiki.info`](#wikiinfo) | query | engine | The encyclopedia in short: sections with their fields and how many entries are an idea, planned or in the game. Start here, then wiki.find and wiki.get. |
+| [`wiki.new`](#wikinew) | command | engine | Starts an encyclopedia of the project: sections (monsters, items, mechanics: whatever the game has) with entries. One text file in the repository of the project; every edit is written to it at once. plan: the *.vfplan.toml whose cards entries may name, relative to the file. |
+| [`wiki.open`](#wikiopen) | command | engine | Opens an encyclopedia (*.vfwiki.toml). |
+| [`wiki.redo`](#wikiredo) | command | engine | Repeats what wiki.undo took back. |
+| [`wiki.remove`](#wikiremove) | command | engine | Removes entries with the links to them, and sections with their entries. Of an entry from the game's content only what was written about it goes. |
+| [`wiki.set`](#wikiset) | command | engine | Adds and changes entries and sections, all as one undo step; an error changes nothing. entry: "section/id"; an unknown one is new and needs a title; only "section" gives it a free id. Only given fields change; fields: {field: text, number, list or null}, a link holds ids of the section it goes to. rename: another id, links follow. An entry of the game's content gets its values and status from there, here only what the content does not say is added. sections: fields replaces the list; source: content files whose tables are entries (one '*' in the name), more: files that add values to them by id, key of a field: where it is in the content ("surface.state"). Many entries are easier to look through in groups of the section (match: ids with one '*'; group of an entry goes before it). parts of an entry: ids (one '*') shown inside it, as the leaves and the log of an oak. |
+| [`wiki.show`](#wikishow) | control | engine | Shows the Encyclopedia page of the editor window, or with show = false the viewport again. entry: "section/id" or a section to go to, with edit as a form. text: what to search for. |
+| [`wiki.undo`](#wikiundo) | command | engine | Undoes the last change of the encyclopedia. |
 | [`world.autosave`](#worldautosave) | control | engine | Saves the world by itself, in the background: every `seconds` of the world (the time of a pause does not count; 0: off) and with on_exit when the engine closes. Goes to the folder the world was saved to or loaded from last; a world without one is not saved. Off at the start. Without params returns the current state. |
 | [`world.biome`](#worldbiome) | query | engine | The biome at 'pos' (y does not matter) and the height of the ground there; with 'find': of the nearest place with that biome. Nothing has to be loaded. |
 | [`world.create`](#worldcreate) | command | engine | Replaces the voxel world by a new one: empty, filled on demand by a terrain (world.generate, world.interest.set). Without 'terrain' nothing is generated. Unsaved voxels are lost. |
@@ -2827,6 +2838,125 @@ Shows the voxel world in the viewport instead of the active model (the window wi
 | `follow` | any | — | entity, or false |
 | `fov` | number 20..120 | `60` | degrees, vertical; of the following camera |
 | `show` | boolean | — |  |
+
+## `wiki.check`
+
+What is wrong or not finished: links to nothing, entries without a text, empty fields of planned entries, cards the plan does not have, content files with mistakes.
+
+Вид: query · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `limit` | integer 1..5000 | `100` |  |
+| `section` | string | — |  |
+
+## `wiki.find`
+
+Entries in short (entry: "section/id", title, status, group, part_of) by section, group, status and text in the title, id or description. found: how many there are in all.
+
+Вид: query · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `group` | string | — |  |
+| `limit` | integer 1..1000 | `50` |  |
+| `offset` | integer ≥ 0 | `0` |  |
+| `section` | string | — |  |
+| `status` | "idea" / "planned" / "in_game" | — |  |
+| `text` | string | — |  |
+
+## `wiki.get`
+
+Everything about some entries: text, fields, links in both directions, cards of the plan. content: the file and line of the game it comes from.
+
+Вид: query · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `entries` | array of string | **обязателен** | section/id |
+
+## `wiki.info`
+
+The encyclopedia in short: sections with their fields and how many entries are an idea, planned or in the game. Start here, then wiki.find and wiki.get.
+
+Вид: query · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+Без параметров.
+
+## `wiki.new`
+
+Starts an encyclopedia of the project: sections (monsters, items, mechanics: whatever the game has) with entries. One text file in the repository of the project; every edit is written to it at once. plan: the *.vfplan.toml whose cards entries may name, relative to the file.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `path` | string | **обязателен** | <name>.vfwiki.toml |
+| `plan` | string | — |  |
+| `title` | string | — |  |
+
+## `wiki.open`
+
+Opens an encyclopedia (*.vfwiki.toml).
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `path` | string | **обязателен** |  |
+
+## `wiki.redo`
+
+Repeats what wiki.undo took back.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+Без параметров.
+
+## `wiki.remove`
+
+Removes entries with the links to them, and sections with their entries. Of an entry from the game's content only what was written about it goes.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `entries` | array of string | — |  |
+| `sections` | array of string | — |  |
+
+## `wiki.set`
+
+Adds and changes entries and sections, all as one undo step; an error changes nothing. entry: "section/id"; an unknown one is new and needs a title; only "section" gives it a free id. Only given fields change; fields: {field: text, number, list or null}, a link holds ids of the section it goes to. rename: another id, links follow. An entry of the game's content gets its values and status from there, here only what the content does not say is added. sections: fields replaces the list; source: content files whose tables are entries (one '*' in the name), more: files that add values to them by id, key of a field: where it is in the content ("surface.state"). Many entries are easier to look through in groups of the section (match: ids with one '*'; group of an entry goes before it). parts of an entry: ids (one '*') shown inside it, as the leaves and the log of an oak.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `entries` | array of object | — |  |
+| `plan` | string | — |  |
+| `sections` | array of object | — |  |
+| `title` | string | — |  |
+
+## `wiki.show`
+
+Shows the Encyclopedia page of the editor window, or with show = false the viewport again. entry: "section/id" or a section to go to, with edit as a form. text: what to search for.
+
+Вид: control · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `edit` | boolean | `false` |  |
+| `entry` | string | — |  |
+| `show` | boolean | `true` |  |
+| `text` | string | — |  |
+
+## `wiki.undo`
+
+Undoes the last change of the encyclopedia.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+Без параметров.
 
 ## `world.autosave`
 

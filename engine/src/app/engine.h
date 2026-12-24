@@ -24,6 +24,7 @@
 #include "app/viewport.h"
 #include "app/voxels.h"
 #include "app/walk.h"
+#include "app/wiki_doc.h"
 #include "command/commands.h"
 #include "core/types.h"
 #include "ecs/command_buffer.h"
@@ -82,6 +83,7 @@ struct VfEngine {
     vf::BlocksRuntime blocks;
     vf::LauncherRuntime launcher; // --launcher: programs of the project (launcher.* commands)
     vf::PlanRuntime plan;         // the open project plan (plan.* commands, the Plan page)
+    vf::WikiRuntime wiki;         // the open encyclopedia (wiki.* commands, the Encyclopedia page)
     vf::BoxRuntime boxes; // the box model being edited (box.* commands)                 // block families and
                           // the test stand (chapter 11)
     std::string command_source; // source and name of the executing native command (model history)

@@ -1,0 +1,71 @@
+description = "The encyclopedia (ADR-090): entries of people and of the game's content, links in both directions, undo"
+
+[setup]
+client = "writer"
+
+[[step]]
+cmd = "wiki.info"
+expect_error = "no encyclopedia is open"
+
+[[step]]
+cmd = "wiki.open"
+args = { path = "examples/wiki/forest.vfwiki.toml" }
+expect = { count = 7, in_game = 5, planned = 1, idea = 1 }
+
+# A recipe has no name of its own: it is called as what it makes. "forest:stick" and "stick" are one thing.
+[[step]]
+cmd = "wiki.get"
+args = { entries = ["recipes/torch_by_hand"] }
+expect = { entries = [{ title = "Torch", status = "in_game", content = "content/recipes/hands.toml:1" }] }
+
+[[step]]
+cmd = "wiki.get"
+args = { entries = ["items/fang", "items/stone"] }
+expect = { entries = [{ linked_from = [{ entry = "monsters/wolf", field = "drops" }] }, { variants = 2 }] }
+
+[[step]]
+cmd = "wiki.get"
+args = { entries = ["monsters/wolf"] }
+expect = { entries = [{ cards = [{ id = "walls", title = "Walls" }] }] }
+
+# Groups by id, one entry for everything of stone, a recipe inside what it makes.
+[[step]]
+cmd = "wiki.find"
+args = { section = "items", group = "wood" }
+expect = { found = 1, entries = [{ entry = "items/stick", group = "wood" }] }
+
+[[step]]
+cmd = "wiki.get"
+args = { entries = ["items/rocks", "items/stone"] }
+expect = { entries = [{ status = "in_game", parts = ["items/stone"] }, { part_of = "items/rocks" }] }
+
+[[step]]
+cmd = "wiki.find"
+args = { text = "TREES" }
+expect = { found = 1, entries = [{ entry = "items/stick" }] }
+
+[[step]]
+cmd = "wiki.check"
+args = { section = "recipes" }
+expect = { count = 1, problems = [{ text = "needs: there is no entry 'items/coal'" }] }
+
+# What the content says is changed there.
+[[step]]
+cmd = "wiki.set"
+args = { entries = [{ entry = "items/torch", fields = { burns = 1 } }] }
+expect_error = "comes from the content"
+
+[[step]]
+cmd = "wiki.set"
+args = { entries = [{ entry = "monsters/bear" }] }
+expect_error = "needs a title"
+
+[[step]]
+cmd = "wiki.set"
+args = { entries = [{ entry = "items/torch", group = "metal" }] }
+expect_error = "group"
+
+[[step]]
+cmd = "wiki.show"
+args = { entry = "monsters/wolf" }
+expect = { shown = true }

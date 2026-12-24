@@ -24,6 +24,7 @@ constexpr ActionContext P = ActionContext::Pose;
 constexpr ActionContext T = ActionContext::Stand;
 constexpr ActionContext X = ActionContext::Boxes;
 constexpr ActionContext L = ActionContext::Plan;
+constexpr ActionContext W = ActionContext::Wiki;
 
 // Indexed by Action. Defaults follow Blender where it has the action, pixel editors for the tools
 // (ADR-035), and ADR-036 for Object mode.
@@ -46,6 +47,7 @@ constexpr ActionInfo kActions[] = {
     {"view.pose_mode", "Pose Mode", G, "view.timeline", {k(Key::Tab, kModCtrl), kNone}},
     {"view.local", "Local View", G, "view.options", {k(Key::Slash), kNone}},
     {"view.plan", "Project Plan", G, "plan.show", {k(Key::P, kModCtrl), kNone}},
+    {"view.wiki", "Encyclopedia", G, "wiki.show", {k(Key::E, kModCtrl), kNone}},
 
     {"tool.pencil", "Pencil", E, "model.brush", {k(Key::B), kNone}},
     {"tool.eraser", "Eraser", E, "model.brush", {k(Key::E), kNone}},
@@ -129,6 +131,11 @@ constexpr ActionInfo kActions[] = {
     {"plan.add", "Add Card", L, "plan.set", {k(Key::A, kModShift), k(Key::N)}},
     {"plan.delete", "Delete Card", L, "plan.remove", {k(Key::Delete), k(Key::X)}},
     {"plan.fit", "Show All", L, "", {k(Key::Home), kNone}},
+    {"wiki.add", "Add Entry", W, "wiki.set", {k(Key::A, kModShift), k(Key::N)}},
+    {"wiki.delete", "Delete Entry", W, "wiki.remove", {k(Key::Delete), kNone}},
+    {"wiki.find", "Search", W, "wiki.find", {k(Key::F, kModCtrl), kNone}},
+    {"wiki.back", "Back", W, "", {k(Key::Left, kModAlt), kNone}},
+    {"wiki.forward", "Forward", W, "", {k(Key::Right, kModAlt), kNone}},
 };
 static_assert(std::size(kActions) == kActionCount, "one entry per Action");
 
@@ -257,7 +264,8 @@ bool contexts_overlap(ActionContext a, ActionContext b) {
         return true;
     }
     const auto alone = [](ActionContext c) {
-        return c == ActionContext::Stand || c == ActionContext::Boxes || c == ActionContext::Plan;
+        return c == ActionContext::Stand || c == ActionContext::Boxes || c == ActionContext::Plan ||
+               c == ActionContext::Wiki;
     };
     if (alone(a) || alone(b)) {
         return false;

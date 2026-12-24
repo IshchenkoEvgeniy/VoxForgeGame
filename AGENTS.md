@@ -121,6 +121,10 @@ boolean, hollow, thicken, smooth, noise, twist, bend, taper, recolor: правк
 `plan.set` (карточки, задачи, стрелки, группы), `plan.remove/layout/undo/redo`, `plan.show` (страница «План» в окне, Ctrl+P). Файл `*.vfplan.toml`
 лежит в репозитории проекта, правка сразу пишется в него. План игры — `../VoxColony/docs/plan.vfplan.toml`: начиная карточку, поставьте `doing`,
 сделанную задачу отметьте через `done`. `plan.layout` сдвигает расставленное человеком, без просьбы не вызывайте.
+Энциклопедия игры (ADR-090, глава 11): `wiki.open/new`, `wiki.info` (разделы и их поля), `wiki.find {section, group, text, status}`, `wiki.get` (записи целиком, связи в обе стороны),
+`wiki.set` (записи и разделы пачкой, один шаг отмены), `wiki.remove/undo/redo`, `wiki.check` (связи в никуда, пустое), `wiki.show` (Ctrl+E). Файл `*.vfwiki.toml`; предметы, блоки
+и рецепты приходят из контента сами, их числа меняют там. Игра — `../VoxColony/docs/game.vfwiki.toml`: придумали или сделали монстра, предмет, механику — обновите запись.
+Новый блок или предмет должен попасть в группу раздела (`groups` с `match`), части одного дерева — в `parts` его записи; открыть запись или поиск в окне — `wiki.show {entry, edit, text}`.
 Лаунчер (ADR-060): `launcher.list`, `launcher.run/stop/log {id}` в окне `cargo xtask launcher`, его RPC — `.vf/launcher.json`. Запускает только
 записанное в `launcher.vflaunch.toml`; новый экран или проверка — новая карточка там. `cargo xtask run --copy` не мешает пересборке.
 Источник правок: клиент RPC называет себя `rpc.auth {client}` → его команды идут как `ai:<имя>` в журнале и истории
