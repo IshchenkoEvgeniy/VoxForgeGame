@@ -121,7 +121,7 @@ class EditApplier {
         ChangeLog* log;
         u64 channels; // bit mask of the channels to record
     };
-    static constexpr u32 kMaxLogs = 8;
+    static constexpr u32 kMaxLogs = 9;
 
     // Applies the buffers in order: the last edit of a voxel wins. Chunks are independent, so they
     // are written in parallel and the result does not depend on the threads. `pool` may be null.

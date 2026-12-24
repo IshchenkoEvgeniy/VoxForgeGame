@@ -4,3 +4,9 @@ height = { base = 40, amplitude = 48, scale = 220, octaves = 4 }
 surface = [{ state = "nature:grass", depth = 1 }, { state = "nature:dirt", depth = 3 }]
 caves = { scale = 48, width = 8 }
 veins = [{ state = "nature:iron_ore", radius = [2, 5], per_chunk = 2, y = [-1024, 60] }]
+
+[lakes]
+rock = "nature:stone"
+height = { base = 36, amplitude = 40, scale = 160, octaves = 4 }
+surface = [{ state = "nature:grass", depth = 1 }, { state = "nature:dirt", depth = 3 }]
+fluid = { state = "nature:water", level = 34 }

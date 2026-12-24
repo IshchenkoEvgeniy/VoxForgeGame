@@ -1,0 +1,49 @@
+# What flies when something happens (docs/architecture/05-rendering.md, "Частицы").
+[shards]
+block = true
+count = [14, 20]
+life = [0.5, 1.1]
+size = [0.08, 0.16]
+speed = [1.5, 3.5]
+spread = 70
+area = [0.3, 0.3, 0.3]
+gravity = 16
+bounce = 0.3
+fade = 0.2
+
+[sparks]
+count = [12, 18]
+rate = 30
+life = [0.3, 0.8]
+size = [0.03, 0.06]
+speed = [2, 5]
+spread = 60
+gravity = 12
+bounce = 0.5
+colors = ["#ffd27a", "#ffb040"]
+color_end = "#c03010"
+glow = true
+
+[smoke]
+count = 10
+rate = 12
+life = [1.5, 3]
+size = [0.12, 0.25]
+grow = 3
+speed = [0.4, 0.9]
+spread = 20
+area = [0.1, 0, 0.1]
+gravity = -0.4
+drag = 0.4
+colors = ["#6a6a6a", "#55565a", "#7c7a76"]
+fade = 0.7
+
+[splash]
+count = [20, 30]
+life = [0.4, 0.9]
+size = [0.05, 0.1]
+speed = [2, 4]
+spread = 35
+area = [0.3, 0, 0.3]
+gravity = 14
+colors = ["#9cc7ee", "#c6def5", "#6fa8dc"]

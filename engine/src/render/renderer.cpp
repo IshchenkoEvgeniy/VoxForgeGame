@@ -79,6 +79,7 @@ struct WorldFrame { // world.slang
     u32 options[4];
     i32 mark[4];
     f32 cracks[4];
+    f32 fluid[4];
     u64 items, states, texels, quads;
 };
 struct GlowPush { // glow.slang
@@ -560,6 +561,25 @@ bool Renderer::create_pipelines(std::string* error) {
          {.module = VK_NULL_HANDLE,
           .depth_test = true,
           .depth_write = true,
+          .blend = true,
+          .fragment = "fs_fluid",
+          .vertex = "vs_fluid"},
+         &m_fluid_pipeline,
+         "fluids"},
+        {shaders::k_world,
+         shaders::k_world_size,
+         {.module = VK_NULL_HANDLE,
+          .depth_test = true,
+          .depth_write = true,
+          .fragment = "fs_particle",
+          .vertex = "vs_particle"},
+         &m_particle_pipeline,
+         "particles"},
+        {shaders::k_world,
+         shaders::k_world_size,
+         {.module = VK_NULL_HANDLE,
+          .depth_test = true,
+          .depth_write = true,
           .cull = true,
           .fragment = "fs_far",
           .vertex = "vs_far"},
@@ -641,6 +661,8 @@ void Renderer::destroy_pipelines() {
                           &m_blur_pipeline,
                           &m_world_pipeline,
                           &m_solid_pipeline,
+                          &m_fluid_pipeline,
+                          &m_particle_pipeline,
                           &m_far_pipeline,
                           &m_hull_pipeline,
                           &m_sky_pipeline,
@@ -1127,6 +1149,8 @@ void Renderer::record_scene(Frame& f, Scene& scene, VkImage color, VkImageView c
                                 anchor, fade[1] > 0 ? fade[0] - fade[1] : 1e9f, offscreen, *m_pool, frame - 1,
                                 completed, m_occlusion);
             m_occlusion.flush(m_gpu);
+            m_particles.prepare(m_gpu, scene.particles, m_world, anchor,
+                                static_cast<u32>(frame % kFramesInFlight));
             m_entities.prepare(m_gpu, scene.entities, m_world, anchor,
                                static_cast<u32>(frame % kFramesInFlight), offscreen, *m_pool, frame - 1,
                                completed);
@@ -1154,6 +1178,17 @@ void Renderer::record_scene(Frame& f, Scene& scene, VkImage color, VkImageView c
         wf.mark[3] = scene.world.mark ? 1 : 0;
         wf.cracks[0] = scene.world.cracks;
         wf.cracks[1] = scene.world.plants;
+        wf.cracks[2] = static_cast<f32>(std::fmod(scene.world.seconds, 4096.0));
+        if (scene.world.eye_in != 0 && !scene.camera.ortho) {
+            const u32 c = m_world.color_of(scene.world.eye_in);
+            for (u32 i = 0; i < 3; ++i) {
+                wf.fluid[i] = srgb_to_linear(static_cast<f32>(c >> (8 * i) & 255) / 255.0f) * 0.6f;
+            }
+            const bool clear =
+                (scene.world.registry->flags(static_cast<world::VoxelState>(scene.world.eye_in)) &
+                 world::kVoxelOpaque) == 0;
+            wf.fluid[3] = clear ? 0.07f : 1.5f;
+        }
         wf.options[0] = scene.ao ? 1u : 0u;
         wf.options[1] = m_world.texture_size();
         wf.options[2] = WorldLooks::layer_texels(m_world.texture_size());
@@ -1260,25 +1295,24 @@ void Renderer::record_scene(Frame& f, Scene& scene, VkImage color, VkImageView c
             m_stats.draws = 1;
         }
         vkCmdBindIndexBuffer(cmd, m_quad_indices.buffer, 0, VK_INDEX_TYPE_UINT32);
+        const auto run = [&](VkPipeline pipeline, u32 first, u32 end) {
+            if (first == end) {
+                return;
+            }
+            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
+            while (first < end) { // the limit may be all of u32: adding it would overflow
+                const u32 n = std::min(end - first, m_limits.maxDrawIndirectCount);
+                vkCmdDrawIndexedIndirect(cmd, m_world.commands(slot),
+                                         u64{first} * sizeof(VkDrawIndexedIndirectCommand), n,
+                                         sizeof(VkDrawIndexedIndirectCommand));
+                ++m_stats.draws;
+                first += n;
+            }
+        };
         if (world_draws != 0) {
-            const VkPhysicalDeviceLimits& limits = m_limits;
-            const VkBuffer buffer = m_world.commands(slot);
             const u32 solid = m_world.solid_draws();
-            const auto run = [&](VkPipeline pipeline, u32 first, u32 end) {
-                if (first == end) {
-                    return;
-                }
-                vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
-                while (first < end) { // the limit may be all of u32: adding it would overflow
-                    const u32 n = std::min(end - first, limits.maxDrawIndirectCount);
-                    vkCmdDrawIndexedIndirect(cmd, buffer, u64{first} * sizeof(VkDrawIndexedIndirectCommand),
-                                             n, sizeof(VkDrawIndexedIndirectCommand));
-                    ++m_stats.draws;
-                    first += n;
-                }
-            };
             run(m_solid_pipeline, 0, solid);
-            run(m_world_pipeline, solid, world_draws);
+            run(m_world_pipeline, solid, m_world.fluid_draws());
         }
         if (far) { // after the chunks, which hide much of it
             const u64 push[2] = {address, m_far.data(slot)};
@@ -1302,6 +1336,19 @@ void Renderer::record_scene(Frame& f, Scene& scene, VkImage color, VkImageView c
             m_entities.draw(cmd, m_layout, kStages, m_entity_pipelines, address, slot);
             m_stats.draws += m_entities.stats().draws;
             m_stats.quads_drawn += m_entities.stats().quads;
+        }
+        if (scene.world.world && m_particles.count() != 0) {
+            const u64 push[2] = {address, m_particles.data(slot)};
+            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_particle_pipeline);
+            vkCmdPushConstants(cmd, m_layout, kStages, 0, sizeof(push), push);
+            vkCmdDraw(cmd, 6, m_particles.count(), 0, 0);
+            ++m_stats.draws;
+            m_stats.quads_drawn += m_particles.count();
+        }
+        if (world_draws != 0) { // what is under water lies there already
+            vkCmdPushConstants(cmd, m_layout, kStages, 0, sizeof(address), &address);
+            vkCmdBindIndexBuffer(cmd, m_quad_indices.buffer, 0, VK_INDEX_TYPE_UINT32);
+            run(m_fluid_pipeline, m_world.fluid_draws(), world_draws);
         }
     }
     auto draw_grid = [&] {
@@ -1655,6 +1702,7 @@ void Renderer::shutdown() {
     m_quad_indices.destroy(m_gpu);
     m_occlusion.shutdown(m_gpu);
     m_entities.shutdown(m_gpu);
+    m_particles.shutdown(m_gpu);
     for (Pixels& x : m_pixels) {
         x.buffer.destroy(m_gpu);
     }

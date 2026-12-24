@@ -97,6 +97,8 @@ void register_ecs_commands(VfEngine& e);      // builtin_ecs.cpp
 void register_entity_commands(VfEngine& e);   // builtin_entity.cpp
 void register_physics_commands(VfEngine& e);  // builtin_physics.cpp
 void register_nav_commands(VfEngine& e);      // nav.* (builtin_nav.cpp)
+void register_particle_commands(VfEngine& e); // particles.* (builtin_particles.cpp)
+void register_fluid_commands(VfEngine& e);    // world.fluids (builtin_fluids.cpp)
 void register_audio_commands(VfEngine& e);    // audio.* (builtin_audio.cpp)
 void register_ui_commands(VfEngine& e);       // ui.* (builtin_ui.cpp)
 void register_input_commands(VfEngine& e);    // actions, modes, resource.reload (builtin_input.cpp)

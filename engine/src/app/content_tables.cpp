@@ -13,8 +13,9 @@
 namespace vf {
 namespace {
 
-constexpr std::string_view kEngineFolders[] = {"voxels",   "models",    "textures", "worldgen", "structures",
-                                               "entities", "resources", "families", "ui",       "sounds"};
+constexpr std::string_view kEngineFolders[] = {"voxels",     "models",   "textures",  "worldgen",
+                                               "structures", "entities", "resources", "families",
+                                               "ui",         "sounds",   "particles"};
 
 struct Row {
     std::string name, where; // "pack:name", "file:line"
@@ -50,6 +51,9 @@ bool known(const VfEngine& e, const std::vector<std::pair<const ContentTable*, s
     }
     if (registry == "sounds") {
         return e.sounds.defs.contains(name);
+    }
+    if (registry == "particles") {
+        return e.particles.defs.contains(name);
     }
     for (const auto& [table, rows] : all) {
         if (table->kind == registry) {

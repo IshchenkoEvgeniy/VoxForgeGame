@@ -1,0 +1,71 @@
+description = "water fills a ditch, falls down a shaft and comes to rest; a dam stops it, taken away it dries up; the tick stays in its budget"
+
+[setup]
+game = "none"
+args = ["--content", "examples/content/nature"]
+
+[perf]
+max_tick_ms_mean = 1
+max_tick_ms_p99 = 4
+
+[[step]]
+cmd = "world.create_chunks"
+args = { box = [[-32, -32, -32], [32, 32, 32]] }
+
+[[step]]
+cmd = "world.fill_box"
+args = { box = [[-32, -20, -32], [32, 0, 32]], state = "nature:stone" }
+
+# A ditch beside a pool, and a shaft in the ground beside it.
+[[step]]
+cmd = "world.fill_box"
+args = { box = [[-12, -1, 0], [-2, 0, 1]], state = "core:air" }
+
+[[step]]
+cmd = "world.fill_box"
+args = { box = [[-7, -15, 1], [-6, 0, 2]], state = "core:air" }
+
+[[step]]
+cmd = "world.fill_box"
+args = { box = [[-16, -3, -2], [-12, 0, 3]], state = "nature:water" }
+
+[[step]]
+cmd = "world.fluids"
+expect = { still = false }
+
+[[step]]
+cmd = "sim.step"
+args = { ticks = 300 }
+
+[[step]]
+cmd = "world.fluids"
+expect = { still = true, waiting = 0, dropped = 0 }
+
+[[step]]
+cmd = "world.find_voxels"
+args = { box = [[-12, -1, 0], [-11, 0, 1]], state = "nature:water[level=7]" }
+expect = { count = 1 }
+
+[[step]]
+cmd = "world.find_voxels"
+args = { box = [[-7, -15, 1], [-6, 0, 2]], state = "nature:water[level=falling]" }
+expect = { count = 14 }
+
+# A dam: what lies behind it dries up, the pool stays.
+[[step]]
+cmd = "world.set_voxels"
+args = { voxels = [{ pos = [-12, -1, 0], state = "nature:stone" }] }
+
+[[step]]
+cmd = "sim.step"
+args = { ticks = 300 }
+
+[[step]]
+cmd = "world.find_voxels"
+args = { box = [[-11, -20, -1], [2, 1, 4]], type = "nature:water" }
+expect = { count = 0 }
+
+[[step]]
+cmd = "world.find_voxels"
+args = { box = [[-16, -3, -2], [-12, 0, 3]], type = "nature:water" }
+expect = { count = 60 }

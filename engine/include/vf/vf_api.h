@@ -20,7 +20,7 @@
 #include <stdint.h>
 
 #define VF_ABI_MAJOR 0u
-#define VF_ABI_MINOR 14u
+#define VF_ABI_MINOR 15u
 
 #if defined(_WIN32)
 #define VF_DLL_EXPORT __declspec(dllexport)
@@ -522,6 +522,28 @@ typedef struct VfWalk {
     uint32_t state; /* engine: VF_WALK_*                                                   */
     uint32_t pad;
 } VfWalk;
+
+/* --- v0.15: particles (docs/architecture/05-rendering.md) ---
+ * Send this event and <pack>/particles/ "pack:name" flies. Nothing of the simulation depends on it.
+ */
+#define VF_EVENT_BURST "core:burst"
+typedef struct VfBurst {
+    VfDVec3 pos;          /* metres; with `at`: from the origin of that entity             */
+    VfEntity at;          /* 0, or the entity it begins at; it does not go along           */
+    VfVec3 dir;           /* where to, any length; 0: up                                   */
+    VfStringId particles; /* "pack:name"                                                   */
+    VfVoxelState state;   /* the block whose pieces fly (particles with `block`)           */
+    float amount;         /* times the count of the pack, up to 10                         */
+} VfBurst;
+
+/* Particles that come out of the entity while it has this: smoke, sparks. Needs core:transform. */
+#define VF_COMPONENT_PARTICLES "core:particles"
+typedef struct VfParticles {
+    VfStringId particles;
+    float amount;       /* times the rate of the pack, up to 10; 0: none                 */
+    VfVec3 offset;      /* metres from the entity                                        */
+    VfVoxelState state; /* as in VfBurst                                                 */
+} VfParticles;
 
 /* entities_near: the entities with a transform within `radius` of `center`. */
 #define VF_NEAR_MAX_RADIUS 256.0f

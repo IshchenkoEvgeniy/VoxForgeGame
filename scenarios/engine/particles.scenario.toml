@@ -1,0 +1,60 @@
+description = "a command, an event and an entity throw particles of the pack; they fall, lie and are gone; 2000 at once fit into the tick"
+
+[setup]
+game = "none"
+args = ["--content", "examples/content/nature"]
+
+[perf]
+max_tick_ms_mean = 2
+max_tick_ms_p99 = 6
+
+[[step]]
+cmd = "world.create_chunks"
+args = { box = [[-32, -32, -32], [32, 32, 32]] }
+
+[[step]]
+cmd = "world.fill_box"
+args = { box = [[-32, -4, -32], [32, 0, 32]], state = "nature:stone" }
+
+[[step]]
+cmd = "particles.burst"
+args = { particles = "nature:shards", pos = [0, 1, 0], state = "nature:grass" }
+expect = { number = 1, state = "nature:grass" }
+
+[[step]]
+cmd = "particles.burst"
+args = { particles = "nature:none" }
+expect_error = "particles.list"
+
+[[step]]
+cmd = "sim.step"
+args = { ticks = 60 }
+
+[[step]]
+cmd = "particles.status"
+expect = { alive = 0, thrown = 1, dropped = 0 }
+
+[[step]]
+cmd = "events.send"
+args = { name = "core:burst", events = [{ particles = "nature:splash", pos = [0, 1, 0] }] }
+
+[[step]]
+cmd = "entity.spawn"
+args = { components = { "core:transform" = { pos = [4, 1, 4] }, "core:particles" = { particles = "nature:smoke", amount = 10 } } }
+
+[[step]]
+cmd = "sim.step"
+args = { ticks = 2 }
+
+[[step]]
+cmd = "particles.status"
+args = { since = 1 }
+expect = { count = 1, sources = 1, bursts = [{ particles = "nature:splash" }] }
+
+[[step]]
+cmd = "particles.burst"
+args = { particles = "nature:splash", pos = [0, 6, 0], amount = 10 }
+
+[[step]]
+cmd = "sim.step"
+args = { ticks = 120 }

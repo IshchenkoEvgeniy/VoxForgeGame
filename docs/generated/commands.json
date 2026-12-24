@@ -6139,6 +6139,101 @@
     },
     {
       "cost": "cheap",
+      "doc": "Throws particles once, as the event core:burst does: at pos, or from the entity 'at' (pos counts from it), towards dir. state: the block whose pieces fly (particles with 'block'). They move with the ticks.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "control",
+      "name": "particles.burst",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "amount": {
+            "default": 1,
+            "maximum": 10,
+            "minimum": 0,
+            "type": "number"
+          },
+          "at": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "dir": {
+            "items": {
+              "type": "number"
+            },
+            "maxItems": 3,
+            "minItems": 3,
+            "type": "array"
+          },
+          "particles": {
+            "type": "string"
+          },
+          "pos": {
+            "items": {
+              "type": "number"
+            },
+            "maxItems": 3,
+            "minItems": 3,
+            "type": "array"
+          },
+          "state": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "particles"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Particles of the content packs (<pack>/particles/*.toml): how many at once, how long they live, how they fly.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "query",
+      "name": "particles.list",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "How many particles are alive, how many entities throw them (core:particles), how many did not fit, and the last bursts, the newest last (512 are kept; works headless, too). since: only after this number; count counts all found.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "query",
+      "name": "particles.status",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "limit": {
+            "default": 20,
+            "maximum": 512,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "particles": {
+            "type": "string"
+          },
+          "since": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
       "doc": "The first thing along a ray: a block by its real shape (over a slab, through an open door) or an entity with a core:body. From the eye of an entity along its core:look, or from pos along dir. Returns hit (none, block, entity), distance, the face it came through, point.",
       "flags": [
         "ai_exposed"
@@ -7790,6 +7885,21 @@
             "type": "string"
           }
         },
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Fluids that flow (voxel types with 'flow'): their types; still: nothing moves; moving: cells that will be looked at; waiting: cells at the edge of the loaded chunks; since the start: changed voxels, looked_at cells, dropped ones (too many at once). A state is type[level=source|1..reach|falling].",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "query",
+      "name": "world.fluids",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {},
         "type": "object"
       }
     },

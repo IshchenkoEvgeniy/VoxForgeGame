@@ -97,7 +97,7 @@ pub struct VfIBox {
 // ===================================================================================== constants
 
 pub const VF_ABI_MAJOR: u32 = 0;
-pub const VF_ABI_MINOR: u32 = 14;
+pub const VF_ABI_MINOR: u32 = 15;
 
 pub const VF_OK: VfResult = 0;
 pub const VF_ERR_UNKNOWN: VfResult = 1;
@@ -234,6 +234,8 @@ pub const VF_COMPONENT_VIEW_MODEL: &str = "core:view_model";
 pub const VF_EVENT_CLIP: &str = "core:clip_event";
 pub const VF_EVENT_SOUND: &str = "core:sound";
 pub const VF_COMPONENT_EMITTER: &str = "core:emitter";
+pub const VF_EVENT_BURST: &str = "core:burst";
+pub const VF_COMPONENT_PARTICLES: &str = "core:particles";
 pub const VF_COMPONENT_WALK: &str = "core:walk";
 pub const VF_WALK_IDLE: u32 = 0;
 pub const VF_WALK_SEARCHING: u32 = 1;
@@ -327,6 +329,26 @@ pub struct VfEmitter {
     pub sound: VfStringId,
     pub volume: f32,
     pub pitch: f32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct VfBurst {
+    pub pos: VfDVec3,
+    pub at: VfEntity,
+    pub dir: VfVec3,
+    pub particles: VfStringId,
+    pub state: VfVoxelState,
+    pub amount: f32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct VfParticles {
+    pub particles: VfStringId,
+    pub amount: f32,
+    pub offset: VfVec3,
+    pub state: VfVoxelState,
 }
 
 #[repr(C)]
@@ -1013,6 +1035,8 @@ pub mod layout {
         s!(o, VfSound { pos, at, sound, volume, pitch, pad });
         s!(o, VfWalk { goal, speed, near, jump, drop, turn, on, state, pad });
         s!(o, VfEmitter { sound, volume, pitch });
+        s!(o, VfBurst { pos, at, dir, particles, state, amount });
+        s!(o, VfParticles { particles, amount, offset, state });
         s!(o, VfNearQuery { center, radius, max });
         s!(o, VfNearHit { entity, distance, pad });
         s!(o, VfBody { width, height, step, gravity, climb, flags, landed });

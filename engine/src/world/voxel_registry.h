@@ -60,6 +60,14 @@ struct VoxelBehavior {
     std::vector<VoxelRule> rules;
 };
 
+// A fluid that spreads (sim/fluids.h). Its states are the values of the property "level": source, 1..reach
+// (how strong it still is), falling.
+struct VoxelFlow {
+    u32 reach = 0;       // blocks aside from a source on level ground; 0: does not flow
+    u32 every = 5;       // ticks per block
+    bool renews = false; // between two sources a new one appears
+};
+
 struct VoxelType {
     std::string name;                      // "core:granite"
     std::vector<VoxelProperty> properties; // sorted by name (build does it)
@@ -70,6 +78,7 @@ struct VoxelType {
     char ascii = '#';        // symbol of view.ascii_slice
     VoxelLook look;
     VoxelBehavior behavior;
+    VoxelFlow flow;
     // Assigned by VoxelRegistry::build.
     VoxelState first_state = 0;
     u32 state_count = 1;
@@ -107,5 +116,8 @@ class VoxelRegistry {
     std::vector<u8> m_flags;
     std::vector<u8> m_light_filter;
 };
+
+// How high the fluid stands in its cell, 0..1; `covered`: the same fluid lies above it.
+f32 fluid_height(const VoxelRegistry& registry, u32 state, bool covered);
 
 } // namespace vf::world

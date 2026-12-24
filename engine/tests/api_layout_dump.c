@@ -269,6 +269,18 @@ int main(void) {
     F(VfEmitter, sound);
     F(VfEmitter, volume);
     F(VfEmitter, pitch);
+    S(VfBurst);
+    F(VfBurst, pos);
+    F(VfBurst, at);
+    F(VfBurst, dir);
+    F(VfBurst, particles);
+    F(VfBurst, state);
+    F(VfBurst, amount);
+    S(VfParticles);
+    F(VfParticles, particles);
+    F(VfParticles, amount);
+    F(VfParticles, offset);
+    F(VfParticles, state);
 
     S(VfNearQuery);
     F(VfNearQuery, center);

@@ -441,6 +441,15 @@ void register_entity_types(VfEngine& e) {
     add(describe(VF_COMPONENT_EMITTER, sizeof(VfEmitter), alignof(VfEmitter), 0, emitter,
                  "A loop that plays while the entity has it: a fire, the wind, music."),
         &r.emitter);
+    const std::vector<VfFieldDesc> particles = {
+        field("particles", VF_FIELD_STRING_ID, offsetof(VfParticles, particles), "see particles.list"),
+        field("amount", VF_FIELD_F32, offsetof(VfParticles, amount), "times the rate of the pack; 0: none",
+              &kOne),
+        field("offset", VF_FIELD_VEC3, offsetof(VfParticles, offset), "metres from the entity"),
+        field("state", VF_FIELD_U32, offsetof(VfParticles, state), "the block whose pieces fly")};
+    add(describe(VF_COMPONENT_PARTICLES, sizeof(VfParticles), alignof(VfParticles), 0, particles,
+                 "Particles that come out of the entity: smoke, sparks."),
+        &r.particles);
 
     const std::vector<VfFieldDesc> clip = {
         field("who", VF_FIELD_ENTITY, offsetof(VfClipEvent, who), ""),
@@ -461,6 +470,17 @@ void register_entity_types(VfEngine& e) {
                                     "Plays a sound of the content packs once."),
                            1024, &r.sound, &error) == VF_OK,
               "core:sound was rejected");
+    const std::vector<VfFieldDesc> burst = {
+        field("pos", VF_FIELD_DVEC3, offsetof(VfBurst, pos), "metres; with 'at': from its origin"),
+        field("at", VF_FIELD_ENTITY, offsetof(VfBurst, at), "the entity it begins at"),
+        field("dir", VF_FIELD_VEC3, offsetof(VfBurst, dir), "where to; 0: up"),
+        field("particles", VF_FIELD_STRING_ID, offsetof(VfBurst, particles), "see particles.list"),
+        field("state", VF_FIELD_U32, offsetof(VfBurst, state), "the block whose pieces fly"),
+        field("amount", VF_FIELD_F32, offsetof(VfBurst, amount), "times the count of the pack", &kOne)};
+    VF_VERIFY(e.events.add(describe(VF_EVENT_BURST, sizeof(VfBurst), alignof(VfBurst), 0, burst,
+                                    "Throws particles of the content packs once."),
+                           1024, &r.burst, &error) == VF_OK,
+              "core:burst was rejected");
 
     const auto query = [&](std::initializer_list<ecs::QueryTerm> terms) {
         const u32 q = e.world.query_create(terms.begin(), static_cast<u32>(terms.size()), &error);
@@ -477,6 +497,7 @@ void register_entity_types(VfEngine& e) {
                          {r.body, VF_ACCESS_READ},
                          {r.attach, VF_ACCESS_WITHOUT}});
     r.q_emitters = query({{r.emitter, VF_ACCESS_READ}, {r.transform, VF_ACCESS_OPTIONAL_READ}});
+    r.q_particles = query({{r.particles, VF_ACCESS_READ}, {r.transform, VF_ACCESS_READ}});
     r.q_attached = query({{r.transform, VF_ACCESS_WRITE}, {r.attach, VF_ACCESS_WITH}});
     r.q_drawn = query({{r.model, VF_ACCESS_READ},
                        {r.transform, VF_ACCESS_OPTIONAL_READ},

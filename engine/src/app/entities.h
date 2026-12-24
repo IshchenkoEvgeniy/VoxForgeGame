@@ -32,6 +32,9 @@ struct EntityRuntime {
     VfComponentId emitter = 0; // sounds (app/sounds.h)
     VfEventId sound = 0;
     u32 q_emitters = 0;
+    VfComponentId particles = 0; // app/particles.h
+    VfEventId burst = 0;
+    u32 q_particles = 0;
     VfComponentId walk = 0; // app/walk.h
     u32 q_walkers = 0;
     u32 q_transform = 0, q_moved = 0, q_new = 0, q_numbers = 0, q_attached = 0, q_drawn = 0;

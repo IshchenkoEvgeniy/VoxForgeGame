@@ -96,6 +96,10 @@ boolean, hollow, thicken, smooth, noise, twist, bend, taper, recolor: правк
 Таблицы игры (ADR-063): `content.list {kind}`, `content.get {kind, name}` — строки `<пак>/<вид>/*.toml`; из Rust `app.content`, `ctx.content`.
 Поиск пути (ADR-078, глава 06): `core:walk {goal, speed}` вместе с `core:body` и `core:velocity`; `nav.path {from, to}`, `nav.status {entity}`. Из Rust: `vf::Walk`
 (`walk.go(pos)`, `walk.arrived()`).
+Жидкости (ADR-079, глава 06): `flow = { reach, every, renews }` у типа вокселя, состояния `nature:water[level=source|1..7|falling]`; течёт ли ещё —
+`world.fluids {still}`. Рельеф с водой — `nature:lakes`.
+Частицы (ADR-080, глава 05): `<пак>/particles/*.toml`; `particles.list/burst/status`. Из Rust:
+`ctx.send(&[vf::Burst::new("игра:осколки").at(pos).block(state)])`, дым — `vf::Particles` на сущности.
 Звук (ADR-077, глава 12): `<пак>/sounds/*.toml` + `.wav`; `audio.list/play/log/status/settings/stop`. Что прозвучало, показывает `audio.log` (и headless).
 Из Rust: `ctx.send(&[vf::Sound::new("игра:удар").at(pos)])`, петли — `vf::Emitter` на сущности. Окно без звука — `vfhost --no-sound`.
 Экраны игры (ADR-064): `<пак>/ui/*.rml`, `ui.read` (что на экране, текстом), `ui.click {id, button, shift}`, `ui.hover`, `ui.reload`; картинка с

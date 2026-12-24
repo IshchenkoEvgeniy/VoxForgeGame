@@ -4,7 +4,7 @@ import common;
 
 public struct Item { // render/world_meshes.h
     public int3 origin; // of the chunk, relative to WorldFrame.anchor
-    public uint kind;   // 0 cubes, 1 lid of the cut, 2 block models
+    public uint kind;   // 0 cubes, 1 lid of the cut, 2 block models, 3 fluids
     public uint* data;  // occupancy bits (only cubes), then quads
     public uint* light; // null: light_value everywhere
     public uint light_value;
@@ -35,7 +35,8 @@ public struct WorldFrame { // render/renderer.cpp
                            // and the far land takes over, w: how wide the change is, 0: at once
     public uint4 options;  // x: AO, y: side of the pictures, z: texels per layer, w: 1 = cut open
     public int4 mark;      // xyz: the marked voxel, relative; w: 1 = there is one
-    public float4 cracks;  // x: 0 none .. 1 about to break; y: metres at which plants are gone, 0: never
+    public float4 cracks;  // x: 0 none .. 1 about to break; y: metres at which plants are gone, 0: never; z: seconds, for waves
+    public float4 fluid;   // rgb: of the fluid the eye is in; w: how much of it a metre hides, 0: in the air
     public Item* items;
     public StateLook* states;
     public uint* texels;
@@ -64,6 +65,9 @@ public bool is_far(WorldFrame* f, float3 away, float4 position) {
 // How much of the sky covers something at `away` from the eye: a light haze everywhere, and the fog that
 // closes before the edge of the loaded world.
 public float haze(WorldFrame* f, float3 away) {
+    if (f.fluid.w > 0) {
+        return 1.0 - exp(-length(away) * f.fluid.w);
+    }
     if (f.eye.w != 0) {
         return 0.0;
     }
@@ -74,6 +78,12 @@ public float haze(WorldFrame* f, float3 away) {
 }
 
 public float3 sky(WorldFrame* f, float3 d) {
+    if (f.fluid.w > 0) {
+        return f.fluid.rgb;
+    }
+    return open_sky(f, d);
+}
+public float3 open_sky(WorldFrame* f, float3 d) {
     const float up = saturate(d.y);
     float3 c = lerp(float3(0.62, 0.74, 0.86), float3(0.16, 0.34, 0.68), pow(up, 0.6));
     c = lerp(c, float3(0.42, 0.47, 0.52), saturate(-d.y * 3.0)); // below the horizon

@@ -10,6 +10,7 @@
 #include "render/gpu.h"
 #include "render/lighting.h"
 #include "render/model_meshes.h"
+#include "render/particle_draw.h"
 #include "render/world_meshes.h"
 
 #include <string>
@@ -79,6 +80,7 @@ struct Scene {
     std::vector<Picture> pictures;
     Lighting light;
     EntityScene entities;     // of the world
+    ParticleScene particles;  // too
     WorldScene world;         // shown when `world.world` is set, together with `instances`
     bool sky = true;          // behind a model in Shading::Game
     bool transparent = false; // offscreen: no background, the picture keeps alpha
@@ -258,9 +260,12 @@ class Renderer {
 
     VkPipeline m_world_pipeline = VK_NULL_HANDLE;
     VkPipeline m_solid_pipeline = VK_NULL_HANDLE;
+    VkPipeline m_fluid_pipeline = VK_NULL_HANDLE;
     VkPipeline m_sky_pipeline = VK_NULL_HANDLE;
     EntityMeshes::Pipelines m_entity_pipelines;
     EntityMeshes m_entities;
+    ParticleDraw m_particles;
+    VkPipeline m_particle_pipeline = VK_NULL_HANDLE;
     WorldMeshes m_world;
     FarLand m_far;
     Occlusion m_occlusion;

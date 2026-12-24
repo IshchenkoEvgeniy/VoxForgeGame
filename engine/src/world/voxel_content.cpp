@@ -53,6 +53,7 @@ struct RawType {
     std::optional<std::string> tall, interact;
     std::optional<std::vector<VoxelRule>> rules;
     std::optional<std::vector<VoxelProperty>> properties;
+    std::optional<VoxelFlow> flow;
     std::map<std::string, std::string, std::less<>> defaults;
     enum class Mark : u8 { New, Active, Done } mark = Mark::New;
 };
@@ -181,6 +182,13 @@ class Loader {
     VoxelType finish(const RawType& raw) {
         VoxelType t;
         t.name = raw.name;
+        if (raw.flow) { // its surface lies below the edge of the block
+            t.flags = kVoxelFluid;
+            if ((raw.flags & (kVoxelSolid | kVoxelFullCube | kVoxelClimbable)) != 0 ||
+                (raw.flags_set & ~raw.flags & kVoxelFluid) != 0) {
+                type_error(raw, "a type with 'flow' is a fluid: neither solid, full_cube nor climbable");
+            }
+        }
         t.flags = static_cast<u8>((t.flags & ~raw.flags_set) | raw.flags);
         t.hardness = raw.hardness.value_or(t.hardness);
         const u32 light = raw.light.value_or(0);
@@ -191,6 +199,18 @@ class Loader {
         t.ascii = raw.ascii.value_or(t.ascii);
         if (raw.properties) {
             t.properties = *raw.properties;
+        }
+        if (raw.flow) {
+            if (raw.properties) {
+                type_error(raw, "a type with 'flow' has the property 'level' and no other");
+            }
+            t.flow = *raw.flow;
+            VoxelProperty level{"level", {"source"}, 0};
+            for (u32 i = 1; i <= t.flow.reach; ++i) {
+                level.values.push_back(std::to_string(i));
+            }
+            level.values.emplace_back("falling");
+            t.properties = {std::move(level)};
         }
         if (raw.textures) {
             std::copy(raw.textures->begin(), raw.textures->end(), t.look.textures);
@@ -366,6 +386,8 @@ class Loader {
                 t.interact = identifier(node, key);
             } else if (key == "rules") {
                 parse_rules(node, &t);
+            } else if (key == "flow") {
+                parse_flow(node, &t);
             } else if (key == "properties") {
                 parse_properties(node, &t);
             } else if (key == "default") {
@@ -386,7 +408,7 @@ class Loader {
                 fail(node, std::format("unknown key '{}' (allowed: inherits, abstract, solid, opaque, "
                                        "full_cube, fluid, climbable, hardness, light, light_filter, ascii, "
                                        "properties, default, color, textures, texture_rotates, texture_axis, "
-                                       "tags, tag_sides, tall, interact, rules)",
+                                       "tags, tag_sides, tall, interact, rules, flow)",
                                        key));
             }
         }
@@ -405,6 +427,32 @@ class Loader {
         if (!a) {
             fail(node, std::format("'{}' expects a list of strings", key));
         }
+    }
+
+    // flow = { reach = 7, every = 5, renews = true }
+    void parse_flow(const toml::node& node, RawType* t) {
+        const toml::table* table = node.as_table();
+        VoxelFlow flow;
+        flow.reach = 7;
+        if (!table) {
+            fail(node, "'flow' expects a table: { reach = 7, every = 5, renews = true }");
+            return;
+        }
+        for (const auto& [k, v] : *table) {
+            const auto n = v.value_exact<i64>();
+            if (k == "reach" && n && *n >= 1 && *n <= 14) {
+                flow.reach = static_cast<u32>(*n);
+            } else if (k == "every" && n && *n >= 1 && *n <= 1000) {
+                flow.every = static_cast<u32>(*n);
+            } else if (k == "renews" && v.is_boolean()) {
+                flow.renews = v.value_or(false);
+            } else {
+                fail(v, std::format("bad key '{}' of 'flow' (reach 1..14 blocks, every 1..1000 ticks, renews "
+                                    "true or false)",
+                                    k.str()));
+            }
+        }
+        t->flow = flow;
     }
 
     // rules = [{ type = "connect_sides", tags = ["fence"], full_face = true }]
@@ -593,6 +641,7 @@ class Loader {
         inherit(child.tall, parent.tall);
         inherit(child.interact, parent.interact);
         inherit(child.rules, parent.rules);
+        inherit(child.flow, parent.flow);
         if (!child.properties) { // own properties replace the parent's together with its defaults
             child.properties = parent.properties;
             child.defaults.insert(parent.defaults.begin(), parent.defaults.end());

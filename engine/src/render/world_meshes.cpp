@@ -163,6 +163,7 @@ void WorldMeshes::clear(u64 frame) {
         free_range(&e.range, frame);
         free_range(&e.lid, frame);
         free_range(&e.models, frame);
+        free_range(&e.fluid, frame);
         free_range(&e.light, frame);
     }
     drop_flights();
@@ -278,6 +279,9 @@ bool WorldMeshes::load_looks(const Gpu& gpu, const WorldScene& scene, u64 frame)
         m_thin[s >> 6] |= u64{alpha < 128} << (s & 63);
     }
     m_traits = world::light_traits(*scene.registry);
+    m_fluids = fluid_looks(*scene.registry);
+    m_has_fluids =
+        std::any_of(m_fluids.begin(), m_fluids.end(), [](const FluidLook& l) { return l.fluid != 0; });
     m_blocks = scene.blocks;
     m_model.assign(m_glass.size(), 0);
     m_plant.assign(m_glass.size(), 0);
@@ -453,6 +457,7 @@ void WorldMeshes::mesh_batch(const Gpu& gpu, const WorldScene& /*scene*/, jobs::
     if (m_details.size() < count) {
         m_details.resize(count);
         m_plants.resize(count);
+        m_fluid_quads.resize(count);
     }
     struct Ctx {
         WorldMeshes* self;
@@ -465,27 +470,32 @@ void WorldMeshes::mesh_batch(const Gpu& gpu, const WorldScene& /*scene*/, jobs::
             mesh::Scratch* s = c.self->m_scratch[begin / c.grain].get();
             for (u32 i = begin; i < end; ++i) {
                 c.self->mesh_chunk(c.self->m_jobs[i], s, c.self->m_results[i].get(), &c.self->m_details[i],
-                                   &c.self->m_plants[i]);
+                                   &c.self->m_plants[i], &c.self->m_fluid_quads[i]);
             }
         },
         &ctx);
     for (u32 i = 0; i < count; ++i) {
-        take_mesh(gpu, m_jobs[i], *m_results[i], m_details[i], m_plants[i].size(), frame);
+        take_mesh(gpu, m_jobs[i], *m_results[i], m_details[i], m_plants[i].size(), m_fluid_quads[i], frame);
     }
 }
 
 void WorldMeshes::mesh_chunk(Job& job, mesh::Scratch* s, mesh::BrickMesh* out,
-                             std::vector<mesh::Quad>* details, std::vector<mesh::Quad>* plants) const {
+                             std::vector<mesh::Quad>* details, std::vector<mesh::Quad>* plants,
+                             std::vector<mesh::Quad>* fluids) const {
     std::memset(job.open, 0x3F, sizeof(Job::open));
     std::memset(job.face_count, 0, sizeof(Job::face_count));
     details->clear();
     plants->clear();
+    fluids->clear();
     std::memset(job.model_start, 0, sizeof(Job::model_start));
     if (!job.around[13]) { // only air
         out->quads.clear();
         return;
     }
     mesh::gather(job.around, s);
+    if (m_has_fluids) {
+        mesh_fluids(s->voxels, m_fluids, m_glass.data(), fluids);
+    }
     if (m_blocks->has_models()) {
         std::vector<mesh::Quad>* sides = s->sides;
         take_models(s->voxels, *m_blocks, m_model.data(), m_glass.data(), m_plant.data(), sides, plants);
@@ -524,7 +534,8 @@ void WorldMeshes::sort_faces(mesh::BrickMesh* m, std::vector<mesh::Quad>* sorted
 }
 
 void WorldMeshes::take_mesh(const Gpu& gpu, const Job& job, const mesh::BrickMesh& r,
-                            const std::vector<mesh::Quad>& details, usize plants, u64 frame) {
+                            const std::vector<mesh::Quad>& details, usize plants,
+                            const std::vector<mesh::Quad>& fluids, u64 frame) {
     ++m_stats.meshed;
     ++m_revision;
     const auto [it, fresh] = m_chunks.try_emplace(job.key);
@@ -543,6 +554,11 @@ void WorldMeshes::take_mesh(const Gpu& gpu, const Job& job, const mesh::BrickMes
         e.model_quads = static_cast<u32>(details.size());
         std::memcpy(e.model_start, job.model_start, sizeof(e.model_start));
         e.plant_quads = static_cast<u32>(plants);
+    }
+    free_range(&e.fluid, frame);
+    e.fluid_quads = 0;
+    if (!fluids.empty() && store(gpu, nullptr, 0, fluids, &e.fluid)) {
+        e.fluid_quads = static_cast<u32>(fluids.size());
     }
     free_range(&e.range, frame);
     if (r.empty() || !store(gpu, r.occupancy, mesh::kOccupancyWords, r.quads, &e.range)) {
@@ -598,7 +614,7 @@ void WorldMeshes::land(const Gpu& gpu, bool cut, jobs::Pool& pool, u64 frame) {
         }
     };
     take(m_mesh_flights, m_free_meshes, [&](const MeshFlight& f) {
-        take_mesh(gpu, f.job, f.mesh, f.details, f.plants.size(), frame);
+        take_mesh(gpu, f.job, f.mesh, f.details, f.plants.size(), f.fluids, frame);
         if (cut) {
             m_lid_changed.insert(f.job.key);
         }
@@ -642,7 +658,7 @@ void WorldMeshes::start_meshes(const world::VoxelWorld& w, jobs::Pool& pool, u64
             VF_PRIORITY_NORMAL,
             [](void* user) {
                 MeshFlight& m = *static_cast<MeshFlight*>(user);
-                m.self->mesh_chunk(m.job, &m.scratch, &m.mesh, &m.details, &m.plants);
+                m.self->mesh_chunk(m.job, &m.scratch, &m.mesh, &m.details, &m.plants, &m.fluids);
             },
             p);
     }
@@ -1198,7 +1214,7 @@ u32 WorldMeshes::cull(const Gpu& gpu, u32 slot, const WorldScene& scene, const M
                       Vec3 forward, IVec3 anchor, Occlusion& occlusion) {
     const u64 t0 = platform::now_ns();
     Slot& s = m_slots[slot];
-    const usize items = m_chunks.size() * 4 + 1, commands = m_chunks.size() * 28 + 1;
+    const usize items = m_chunks.size() * 5 + 1, commands = m_chunks.size() * 32 + 1;
     std::string error;
     if (s.items.size < items * sizeof(Item)) { // the slot's previous frame is done
         s.items.destroy(gpu);
@@ -1265,14 +1281,21 @@ u32 WorldMeshes::cull(const Gpu& gpu, u32 slot, const WorldScene& scene, const M
     });
     // Blocks first, nearest first: what stands behind them costs nothing. Then the models, which the card
     // cannot sort out as early.
-    enum Pass : u32 { kSolid, kClear, kModels };
-    for (const Pass pass : {kSolid, kClear, kModels}) {
+    enum Pass : u32 { kSolid, kClear, kModels, kFluids };
+    for (const Pass pass : {kSolid, kClear, kModels, kFluids}) {
         const bool models = pass == kModels;
         if (pass == kClear) {
             m_solid_draws = scene.cut ? 0 : cmd_count; // the cut throws pixels of all of them away
         }
+        if (pass == kFluids) { // seen through: what lies behind goes first
+            m_fluid_draws = cmd_count;
+            std::reverse(m_seen.begin(), m_seen.end());
+        }
         for (const Entry* entry : m_seen) {
             const Entry& e = *entry;
+            if (pass == kFluids && e.fluid_quads == 0) {
+                continue;
+            }
             if (models && e.model_quads == 0) {
                 continue;
             }
@@ -1327,6 +1350,14 @@ u32 WorldMeshes::cull(const Gpu& gpu, u32 slot, const WorldScene& scene, const M
                        : (f & 1) == 0 ? at > min - reach
                                       : at < min + kEdge + reach;
             };
+            if (pass == kFluids) {
+                for (u32 first = 0; first < e.fluid_quads;
+                     first += std::min(e.fluid_quads - first, kMostQuads)) {
+                    draw(e.fluid, 3, first, std::min(e.fluid_quads - first, kMostQuads));
+                }
+                ++item_count;
+                continue;
+            }
             if (models) {
                 u32 plants = e.plant_quads;
                 if (scene.plants > 0) {

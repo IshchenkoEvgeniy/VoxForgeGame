@@ -1110,6 +1110,64 @@ std::vector<Case> cases() {
              b.e.systems.run_phase(b.e, VF_PHASE_POST_TICK, b.e.tick, b.e.dt);
          },
          500, 50},
+        {"particles.tick_2k", "2000 particles fly and bounce off the ground, one thread", 1.0,
+         [](Bench& b) {
+             bench_bodies(b, 0);
+             vf::ParticleDef d;
+             d.name = "bench:dust";
+             d.count = {250, 250};
+             d.life = {30, 30};
+             d.gravity = 10;
+             d.bounce = 0.9f;
+             b.e.particles.defs.emplace(d.name, d);
+             std::string error;
+             for (int i = 0; i < 8; ++i) {
+                 const VfBurst burst{{32, 70, 32}, 0, {}, vf::strings::intern("bench:dust"), 0, 1};
+                 (void)vf::throw_burst(b.e, burst, &error);
+             }
+         },
+         [](Bench& b, u64) { return b.e.particles.live.size() == 2000; },
+         [](Bench& b) {
+             b.e.events.begin_tick(++b.e.tick);
+             vf::run_particles(b.e);
+         },
+         500, 50},
+        {"fluids.flood", "a tick of water that floods a plain from many sources, all threads", 3.0,
+         [](Bench& b) {
+             bench_bodies(b, 0);
+             const std::string packs[] = {"examples/content/nature"};
+             b.e.voxels.world.clear();
+             (void)vf::load_voxel_content(b.e, packs);
+             vf::world::VoxelState stone = 0, water = 0;
+             std::string error;
+             (void)b.e.voxels.registry.find_state("nature:stone", &stone, &error);
+             (void)b.e.voxels.registry.find_state("nature:water", &water, &error);
+             for (int i = 0; i < 128; ++i) {
+                 b.e.voxels.world.create_chunk({i % 8, i / 64, i / 8 % 8});
+             }
+             vf::world::EditBuffer edits;
+             edits.fill({{{0, 0, 0}, {255, 3, 255}}, vf::world::kBlocks, stone});
+             const vf::world::EditBuffer* list[] = {&edits};
+             (void)vf::apply_voxel_edits(b.e, list);
+             b.quads = water;
+         },
+         [](Bench& b, u64) { return b.e.voxels.fluids.changed() > 10000; },
+         [](Bench& b) {
+             if (++b.e.tick % 60 == 1) { // all sources on, then all off
+                 vf::world::EditBuffer edits;
+                 const bool on = b.e.tick % 120 == 1;
+                 for (int i = 0; i < 256; ++i) {
+                     const vf::world::VoxelEdit edit{{i % 16 * 16 + 8, 4, i / 16 * 16 + 8},
+                                                     vf::world::kBlocks,
+                                                     on ? static_cast<vf::u32>(b.quads) : 0u};
+                     edits.add(&edit, 1);
+                 }
+                 const vf::world::EditBuffer* list[] = {&edits};
+                 (void)vf::apply_voxel_edits(b.e, list);
+             }
+             vf::run_fluids(b.e);
+         },
+         600, 60},
         {"nav.search_60m", "one way of 60 m over rough ground with 1500 blocks on it", 5.0,
          [](Bench& b) { bench_bodies(b, 0); }, [](Bench& b, u64 runs) { return b.quads >= runs * 50; },
          [](Bench& b) {

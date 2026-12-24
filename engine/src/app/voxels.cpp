@@ -4,6 +4,7 @@
 #include "blocks/block_voxels.h"
 #include "core/assert.h"
 #include "core/log.h"
+#include "core/profiler.h"
 #include "platform/platform.h"
 #include "voxel/volume.h"
 
@@ -25,6 +26,7 @@ bool load_voxel_content(VfEngine& e, std::span<const std::string> packs) {
         worldgen::load_terrains(loaded, e.voxels.registry, &e.voxels.terrains, &errors) &&
         e.voxels.blocks.load(loaded, e.voxels.registry, &errors) &&
         e.entities.models.load(loaded, &e.jobs, &errors)) {
+        e.voxels.fluids.load(e.voxels.registry);
         for (const std::string& w : e.voxels.blocks.warnings()) {
             VF_WARN("content", "{}", w);
         }
@@ -106,6 +108,7 @@ void create_world(VfEngine& e, const worldgen::Terrain* terrain, u64 seed) {
     v.streamer.set_generator(terrain, seed, e.jobs);
     v.world.clear();
     e.entities.sleep.clear(); // they belong to the old world
+    v.fluids.clear();
     for (world::ChangeLog& log : v.logs) {
         log.clear();
     }
@@ -128,8 +131,11 @@ world::EditStats apply_voxel_edits(VfEngine& e, std::span<const world::EditBuffe
     }
     const bool rules = v.blocks.has_rules();
     if (rules) {
-        static_assert(VF_PHASE_END_TICK + 1 <= world::EditApplier::kMaxLogs);
+        static_assert(VF_PHASE_END_TICK + 2 <= world::EditApplier::kMaxLogs);
         targets[count++] = {&v.rule_log, u64{1} << world::kBlocks};
+    }
+    if (v.fluids.any()) {
+        targets[count++] = {&v.fluid_log, u64{1} << world::kBlocks};
     }
     world::EditStats stats = v.applier.apply(v.world, buffers, {targets, count}, &e.jobs);
     for (u32 round = 0; rules && round < blocks::kMaxRuleRounds; ++round) {
@@ -143,9 +149,27 @@ world::EditStats apply_voxel_edits(VfEngine& e, std::span<const world::EditBuffe
         stats.settled += v.applier.apply(v.world, list, {targets, count}, &e.jobs).changed;
     }
     v.rule_log.clear();
+    if (v.fluids.any()) {
+        v.fluids.wake(v.world, v.fluid_log, e.tick);
+        v.fluid_log.clear();
+    }
     v.changed_total += stats.changed;
     v.not_loaded_total += stats.not_loaded;
     return stats;
+}
+
+void run_fluids(VfEngine& e) {
+    VoxelRuntime& v = e.voxels;
+    if (v.fluids.pending() == 0) {
+        return;
+    }
+    VF_PROFILE_SCOPE("fluids");
+    v.fluid_edits.clear();
+    v.fluids.step(v.world, e.tick, &e.jobs, &v.fluid_edits);
+    if (!v.fluid_edits.empty()) {
+        const world::EditBuffer* list[] = {&v.fluid_edits};
+        (void)apply_voxel_edits(e, list);
+    }
 }
 
 namespace {
@@ -319,6 +343,7 @@ VfResult load_world(VfEngine& e, std::string_view dir, bool allow_missing, LoadR
         report->counts = apply_state(e, std::move(state), path == v.save.dir);
         e.events.drop_all();
         forget_sounds(e);
+        forget_particles(e);
         e.walk = {}; // ids mean other entities now
         e.world_seed = loaded.manifest.seed;
         e.tick = loaded.manifest.tick + (e.tick_open ? 1 : 0);
@@ -326,6 +351,8 @@ VfResult load_world(VfEngine& e, std::string_view dir, bool allow_missing, LoadR
         log::set_tick(e.tick);
         update_time_resource(e);
     }
+    v.fluids.clear(); // what was still flowing goes on
+    v.fluids.wake_all(v.world, e.tick);
     v.save.dir = path;
     v.save.name = loaded.manifest.name;
     v.save.generation = loaded.manifest.generation;

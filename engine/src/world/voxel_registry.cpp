@@ -194,4 +194,17 @@ std::string VoxelRegistry::state_name(u32 state) const {
     return props.empty() ? t.name : std::format("{}[{}]", t.name, props);
 }
 
+f32 fluid_height(const VoxelRegistry& registry, u32 state, bool covered) {
+    const VoxelType& t = registry.type_of(static_cast<VoxelState>(state));
+    if ((t.flags & kVoxelFluid) == 0) {
+        return 0;
+    }
+    const u32 level = state - t.first_state;
+    if (covered || (t.flow.reach != 0 && level > t.flow.reach)) {
+        return 1;
+    }
+    return t.flow.reach == 0 || level == 0 ? 0.875f
+                                           : static_cast<f32>(1 + 13 * level / (t.flow.reach + 1)) / 16.0f;
+}
+
 } // namespace vf::world

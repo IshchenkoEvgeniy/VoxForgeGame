@@ -73,7 +73,7 @@
    pack.toml                 имя, версия, зависимости, порядок загрузки
    voxels/*.toml             типы вокселей и состояния
    items/*.toml  creatures/*.toml  recipes/*.toml ...
-   textures/  models/  sounds/  ui/
+   textures/  models/  sounds/  particles/  ui/
    shapes/*.vfshape.toml     формы блоков для редактора (глава 11)
    blocks/*.vfblocks.toml    семейства блоков; `family.bake` пишет из них voxels/ и models/
    worldgen/*.toml           рецепты рельефа и биомы (глава 06); позже графы шума
@@ -89,7 +89,7 @@
   копипасту. Наследовать можно из своего пака и из перечисленных в `depends` его `pack.toml`.
 - Вид и поведение типа вокселя (5a, ADR-053): `color`, `textures` (имя, список вариантов или таблица сторон
   `all/side/up/down/north/east/south/west`; файл — `textures/<имя>.png`), `texture_rotates`, `texture_axis`,
-  `tags`, `tag_sides`, `tall`, `rules`, `interact` (свойство из двух значений, которое переключает `world.use`: открытая дверь;
+  `flow` (жидкость, которая течёт: глава 06), `tags`, `tag_sides`, `tall`, `rules`, `interact` (свойство из двух значений, которое переключает `world.use`: открытая дверь;
   по `climbable` с `interact` можно лезть только во втором значении — люк над лестницей, ADR-070). Пример — `examples/content/nature`.
 - ✅ Готово (фаза 4): `pack.toml`, `voxels/*.toml` и `worldgen/*.toml`, все ошибки за один проход. Остальные виды
   контента, горячая перезагрузка и `content validate` — позже.

@@ -170,6 +170,9 @@
 | [`model.undo`](#modelundo) | command | engine | Undoes the last `steps` changes of the model (each editing command is one step). |
 | [`nav.path`](#navpath) | query | engine | The way over the blocks for a body: points in the middles of cells, how it gets there if not by walking (jump, drop, climb). found: path, nearest (the goal cannot be reached: to the closest place) or none. At most 256 points are listed, 'points' counts all. |
 | [`nav.status`](#navstatus) | query | engine | Entities with core:walk: how many are idle, searching, walking, arrived or without a way; searches that wait or run, and how many cells all searches looked at. entity: the state and the rest of its path. |
+| [`particles.burst`](#particlesburst) | control | engine | Throws particles once, as the event core:burst does: at pos, or from the entity 'at' (pos counts from it), towards dir. state: the block whose pieces fly (particles with 'block'). They move with the ticks. |
+| [`particles.list`](#particleslist) | query | engine | Particles of the content packs (<pack>/particles/*.toml): how many at once, how long they live, how they fly. |
+| [`particles.status`](#particlesstatus) | query | engine | How many particles are alive, how many entities throw them (core:particles), how many did not fit, and the last bursts, the newest last (512 are kept; works headless, too). since: only after this number; count counts all found. |
 | [`physics.raycast`](#physicsraycast) | query | engine | The first thing along a ray: a block by its real shape (over a slab, through an open door) or an entity with a core:body. From the eye of an entity along its core:look, or from pos along dir. Returns hit (none, block, entity), distance, the face it came through, point. |
 | [`physics.shape`](#physicsshape) | query | engine | What a voxel state is to a core:body (solid) and to a ray (outline): boxes [[min], [max]] in blocks. A fence is 1.5 high to a body. |
 | [`plan.get`](#planget) | query | engine | Everything about some cards: tasks, notes, arrows, place. |
@@ -219,6 +222,7 @@
 | [`world.create_chunks`](#worldcreate_chunks) | command | engine | Loads the chunks (32^3) that a box touches, filled with air; loaded chunks stay as they are. Voxels can be edited only in loaded chunks. At most 131072 chunks per call. |
 | [`world.fill_box`](#worldfill_box) | command | engine | Fills a box with one voxel state (or a value of another channel). Returns how many voxels changed. Fails without changes if a part of the box is not loaded. |
 | [`world.find_voxels`](#worldfind_voxels) | query | engine | Counts voxels of a type (any state) or of one exact state in a box or in the whole loaded world. Returns `count`, their `bounds` and the first `limit` positions. |
+| [`world.fluids`](#worldfluids) | query | engine | Fluids that flow (voxel types with 'flow'): their types; still: nothing moves; moving: cells that will be looked at; waiting: cells at the edge of the loaded chunks; since the start: changed voxels, looked_at cells, dropped ones (too many at once). A state is type[level=source\|1..reach\|falling]. |
 | [`world.generate`](#worldgenerate) | command | engine | Loads the chunks (32^3) that a box touches now, from the terrain of the world; loaded chunks stay as they are. At most 131072 chunks per call. |
 | [`world.get_voxels`](#worldget_voxels) | query | engine | Voxels of a box (up to 2^18) that differ from the channel default (air), ordered by y, z, x. `loaded` is false if a part of the box is not loaded. |
 | [`world.hash`](#worldhash) | query | engine | Deterministic hash of the world state (saved components of all entities, game resources and saved voxel channels, generated chunks included). `saved` covers what world.save keeps: without generated chunks, equal after world.load. Equal seeds and command journals must give equal hashes. |
@@ -2198,6 +2202,41 @@ Entities with core:walk: how many are idle, searching, walking, arrived or witho
 |---|---|---|---|
 | `entity` | integer ≥ 1 | — |  |
 
+## `particles.burst`
+
+Throws particles once, as the event core:burst does: at pos, or from the entity 'at' (pos counts from it), towards dir. state: the block whose pieces fly (particles with 'block'). They move with the ticks.
+
+Вид: control · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `amount` | number 0..10 | `1` |  |
+| `at` | integer ≥ 0 | — |  |
+| `dir` | array of number | — |  |
+| `particles` | string | **обязателен** |  |
+| `pos` | array of number | — |  |
+| `state` | string | — |  |
+
+## `particles.list`
+
+Particles of the content packs (<pack>/particles/*.toml): how many at once, how long they live, how they fly.
+
+Вид: query · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+Без параметров.
+
+## `particles.status`
+
+How many particles are alive, how many entities throw them (core:particles), how many did not fit, and the last bursts, the newest last (512 are kept; works headless, too). since: only after this number; count counts all found.
+
+Вид: query · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `limit` | integer 1..512 | `20` |  |
+| `particles` | string | — |  |
+| `since` | integer ≥ 0 | — |  |
+
 ## `physics.raycast`
 
 The first thing along a ray: a block by its real shape (over a slab, through an open door) or an entity with a core:body. From the eye of an entity along its core:look, or from pos along dir. Returns hit (none, block, entity), distance, the face it came through, point.
@@ -2760,6 +2799,14 @@ Counts voxels of a type (any state) or of one exact state in a box or in the who
 | `limit` | integer 0..65536 | `100` |  |
 | `state` | string | — | exact state; omitted properties take their defaults |
 | `type` | string | — | voxel type, e.g. "core:log" |
+
+## `world.fluids`
+
+Fluids that flow (voxel types with 'flow'): their types; still: nothing moves; moving: cells that will be looked at; waiting: cells at the edge of the loaded chunks; since the start: changed voxels, looked_at cells, dropped ones (too many at once). A state is type[level=source|1..reach|falling].
+
+Вид: query · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+Без параметров.
 
 ## `world.generate`
 

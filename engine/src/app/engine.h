@@ -9,6 +9,7 @@
 #include "app/game_ui.h"
 #include "app/input.h"
 #include "app/launcher.h"
+#include "app/particles.h"
 #include "app/plan_doc.h"
 #include "app/player_settings.h"
 #include "app/resources.h"
@@ -90,6 +91,7 @@ struct VfEngine {
     vf::editor::LauncherWindow* launcher_window = nullptr; // --launcher with a window
     vf::WalkRuntime walk;                                  // who goes where (docs/architecture/06)
     vf::SoundRuntime sounds;                               // docs/architecture/12-audio.md
+    vf::ParticleRuntime particles;                         // docs/architecture/05, "Частицы"
     vf::UiRuntime ui;                                      // screens of the game (docs/architecture/10)
     vf::PictureSettings picture;                           // of the player (view.settings)
     vf::ViewState view; // camera and overlays of the model viewport (window and screenshots)

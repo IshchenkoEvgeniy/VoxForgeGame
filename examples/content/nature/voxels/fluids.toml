@@ -1,0 +1,15 @@
+# Fluids flow by themselves (docs/architecture/06-world-systems.md, "Жидкости").
+[water]
+flow = { reach = 7, every = 5, renews = true }
+light_filter = 1
+hardness = 100
+ascii = "~"
+color = "#2f6fb5"
+
+[lava]
+flow = { reach = 3, every = 20 }
+opaque = true
+light = [15, 8, 2]
+hardness = 100
+ascii = "&"
+color = "#e8561a"

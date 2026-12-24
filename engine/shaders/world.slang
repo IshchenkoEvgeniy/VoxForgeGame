@@ -269,6 +269,211 @@ float4 fs_solid(VsOut i) : SV_Target {
     return shade<true>(i);
 }
 
+// The surface of water and other fluids (render/fluid_mesh.h).
+struct FluidOut {
+    float4 position : SV_Position;
+    float3 local;
+    nointerpolation uint face : FACE;
+    nointerpolation uint state : STATE;
+    nointerpolation uint item : ITEM;
+    nointerpolation float2 flow : FLOW; // downhill along x and z, 0: it stands
+    nointerpolation float3 normal : NORMAL;
+};
+
+float fluid_height(uint b, uint corner) {
+    const uint h = b >> (16 + corner * 4) & 15;
+    return h == 15 ? 1.0 : float(h) / 16.0;
+}
+
+[shader("vertex")]
+FluidOut vs_fluid(uint vid : SV_VulkanVertexID, uint iid : SV_VulkanInstanceID) {
+    WorldFrame* f = frame;
+    const Item item = f.items[iid];
+    const uint at = vid / 4 * 2;
+    const uint a = item.data[at], b = item.data[at + 1];
+    const float w = float(((a >> 15) & 31) + 1), h = float(((a >> 20) & 31) + 1);
+    const uint face = (a >> 25) & 7, axis = face >> 1;
+    const bool positive = (face & 1) == 0;
+    static const float2 kCcw[4] = { float2(0, 0), float2(1, 0), float2(1, 1), float2(0, 1) };
+    static const float2 kCw[4] = { float2(0, 0), float2(0, 1), float2(1, 1), float2(1, 0) };
+    const float2 uv = positive == kUVOutward[axis] ? kCcw[vid % 4] : kCw[vid % 4];
+    FluidOut o;
+    o.item = iid;
+    o.face = face;
+    o.state = b & 0xFFFF;
+    o.local = float3(a & 31, (a >> 5) & 31, (a >> 10) & 31) + kU[axis] * (uv.x * w) + kV[axis] * (uv.y * h) +
+              (positive && axis != 1 ? kNormal[face] : float3(0));
+    const float4 y = float4(fluid_height(b, 0), fluid_height(b, 1), fluid_height(b, 2), fluid_height(b, 3));
+    o.normal = kNormal[face];
+    o.flow = float2(y.x + y.z - y.y - y.w, y.x + y.y - y.z - y.w) * 0.5;
+    if (axis == 1) {
+        if (positive) {
+            o.local.y += y[uint(uv.x) + 2 * uint(uv.y)];
+            o.normal = normalize(float3(o.flow.x, 1.0, o.flow.y));
+        }
+    } else if ((axis == 0 ? uv.x : uv.y) > 0.5) {
+        const uint x = axis == 0 ? uint(positive) : uint(uv.x), z = axis == 0 ? uint(uv.y) : uint(positive);
+        o.local.y += y[x + 2 * z] - 1.0;
+    }
+    o.position = mul(f.view_proj, float4(o.local + float3(item.origin), 1.0));
+    return o;
+}
+
+// Smooth noise 0..1 of a plane; `p` in cells from `base`, so it stays exact far from the origin.
+float ripple(float2 p, int2 base, uint salt) {
+    const int2 c = int2(floor(p));
+    float2 t = p - float2(c);
+    t = t * t * (3.0 - 2.0 * t);
+    const int3 at = int3(c.x + base.x, 0, c.y + base.y);
+    const float a = float(hash(at, salt) & 255), b = float(hash(at + int3(1, 0, 0), salt) & 255),
+                d = float(hash(at + int3(0, 0, 1), salt) & 255), e = float(hash(at + int3(1, 0, 1), salt) & 255);
+    return lerp(lerp(a, b, t.x), lerp(d, e, t.x), t.y) / 255.0;
+}
+
+float waves(float2 p, int2 base, float2 drift, float time) {
+    return ripple(p + drift + float2(time * 0.35, time * 0.2), base, 21) * 0.6 +
+           ripple(p * 2.0 + drift * 2.0 - float2(time * 0.5, -time * 0.4), base * 2, 22) * 0.4;
+}
+
+[shader("fragment")]
+float4 fs_fluid(FluidOut i) : SV_Target {
+    WorldFrame* f = frame;
+    const Item item = f.items[i.item];
+    const float3 at = i.local + float3(item.origin), away = at - f.eye.xyz;
+    const int3 inside = int3(floor(i.local - kNormal[i.face] * 0.01));
+    if (inside.y + item.origin.y >= f.anchor.w || is_far(f, away, i.position)) {
+        discard;
+    }
+    const bool top = i.face == 2;
+    // Walls are seen from outside, or all of them from within.
+    if (!top && f.fluid.w == 0 && dot(kNormal[i.face], away) > 0) {
+        discard;
+    }
+    const StateLook look = f.states[i.state];
+    const bool clear = (look.light >> 24 & 1) != 0;
+    const float time = f.cracks.z * (clear ? 1.0 : 0.25);
+    // The plane of the face, and how the pattern moves in it: downhill, or down the walls.
+    const uint axis = i.face >> 1;
+    const float2 plane = axis == 1 ? at.xz : axis == 0 ? float2(at.z, at.y) : float2(at.x, at.y);
+    const int2 base = axis == 1 ? f.anchor.xz : axis == 0 ? int2(f.anchor.z, f.anchor.y) : f.anchor.xy;
+    const float steep = length(i.flow);
+    const float2 drift = axis != 1 ? float2(0.0, time * 2.0) : steep > 0.01 ? -i.flow / steep * time * 1.2 : float2(0.0);
+    const float2 p = (floor(plane * 16.0) + 0.5) / 16.0; // in the pixels of the blocks
+    const float distance = length(away);
+    const float calm = exp(-distance / 60.0); // far waves are smaller than a pixel
+    const float wave = waves(p, base, drift, time);
+    const float2 slope = float2(waves(p + float2(0.25, 0.0), base, drift, time),
+                                waves(p + float2(0.0, 0.25), base, drift, time)) - wave;
+    float3 n = i.normal;
+    n = normalize(top ? n - float3(slope.x, 0.0, slope.y) * 0.55 * calm : n);
+    const float3 d = normalize(away);
+    n = dot(n, d) > 0.0 ? -n : n;
+
+    float3 color = unpack(look.color).rgb;
+    const uint entry = look.face[i.face];
+    if ((entry & 0xFFFF) != kNoLayer) {
+        const float size = float(f.options.y);
+        const float2 grain = float2(length(ddx(plane)), length(ddy(plane))) * size;
+        const uint level = uint(clamp(log2(max(grain.x, grain.y)), 0.0, log2(size)));
+        color = texel(f, entry & 0xFFFF, level, frac(plane + drift)).rgb;
+    }
+    color *= lerp(1.0, 0.72 + 0.56 * wave, 0.35 + 0.65 * calm);
+    const float4 light = light_of(light_bits(item, top ? inside + int3(0, 1, 0) : inside + int3(kNormal[i.face])));
+    const float4 level = light * (0.25 + 0.75 * light);
+    const float3 ambient = lerp(float3(0.30, 0.28, 0.26), float3(0.46, 0.53, 0.64), n.y * 0.5 + 0.5);
+    const float sunny = smoothstep(0.86, 1.0, light.a);
+    const float3 sun = float3(1.0, 0.93, 0.8) * 0.85 * saturate(dot(n, f.sun.xyz)) * sunny;
+    float3 c = color * (max(ambient * level.a, float3(f.options.w != 0 ? 0.30 : 0.035)) + sun + level.rgb * 1.15);
+    const float3 glow = float3(look.light & 255, (look.light >> 8) & 255, (look.light >> 16) & 255) / 15.0;
+    if (any(glow > 0.0)) { // lava: bright cracks in a darker crust
+        c = max(c * 0.4, color * max(glow.r, max(glow.g, glow.b)) * lerp(0.35, 2.2, wave * wave));
+    }
+    float alpha = 1.0;
+    if (clear) {
+        const float fresnel = 0.04 + 0.96 * pow(1.0 - saturate(-dot(n, d)), 5.0);
+        const bool from_below = f.fluid.w > 0;
+        const float3 r = reflect(d, n);
+        const float3 mirror = open_sky(f, normalize(float3(r.x, abs(r.y), r.z))) * level.a;
+        const float shine = from_below ? 0.0 : fresnel;
+        c = lerp(c, mirror, shine);
+        alpha = from_below ? 0.45 : lerp(0.66, 0.96, fresnel);
+        const float edge = steep > 0.01 || axis != 1 ? smoothstep(0.66, 0.9, wave) * 0.22 : 0.0; // foam of streams
+        c += edge * (0.3 + sunny) * level.a;
+    }
+    c = lerp(c, sky(f, normalize(float3(d.x, max(d.y, 0.02), d.z))), haze(f, away));
+    return float4(c, max(alpha, haze(f, away)));
+}
+
+// Particles (render/particle_draw.h): squares towards the camera.
+struct Particle {
+    float3 pos;
+    float size;
+    uint color, state, piece, light_value;
+    uint* light;
+    int3 chunk;
+    uint glow;
+    uint2 pad;
+};
+struct ParticlePush {
+    WorldFrame* frame;
+    Particle* particles;
+};
+[[vk::push_constant]] ConstantBuffer<ParticlePush> particle_push;
+
+struct ParticleOut {
+    float4 position : SV_Position;
+    float3 at;
+    float2 uv;
+    nointerpolation uint id : ID;
+    nointerpolation float3 lit : LIT;
+};
+
+[shader("vertex")]
+ParticleOut vs_particle(uint vid : SV_VulkanVertexID, uint iid : SV_VulkanInstanceID) {
+    WorldFrame* f = particle_push.frame;
+    const Particle p = particle_push.particles[iid];
+    static const float2 kCorners[6] = { float2(0, 0), float2(0, 1), float2(1, 1), float2(0, 0), float2(1, 1), float2(1, 0) };
+    const float2 c = kCorners[vid];
+    const float3 ahead = f.forward.xyz;
+    const float3 right = normalize(cross(ahead, abs(ahead.y) > 0.99 ? float3(0, 0, 1) : float3(0, 1, 0)));
+    const float3 up = cross(right, ahead);
+    ParticleOut o;
+    o.at = p.pos + (right * (c.x - 0.5) + up * (0.5 - c.y)) * p.size;
+    o.position = mul(f.view_proj, float4(o.at, 1.0));
+    o.uv = c;
+    o.id = iid;
+    Item item;
+    item.light = p.light;
+    item.light_value = p.light_value;
+    const float4 light = light_of(light_bits(item, int3(floor(p.pos)) - p.chunk));
+    const float4 level = light * (0.25 + 0.75 * light);
+    o.lit = p.glow != 0 ? float3(1.3)
+                        : max(float3(0.42, 0.46, 0.52) * level.a, float3(0.035)) +
+                              float3(1.0, 0.93, 0.8) * 0.5 * smoothstep(0.86, 1.0, light.a) + level.rgb * 1.15;
+    return o;
+}
+
+[shader("fragment")]
+float4 fs_particle(ParticleOut i) : SV_Target {
+    WorldFrame* f = particle_push.frame;
+    const Particle p = particle_push.particles[i.id];
+    float4 color = unpack(p.color);
+    const uint entry = p.state != 0 ? f.states[p.state].face[0] : kNoLayer;
+    if ((entry & 0xFFFF) != kNoLayer) { // a quarter of the picture in both directions
+        const float2 uv = (float2(p.piece & 3, p.piece >> 2 & 3) + clamp(i.uv, 0.0, 0.999)) / 4.0;
+        const float4 t = texel(f, (entry & 0xFFFF) + (p.piece >> 4) % max((entry >> 16) & 255, 1u), 0, uv);
+        if (t.a < 0.5) {
+            discard;
+        }
+        color.rgb = t.rgb;
+    }
+    if (color.a < dither(i.position)) {
+        discard;
+    }
+    const float3 away = i.at - f.eye.xyz, d = normalize(away);
+    return float4(lerp(color.rgb * i.lit, sky(f, normalize(float3(d.x, max(d.y, 0.02), d.z))), haze(f, away)), 1.0);
+}
+
 // The land beyond the chunks (render/far_land.h): cells as columns, a top and the walls that are seen.
 struct FarTile {
     int3 origin; // relative to the anchor

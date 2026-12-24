@@ -5,6 +5,7 @@
 #include "app/world_state.h"
 #include "blocks/world_blocks.h"
 #include "core/types.h"
+#include "sim/fluids.h"
 #include "world/edits.h"
 #include "world/voxel_content.h"
 #include "world/voxel_world.h"
@@ -64,6 +65,9 @@ struct VoxelRuntime {
     blocks::WorldBlocks blocks; // models and neighbour rules of the types
     world::ChangeLog rule_log;  // what the rules have not looked at yet; empty between calls
     world::EditBuffer rule_edits;
+    sim::Fluids fluids;         // water that flows (docs/architecture/06, ADR-079)
+    world::ChangeLog fluid_log; // like rule_log
+    world::EditBuffer fluid_edits;
     u64 changed_total = 0;
     u64 not_loaded_total = 0;
     u64 next_warning_tick = 0;
@@ -97,6 +101,9 @@ bool load_voxel_content(VfEngine& e, std::span<const std::string> packs);
 // door goes with the other); subscribers see both as one change. Only at sync points and in commands (main
 // thread).
 world::EditStats apply_voxel_edits(VfEngine& e, std::span<const world::EditBuffer* const> buffers);
+
+// One tick of the fluids: before the phase WorldUpdate.
+void run_fluids(VfEngine& e);
 
 // [min, max) to an inclusive box; an error for coordinates out of range and too large boxes. An
 // empty box is valid.

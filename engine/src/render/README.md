@@ -33,6 +33,8 @@
   малая картинка светящихся вокселей (`fs_glow`, затем `blur.slang`), обе копируются в буферы и читаются по
   адресу. В сцене — `fs_studio`, тень на полу (`grid.slang/fs_floor`), сетка, стекло (`fs_glass`), ореол
   (`glow.slang`). Всё это только при `lit`; `solid` не платит ничего.
+- `fluid_mesh.h` (ADR-079): поверхность жидкостей чанка; рисуется последней, со смешиванием. `ParticleDraw` (`particle_draw.h`,
+  ADR-080): частицы одним вызовом, до воды.
 - `Scene::transparent` (offscreen): картинка без фона, альфа — покрытие.
 - `gif.h`: кодировщик GIF. Команды `view.render` и `model.icons` — `command/builtin_render.cpp`.
 

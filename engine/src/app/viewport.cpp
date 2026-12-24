@@ -583,6 +583,22 @@ render::Scene viewport_scene(VfEngine& e, bool evaluate) {
                 s.world.cracks = mark->cracks;
             }
         }
+        s.world.seconds =
+            (static_cast<f64>(e.tick) + static_cast<f64>(e.view.tick_part)) * static_cast<f64>(e.dt);
+        const render::Vec3 eye = s.camera.eye();
+        const IVec3 in{static_cast<i32>(std::floor(eye.x)), static_cast<i32>(std::floor(eye.y)),
+                       static_cast<i32>(std::floor(eye.z))};
+        const world::VoxelRegistry& types = e.voxels.registry;
+        u32 around = 0, above = 0;
+        if (e.voxels.world.get(in, world::kBlocks, &around) &&
+            (types.flags(static_cast<world::VoxelState>(around)) & world::kVoxelFluid) != 0) {
+            (void)e.voxels.world.get(in + IVec3{0, 1, 0}, world::kBlocks, &above);
+            const bool covered = &types.type_of(static_cast<world::VoxelState>(above)) ==
+                                 &types.type_of(static_cast<world::VoxelState>(around));
+            if (eye.y - std::floor(eye.y) < world::fluid_height(types, around, covered)) {
+                s.world.eye_in = around;
+            }
+        }
         s.world.plants = e.picture.plants;
         s.world.leaves = e.picture.leaves;
         if (const worldgen::Terrain* t = e.voxels.streamer.terrain(); t && e.picture.far > 0) {
@@ -607,6 +623,7 @@ render::Scene viewport_scene(VfEngine& e, bool evaluate) {
         s.rect_w = e.view.rect_w;
         s.rect_h = e.view.rect_h;
         show_entities(e, &s);
+        show_particles(e, &s.particles);
         return s;
     }
     model::Document* d = e.models.active();
