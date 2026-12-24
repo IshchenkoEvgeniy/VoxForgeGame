@@ -116,6 +116,13 @@ bool process_alive(u32 pid) {
     return alive;
 }
 
+u64 boot_time() {
+    FILETIME now{};
+    GetSystemTimeAsFileTime(&now);
+    const u64 ticks = (u64{now.dwHighDateTime} << 32) | now.dwLowDateTime; // 100 ns since 1601
+    return ticks / 10'000'000 - 11'644'473'600ull - GetTickCount64() / 1000;
+}
+
 std::string local_time_text() {
     SYSTEMTIME t{};
     GetLocalTime(&t);

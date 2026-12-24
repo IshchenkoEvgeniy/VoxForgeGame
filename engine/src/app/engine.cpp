@@ -7,6 +7,7 @@
 #include "core/profiler.h"
 #include "editor/editor.h"
 #include "editor/launcher_window.h"
+#include "platform/crash.h"
 #include "platform/net.h"
 #include "platform/platform.h"
 #include "platform/window.h"
@@ -128,8 +129,6 @@ void update_time_resource(VfEngine& e) {
     t->tick_rate = e.args.tick_rate;
 }
 
-namespace {
-
 // ---- pending commands submitted by game code ----
 
 void apply_pending_commands(VfEngine& e) {
@@ -150,6 +149,8 @@ void apply_pending_commands(VfEngine& e) {
         yyjson_doc_free(doc);
     }
 }
+
+namespace {
 
 // ---- RPC ----
 
@@ -388,6 +389,14 @@ int run_loop(VfEngine& e) {
                     VF_INFO("engine", "launcher closed");
                     break;
                 }
+            } else if (e.replay.playing) { // the input comes from the journal
+                for (u32 i = 0; i < events.key_count; ++i) {
+                    events.quit_requested |= events.keys[i].key == platform::Key::Escape;
+                }
+                if (events.quit_requested) {
+                    VF_INFO("engine", "window closed");
+                    break;
+                }
             } else if (!e.input.stack().empty()) {    // the game plays: the viewer keeps its hands off
                 bool escape = capture_key(e, events); // the player chooses a key: nobody else hears it
                 if (!escape) {
@@ -423,7 +432,7 @@ int run_loop(VfEngine& e) {
             rpc::process_requests(e, e.rpc, kMaxRpcRequestsPerFrame); // between ticks
             update_time_resource(e);
         }
-        if (e.input.paused()) {
+        if (e.input.paused() && !e.replay.playing) {
             apply_pending_commands(e); // no tick comes to do it: menus of the game would not answer
         }
 
@@ -485,6 +494,9 @@ int run_loop(VfEngine& e) {
                 if (e.renderer->lost()) {
                     VF_ERROR("render", "the graphics card was lost ({}): the window closes",
                              e.renderer->info().device_name);
+                    lose_graphics(e);
+                    const std::string report = platform::crash_report("the graphics card was lost");
+                    VF_ERROR("render", "report: {}", report);
                     e.quit = true;
                 }
             }
@@ -530,11 +542,22 @@ int run_loop(VfEngine& e) {
 
 } // namespace
 
+__declspec(noinline) void
+crash_now() { // --crash-at: a real access violation, not an exit that looks like one
+    VF_WARN("engine", "--crash-at: crashing");
+    volatile int* nowhere = nullptr;
+    *nowhere = 1;
+}
+
 void run_tick(VfEngine& e) {
     VF_PROFILE_SCOPE("tick");
     const u64 t0 = platform::now_ns(); // profiling only (profiler.tick_stats)
     ++e.tick;
     ++e.ticks_run;
+    platform::crash_run(e.ticks_run);
+    if (e.args.crash_at != 0 && e.ticks_run == e.args.crash_at) {
+        crash_now();
+    }
     log::set_tick(e.tick);
     update_time_resource(e);
     run_day(e);
@@ -543,6 +566,8 @@ void run_tick(VfEngine& e) {
     apply_pending_commands(e);
     e.tick_open = false;
     e.input.publish(); // the actions of this tick
+    replay_input(e);
+    e.journal.input(e.ticks_run, e.input.states());
     move_followers(e);
     e.voxels.streamer.tick(e.voxels.world, e.jobs); // chunks come and go only here
     begin_entity_tick(e);
@@ -556,6 +581,9 @@ void run_tick(VfEngine& e) {
     hear_events(e);
     run_particles(e);
     e.tick_times.push(static_cast<float>(static_cast<double>(platform::now_ns() - t0) / 1e6));
+
+    replay_commands(e); // those that came after this tick
+    autosave_world(e);
 
     // Tick boundary: the only place where the game module may be swapped. Never while a command
     // (e.g. sim.step) is running: it may hold references into the registries.
@@ -590,6 +618,20 @@ int engine_run() {
         return 0;
     }
 
+    ReplayRuntime replay;
+    if (!args.replay.empty()) {
+        if (!read_journal(args.replay, &replay, &error)) {
+            std::fprintf(stderr, "error: --replay: %s\n", error.c_str());
+            return 2;
+        }
+        args.seed = replay.header.seed;
+        args.tick_rate = replay.header.tick_rate;
+        args.game_path = args.game_path.empty() ? replay.header.game : args.game_path;
+        args.content = args.content.empty() ? replay.header.content : args.content;
+        args.world.clear(); // the journal has what they did
+        args.start.clear();
+    }
+
     log::Config log_config;
     log_config.dir = args.log_dir;
     log_config.console_to_stderr = args.rpc == LaunchArgs::RpcMode::Stdio; // stdout carries RPC
@@ -602,6 +644,7 @@ int engine_run() {
     auto engine = std::make_unique<VfEngine>();
     VfEngine& e = *engine;
     e.args = args;
+    e.replay = std::move(replay);
     e.dt = 1.0f / static_cast<float>(args.tick_rate);
     e.world_seed = args.seed;
     e.paused = args.paused;
@@ -616,15 +659,32 @@ int engine_run() {
             VF_ABI_MINOR, kBuild, args.tick_rate, args.headless ? "headless" : "windowed",
             args.paused ? ", paused" : "");
 
+    std::string about = std::format("engine: ABI {}.{}, {} build, compiled {}\narguments:", VF_ABI_MAJOR,
+                                    VF_ABI_MINOR, kBuild, __DATE__);
+    for (const std::string& a : platform::command_line_args()) {
+        about += " " + a;
+    }
+    platform::crash_about(about);
+    if (const std::string last = platform::crash_watch(args.log_dir); !last.empty()) {
+        VF_WARN("engine", "the last run crashed, report: {}", last);
+    }
+
     register_engine_resources(e);
     register_entity_types(e);
     e.command_buffer.reset(&e.world, 0, true);
     e.jobs.start(args.threads != 0 ? args.threads : jobs::Pool::default_thread_count());
     update_time_resource(e);
     register_builtin_commands(e);
-    if (!e.journal.open(args.log_dir)) {
+    // A replay must not overwrite what it plays.
+    if (!e.journal.open(args.log_dir, e.replay.on() ? "replay.jsonl" : "commands.jsonl")) {
         VF_WARN("engine", "cannot open {}/commands.jsonl: commands are not journaled", args.log_dir);
     }
+    JournalHeader header{args.seed, args.tick_rate, {}, {}};
+    header.game = args.game_path.empty() ? std::string() : platform::path_absolute(args.game_path);
+    for (const std::string& pack : args.content) {
+        header.content.push_back(platform::path_absolute(pack));
+    }
+    e.journal.begin(header);
 
     int exit_code = 0;
     if (!load_voxel_content(e, args.content) || !load_block_content(e, args.content)) {
@@ -644,6 +704,13 @@ int engine_run() {
                 VF_ERROR("render", "{}. The windowed engine needs Vulkan 1.3; use --headless without a GPU",
                          error);
                 exit_code = 2;
+            } else {
+                const render::GpuInfo& gpu = e.renderer->info();
+                platform::crash_about(
+                    std::format("{}\ngraphics card: {}, {}", about, gpu.device_name, gpu.driver));
+                if (args.launcher.empty()) {
+                    open_graphics(e);
+                }
             }
         }
     }
@@ -700,6 +767,12 @@ int engine_run() {
     if (exit_code == 0 && e.window && args.launcher.empty() && !args.no_sound) {
         open_sound(e);
     }
+    if (exit_code == 0 && e.replay.on()) {
+        for (const std::string& note : e.replay.notes) {
+            VF_WARN("replay", "{}", note);
+        }
+        replay_commands(e); // before the first tick
+    }
     if (exit_code == 0) {
         exit_code = run_loop(e);
     }
@@ -708,8 +781,11 @@ int engine_run() {
     close_sound(e);
     e.voxels.streamer.restart(e.jobs); // no chunk job outlives the engine
     poll_world_save(e, true);          // a background save is finished, never cut off
+    if (exit_code == 0) {
+        save_world_on_exit(e);
+    }
     e.game.unload(e);
-    e.journal.close();
+    e.journal.close(e.ticks_run);
     if (e.editor) {
         e.editor->shutdown(); // before the renderer: ImGui holds Vulkan objects
         delete e.editor;
@@ -721,6 +797,7 @@ int engine_run() {
         e.launcher_window = nullptr;
     }
     unload_game_ui(e);
+    close_graphics(e);
     delete e.renderer; // before the window: the swapchain and surface belong to it
     e.renderer = nullptr;
     if (e.window) {

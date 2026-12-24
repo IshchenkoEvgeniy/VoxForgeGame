@@ -221,9 +221,48 @@ void poll_world_save(VfEngine& e, bool wait) {
     }
 }
 
+void set_autosave(VfEngine& e, u32 seconds, bool on_exit) {
+    WorldSaveState& s = e.voxels.save;
+    s.autosave_seconds = seconds;
+    s.autosave_ticks = u64{seconds} * e.args.tick_rate;
+    s.autosave_due = e.ticks_run + s.autosave_ticks;
+    s.autosave_on_exit = on_exit;
+}
+
+void autosave_world(VfEngine& e) {
+    WorldSaveState& s = e.voxels.save;
+    if (s.autosave_ticks == 0 || e.ticks_run < s.autosave_due || s.dir.empty() || e.replay.on()) {
+        return;
+    }
+    poll_world_save(e, false);
+    if (s.job) {
+        return; // the last one is still being written: the next tick looks again
+    }
+    std::string error;
+    if (start_world_save(e, "", false, true, &error) != VF_OK) {
+        VF_ERROR("world", "autosave: {}", error);
+    }
+    s.autosave_due = e.ticks_run + s.autosave_ticks;
+}
+
+void save_world_on_exit(VfEngine& e) {
+    WorldSaveState& s = e.voxels.save;
+    if (!s.autosave_on_exit || s.dir.empty() || e.replay.on()) {
+        return;
+    }
+    std::string error;
+    if (start_world_save(e, "", false, false, &error) != VF_OK) {
+        VF_ERROR("world", "saving at the end: {}", error);
+    }
+}
+
 VfResult start_world_save(VfEngine& e, std::string_view dir, bool overwrite, bool background,
                           std::string* error) {
     WorldSaveState& s = e.voxels.save;
+    if (e.replay.on()) {
+        *error = "a replay writes no saves";
+        return VF_ERR_WRONG_PHASE;
+    }
     poll_world_save(e, !background);
     if (s.job) {
         *error = "a save is already running (world.save_status)";

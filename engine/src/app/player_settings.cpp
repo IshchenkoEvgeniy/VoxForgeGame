@@ -40,6 +40,7 @@ void load_file(VfEngine& e, const std::string& path) {
             VF_WARN("settings", "{}: '{}' is no resource of the game", path, name.str());
             continue;
         }
+        r->from_player = true;
         for (const auto& [field, value] : *fields) { // one by one: the rest outlives an old field
             toml::table one;
             value.visit([&, key = field.str()](const auto& x) { one.insert(key, x); });
@@ -72,7 +73,7 @@ void apply_picture_settings(VfEngine& e) {
 }
 
 bool keeps_player_files(const VfEngine& e) {
-    return e.window && !e.editor && !e.args.editor && e.game.loaded();
+    return e.window && !e.editor && !e.args.editor && e.game.loaded() && !e.replay.on();
 }
 
 bool save_player_resource(VfEngine& e, std::string_view name, std::string* path, std::string* error) {
@@ -118,6 +119,23 @@ void load_player_resources(VfEngine& e) {
         if (f.ends_with(".toml")) {
             load_file(e, dir + f);
         }
+    }
+    // A replay on another computer needs the same values.
+    for (const ResourceEntry* entry : e.resources.all()) {
+        const ResourceEntry& r = *entry;
+        if (!r.from_player) {
+            continue;
+        }
+        JsonWriter args;
+        args.begin_object();
+        args.key("name");
+        args.string(r.type.name);
+        args.key("value");
+        reflect::encode_json(r.type, r.data, args);
+        args.end_object();
+        e.journal.record({e.ticks_run, e.tick}, "player", "resource.set", args.str());
+        e.journal.record({e.ticks_run, e.tick}, "player", "resource.save",
+                         std::format("{{\"name\":\"{}\"}}", r.type.name));
     }
 }
 

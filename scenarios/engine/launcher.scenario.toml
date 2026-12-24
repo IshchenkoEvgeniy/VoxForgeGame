@@ -42,3 +42,6 @@ expect = { state = "stopped" }
 cmd = "launcher.log"
 args = { id = "other" }
 expect = { state = "idle" }
+
+[options]
+replay = false # there is no world

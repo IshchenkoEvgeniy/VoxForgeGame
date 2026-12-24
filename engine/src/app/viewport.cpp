@@ -606,11 +606,12 @@ render::Scene viewport_scene(VfEngine& e, bool evaluate) {
                 s.world.eye_in = around;
             }
         }
-        s.world.plants = e.picture.plants;
-        s.world.leaves = e.picture.leaves;
-        s.world.shadows = e.picture.shadows;
-        if (const worldgen::Terrain* t = e.voxels.streamer.terrain(); t && e.picture.far > 0) {
-            s.world.far_distance = e.picture.far;
+        const PictureSettings picture = e.graphics.record.safe ? safe_picture(e.picture) : e.picture;
+        s.world.plants = picture.plants;
+        s.world.leaves = picture.leaves;
+        s.world.shadows = picture.shadows;
+        if (const worldgen::Terrain* t = e.voxels.streamer.terrain(); t && picture.far > 0) {
+            s.world.far_distance = picture.far;
             s.world.far = {t, e.voxels.streamer.seed(),
                            [](const void* land, u64 seed, i32 x, i32 z, i32 step, i32 side,
                               world::FarCell* out, std::vector<world::FarTree>* trees) {

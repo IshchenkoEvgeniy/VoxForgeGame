@@ -245,6 +245,76 @@ VfResult log_read(VfEngine&, yyjson_val* p, JsonWriter& out, std::string* error)
     return VF_OK;
 }
 
+// ---- engine.crashes ----
+
+VfResult engine_crashes(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* error) {
+    if (!check_keys(p, {}, error))
+        return VF_ERR_INVALID_ARG;
+    const std::string dir = platform::path_absolute(e.args.log_dir) + "/crashes";
+    std::vector<std::string> names = platform::dir_list(dir);
+    std::sort(names.rbegin(), names.rend()); // they begin with the time
+    out.begin_object();
+    out.key("reports");
+    out.begin_array();
+    for (const std::string& name : names) {
+        if (!name.ends_with(".txt")) {
+            continue;
+        }
+        const std::string stem = dir + "/" + name.substr(0, name.size() - 4);
+        std::string text, ignored;
+        (void)platform::file_read_all(stem + ".txt", &text, usize{1} << 20, &ignored);
+        out.begin_object();
+        out.key("path");
+        out.string(stem + ".txt");
+        out.key("what");
+        out.string(std::string_view(text).substr(0, text.find('\n')));
+        for (const auto& [key, suffix] : {std::pair{"journal", ".commands.jsonl"}, {"dump", ".dmp"}}) {
+            out.key(key);
+            const std::string file = stem + suffix;
+            platform::file_exists(file) ? out.string(file) : out.null();
+        }
+        out.end_object();
+    }
+    out.end_array();
+    out.end_object();
+    return VF_OK;
+}
+
+// ---- replay.status ----
+
+VfResult replay_status(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* error) {
+    if (!check_keys(p, {}, error))
+        return VF_ERR_INVALID_ARG;
+    const ReplayRuntime& r = e.replay;
+    out.begin_object();
+    out.key("path");
+    r.on() ? out.string(r.path) : out.null();
+    out.key("playing");
+    out.boolean(r.playing);
+    out.key("ticks"); // run so far, and of the journal
+    out.u64(e.ticks_run);
+    out.key("end");
+    out.u64(r.end_run);
+    out.key("complete");
+    out.boolean(r.complete);
+    out.key("played");
+    out.u64(r.played);
+    out.key("skipped");
+    out.u64(r.skipped);
+    out.key("failed");
+    out.u64(r.failed);
+    out.key("first_failure");
+    r.failed ? out.string(r.first_failure) : out.null();
+    out.key("notes");
+    out.begin_array();
+    for (const std::string& n : r.notes) {
+        out.string(n);
+    }
+    out.end_array();
+    out.end_object();
+    return VF_OK;
+}
+
 // ---- sim.* ----
 
 VfResult sim_status(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* error) {
@@ -595,6 +665,18 @@ void register_builtin_commands(VfEngine& e) {
          "next_seq.",
          R"({"type":"object","properties":{"since_seq":{"type":"integer","minimum":0,"description":"only records with seq >= this"},"level":{"type":"string","enum":["trace","debug","info","warn","error"],"description":"minimum level"},"module":{"type":"string","description":"exact module name, e.g. \"game\""},"contains":{"type":"string","description":"substring of the record"},"limit":{"type":"integer","minimum":1,"maximum":4096,"default":100}},"additionalProperties":false})",
          log_read},
+        {"engine.crashes", CmdKind::Query, VF_CMD_FLAG_AI_EXPOSED,
+         "Reports about crashes and lost graphics cards of engines with this log folder, newest first (10 "
+         "are "
+         "kept): the text (what, tick, stack), the command journal for `vfctl replay`, a minidump.",
+         kNoParams, engine_crashes},
+        {"replay.status", CmdKind::Query, VF_CMD_FLAG_AI_EXPOSED,
+         "How far --replay is: ticks run and the end of the journal, commands played, skipped (editors, "
+         "files) "
+         "and failed; a failure means that the replay went another way than the run. sim.step moves it on; "
+         "at "
+         "the end the simulation pauses.",
+         kNoParams, replay_status},
         {"sim.status", CmdKind::Query, VF_CMD_FLAG_AI_EXPOSED,
          "Simulation state: tick, paused, speed, tick rate.", kNoParams, sim_status},
         {"sim.pause", CmdKind::Control, VF_CMD_FLAG_AI_EXPOSED,

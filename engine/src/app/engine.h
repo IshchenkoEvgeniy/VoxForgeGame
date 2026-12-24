@@ -13,7 +13,9 @@
 #include "app/particles.h"
 #include "app/plan_doc.h"
 #include "app/player_settings.h"
+#include "app/replay.h"
 #include "app/resources.h"
+#include "app/safe_graphics.h"
 #include "app/sounds.h"
 #include "app/stand.h"
 #include "app/systems.h"
@@ -80,8 +82,10 @@ struct VfEngine {
                           // the test stand (chapter 11)
     std::string command_source; // source and name of the executing native command (model history)
     std::string command_name;
-    vf::InputRuntime input; // actions and modes of the game (docs/architecture/10)
+    vf::u32 command_depth = 0; // native commands that are running: a command inside of one is "nested"
+    vf::InputRuntime input;    // actions and modes of the game (docs/architecture/10)
     vf::CommandJournal journal;
+    vf::ReplayRuntime replay; // --replay: a journal is played again
     vf::GameModule game;
     vf::rpc::Server rpc;
     vf::platform::Window* window = nullptr;
@@ -94,8 +98,9 @@ struct VfEngine {
     vf::SoundRuntime sounds;                               // docs/architecture/12-audio.md
     vf::ParticleRuntime particles;                         // docs/architecture/05, "Частицы"
     vf::UiRuntime ui;                                      // screens of the game (docs/architecture/10)
-    vf::PictureSettings picture;                           // of the player (view.settings)
-    vf::ViewState view; // camera and overlays of the model viewport (window and screenshots)
+    vf::SafeGraphics graphics;   // the picture is a simple one after the card failed
+    vf::PictureSettings picture; // of the player (view.settings)
+    vf::ViewState view;          // camera and overlays of the model viewport (window and screenshots)
 
     vf::u64 tick = 0;
     bool tick_open = false; // `tick` has begun, its systems have not run yet: commands of the game

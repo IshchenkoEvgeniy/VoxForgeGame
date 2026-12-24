@@ -5,6 +5,8 @@
 //! the engine; a game is attached with `--game-dir` (or `VF_GAME_DIR`). A game repository's own
 //! `cargo xtask` forwards here with `--game-dir <its root>`.
 
+mod layers;
+
 use std::collections::BTreeSet;
 use std::env;
 use std::fs;
@@ -30,6 +32,7 @@ commands:
   watch        build, start the engine and rebuild the game on every source change (hot reload)
   test         engine checks (cargo test, check-api, engine scenarios, docs/generated) and checks
                with the game (smoke/hot reload/determinism, RPC over TCP, game scenarios)
+  check-layers #include of engine/src against the layers of docs/architecture/01-overview.md
   check-api    compare vf_api.h layout (C compiler) with rust/vf-sys (sizes, offsets, constants)
   bench        benchmark stand (engine/bench): budgets and regressions vs bench/baseline.json;
                cargo xtask bench -- --update-baseline | --filter <s> | --ticks N | --threads N
@@ -129,6 +132,7 @@ fn main() -> ExitCode {
         "watch" => watch(&opts),
         "test" => test(&opts),
         "check-api" => check_api(),
+        "check-layers" => check_layers(),
         "bench" => bench(&opts),
         "fmt" => fmt(),
         "lint" => lint(),
@@ -316,6 +320,14 @@ fn build_cpp(c: Config, target: Option<&str>) -> R {
 /// `cargo build` of a workspace (except its xtask, which may be the running executable).
 fn build_workspace(c: Config, dir: &Path, what: &str) -> R {
     step(&format!("cargo build ({what})"));
+    // An agent's session keeps vf-mcp running: a running program cannot be replaced, but renamed.
+    let mcp = dir.join("target").join(c.cargo_dir()).join("vf-mcp.exe");
+    for exe in [mcp.clone(), mcp.with_file_name("deps").join("vf_mcp.exe")] {
+        if exe.is_file() && fs::OpenOptions::new().write(true).open(&exe).is_err() {
+            let secs = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+            let _ = fs::rename(&exe, exe.with_extension(format!("exe.old-session-{secs}")));
+        }
+    }
     let mut cmd = cargo_in(dir);
     cmd.args(["build", "--workspace", "--exclude", "xtask"]);
     if c == Config::Release {
@@ -657,6 +669,13 @@ fn bench(o: &Opts) -> R {
         "vf_bench",
     )
 }
+// ------------------------------------------------------------------------------------------ check-layers
+
+fn check_layers() -> R {
+    step("check-layers: #include of engine/src");
+    layers::check(&root().join("engine/src"))
+}
+
 // ------------------------------------------------------------------------------------------ check-api
 
 fn check_api() -> R {
@@ -755,6 +774,8 @@ fn test(o: &Opts) -> R {
         exec(cargo().args(["test", "--workspace", "--exclude", "xtask"]), "cargo test")?;
         native_tests()?;
         check_api()?;
+        check_layers()?;
+        crash_test(o)?;
         run_scenarios(o, &[root().join("scenarios")])?;
         step("generated docs (engine)");
         check_generated_docs(o)?;
@@ -802,6 +823,51 @@ fn test(o: &Opts) -> R {
     Ok(())
 }
 
+/// A crash leaves a report, and its journal plays up to the tick of the crash.
+fn crash_test(o: &Opts) -> R {
+    step("crash report");
+    let logs = root().join("target/vf-crash-test");
+    let _ = fs::remove_dir_all(&logs); // of the last test
+    let status = Command::new(host_exe(o.config))
+        .current_dir(root())
+        .args(["--headless", "--fast", "--rpc", "off", "--crash-at", "50", "--max-ticks", "100"])
+        .args(["--content", "engine/tests/content/core"])
+        .args(["--start", r#"world.create_chunks {"box": [[0, 0, 0], [32, 32, 32]]}"#])
+        .arg("--log-dir")
+        .arg(&logs)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map_err(|e| format!("cannot start the engine: {e}"))?;
+    let mut files = Vec::new();
+    visit_files(&logs.join("crashes"), &mut |f| files.push(f.to_path_buf()));
+    let of = |end: &str| files.iter().find(|f| f.to_string_lossy().ends_with(end));
+    let text = of(".txt").and_then(|f| fs::read_to_string(f).ok()).unwrap_or_default();
+    let mut replay = String::new();
+    if let Some(journal) = of(".commands.jsonl") {
+        let out = Command::new(vfctl_exe(o.config))
+            .current_dir(root())
+            .arg("replay")
+            .arg(journal)
+            .output()
+            .map_err(|e| format!("cannot run vfctl: {e}"))?;
+        replay = String::from_utf8_lossy(&out.stdout).into_owned();
+    }
+    let ok = report(&[
+        ("the engine died", !status.success()),
+        ("the report names the crash", text.starts_with("crash: access violation")),
+        ("it knows the tick", text.contains("ticks run: 50\n")),
+        ("the stack names the function", text.contains("crash_now")),
+        ("a minidump", of(".dmp").and_then(|f| f.metadata().ok()).is_some_and(|m| m.len() > 10_000)),
+        ("a copy of the log", of(".log.jsonl").is_some()),
+        (
+            "the journal plays up to the crash",
+            replay.contains("\"ticks\": 50") && replay.contains("\"failed\": 0"),
+        ),
+    ]);
+    if ok { Ok(()) } else { Err(format!("see {}", logs.display())) }
+}
+
 // ------------------------------------------------------------------------------------------ scenarios / RPC
 
 fn scenario(o: &Opts) -> R {
@@ -826,7 +892,7 @@ fn run_scenarios(o: &Opts, inputs: &[PathBuf]) -> R {
     step("scenarios");
     let mut cmd = Command::new(vfctl_exe(o.config));
     cmd.current_dir(o.game_dir.as_deref().unwrap_or(&root()))
-        .arg("scenario")
+        .args(["scenario", "--replay"]) // each journal again: the same world.hash
         .args(if o.perf { &["--perf"][..] } else { &[][..] })
         .args(inputs)
         .stdout(Stdio::null()); // summary on stderr

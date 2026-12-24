@@ -72,8 +72,9 @@ class InputRuntime {
     void load_toml(std::string_view text, std::string_view source, std::vector<std::string>* warnings);
 
     const std::vector<VfActionState>& states() const { return m_states; }
-    void publish();     // start of a tick
-    KeyCapture capture; // action empty: no
+    void publish();                                   // start of a tick
+    void set_state(usize i, u32 flags, f32 x, f32 y); // instead of what was published: a replay
+    KeyCapture capture;                               // action empty: no
 
   private:
     bool any(u32 flag) const;

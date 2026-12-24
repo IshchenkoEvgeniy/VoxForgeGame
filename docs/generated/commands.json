@@ -1264,6 +1264,21 @@
     },
     {
       "cost": "cheap",
+      "doc": "Reports about crashes and lost graphics cards of engines with this log folder, newest first (10 are kept): the text (what, tick, stack), the command journal for `vfctl replay`, a minidump.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "query",
+      "name": "engine.crashes",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
       "doc": "Stops the engine after the current request (clean shutdown, logs flushed).",
       "flags": [
         "ai_exposed"
@@ -6685,6 +6700,21 @@
     },
     {
       "cost": "cheap",
+      "doc": "How far --replay is: ticks run and the end of the journal, commands played, skipped (editors, files) and failed; a failure means that the replay went another way than the run. sim.step moves it on; at the end the simulation pauses.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "query",
+      "name": "replay.status",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
       "doc": "Reads a resource as JSON; with schema=true also returns its JSON Schema.",
       "flags": [
         "ai_exposed"
@@ -6746,7 +6776,7 @@
       "flags": [
         "ai_exposed"
       ],
-      "kind": "control",
+      "kind": "command",
       "name": "resource.save",
       "owner": "engine",
       "params": {
@@ -7554,7 +7584,7 @@
     },
     {
       "cost": "cheap",
-      "doc": "The picture as this computer can draw it: vsync, fullscreen, max_fps (0: no limit), scale (the world is drawn smaller and stretched, the interface stays sharp; the window only), plants (metres at which grass and flowers are gone, 0: never), leaves (metres from which leaves are drawn without holes, which is faster; 0: all of them), far (metres of simplified land beyond the loaded chunks, 0: none), ao (soft shadows in corners), shadows (of the sun while the clock runs: 0 none, 2 up to 72 m, 3 up to 200 m), ui_scale (of the game's screens). Only the view changes. Without params returns the current values.",
+      "doc": "The picture as this computer can draw it: vsync, fullscreen, max_fps (0: no limit), scale (the world is drawn smaller and stretched, the interface stays sharp; the window only), plants (metres at which grass and flowers are gone, 0: never), leaves (metres from which leaves are drawn without holes, which is faster; 0: all of them), far (metres of simplified land beyond the loaded chunks, 0: none), ao (soft shadows in corners), shadows (of the sun while the clock runs: 0 none, 2 up to 72 m, 3 up to 200 m), ui_scale (of the game's screens), safe (no shadows, no holes in leaves and no far land whatever the others say: turned on by itself after the graphics card failed). Only the view changes. Without params returns the current values.",
       "flags": [
         "ai_exposed"
       ],
@@ -7589,6 +7619,9 @@
             "maximum": 4096,
             "minimum": 0,
             "type": "number"
+          },
+          "safe": {
+            "type": "boolean"
           },
           "scale": {
             "maximum": 1,
@@ -7706,6 +7739,31 @@
           },
           "show": {
             "type": "boolean"
+          }
+        },
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Saves the world by itself, in the background: every `seconds` of the world (the time of a pause does not count; 0: off) and with on_exit when the engine closes. Goes to the folder the world was saved to or loaded from last; a world without one is not saved. Off at the start. Without params returns the current state.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "control",
+      "name": "world.autosave",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "on_exit": {
+            "type": "boolean"
+          },
+          "seconds": {
+            "description": "0: off, otherwise at least 5",
+            "maximum": 86400,
+            "minimum": 0,
+            "type": "integer"
           }
         },
         "type": "object"

@@ -21,6 +21,10 @@ const char* usage() {
            "  --content <dir>           content pack folder with pack.toml (repeatable)\n"
            "  --world <terrain>         start in a new world of this terrain; it grows around the camera\n"
            "  --start <command>         run a command at the start: --start \"mygame.start {}\"\n"
+           "  --replay <commands.jsonl> play the commands and the input of another run again; seed, tick "
+           "rate,\n"
+           "                            and unless given game and content are those of the journal\n"
+           "  --crash-at <N>            test of the crash report: crash in the Nth tick\n"
            "  --headless                run without a window\n"
            "  --editor [file]           model editor: opens a model, .vox, stand, block model or .bbmodel\n"
            "  --launcher <file>         launcher window: starts what a *.vflaunch.toml file lists\n"
@@ -98,6 +102,16 @@ bool parse_args(const std::vector<std::string>& argv, LaunchArgs* out, std::stri
                 return false;
             }
             out->start = *v;
+        } else if (a == "--crash-at") {
+            if (!number("--crash-at", &out->crash_at)) {
+                return false;
+            }
+        } else if (a == "--replay") {
+            const std::string* v = value("--replay");
+            if (!v) {
+                return false;
+            }
+            out->replay = *v;
         } else if (a == "--launcher") {
             const std::string* v = value("--launcher");
             if (!v) {
@@ -186,6 +200,10 @@ bool parse_args(const std::vector<std::string>& argv, LaunchArgs* out, std::stri
     }
     if (!out->launcher.empty() && (out->editor || !out->game_path.empty() || !out->world.empty())) {
         *error = "--launcher starts the others: it takes no --editor, --game or --world";
+        return false;
+    }
+    if (!out->replay.empty() && (out->editor || !out->launcher.empty())) {
+        *error = "--replay plays a world: it takes no --editor and no --launcher";
         return false;
     }
     if (out->fast && !out->headless) {

@@ -171,10 +171,10 @@ void CommandRegistry::write_schema(const CommandEntry& c, JsonWriter& out) const
 
 // ---------------------------------------------------------------------------------- journal
 
-bool CommandJournal::open(std::string_view dir) {
+bool CommandJournal::open(std::string_view dir, std::string_view file) {
     const std::filesystem::path path =
         std::filesystem::path(std::u8string_view(reinterpret_cast<const char8_t*>(dir.data()), dir.size())) /
-        "commands.jsonl";
+        file;
 #if defined(_WIN32)
     m_file = _wfopen(path.c_str(), L"wb");
 #else
@@ -183,27 +183,77 @@ bool CommandJournal::open(std::string_view dir) {
     return m_file != nullptr;
 }
 
-void CommandJournal::close() {
+void CommandJournal::put(std::string& line, bool flush) {
+    line += '\n';
+    std::fwrite(line.data(), 1, line.size(), m_file);
+    if (flush) {
+        std::fflush(m_file);
+    }
+}
+
+void CommandJournal::begin(const JournalHeader& h) {
+    if (!m_file) {
+        return;
+    }
+    std::string line = std::format("{{\"format\":\"vfjournal\",\"version\":1,\"seed\":{},\"tick_rate\":{},"
+                                   "\"game\":",
+                                   h.seed, h.tick_rate);
+    json_append_escaped(line, h.game);
+    line += ",\"content\":[";
+    for (usize i = 0; i < h.content.size(); ++i) {
+        line += i == 0 ? "" : ",";
+        json_append_escaped(line, h.content[i]);
+    }
+    line += "]}";
+    put(line, true);
+}
+
+void CommandJournal::input(u64 run, const std::vector<VfActionState>& states) {
+    if (!m_file) {
+        return;
+    }
+    m_line.clear();
+    for (const VfActionState& s : states) {
+        if (s.flags == 0 && s.x == 0 && s.y == 0) {
+            continue;
+        }
+        m_line += m_line.empty() ? "[" : ",[";
+        json_append_escaped(m_line, std::string_view(s.name.ptr, s.name.len));
+        std::format_to(std::back_inserter(m_line), ",{},{},{}]", s.flags, s.x, s.y);
+    }
+    if (m_line == m_input) {
+        return;
+    }
+    m_input = m_line;
+    std::string line = std::format("{{\"run\":{},\"input\":[{}]}}", run, m_line);
+    put(line, true); // a crash must not take it away: the replay needs the last ticks most
+}
+
+void CommandJournal::close(u64 run) {
     if (m_file) {
+        std::string line = std::format("{{\"run\":{},\"end\":true}}", run);
+        put(line, false);
         std::fclose(m_file);
         m_file = nullptr;
     }
 }
 
-void CommandJournal::record(u64 tick, std::string_view source, std::string_view name,
+void CommandJournal::record(const When& when, std::string_view source, std::string_view name,
                             std::string_view args_json) {
     if (!m_file) {
         return;
     }
-    std::string line = std::format("{{\"seq\":{},\"tick\":{},\"source\":", ++m_seq, tick);
+    std::string line = std::format("{{\"seq\":{},\"run\":{},\"tick\":{},", ++m_seq, when.run, when.tick);
+    line += when.nested ? "\"nested\":true," : "";
+    line += when.between ? "\"between\":true," : "";
+    line += "\"source\":";
     json_append_escaped(line, source);
     line += ",\"name\":";
     json_append_escaped(line, name);
     line += ",\"args\":";
     line += args_json.empty() ? std::string_view("{}") : args_json;
-    line += "}\n";
-    std::fwrite(line.data(), 1, line.size(), m_file);
-    std::fflush(m_file);
+    line += "}";
+    put(line, true);
 }
 
 // ---------------------------------------------------------------------------------- execution
@@ -238,13 +288,20 @@ VfResult execute_command(VfEngine& e, std::string_view source, std::string_view 
     const CmdKind kind = c->kind;
     const std::string cmd_name = c->name;
 
+    const auto when = [&] {
+        return CommandJournal::When{e.ticks_run, e.tick, e.command_depth != 0,
+                                    source == "game" && !e.tick_open};
+    };
+
     VfResult r = VF_OK;
     if (c->native) {
         e.command_source = std::string(source); // model history: who made the change
         e.command_name = cmd_name;
+        e.command_depth += kind == CmdKind::Command ? 1 : 0;
         r = c->native(e, params, out, error);
+        e.command_depth -= kind == CmdKind::Command ? 1 : 0;
         if (r == VF_OK && kind == CmdKind::Command) {
-            e.journal.record(e.tick, source, cmd_name, params_to_json(params));
+            e.journal.record(when(), source, cmd_name, params_to_json(params));
         }
     } else {
         // Game command: no hot reload until it returns (it holds dll function pointers).
@@ -286,7 +343,7 @@ VfResult execute_command(VfEngine& e, std::string_view source, std::string_view 
             } else if (kind == CmdKind::Command) {
                 JsonWriter canonical;
                 reflect::encode_json(args_type, args, canonical);
-                e.journal.record(e.tick, source, cmd_name, canonical.str());
+                e.journal.record(when(), source, cmd_name, canonical.str());
             }
         }
         mem::free(args, size, mem::Tag::Core);

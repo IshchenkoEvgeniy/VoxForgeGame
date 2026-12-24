@@ -14,6 +14,7 @@ struct LaunchArgs {
     std::string start;        // --start "<command> [json]": run once the world is there
     bool headless = false;    // --headless: no window, no GPU
     bool editor = false;      // --editor [file]: model editor mode (chapter 11)
+    std::string replay;       // --replay <commands.jsonl>: plays the journal of another run
     std::string editor_file;  // the model to open (.vfmodel.toml or .vox); empty = a new model
     std::string launcher;     // --launcher <file.vflaunch.toml>: buttons that start programs of the project
     bool no_sound = false;    // --no-sound
@@ -42,6 +43,7 @@ struct LaunchArgs {
 #endif
     u16 rpc_port = 0;
     std::string rpc_file = ".vf/rpc.json"; // --rpc-file: where port + token are written for clients
+    u64 crash_at = 0;                      // --crash-at N (test): crashes in the Nth tick of the process
     bool help = false;
 };
 

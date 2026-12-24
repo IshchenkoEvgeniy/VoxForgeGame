@@ -36,9 +36,18 @@ Start an engine in the background (window unless --headless; RPC on a free port)
   launch [--game <game>] [--headless] [--paused] [--config dev|debug|release] [-- vfhost args]
 
 Run scenario tests in fresh headless engines (JSON report, exit 1 on failure):
-  scenario [--threads N] [--perf] <file.scenario.toml | dir>...   (--threads overrides vfhost threads;
+  scenario [--threads N] [--perf] [--replay] <file.scenario.toml | dir>...
+                                                       (--threads overrides vfhost threads;
+                                                       --replay plays the journal of each one again and
+                                                       compares world.hash;
                                                        --perf fails on [perf] tick-time limits;
                                                        the summary line ends with world.hash)
+
+Play the command journal of another run again in a fresh headless engine (docs/architecture/03):
+  replay <commands.jsonl> [--until N] [--game <game>] [-- vfhost args]
+                                 prints replay.status and world.hash; game and content packs come from the
+                                 journal. To look around at tick N: vfctl launch --headless --paused
+                                 -- --replay <journal>, then vfctl step N
 
 Generate the command reference (commands.{md,json}):
   dump-api [--game <game>] [--out dir]      (default out: <project>/docs/generated)
@@ -151,6 +160,7 @@ fn run(mut args: Vec<String>) -> Result<ExitCode, String> {
         "log" => log(connect()?, rest),
         "launch" => launch(rest, &rpc_path()?),
         "scenario" => scenarios(rest),
+        "replay" => replay(rest),
         "dump-api" => dump_api(rest),
         other => Err(format!("unknown command '{other}'\n{USAGE}")),
     }
@@ -297,14 +307,73 @@ fn stop_std_handle_inheritance() {
 #[cfg(not(windows))]
 fn stop_std_handle_inheritance() {}
 
+fn replay(args: &[String]) -> Result<ExitCode, String> {
+    let project = current_project();
+    let journal = args.first().filter(|a| !a.starts_with("--")).ok_or("replay needs a commands.jsonl")?;
+    let mut opts = LaunchOptions::new(&engine()?, None, &project);
+    let mut until = None;
+    let mut i = 1;
+    while i < args.len() {
+        let value = args.get(i + 1).ok_or(format!("{} requires a value", args[i]));
+        match args[i].as_str() {
+            "--until" => until = Some(value?.parse().map_err(|_| "--until: not a tick count".to_owned())?),
+            "--game" => opts.game = resolve_game(&project, value?),
+            "--" => {
+                opts.extra_args.extend(args[i + 1..].iter().cloned());
+                break;
+            }
+            other => return Err(format!("replay: unknown option '{other}'")),
+        }
+        i += 2;
+    }
+    opts.log_dir = project.join("target").join("vf-replay-logs");
+    opts.extra_args.extend(["--no-hot-reload".into(), "--replay".into(), journal.clone()]);
+    let (client, status) = scenario::play(&opts, until)?;
+    client.close();
+    println!("{}", pretty(&status));
+    Ok(if status["failed"] == json!(0) { ExitCode::SUCCESS } else { ExitCode::from(1) })
+}
+
+/// Plays the journals of the scenarios that passed, a few at a time (a replay writes only its logs).
+fn check_replays(reports: &[scenario::Report]) -> bool {
+    let jobs: Vec<_> = reports
+        .iter()
+        .filter(|r| r.pass && r.skipped.is_none())
+        .filter_map(|r| Some((r.name.as_str(), r.replay.as_ref()?, r.world_hash.as_deref()?)))
+        .collect();
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let failed = std::sync::atomic::AtomicUsize::new(0);
+    std::thread::scope(|s| {
+        for _ in 0..4 {
+            s.spawn(|| {
+                while let Some((name, opts, hash)) =
+                    jobs.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
+                {
+                    if let Err(e) = scenario::check_replay(opts, hash) {
+                        failed.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        eprintln!("FAIL {name}: {e}");
+                    }
+                }
+            });
+        }
+    });
+    let failed = failed.into_inner();
+    eprintln!("replayed {} scenarios, {} with another world.hash or failed commands", jobs.len(), failed);
+    failed == 0
+}
+
 fn scenarios(args: &[String]) -> Result<ExitCode, String> {
     let engine = engine()?;
     let mut run = scenario::RunOptions::default();
+    let mut replays = false;
     let mut paths = Vec::new();
     let mut i = 0;
     while i < args.len() {
         if args[i] == "--perf" {
             run.perf = true;
+            i += 1;
+        } else if args[i] == "--replay" {
+            replays = true;
             i += 1;
         } else if args[i] == "--threads" {
             let v = args.get(i + 1).ok_or("--threads requires a value")?;
@@ -326,7 +395,7 @@ fn scenarios(args: &[String]) -> Result<ExitCode, String> {
     }
     files.sort();
     let mut all_pass = true;
-    let mut reports = Vec::new();
+    let mut done = Vec::new();
     for f in &files {
         let r = scenario::run_file_with(&engine, f, &run);
         eprintln!(
@@ -350,8 +419,10 @@ fn scenarios(args: &[String]) -> Result<ExitCode, String> {
             eprintln!("     {failure}");
         }
         all_pass &= r.pass;
-        reports.push(r.to_json());
+        done.push(r);
     }
+    all_pass &= !replays || check_replays(&done);
+    let reports: Vec<Value> = done.iter().map(scenario::Report::to_json).collect();
     println!("{}", pretty(&json!({ "pass": all_pass, "scenarios": reports })));
     Ok(if all_pass { ExitCode::SUCCESS } else { ExitCode::from(1) })
 }

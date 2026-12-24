@@ -19,6 +19,7 @@ void sleep_ns(u64 ns);
 std::vector<std::string> command_line_args(); // argv[0] excluded
 u32 process_id();
 bool process_alive(u32 pid);   // a process with this id is running (ids can be reused: a hint, not a proof)
+u64 boot_time();               // when the computer started: seconds since 1970, give or take a few
 std::string local_time_text(); // "2026-12-05 14:03", local time: for people (file lists), never for logic
 void install_interrupt_handler(); // Ctrl+C / console close -> interrupt_requested()
 bool interrupt_requested();

@@ -1,0 +1,34 @@
+# What a developer runs before a commit, on a clean computer without a graphics card and without a game.
+name: ci
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  engine:
+    runs-on: windows-2025-vs2026 # the CMake preset needs Visual Studio 2026
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tests # builds everything first
+        run: cargo xtask test --no-game
+      - name: Lint
+        run: cargo xtask lint
+      - name: Logs of what failed
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: logs
+          path: |
+            target/vf-scenario-logs
+            target/vf-crash-test
+          if-no-files-found: ignore

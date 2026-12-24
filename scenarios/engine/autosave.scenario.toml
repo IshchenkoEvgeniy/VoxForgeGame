@@ -1,0 +1,67 @@
+description = "world.autosave: only once the world has a folder, in the background, by the time of the world"
+
+[setup]
+game = "none"
+args = ["--content", "engine/tests/content/core"]
+commands = [
+    { cmd = "world.create_chunks", args = { box = [[0, 0, 0], [32, 32, 32]] } },
+    { cmd = "world.fill_box", args = { box = [[0, 0, 0], [32, 2, 32]], state = "core:granite" } },
+]
+
+[[step]]
+cmd = "world.save_status"
+expect = { autosave = { seconds = 0, on_exit = false } }
+
+[[step]]
+cmd = "world.autosave"
+args = { seconds = 2 }
+expect_error = "5..86400"
+
+[[step]]
+cmd = "world.autosave"
+args = { seconds = 5, on_exit = true }
+expect = { seconds = 5, on_exit = true }
+
+# A world that was never saved has no place to go to.
+[[step]]
+run_ticks = 200
+
+[[step]]
+cmd = "world.save_status"
+expect = { unsaved_chunks = 1, running = false }
+
+[[step]]
+cmd = "world.save"
+args = { path = "target/scenario-files/autosave", overwrite = true }
+
+[[step]]
+cmd = "world.autosave"
+args = { seconds = 5 }
+expect = { next_in = 5, on_exit = true }
+
+[[step]]
+cmd = "world.fill_box"
+args = { box = [[0, 2, 0], [4, 3, 4]], state = "core:basalt" }
+
+[[step]]
+run_ticks = 149
+
+[[step]]
+cmd = "world.save_status"
+expect = { unsaved_chunks = 1 }
+
+[[step]]
+run_ticks = 1
+
+[[step]]
+run_until = { query = "world.save_status", expect = { running = false, unsaved_chunks = 0, last = { ok = true, chunks = 1 } }, max_ticks = 100 }
+
+# Another world does not go into the folder of the old one.
+[[step]]
+cmd = "world.load"
+args = { path = "target/scenario-files/autosave" }
+
+[[assert]]
+query = "world.find_voxels"
+args = { type = "core:basalt", limit = 0 }
+expect = { count = 16 }

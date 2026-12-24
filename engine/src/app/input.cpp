@@ -207,6 +207,12 @@ void InputRuntime::publish() {
     }
 }
 
+void InputRuntime::set_state(usize i, u32 flags, f32 x, f32 y) {
+    m_actions[i].flags = m_states[i].flags = flags;
+    m_states[i].x = x;
+    m_states[i].y = y;
+}
+
 std::string InputRuntime::to_toml() const {
     std::string out = "# Keys of the player: only the actions that differ from the defaults.\n"
                       "# [] leaves an action without a key.\nformat = \"vfkeys\"\nversion = 1\n\n[keys]\n";
@@ -407,6 +413,9 @@ void load_player_keys(VfEngine& e) {
 }
 
 bool save_player_keys(VfEngine& e, std::string* path, std::string* error) {
+    if (e.replay.on()) {
+        return true;
+    }
     *path = keys_file(e);
     return platform::file_write_atomic(*path, e.input.to_toml(), error);
 }

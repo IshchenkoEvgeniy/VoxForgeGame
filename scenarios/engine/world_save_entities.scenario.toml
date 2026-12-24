@@ -125,3 +125,6 @@ expect = { running = true, entities = 45 }
 
 [[step]]
 run_until = { query = "world.save_status", expect = { running = false, last = { ok = true } }, max_ticks = 5000, every = 10 }
+
+[options]
+replay = false # the save it loads is written anew later

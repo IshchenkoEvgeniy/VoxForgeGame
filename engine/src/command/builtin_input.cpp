@@ -234,7 +234,9 @@ VfResult input_capture(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string*
         c.command_args = text ? text : "";
         std::free(text);
     }
-    e.input.capture = std::move(c);
+    if (!e.replay.on()) { // the journal has the answer: what `then` did
+        e.input.capture = std::move(c);
+    }
     out.begin_object();
     out.key("waiting");
     out.string(a->name);
@@ -486,7 +488,7 @@ void register_input_commands(VfEngine& e) {
         {"mode.switch", CmdKind::Command, VF_CMD_FLAG_AI_EXPOSED,
          "Replaces the whole stack by one mode; an empty name: no mode, the window is a viewer.", kMode,
          mode_switch},
-        {"resource.save", CmdKind::Control, VF_CMD_FLAG_AI_EXPOSED,
+        {"resource.save", CmdKind::Command, VF_CMD_FLAG_AI_EXPOSED,
          "Keeps a resource of the game for this player on this computer, for settings: a game in a window "
          "reads it at the next start, over the values of the content. Headless nothing is written.",
          R"({"type":"object","properties":{"name":{"type":"string","description":"mygame:settings"}},"required":["name"],"additionalProperties":false})",

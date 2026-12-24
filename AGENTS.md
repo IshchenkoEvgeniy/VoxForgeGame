@@ -50,12 +50,14 @@ cargo xtask test                       # всё: сборка, cargo test, на�
                                        # сценарии игры
 cargo xtask scenario [файл|папка ...]  # сценарии движка и игры (*.scenario.toml)
 cargo xtask dump-api                   # docs/generated/commands.{md,json}: команды движка
+cargo xtask check-layers               # #include движка против слоёв (docs/architecture/01-overview.md)
 cargo xtask check-api                  # vf_api.h (C) против rust/vf-sys
 cargo xtask bench [-- --update-baseline]  # стенд engine/bench: бюджеты и регрессии против bench/baseline.json
 cargo xtask scenario --perf [...]      # сценарии с проверкой порогов [perf]
 cargo xtask fmt && cargo xtask lint
 target/debug/vfctl.exe help            # CLI к движку: status, call, list, describe, step, log, launch
 build/vs/bin/RelWithDebInfo/vfhost.exe --help   # --headless, --paused, --rpc, --seed, --threads, --max-ticks ...
+target/debug/vfctl.exe replay <commands.jsonl> [--until N]  # проиграть журнал команд ещё раз: тот же world.hash
 target/debug/vfctl.exe scenario --threads 1 <файл>  # сценарий с заданным числом потоков; в итоге world.hash
 ```
 Игра для xtask: `--game-dir <путь>`, `VF_GAME_DIR` или соседний `../VoxColony`; `--no-game` —
@@ -130,7 +132,9 @@ boolean, hollow, thicken, smooth, noise, twist, bend, taper, recolor: правк
 Настройки игрока (ADR-067): `view.settings` (vsync, fullscreen, max_fps, scale, plants, leaves — с какого расстояния листва без дырок (0 — вся, быстрее), ADR-074, far — упрощённая даль за чанками, ADR-068, ao, shadows — тени солнца, пока идут часы: 0, 2 или 3 карты, ADR-083, ui_scale), `resource.save` (ресурс в файл игрока, только в окне),
 `input.capture` (следующая клавиша — действию), `input.bind {take, like}`; другая видеокарта — `vfhost --gpu <часть имени>`.
 Профилирование: `profiler.tick_stats` (время тика), `profiler.frame_stats` (кадры вьюпорта).
-Появятся позже (см. `docs/roadmap.md`): автосейв, реплеи.
+Надёжность (ADR-084…087): `world.autosave {seconds, on_exit}` (игра включает сама); реплей — `vfhost --replay <журнал>`, `replay.status`, `vfctl scenario --replay`;
+отчёты о падениях — `engine.crashes` и `<log_dir>/crashes/` (`--crash-at N` — проверка); после потери видеокарты окно рисует просто: `view.settings {safe}`.
+Команда, меняющая мир, обязана быть `CmdKind::Command`, иначе её нет в журнале и реплей разойдётся.
 Если команды ещё нет, так и скажите: полный список существующих — `cmd.list`.
 
 ## Как проверять свою работу в движке
@@ -145,7 +149,7 @@ boolean, hollow, thicken, smooth, noise, twist, bend, taper, recolor: правк
 - Логи: `logs/latest.jsonl` или `log.read`; журнал команд `logs/commands.jsonl`.
 - Уже есть: `ecs.query`, `entity.inspect`, `world.hash`, для моделей `model.ascii_slice` → `view.screenshot`
   (картинку можно открыть и посмотреть), `profiler.frame_stats`. для мира `world.get_voxels`, `view.ascii_slice`. Целевые инструменты следующих фаз: `debug.draw_*`,
-  `replay.play` + `state.snapshot`.
+  `state.snapshot`. Повторить чужой запуск — `vfctl replay`.
 
 ## Определение готовности
 Сборка без предупреждений · `cargo xtask test` зелёный · сценарий для новой механики ·

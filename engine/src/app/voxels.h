@@ -48,6 +48,11 @@ struct WorldSaveState {
     world::SaveResult last;
     StateCounts last_counts;
     f64 last_ms = 0;
+    // world.autosave: into `dir`, once the world has one.
+    u64 autosave_ticks = 0; // between two saves; 0: no
+    u64 autosave_due = 0;   // VfEngine::ticks_run
+    u32 autosave_seconds = 0;
+    bool autosave_on_exit = false;
 };
 
 // The voxel world of an engine and what connects it to the tick (docs/architecture/04, ADR-041).
@@ -123,6 +128,9 @@ VfResult start_world_save(VfEngine& e, std::string_view dir, bool overwrite, boo
                           std::string* error);
 // Takes over the result of a finished background save. `wait`: blocks until it is finished.
 void poll_world_save(VfEngine& e, bool wait);
+void set_autosave(VfEngine& e, u32 seconds, bool on_exit);
+void autosave_world(VfEngine& e); // end of a tick
+void save_world_on_exit(VfEngine& e);
 struct LoadReport {
     world::SaveManifest manifest;
     bool has_state = false; // false: a save of format 1, voxels only

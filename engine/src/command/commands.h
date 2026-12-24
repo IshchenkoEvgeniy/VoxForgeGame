@@ -71,17 +71,35 @@ class CommandRegistry {
     std::vector<CommandEntry> m_entries;
 };
 
-// Append-only journal of executed commands (<log_dir>/commands.jsonl): with the world seed it is
-// the basis for replays (docs/architecture/03-ecs-and-simulation.md).
+struct JournalHeader {
+    u64 seed = 0;
+    u32 tick_rate = 0;
+    std::string game;
+    std::vector<std::string> content;
+};
+
+// Append-only journal of executed commands and input (<log_dir>/commands.jsonl). --replay plays it
+// (docs/architecture/03-ecs-and-simulation.md, "Реплей").
 class CommandJournal {
   public:
-    bool open(std::string_view dir);
-    void close();
-    void record(u64 tick, std::string_view source, std::string_view name, std::string_view args_json);
+    struct When {
+        u64 run = 0;          // ticks of this process: unlike `tick` it never goes back (world.load)
+        u64 tick = 0;         // of the world
+        bool nested = false;  // done by the command that is recorded after it
+        bool between = false; // submitted by the game, applied while a menu stops the ticks
+    };
+    bool open(std::string_view dir, std::string_view file = "commands.jsonl");
+    void begin(const JournalHeader& header); // first line: what a replay starts with
+    void close(u64 run);
+    void record(const When& when, std::string_view source, std::string_view name, std::string_view args_json);
+    // What the actions of the game were in this tick; written only when something changed.
+    void input(u64 run, const std::vector<VfActionState>& states);
 
   private:
+    void put(std::string& line, bool flush);
     FILE* m_file = nullptr;
     u64 m_seq = 0;
+    std::string m_input, m_line; // the last states as written; a buffer
 };
 
 // Params as compact JSON ("{}" for none): the command journal and model history keep them.

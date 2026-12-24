@@ -30,6 +30,7 @@
 //!
 //! [options]
 //! allow_errors = false            # fail if the engine logged an error
+//! replay = false                  # not played again by `vfctl scenario --replay` (a save that changes on disk)
 //! requires = ["gpu"]              # skip (not fail) when the engine has no Vulkan GPU (view.screenshot)
 //! ```
 //!
@@ -59,6 +60,8 @@ pub struct Report {
     pub world_hash: Option<String>,
     /// Why the scenario did not run (`[options] requires` not met); it then counts as passed.
     pub skipped: Option<String>,
+    /// How to play the journal of the run again (`replay`); None: the scenario says `replay = false`.
+    pub replay: Option<LaunchOptions>,
     /// profiler.tick_stats over the steps, when the scenario has `[perf]`.
     pub perf: Option<Value>,
 }
@@ -112,6 +115,7 @@ pub fn run_file_with(engine_root: &Path, path: &Path, run: &RunOptions) -> Repor
         log_dir: log_dir.display().to_string(),
         world_hash: None,
         perf: None,
+        replay: None,
         skipped: None,
     };
     let start = Instant::now();
@@ -158,6 +162,9 @@ fn run_inner(
         opts.extra_args.push(n.to_string());
     }
 
+    if doc["options"]["replay"].as_bool().unwrap_or(true) {
+        report.replay = Some(replay_options(&opts, &log_dir.join("commands.jsonl"), &log_dir.join("replay")));
+    }
     let mut client = Client::launch(&opts).map_err(|e| format!("launch: {e}"))?;
     if let Some(name) = setup["client"].as_str() {
         client.identify(name).map_err(|e| format!("setup.client: {e}"))?;
@@ -228,6 +235,49 @@ fn run_inner(
         }
     }
     client.close();
+    Ok(())
+}
+
+/// The options of a run, to play its journal in a fresh engine.
+fn replay_options(run: &LaunchOptions, journal: &Path, log_dir: &Path) -> LaunchOptions {
+    let mut opts = run.clone();
+    opts.seed = None; // the journal knows it
+    opts.log_dir = log_dir.to_path_buf();
+    opts.extra_args.extend(["--replay".into(), journal.display().to_string()]);
+    opts
+}
+
+/// Plays a journal to its end, or to tick `until` of the run. Returns `replay.status` with the
+/// `world.hash` added as `hash`; the engine is still there for questions.
+pub fn play(opts: &LaunchOptions, until: Option<u64>) -> Result<(Client, Value), String> {
+    let mut client = Client::launch(opts).map_err(|e| format!("launch: {e}"))?;
+    loop {
+        let mut status = client.call("replay.status", json!({})).map_err(|e| e.to_string())?;
+        let ran = status["ticks"].as_u64().unwrap_or(0);
+        let left = until.map_or(1000, |u| u.saturating_sub(ran)).min(1000);
+        if status["playing"] != json!(true) || left == 0 {
+            let hash = client.call("world.hash", json!({})).map_err(|e| e.to_string())?;
+            status["hash"] = hash["hash"].clone();
+            return Ok((client, status));
+        }
+        let left = left.min(status["end"].as_u64().unwrap_or(0).saturating_sub(ran)).max(1);
+        client.call("sim.step", json!({ "ticks": left })).map_err(|e| e.to_string())?;
+    }
+}
+
+/// Plays the journal of a finished scenario: the world must end with the same hash.
+pub fn check_replay(opts: &LaunchOptions, want: &str) -> Result<(), String> {
+    let (client, status) = play(opts, None)?;
+    client.close();
+    if status["failed"] != json!(0) {
+        return Err(format!("replay: {} command(s) failed: {}", status["failed"], status["first_failure"]));
+    }
+    if status["hash"].as_str() != Some(want) {
+        return Err(format!(
+            "replay: world.hash {} instead of {want}; notes {}",
+            status["hash"], status["notes"]
+        ));
+    }
     Ok(())
 }
 

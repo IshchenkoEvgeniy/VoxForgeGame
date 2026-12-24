@@ -79,7 +79,7 @@
 | ECS | ✅ `ecs.components`, `ecs.query(with, without, fields, limit, offset)`, `entity.inspect(id)`, `entity.spawn(components, count)`, `entity.set(id, components)`, `entity.remove(id, components)`, `entity.destroy(ids)`; позже `entity.spawn(prefab, pos)` |
 | Навигация | `nav.path(from, to, profile)` (с визуализацией), `nav.can_reach`, `nav.regions_at` |
 | Диагностика | `log.read(since, level, filter)`, `profiler.frame_stats`, `profiler.capture(frames)`, `mem.stats`, `jobs.stats` |
-| Тесты | `scenario.run(path)`, `replay.record/stop/play`, `state.snapshot/restore` |
+| Тесты | `scenario.run(path)`, ✅ `replay.status`, `vfctl replay`; `state.snapshot/restore` |
 | Контент | `content.reload`, `content.validate`, `registry.list(kind)` |
 | Справка | `cmd.list`, `cmd.describe`, `docs.get(topic)` |
 
@@ -158,7 +158,7 @@ max_tick_ms_p99 = 4.0
   упало, хэш мира, перцентили времени тика. При падении автоматически сохраняются
   реплей, ASCII-срез и скриншот (если есть GPU).
 - **Реплеи:** seed + журнал команд. Баг, пойманный где угодно, воспроизводится
-  `replay.play` до тика N, затем `state.snapshot`, и агент исследует его запросами.
+  `vfctl launch -- --replay <журнал>`, `vfctl step N`, затем `state.snapshot`, и агент исследует его запросами.
 - **Тест детерминизма:** каждый сценарий в CI прогоняется в 1 и N потоках со сравнением
   `world.hash`.
 - **Golden-скриншоты** для рендера: сцена-сценарий и сравнение с допуском (FLIP/SSIM).
