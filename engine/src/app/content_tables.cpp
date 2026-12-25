@@ -17,6 +17,8 @@ constexpr std::string_view kEngineFolders[] = {
     "voxels",   "models", "textures", "worldgen",  "structures", "entities", "resources",
     "families", "ui",     "sounds",   "particles", "blueprints", "weather"};
 
+constexpr std::string_view kBiomes = "biomes"; // named by terrains, without a pack
+
 struct Row {
     std::string name, where; // "pack:name", "file:line"
     std::vector<u8> value;
@@ -54,6 +56,11 @@ bool known(const VfEngine& e, const std::vector<std::pair<const ContentTable*, s
     }
     if (registry == "particles") {
         return e.particles.defs.contains(name);
+    }
+    if (registry == kBiomes) {
+        return std::ranges::any_of(e.voxels.terrains, [&](const worldgen::Terrain& t) {
+            return std::ranges::any_of(t.biomes, [&](const auto& b) { return b.name == name; });
+        });
     }
     for (const auto& [table, rows] : all) {
         if (table->kind == registry) {
@@ -184,7 +191,8 @@ bool load_content_tables(VfEngine& e, std::string* error) {
                         }
                         const auto info =
                             std::ranges::find(t.type.fields, field.str(), &reflect::FieldInfo::name);
-                        for (u32 i = 0; !info->registry.empty() && i < info->array_len; ++i) {
+                        const bool named = !info->registry.empty() && info->registry != kBiomes;
+                        for (u32 i = 0; named && i < info->array_len; ++i) {
                             u8* p = row.value.data() + info->offset + i * info->elem_size;
                             VfStringId id;
                             std::memcpy(&id, p, sizeof(id));

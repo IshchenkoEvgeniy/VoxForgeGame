@@ -20,7 +20,7 @@
 #include <stdint.h>
 
 #define VF_ABI_MAJOR 0u
-#define VF_ABI_MINOR 20u
+#define VF_ABI_MINOR 21u
 
 #if defined(_WIN32)
 #define VF_DLL_EXPORT __declspec(dllexport)
@@ -974,6 +974,10 @@ typedef struct VfEngineApi {
 
     /* --- v0.20 --- the rain or snow on voxels; access and VF_ERR_NOT_LOADED as for voxels_light. */
     VfResult (*voxels_weather)(VfSystemCtx* ctx, const VfIVec3* pos, VfWeatherAt* out, uint32_t n);
+
+    /* --- v0.21 --- the biome at voxels as the terrain names it ("forest"), empty: none. Computed from the
+     * seed, so nothing has to be loaded. */
+    VfResult (*voxels_biomes)(VfEngine* e, const VfIVec3* pos, VfStringId* out, uint32_t n);
 } VfEngineApi;
 
 /* ===================================================================================== */

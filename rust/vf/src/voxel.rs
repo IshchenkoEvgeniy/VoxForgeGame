@@ -143,6 +143,17 @@ pub fn info(states: &[u32]) -> Result<Vec<VoxelInfo>> {
         .collect())
 }
 
+/// The biomes of the terrain at these voxels (`"forest"`), empty where there is none. Computed from the seed:
+/// nothing has to be loaded.
+pub fn biomes(at: &[sys::VfIVec3]) -> Result<Vec<crate::StringId>> {
+    let api = crate::engine::api().ok_or_else(|| Error::not_implemented("engine connection"))?;
+    let read = api.voxels_biomes.ok_or_else(|| Error::not_implemented("voxels_biomes"))?;
+    let mut out = vec![0; at.len()];
+    // SAFETY: both arrays have the same length and live through the call.
+    Error::check(unsafe { read(crate::engine::engine(), at.as_ptr(), out.as_mut_ptr(), at.len() as u32) })?;
+    Ok(out.into_iter().map(crate::StringId).collect())
+}
+
 /// Light at a voxel, see [`Voxels::light`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[repr(transparent)]

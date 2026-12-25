@@ -206,6 +206,7 @@ int main(void) {
     F(VfEngineApi, blueprint_read);
     F(VfEngineApi, site_markers);
     F(VfEngineApi, voxels_weather);
+    F(VfEngineApi, voxels_biomes);
 
     S(VfSimTime);
     F(VfSimTime, tick);

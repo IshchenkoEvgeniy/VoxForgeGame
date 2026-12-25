@@ -770,6 +770,18 @@ VfResult api_voxels_weather(VfSystemCtx* ctx, const VfIVec3* pos, VfWeatherAt* o
                   : fail(VF_ERR_NOT_LOADED, "voxels_weather: some points are not loaded (read as dry)");
 }
 
+VfResult api_voxels_biomes(VfEngine* e, const VfIVec3* pos, VfStringId* out, uint32_t n) {
+    if (!e || (n > 0 && (!pos || !out))) {
+        return fail(VF_ERR_INVALID_ARG, "voxels_biomes: e, pos and out must not be NULL");
+    }
+    const worldgen::Terrain* t = e->voxels.streamer.terrain();
+    for (uint32_t i = 0; i < n; ++i) {
+        const i32 b = t ? worldgen::biome_at(*t, e->voxels.streamer.seed(), pos[i].x, pos[i].z) : -1;
+        out[i] = b < 0 ? 0 : strings::intern(t->biomes[static_cast<usize>(b)].name);
+    }
+    return VF_OK;
+}
+
 VfResult apply_now(const char* fn, VfSystemCtx* ctx, const world::EditBuffer& edits) {
     const world::EditBuffer* list[] = {&edits};
     const world::EditStats stats = apply_voxel_edits(*ctx->engine, list);
@@ -1302,6 +1314,7 @@ VfEngineApi make_api() {
 
     // v0.20
     a.voxels_weather = api_voxels_weather;
+    a.voxels_biomes = api_voxels_biomes;
     return a;
 }
 

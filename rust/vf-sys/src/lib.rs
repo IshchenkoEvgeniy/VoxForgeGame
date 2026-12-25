@@ -97,7 +97,7 @@ pub struct VfIBox {
 // ===================================================================================== constants
 
 pub const VF_ABI_MAJOR: u32 = 0;
-pub const VF_ABI_MINOR: u32 = 20;
+pub const VF_ABI_MINOR: u32 = 21;
 
 pub const VF_OK: VfResult = 0;
 pub const VF_ERR_UNKNOWN: VfResult = 1;
@@ -1012,6 +1012,8 @@ pub struct VfEngineApi {
     // v0.20
     pub voxels_weather:
         Option<unsafe extern "C" fn(*mut VfSystemCtx, *const VfIVec3, *mut VfWeatherAt, u32) -> VfResult>,
+    // v0.21
+    pub voxels_biomes: Option<unsafe extern "C" fn(E, *const VfIVec3, *mut VfStringId, u32) -> VfResult>,
 }
 
 // ===================================================================================== game API
@@ -1210,7 +1212,8 @@ pub mod layout {
                 voxels_light,
                 blueprint_read,
                 site_markers,
-                voxels_weather
+                voxels_weather,
+                voxels_biomes
             }
         );
         s!(o, VfSimTime { tick, dt, speed, paused, tick_rate });
