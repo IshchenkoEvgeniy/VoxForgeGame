@@ -1,0 +1,16 @@
+# Quests of an imaginary game: ../forest.vfboard.toml says what the keys mean.
+[sticks]
+name = "Sticks"
+about = "They lie under the trees."
+chapter = "start"
+pos = [0.0, 0.0]
+get = ["stick"]
+get_count = [4]
+
+[light]
+name = "Light"
+chapter = "start"
+pos = [2.0, 0.0]
+after = ["sticks"] # a torch needs one
+any_of = "light"
+reward = ["stone"]

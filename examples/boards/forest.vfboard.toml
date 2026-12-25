@@ -1,0 +1,48 @@
+# Quests of an imaginary game on a map: open with `vfhost --editor <this file>` or board.open
+format = 1
+title = "Forest quests"
+wiki = "../wiki/forest.vfwiki.toml"
+icons = "items"
+
+[rows]
+folder = "quests"
+title = "name"
+text = "about"
+icon = "icon"
+group = "chapter"
+pos = "pos"
+after = "after"
+any = "any"
+optional = "optional"
+draft = "draft"
+
+[groups]
+folder = "chapters"
+title = "name"
+
+[[field]]
+id = "get"
+title = "Get"
+part = "Tasks"
+kind = "link"
+to = "items"
+count = "get_count"
+most = 3
+task = true
+
+[[field]]
+id = "any_of"
+title = "Get anything good as"
+part = "Tasks"
+kind = "value"
+to = "items/tags"
+task = true
+
+[[field]]
+id = "reward"
+title = "Items"
+part = "Reward"
+kind = "link"
+to = "items"
+count = "reward_count"
+most = 3

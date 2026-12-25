@@ -928,7 +928,9 @@ VfResult wiki_show(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* err
     }
     e.wiki.focus_text = text;
     e.wiki.shown = show;
-    e.plan.shown = e.plan.shown && !show; // one page at a time
+    if (show) { // one page at a time
+        e.plan.shown = e.board.shown = false;
+    }
     out.begin_object();
     out.key("shown");
     out.boolean(show);

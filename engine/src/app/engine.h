@@ -1,6 +1,7 @@
 #pragma once
 
 #include "app/args.h"
+#include "app/board_doc.h"
 #include "app/boxes.h"
 #include "app/content_reload.h"
 #include "app/content_tables.h"
@@ -85,6 +86,7 @@ struct VfEngine {
     vf::BlocksRuntime blocks;
     vf::LauncherRuntime launcher; // --launcher: programs of the project (launcher.* commands)
     vf::PlanRuntime plan;         // the open project plan (plan.* commands, the Plan page)
+    vf::BoardRuntime board;       // the open board of the content (board.* commands, its page)
     vf::WikiRuntime wiki;         // the open encyclopedia (wiki.* commands, the Encyclopedia page)
     vf::BoxRuntime boxes; // the box model being edited (box.* commands)                 // block families and
                           // the test stand (chapter 11)

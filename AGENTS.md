@@ -132,6 +132,9 @@ boolean, hollow, thicken, smooth, noise, twist, bend, taper, recolor: правк
 `wiki.set` (записи и разделы пачкой, один шаг отмены), `wiki.remove/undo/redo`, `wiki.check` (связи в никуда, пустое), `wiki.show` (Ctrl+E). Файл `*.vfwiki.toml`; предметы, блоки
 и рецепты приходят из контента сами, их числа меняют там. Игра — `../VoxColony/docs/game.vfwiki.toml`: придумали или сделали монстра, предмет, механику — обновите запись.
 Новый блок или предмет должен попасть в группу раздела (`groups` с `match`), части одного дерева — в `parts` его записи; открыть запись или поиск в окне — `wiki.show {entry, edit, text}`.
+Доска контента (ADR-095, глава 11): строки файлов игры на карте — квесты по главам. `board.open`, `board.info {group}`, `board.get {rows | group}`, `board.set` (группы и строки
+пачкой, один шаг отмены), `board.remove/accept/check/undo/redo`, `board.show` (Ctrl+B). Файл `*.vfboard.toml` только описывает ключи, правятся сами файлы контента. Новые строки агента —
+черновики: в игру их принимает человек. Квесты игры — `../VoxColony/docs/quests.vfboard.toml`; после правок смотрите `board.check`.
 Лаунчер (ADR-060): `launcher.list`, `launcher.run/stop/log {id}` в окне `cargo xtask launcher`, его RPC — `.vf/launcher.json`. Запускает только
 записанное в `launcher.vflaunch.toml`; новый экран или проверка — новая карточка там. `cargo xtask run --copy` не мешает пересборке.
 Источник правок: клиент RPC называет себя `rpc.auth {client}` → его команды идут как `ai:<имя>` в журнале и истории

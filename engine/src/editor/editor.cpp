@@ -94,6 +94,8 @@ struct SettingsAccess {
             ed->m_plan.last_path = line + 5;
         } else if (std::strncmp(line, "wiki=", 5) == 0) {
             ed->m_wiki.last_path = line + 5;
+        } else if (std::strncmp(line, "board=", 6) == 0) {
+            ed->m_board.last_path = line + 6;
         } else if (std::sscanf(line, "wiki_tiles=%d", &i) == 1) {
             ed->m_wiki.tiles = i != 0;
         } else if (std::sscanf(line, "sounds=%d", &i) == 1) {
@@ -128,7 +130,8 @@ struct SettingsAccess {
         buf->appendf("sounds=%d\n", ed->m_show_sounds ? 1 : 0);
         buf->appendf("library=%s\nshow_library=%d\n", ed->m_library.folder.c_str(),
                      ed->m_show_library ? 1 : 0);
-        buf->appendf("plan=%s\nwiki=%s\n", ed->m_plan.last_path.c_str(), ed->m_wiki.last_path.c_str());
+        buf->appendf("plan=%s\nwiki=%s\nboard=%s\n", ed->m_plan.last_path.c_str(),
+                     ed->m_wiki.last_path.c_str(), ed->m_board.last_path.c_str());
         buf->appendf("wiki_tiles=%d\n", ed->m_wiki.tiles ? 1 : 0);
         buf->appendf("outliner=%d\nproperties=%d\npalette=%d\nhistory=%d\n\n", ed->m_show_outliner ? 1 : 0,
                      ed->m_show_properties ? 1 : 0, ed->m_show_palette ? 1 : 0, ed->m_show_history ? 1 : 0);
@@ -249,7 +252,9 @@ void Editor::frame(VfEngine& e, const platform::WindowEvents& ev) {
         if (m_stroke) {
             finish_stroke(e);
         }
-        if (e.wiki.shown) {
+        if (e.board.shown) {
+            board_page(e);
+        } else if (e.wiki.shown) {
             wiki_page(e);
         } else {
             plan_page(e);
@@ -508,12 +513,14 @@ void Editor::main_menu(VfEngine& e) {
     }
     if (ImGui::BeginMenu(tr("Edit"))) {
         const bool stand = stand_active(e);
-        const bool can_undo = e.wiki.shown      ? !e.wiki.undo.empty()
+        const bool can_undo = e.board.shown     ? !e.board.undo.empty()
+                              : e.wiki.shown    ? !e.wiki.undo.empty()
                               : e.plan.shown    ? !e.plan.undo.empty()
                               : stand           ? !e.blocks.undo.empty()
                               : boxes_active(e) ? !e.boxes.undo.empty()
                                                 : d && d->history.position() > 0;
-        const bool can_redo = e.wiki.shown      ? !e.wiki.redo.empty()
+        const bool can_redo = e.board.shown     ? !e.board.redo.empty()
+                              : e.wiki.shown    ? !e.wiki.redo.empty()
                               : e.plan.shown    ? !e.plan.redo.empty()
                               : stand           ? !e.blocks.redo.empty()
                               : boxes_active(e) ? !e.boxes.redo.empty()
@@ -627,6 +634,11 @@ void Editor::main_menu(VfEngine& e) {
             toggle_plan(e);
         }
         tip(tr("What to make and in which order: cards, tasks, arrows"), Action::TogglePlan, "plan.show");
+        if (ImGui::MenuItem(tr("Content Board"), key_hint(Action::ToggleBoard), e.board.shown)) {
+            toggle_board(e);
+        }
+        tip(tr("Rows of the content on a map: quests in chapters, what opens what"), Action::ToggleBoard,
+            "board.show");
         if (ImGui::MenuItem(tr("Encyclopedia"), key_hint(Action::ToggleWiki), e.wiki.shown)) {
             toggle_wiki(e);
         }
@@ -703,7 +715,10 @@ void Editor::status_bar(VfEngine& e) {
             ImGui::TextDisabled("|");
             ImGui::SameLine();
         }
-        if (e.wiki.shown) {
+        if (e.board.shown) {
+            ImGui::TextDisabled("%s", tr("LMB: choose, move  Dot at a card: arrow  Double click: new card  "
+                                         "RMB, MMB: pan  Wheel: zoom"));
+        } else if (e.wiki.shown) {
             ImGui::TextDisabled("%s", tr("Click: open an entry  Ctrl+F: search  N: new entry  "
                                          "Ctrl+Z: undo"));
         } else if (e.plan.shown) {
@@ -788,6 +803,9 @@ void Editor::dialog_results(VfEngine& e) {
     case kDialogNewWiki:
         wiki_file(e, path, tag == kDialogNewWiki);
         break;
+    case kDialogOpenBoard:
+        board_file(e, path);
+        break;
     case kDialogOpenPlan:
     case kDialogNewPlan:
         plan_file(e, path, tag == kDialogNewPlan);
@@ -797,11 +815,15 @@ void Editor::dialog_results(VfEngine& e) {
             plan_file(e, path, false);
             break;
         }
+        if (ends_with(path, board::kBoardExt)) {
+            board_file(e, path);
+            break;
+        }
         if (ends_with(path, wiki::kWikiExt)) {
             wiki_file(e, path, false);
             break;
         }
-        e.plan.shown = e.wiki.shown = false;
+        e.plan.shown = e.wiki.shown = e.board.shown = false;
         run(e,
             ends_with(path, blocks::kFamilyExt)  ? "family.open"
             : ends_with(path, blocks::kBenchExt) ? "bench.open"
@@ -937,6 +959,12 @@ void Editor::request_quit(VfEngine& e) {
 }
 
 void Editor::undo(VfEngine& e, bool redo, u64 steps) {
+    if (e.board.shown) {
+        if (!(redo ? e.board.redo : e.board.undo).empty()) {
+            run(e, redo ? "board.redo" : "board.undo", "{}");
+        }
+        return;
+    }
     if (e.wiki.shown) {
         if (!(redo ? e.wiki.redo : e.wiki.undo).empty()) {
             run(e, redo ? "wiki.redo" : "wiki.undo", "{}");

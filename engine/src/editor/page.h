@@ -3,11 +3,12 @@
 #include "core/types.h"
 
 #include <algorithm>
+#include <cmath>
 #include <imgui.h>
 #include <string>
 #include <vector>
 
-// Shared by the pages that cover the whole window (plan_page.cpp, wiki_page.cpp).
+// Shared by the pages that cover the whole window (plan_page.cpp, wiki_page.cpp, board_page.cpp).
 namespace vf::editor {
 
 inline ImU32 faded(ImU32 c, f32 alpha) {
@@ -31,6 +32,26 @@ inline bool text_field(const char* label, const std::string& value, usize max, s
     }
     *out = buf.data();
     return true;
+}
+
+// From the card that comes first to what it opens.
+inline void arrow(ImDrawList* dl, ImVec2 a, ImVec2 b, bool upright, ImU32 color, f32 width) {
+    const f32 pull = std::max(20.0f, (upright ? std::abs(b.y - a.y) : std::abs(b.x - a.x)) * 0.45f);
+    ImVec2 c1 = a, c2 = b;
+    f32 dx = 0, dy = 0; // direction at the end
+    if (upright) {
+        dy = b.y < a.y ? -1.0f : 1.0f;
+        c1.y += dy * pull;
+        c2.y -= dy * pull;
+    } else {
+        dx = b.x < a.x ? -1.0f : 1.0f;
+        c1.x += dx * pull;
+        c2.x -= dx * pull;
+    }
+    dl->AddBezierCubic(a, c1, c2, b, color, width);
+    const f32 s = width * 4;
+    dl->AddTriangleFilled(b, {b.x - dx * s - dy * s * 0.5f, b.y - dy * s - dx * s * 0.5f},
+                          {b.x - dx * s + dy * s * 0.5f, b.y - dy * s + dx * s * 0.5f}, color);
 }
 
 } // namespace vf::editor

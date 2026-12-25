@@ -1,0 +1,50 @@
+description = "The board of the content (ADR-095): rows of the game's files on a map, edited in place, drafts of agents, undo"
+
+[setup]
+client = "writer"
+
+[[step]]
+cmd = "board.info"
+expect_error = "no board is open"
+
+[[step]]
+cmd = "board.open"
+args = { path = "examples/boards/forest.vfboard.toml" }
+expect = { title = "Forest quests", rows = 2, drafts = 0, problems = 0 }
+
+[[step]]
+cmd = "board.get"
+args = { rows = ["sticks"] }
+expect = { rows = [{ fields = { get = { stick = 4 } }, opens = ["light"], file = "start.toml:2", problems = [] }] }
+
+# A chapter of an agent is one step; its quests are drafts until a person accepts them.
+[[step]]
+cmd = "board.set"
+args = { groups = [{ id = "deep", title = "Deep forest" }], rows = [
+    { id = "wolf", title = "The wolf", group = "deep", after = ["light"], fields = { get = "fang" } },
+    { id = "stones", title = "Stones", group = "deep", after = ["wolf"], fields = { get = { stone = 10 }, reward = { torch = 2 } } },
+] }
+expect = { rows = 4, drafts = 2, problems = 1, created = ["deep", "wolf", "stones"] }
+
+[[step]]
+cmd = "board.check"
+expect = { problems = [{ row = "wolf", problem = "'fang' is not in the game yet" }] }
+
+[[step]]
+cmd = "board.get"
+args = { group = "deep" }
+expect = { rows = [{ id = "wolf", draft = true }, { id = "stones", pos = [2.0, 0.0] }] }
+
+[[step]]
+cmd = "board.accept"
+args = { group = "deep" }
+expect_error = "by a person"
+
+[[step]]
+cmd = "board.undo"
+expect = { rows = 2, problems = 0 }
+
+[[step]]
+cmd = "board.set"
+args = { rows = [{ id = "sticks", after = ["nothing"] }] }
+expect_error = "does not exist"

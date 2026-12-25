@@ -235,6 +235,7 @@ bool start_editor(VfEngine& e, std::string* error) {
                           : name.ends_with(blocks::kFamilyExt) ? "family.open"
                           : name.ends_with(plan::kPlanExt)     ? "plan.open"
                           : name.ends_with(wiki::kWikiExt)     ? "wiki.open"
+                          : name.ends_with(board::kBoardExt)   ? "board.open"
                           : name.ends_with(".vfmodel.toml")    ? "model.open"
                           : name.ends_with(".toml") || name.ends_with(".bbmodel") || name.ends_with(".json")
                               ? "box.open"
@@ -257,6 +258,7 @@ bool start_editor(VfEngine& e, std::string* error) {
     }
     e.plan.shown = name.ends_with(plan::kPlanExt); // these have their own pages
     e.wiki.shown = name.ends_with(wiki::kWikiExt);
+    e.board.shown = name.ends_with(board::kBoardExt);
     if (name.ends_with(blocks::kFamilyExt)) { // a family is shown on the stand
         JsonWriter ignored;
         if (execute_command(e, "user", "bench.layout", nullptr, ignored, error) != VF_OK) {

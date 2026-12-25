@@ -2,6 +2,7 @@
 
 #include "app/boxes.h"
 #include "app/viewport.h"
+#include "board/board.h"
 #include "core/types.h"
 #include "editor/autosave.h"
 #include "editor/keymap.h"
@@ -90,6 +91,25 @@ struct PlanUi {
     f32 dx = 0, dy = 0; // of the dragged cards
     std::vector<Frame> frames;
     char task[512] = {};
+};
+
+// The board of the content (board_page.cpp, board_panel.cpp).
+struct BoardUi {
+    enum class Drag : u8 { None, Pan, Card, Link };
+    f32 x = 0, y = 0, zoom = 1; // the point of the map in the middle; pixels per unit are zoom * kUnit
+    bool fit = true;
+    i32 settle = 0;              // frames that fit goes on for
+    std::string path, last_path; // shown; the one of the last session
+    std::string wiki_path;       // the pictures are of this one
+    std::string group;           // shown
+    std::string selected, next_selected, hovered, filter;
+    bool select = false; // next_selected becomes selected at the end of the frame
+    bool edit_title = false;
+    bool problems = false; // the list of all of them instead of the panel
+    Drag drag = Drag::None;
+    std::string held;         // the card that is moved or an arrow is pulled from
+    f32 dx = 0, dy = 0;       // of the moved card
+    f32 mid_x = 0, mid_y = 0; // of the map on the screen
 };
 
 // The Encyclopedia page (wiki_page.cpp, wiki_entry.cpp; its pictures: wiki_pictures.cpp).
@@ -181,6 +201,7 @@ class Editor {
     friend struct BoxTestAccess;    // engine/tests/box_tests.cpp
     friend struct StandTestAccess;  // engine/tests/blocks_tests.cpp
     friend struct PlanTestAccess;   // engine/tests/plan_tests.cpp
+    friend struct BoardTestAccess;  // engine/tests/board_tests.cpp
     friend struct WikiTestAccess;   // engine/tests/wiki_tests.cpp
     // Pending action after the "unsaved changes" question.
     enum class Pending : u8 { None, Quit, Close };
@@ -199,7 +220,8 @@ class Editor {
         kDialogOpenPlan,
         kDialogNewPlan,
         kDialogOpenWiki,
-        kDialogNewWiki
+        kDialogNewWiki,
+        kDialogOpenBoard
     };
 
     void dockspace(VfEngine& e, bool hidden);
@@ -233,6 +255,24 @@ class Editor {
     void plan_add(VfEngine& e, f32 x, f32 y, const std::string& after);
     bool plan_edit(VfEngine& e, const std::string& card, const std::string& fields);
     void plan_action(VfEngine& e, Action a);
+
+    // The board of the content over the whole window (board_page.cpp, ADR-095).
+    void toggle_board(VfEngine& e);
+    void board_file(VfEngine& e, const std::string& path);
+    void board_page(VfEngine& e);
+    void board_groups(VfEngine& e, f32 width);
+    void board_canvas(VfEngine& e, f32 width, f32 height);
+    void board_add(VfEngine& e, f32 x, f32 y, const std::string& after);
+    void board_add_group(VfEngine& e);
+    void board_go(const std::string& row); // at the end of the frame
+    void board_action(VfEngine& e, Action a);
+    void board_row(VfEngine& e, const board::Row& r); // board_panel.cpp
+    void board_group(VfEngine& e, const board::Row& g);
+    void board_problems(VfEngine& e);
+    bool board_field(VfEngine& e, const board::Field& f, const board::Row& r, std::string* change,
+                     std::string* go);
+    bool board_icon(VfEngine& e, const std::string& icon, std::string* change);
+    const wiki::Row* board_picture(const VfEngine& e, const board::Row& r) const;
 
     // The Encyclopedia page over the whole window (wiki_page.cpp, ADR-090).
     void toggle_wiki(VfEngine& e);
@@ -558,6 +598,7 @@ class Editor {
     bool m_show_library = false;
     bool m_show_sounds = false;
     PlanUi m_plan;
+    BoardUi m_board;
     WikiUi m_wiki;
 
     // Shift+A primitive and its "last operation" panel: changing a value redoes the primitive.

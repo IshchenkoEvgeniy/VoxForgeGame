@@ -28,6 +28,16 @@
 | [`bench.save`](#benchsave) | command | engine | Saves the stand as .vfbench.toml (default: its own file). |
 | [`bench.show`](#benchshow) | control | engine | Shows the stand in the viewport (its tab may have been closed); mannequin puts a 1.8 m figure next to it. |
 | [`bench.undo`](#benchundo) | command | engine | Undoes the last change of the stand or of a family. |
+| [`board.accept`](#boardaccept) | command | engine | Takes drafts, rows or all of a group, into the game. Only a person may: refused for agents. |
+| [`board.check`](#boardcheck) | query | engine | What is wrong: rows that never open, without tasks, with things the game does not have or nobody can make, two in one place. |
+| [`board.get`](#boardget) | query | engine | Everything about some rows or a whole group: text, place, fields, what they open, what is wrong. |
+| [`board.info`](#boardinfo) | query | engine | The board in short: groups, the fields a row may have and a line per row (of one group). board.get tells everything about some of them. |
+| [`board.open`](#boardopen) | command | engine | Opens a board (*.vfboard.toml): rows of the game's content, such as quests, as cards on a map per group with arrows to what they open. The file says where the content is; edits go into the files the game reads. |
+| [`board.redo`](#boardredo) | command | engine | Repeats what board.undo took back. |
+| [`board.remove`](#boardremove) | command | engine | Removes rows with the arrows to them, and groups with their rows. One undo step. |
+| [`board.set`](#boardset) | command | engine | Adds and changes groups and rows, all as one undo step; an error changes nothing. Only given values change. A new row needs a title and a group; without pos it is placed right of what it comes after. fields: {field: value, list, {id: count} for counted ones, or null}. A new row of an agent is a draft until a person accepts it. rename: another id, links follow (a game may keep progress by id). |
+| [`board.show`](#boardshow) | control | engine | Shows the page of the board in the editor window, or with show = false the viewport again. row or group: what to go to. |
+| [`board.undo`](#boardundo) | command | engine | Undoes the last change of the board. |
 | [`box.add`](#boxadd) | command | engine | Adds boxes, in 1/16 of a block; angles in degrees about X, Y, Z around origin. One undo step. |
 | [`box.info`](#boxinfo) | query | engine | The open box model: textures, elements with faces and UV. |
 | [`box.new`](#boxnew) | command | engine | Starts a block model of boxes with textures: for what does not fit the 16-voxel grid of families (plants, thin and turned parts). The block is 0..16 on each axis, north is -Z. texture_size: pixels of new textures. |
@@ -507,6 +517,106 @@ Shows the stand in the viewport (its tab may have been closed); mannequin puts a
 ## `bench.undo`
 
 Undoes the last change of the stand or of a family.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+Без параметров.
+
+## `board.accept`
+
+Takes drafts, rows or all of a group, into the game. Only a person may: refused for agents.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `group` | string | — |  |
+| `rows` | array of string | — |  |
+
+## `board.check`
+
+What is wrong: rows that never open, without tasks, with things the game does not have or nobody can make, two in one place.
+
+Вид: query · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+Без параметров.
+
+## `board.get`
+
+Everything about some rows or a whole group: text, place, fields, what they open, what is wrong.
+
+Вид: query · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `group` | string | — |  |
+| `rows` | array of string | — |  |
+
+## `board.info`
+
+The board in short: groups, the fields a row may have and a line per row (of one group). board.get tells everything about some of them.
+
+Вид: query · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `group` | string | — |  |
+
+## `board.open`
+
+Opens a board (*.vfboard.toml): rows of the game's content, such as quests, as cards on a map per group with arrows to what they open. The file says where the content is; edits go into the files the game reads.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `path` | string | **обязателен** |  |
+
+## `board.redo`
+
+Repeats what board.undo took back.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+Без параметров.
+
+## `board.remove`
+
+Removes rows with the arrows to them, and groups with their rows. One undo step.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `groups` | array of string | — |  |
+| `rows` | array of string | — |  |
+
+## `board.set`
+
+Adds and changes groups and rows, all as one undo step; an error changes nothing. Only given values change. A new row needs a title and a group; without pos it is placed right of what it comes after. fields: {field: value, list, {id: count} for counted ones, or null}. A new row of an agent is a draft until a person accepts it. rename: another id, links follow (a game may keep progress by id).
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `groups` | array of object | — |  |
+| `rows` | array of object | — |  |
+
+## `board.show`
+
+Shows the page of the board in the editor window, or with show = false the viewport again. row or group: what to go to.
+
+Вид: control · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `group` | string | — |  |
+| `row` | string | — |  |
+| `show` | boolean | `true` |  |
+
+## `board.undo`
+
+Undoes the last change of the board.
 
 Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
 

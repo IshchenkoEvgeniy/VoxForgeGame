@@ -50,26 +50,6 @@ void dashed(ImDrawList* dl, ImVec2 a, ImVec2 b, ImU32 color, f32 width) {
     }
 }
 
-// From the card that comes first to what it opens.
-void arrow(ImDrawList* dl, ImVec2 a, ImVec2 b, bool upright, ImU32 color, f32 width) {
-    const f32 pull = std::max(20.0f, (upright ? std::abs(b.y - a.y) : std::abs(b.x - a.x)) * 0.45f);
-    ImVec2 c1 = a, c2 = b;
-    f32 dx = 0, dy = 0; // direction at the end
-    if (upright) {
-        dy = b.y < a.y ? -1.0f : 1.0f;
-        c1.y += dy * pull;
-        c2.y -= dy * pull;
-    } else {
-        dx = b.x < a.x ? -1.0f : 1.0f;
-        c1.x += dx * pull;
-        c2.x -= dx * pull;
-    }
-    dl->AddBezierCubic(a, c1, c2, b, color, width);
-    const f32 s = width * 4;
-    dl->AddTriangleFilled(b, {b.x - dx * s - dy * s * 0.5f, b.y - dy * s - dx * s * 0.5f},
-                          {b.x - dx * s + dy * s * 0.5f, b.y - dy * s + dx * s * 0.5f}, color);
-}
-
 bool contains(const std::vector<std::string>& v, const std::string& s) {
     return std::find(v.begin(), v.end(), s) != v.end();
 }

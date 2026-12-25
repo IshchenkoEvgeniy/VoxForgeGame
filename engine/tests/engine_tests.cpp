@@ -59,6 +59,7 @@ int main(int argc, char** argv) {
         {"box", run_box_tests},
         {"plan", run_plan_tests},
         {"wiki", run_wiki_tests},
+        {"board", run_board_tests},
         {"launcher", run_launcher_tests},
         {"entity", run_entity_tests},
         {"physics", run_physics_tests},
