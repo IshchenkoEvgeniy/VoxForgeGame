@@ -22,6 +22,7 @@
 
 extern crate self as vf; // the derive macros name this crate
 
+mod blueprint;
 pub mod command;
 pub mod content;
 mod creature;
@@ -44,6 +45,7 @@ mod system;
 pub mod voxel;
 mod walk;
 
+pub use blueprint::{Blueprint, SiteMarker, site_markers};
 pub use command::{CmdCtx, Command, CommandKind, JsonOut};
 pub use content::{Content, Rows};
 pub use creature::{Mind, Noise, Scare, Side, Spawned};

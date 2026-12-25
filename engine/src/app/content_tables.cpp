@@ -15,7 +15,7 @@ namespace {
 
 constexpr std::string_view kEngineFolders[] = {"voxels",     "models",   "textures",  "worldgen",
                                                "structures", "entities", "resources", "families",
-                                               "ui",         "sounds",   "particles"};
+                                               "ui",         "sounds",   "particles", "blueprints"};
 
 struct Row {
     std::string name, where; // "pack:name", "file:line"

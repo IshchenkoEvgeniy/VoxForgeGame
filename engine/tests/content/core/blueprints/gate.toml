@@ -1,0 +1,160 @@
+# The way down: a hut with a ladder under it.
+# Layers from the bottom up, rows from north to south. A space keeps what is there, a dot is air.
+format = "vfblueprint"
+version = 1
+size = [7, 15, 7]
+ground = 10
+layers = [
+"""
+SSSSSSS
+SSSSSSS
+SSSSSSS
+SSSSSSS
+SSSSSSS
+SSSSSSS
+SSSSSSS
+""",
+"""
+SSSSSSS
+S..L..S
+S.....S
+S.....S
+S.....S
+S.....S
+SSSSSSS
+""",
+"""
+SSSSSSS
+S..L..S
+S.....S
+S.....S
+S.....S
+S.....S
+SSSSSSS
+""",
+"""
+SSSSSSS
+S..L..S
+S.....S
+S.....S
+S.....S
+S.....S
+SSSSSSS
+""",
+"""
+SSSSSSS
+SSSLSSS
+SSSSSSS
+SSSSSSS
+SSSSSSS
+SSSSSSS
+SSSSSSS
+""",
+"""
+SSSSSSS
+SSSLSSS
+SSSSSSS
+SSSSSSS
+SSSSSSS
+SSSSSSS
+SSSSSSS
+""",
+"""
+SSSSSSS
+SSSLSSS
+SSSSSSS
+SSSSSSS
+SSSSSSS
+SSSSSSS
+SSSSSSS
+""",
+"""
+SSSSSSS
+SSSLSSS
+SSSSSSS
+SSSSSSS
+SSSSSSS
+SSSSSSS
+SSSSSSS
+""",
+"""
+SSSSSSS
+SSSLSSS
+SSSSSSS
+SSSSSSS
+SSSSSSS
+SSSSSSS
+SSSSSSS
+""",
+"""
+SSSSSSS
+SSSLSSS
+SSSSSSS
+SSSSSSS
+SSSSSSS
+SSSSSSS
+SSSSSSS
+""",
+"""
+SSSSSSS
+S.....S
+S.....S
+S.....S
+S.....S
+S.....S
+SSSdSSS
+""",
+"""
+SSSSSSS
+S.....S
+S.....S
+S.....S
+S.....S
+S.....S
+SSSDSSS
+""",
+"""
+SSSSSSS
+S.....S
+S.....S
+S.....S
+S.....S
+S.....S
+SSSSSSS
+""",
+"""
+SSSSSSS
+S.....S
+S.....S
+S.....S
+S.....S
+S.....S
+SSSSSSS
+""",
+"""
+SSSSSSS
+SSSSSSS
+SSSSSSS
+SSSSSSS
+SSSSSSS
+SSSSSSS
+SSSSSSS
+""",
+]
+
+[key]
+"S" = "core:granite"
+"L" = "core:lamp[level=1]"
+"d" = "core:log[axis=x]"
+"D" = "core:log[axis=z]"
+
+[[marker]]
+name = "entrance"
+pos = [3, 10, 5]
+facing = "south"
+
+[[joint]]
+kind = "passage"
+pos = [3, 1, 6]
+facing = "south"
+size = [3, 3]

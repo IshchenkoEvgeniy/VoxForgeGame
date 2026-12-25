@@ -20,7 +20,7 @@
 #include <stdint.h>
 
 #define VF_ABI_MAJOR 0u
-#define VF_ABI_MINOR 18u
+#define VF_ABI_MINOR 19u
 
 #if defined(_WIN32)
 #define VF_DLL_EXPORT __declspec(dllexport)
@@ -490,6 +490,16 @@ typedef struct VfLight {
     uint8_t r, g, b; /* of lamps                                                          */
 } VfLight;
 
+/* v0.19: a voxel of a blueprint that leaves the world as it is (blueprint_read). */
+#define VF_BLUEPRINT_KEEP 0xFFFFFFFFu
+/* v0.19: a named place in a building of the terrain (site_markers). */
+typedef struct VfSiteMarker {
+    VfStringId name;
+    VfStringId site; /* kind of site in the recipe: "tower"                               */
+    VfIVec3 pos;
+    uint32_t facing; /* 0..5: north (-Z), east (+X), south, west, up, down                */
+} VfSiteMarker;
+
 /* An animation reached one of the events of its clip ("step", "hit"). */
 #define VF_EVENT_CLIP "core:clip_event"
 typedef struct VfClipEvent {
@@ -907,6 +917,17 @@ typedef struct VfEngineApi {
      * is that of the day: times VfDay::daylight for what comes at this hour. VF_ERR_NOT_LOADED: some points
      * are not loaded (dark), the others are filled. */
     VfResult (*voxels_light)(VfSystemCtx* ctx, const VfIVec3* pos, VfLight* out, uint32_t n);
+
+    /* --- v0.19: buildings ---
+     * blueprint_read: "pack:tower" or "own:house" after `turns` quarters clockwise. out_states: x fastest,
+     * then z, then y, VF_BLUEPRINT_KEEP where the world stays; NULL: only the size. out_ground: the layer
+     * that stands on the ground.
+     * site_markers: the markers of the terrain's sites in a box (max exclusive, at most 4096 wide in x and
+     * z); computed, so nothing has to be loaded and changes of players do not show. VF_ERR_BUFFER_TOO_SMALL:
+     * out_count tells how many there are. */
+    VfResult (*blueprint_read)(VfEngine* e, VfStr name, uint32_t turns, VfIVec3* out_size,
+                               int32_t* out_ground, uint32_t* out_states, size_t out_len);
+    VfResult (*site_markers)(VfEngine* e, VfIBox box, VfSiteMarker* out, uint32_t max, uint32_t* out_count);
 } VfEngineApi;
 
 /* ===================================================================================== */

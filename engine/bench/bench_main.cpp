@@ -777,6 +777,18 @@ std::vector<Case> cases() {
                  vf::worldgen::generate_chunk(*t, 1, b.e.voxels.channels, {i % 16, i / 128 - 1, i / 16 % 8});
              b.changes += c->channel(vf::world::kBlocks) != nullptr;
          }},
+        {"world.generate_sites", "one chunk with houses and dungeons around it, layouts too; one thread", 2.0,
+         [](Bench& b) { bench_world(b); }, [](Bench& b, u64) { return b.changes > 0; },
+         [](Bench& b) {
+             const int i = static_cast<int>(b.iteration % 256);
+             const vf::worldgen::Terrain* t = b.e.voxels.find_terrain("core:ruins");
+             if (i == 0) {
+                 t->site_cache->known.clear();
+             }
+             const auto c =
+                 vf::worldgen::generate_chunk(*t, 1, b.e.voxels.channels, {i % 16, i / 128, i / 16 % 8});
+             b.changes += c->channel(vf::world::kBlocks) != nullptr;
+         }},
         {"world.sample_far", "a tile of the far land with every tree on it, 66 x 66 cells of 4; one thread",
          5.0, [](Bench& b) { bench_world(b); }, [](Bench& b, u64) { return b.changes > 0; },
          [](Bench& b) {

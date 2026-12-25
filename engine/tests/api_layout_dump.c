@@ -203,6 +203,8 @@ int main(void) {
     F(VfEngineApi, content_rows);
     F(VfEngineApi, voxels_info);
     F(VfEngineApi, voxels_light);
+    F(VfEngineApi, blueprint_read);
+    F(VfEngineApi, site_markers);
 
     S(VfSimTime);
     F(VfSimTime, tick);
@@ -365,6 +367,12 @@ int main(void) {
     F(VfVoxelInfo, kind);
     F(VfVoxelInfo, hardness);
     F(VfVoxelInfo, flags);
+    S(VfSiteMarker);
+    F(VfSiteMarker, name);
+    F(VfSiteMarker, site);
+    F(VfSiteMarker, pos);
+    F(VfSiteMarker, facing);
+
     S(VfLight);
     F(VfLight, sky);
     F(VfLight, r);

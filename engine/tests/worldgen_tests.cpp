@@ -5,6 +5,7 @@
 #include "test.h"
 #include "world/voxel_content.h"
 #include "world/world_save.h"
+#include "worldgen/sites.h"
 #include "worldgen/streamer.h"
 #include "worldgen/terrain.h"
 
@@ -22,6 +23,7 @@ namespace {
 
 struct Content {
     VoxelRegistry registry;
+    BlueprintSet blueprints;
     std::vector<Terrain> terrains;
     std::vector<std::string> errors;
     bool ok = false;
@@ -40,8 +42,9 @@ struct Content {
             pack.structures = {{"s.toml", structures_text}};
         }
         const ContentPack packs[] = {std::move(pack)};
-        ok =
-            load_voxel_types(packs, &registry, &errors) && load_terrains(packs, registry, &terrains, &errors);
+        ok = load_voxel_types(packs, &registry, &errors) &&
+             load_blueprints(packs, registry, &blueprints, &errors) &&
+             load_terrains(packs, registry, &terrains, &errors, nullptr, &blueprints);
     }
     const Terrain& get(std::string_view name) const {
         return *std::find_if(terrains.begin(), terrains.end(),
@@ -85,7 +88,7 @@ void test_noise(vf::test::Runner& t) {
 
 void test_recipes(vf::test::Runner& t) {
     const Content good;
-    VF_CHECK(t, good.ok && good.terrains.size() == 5 && good.terrains[2].name == "core:flat");
+    VF_CHECK(t, good.ok && good.terrains.size() == 6 && good.terrains[2].name == "core:flat");
     VF_CHECK(t, good.get("core:hills").fingerprint != good.get("core:flat").fingerprint);
 
     const Content bad(R"([a]
@@ -624,6 +627,253 @@ void test_save(vf::test::Runner& t) {
     (void)platform::dir_remove_empty(dir);
 }
 
+void test_blueprints(vf::test::Runner& t) {
+    const Content c;
+    VF_CHECK(t, c.ok && c.blueprints.size() == 5);
+    if (!c.ok) {
+        return;
+    }
+    const StateTurns turns(c.registry);
+    std::string error;
+    const auto state = [&](const char* name) {
+        VoxelState s = 0;
+        VF_CHECK(t, c.registry.find_state(name, &s, &error));
+        return s;
+    };
+    VF_CHECK(t, turns.turn(state("core:log[axis=x]"), 1) == state("core:log[axis=z]"));
+    VF_CHECK(t, turns.turn(state("core:log[axis=x]"), 2) == state("core:log[axis=x]"));
+    VF_CHECK(t, turns.turn(state("core:log[axis=y]"), 1) == state("core:log[axis=y]"));
+    // Every side that a block can have, and back after four quarters.
+    ContentPack pack;
+    pack.manifest = {"pack.toml", "name = \"t\"\nversion = \"1\"\n"};
+    pack.voxels = {{"v.toml",
+                    "[stairs]\nproperties = { facing = [\"north\", \"east\", \"south\", \"west\"] }\n"
+                    "[fence]\nproperties = { east = [false, true], north = [false, true], south = "
+                    "[false, true], west = [false, true] }\n"
+                    "[branch]\nproperties = { from = [\"une\", \"use\", \"dsw\", \"dnw\", \"n\", \"e\"] }\n"
+                    "[torch]\nproperties = { at = [\"up\", \"n\", \"s\", \"w\", \"e\"] }\n"}};
+    VoxelRegistry sides;
+    std::vector<std::string> errors;
+    VF_CHECK(t, load_voxel_types({&pack, 1}, &sides, &errors));
+    const StateTurns round(sides);
+    const auto turned_name = [&](const char* name, u32 n) {
+        VoxelState s = 0;
+        VF_CHECK(t, sides.find_state(name, &s, &error));
+        return sides.state_name(round.turn(s, n));
+    };
+    VF_CHECK(t, turned_name("t:stairs[facing=north]", 1) == "t:stairs[facing=east]");
+    VF_CHECK(t, turned_name("t:stairs[facing=north]", 3) == "t:stairs[facing=west]");
+    VF_CHECK(t, turned_name("t:fence[east=true,north=true]", 1) ==
+                    "t:fence[east=true,north=false,south=true,west=false]");
+    VF_CHECK(t, turned_name("t:branch[from=une]", 1) == "t:branch[from=use]");
+    VF_CHECK(t, turned_name("t:torch[at=n]", 1) == "t:torch[at=e]");
+    VF_CHECK(t, turned_name("t:torch[at=up]", 1) == "t:torch[at=up]");
+
+    for (const auto& [name, b] : c.blueprints) {
+        for (u32 q = 0; q < 4; ++q) {
+            const IVec3 s = b->turned_size(q);
+            bool ok = true;
+            for (const IVec3 p : {IVec3{0, 0, 0}, IVec3{s.x - 1, 0, 0}, IVec3{1, s.y - 1, s.z - 1}}) {
+                const IVec3 from = b->source_pos(p, q);
+                ok = ok && IBox{{0, 0, 0}, b->size - IVec3{1, 1, 1}}.contains(from) &&
+                     b->turned_pos(from, q) == p;
+            }
+            VF_CHECK(t, ok);
+        }
+        Blueprint back;
+        VF_CHECK(t,
+                 parse_blueprint(blueprint_text(*b, c.registry), "again", name, c.registry, &back, &errors));
+        VF_CHECK(t, back.cells == b->cells && back.size == b->size && back.ground == b->ground &&
+                        back.markers.size() == b->markers.size() && back.joints.size() == b->joints.size());
+    }
+    // A step clockwise from north is east, for places as for sides.
+    const Blueprint& hall = *c.blueprints.find("core:hall")->second;
+    VF_CHECK(t, hall.turned_pos({5, 1, 0}, 1) == (IVec3{8, 1, 5}));
+
+    const std::pair<const char*, const char*> wrong[] = {
+        {"size = [1, 1, 1]", "format"},
+        {"format = \"vfblueprint\"\nversion = 1\nsize = [1, 1, 1]\nlayers = [\"x\"]", "not in the key"},
+        {"format = \"vfblueprint\"\nversion = 1\nsize = [1, 1, 1]\nlayers = [\"..\"]", "larger"},
+        {"format = \"vfblueprint\"\nversion = 1\nsize = [1, 1, 1]\nlayers = []", "1 strings"},
+        {"format = \"vfblueprint\"\nversion = 1\nsize = [200, 1, 1]\nlayers = [\".\"]", "'size'"},
+        {"format = \"vfblueprint\"\nversion = 1\nsize = [1, 1, 1]\nlayers = [\"S\"]\nkey = { S = \"core:no\" "
+         "}",
+         "core:no"},
+        {"format = \"vfblueprint\"\nversion = 1\nsize = [3, 1, 3]\nlayers = [\".\"]\n[[joint]]\npos = [1, 0, "
+         "1]\n",
+         "on the face"},
+    };
+    for (const auto& [text, part] : wrong) {
+        Blueprint b;
+        errors.clear();
+        VF_CHECK(t, !parse_blueprint(text, "w", "w", c.registry, &b, &errors));
+        VF_CHECK(t, !errors.empty() && errors.front().find(part) != std::string::npos);
+    }
+}
+
+void test_sites(vf::test::Runner& t) {
+    const Content c, fresh; // the second one knows no layout yet: a chunk alone must come out the same
+    VF_CHECK(t, c.ok);
+    if (!c.ok) {
+        for (const std::string& e : c.errors) {
+            std::printf("%s\n", e.c_str());
+        }
+        return;
+    }
+    const Terrain& land = c.get("core:ruins");
+    const ChannelRegistry channels;
+    const StateTurns turns(c.registry);
+    std::vector<SitePtr> sites;
+    sites_near(land, 11, {{-1200, 0, -1200}, {1200, 0, 1200}}, &sites);
+    u32 dungeons = 0, manors = 0, vaults = 0, overlap = 0, loose = 0, outside = 0, bare = 0;
+    std::vector<usize> sizes;
+    for (usize i = 0; i < sites.size(); ++i) {
+        const SiteLayout& s = *sites[i];
+        const Terrain::Site& kind = land.sites[s.kind];
+        (kind.name == "dungeon" ? dungeons : manors)++;
+        outside += floor_div(s.box.min.x, kind.grid) != floor_div(s.box.max.x, kind.grid) ||
+                   floor_div(s.box.min.z, kind.grid) != floor_div(s.box.max.z, kind.grid);
+        for (usize k = i + 1; k < sites.size(); ++k) {
+            overlap += !s.box.intersect(sites[k]->box).empty();
+        }
+        for (usize a = 0; a < s.pieces.size(); ++a) {
+            const SitePiece& p = s.pieces[a];
+            vaults += p.what->name == "core:vault";
+            for (usize b = a + 1; b < s.pieces.size(); ++b) {
+                overlap += !p.box.intersect(s.pieces[b].box).empty();
+            }
+            bare += a > 0 && terrain_height(land, 11, p.box.min.x, p.box.min.z) < p.box.max.y + 3;
+        }
+        // Two openings for every piece after the first: a tree.
+        loose += s.open.size() != 2 * (s.pieces.size() - 1);
+        if (kind.name == "dungeon") {
+            sizes.push_back(s.pieces.size());
+        }
+    }
+    VF_CHECK(t, dungeons > 60 && manors > 15 && vaults > dungeons * 9 / 10);
+    VF_CHECK(t, overlap == 0 && loose == 0 && outside == 0 && bare == 0);
+    VF_CHECK(t, !sizes.empty() && *std::ranges::max_element(sizes) >= 12 &&
+                    *std::ranges::max_element(sizes) <= 14 &&
+                    *std::ranges::max_element(sizes) != *std::ranges::min_element(sizes));
+
+    // Whole across the borders of chunks, in any order, and one can walk from the entrance to every room.
+    u32 checked = 0, wrong = 0, cut_off = 0;
+    for (const u32 kind : {0u, 1u}) {
+        u32 of_kind = 0;
+        for (const SitePtr& site : sites) {
+            if (site->kind != kind || ++of_kind > 4) {
+                continue;
+            }
+            ++checked;
+            const IVec3 lo = VoxelWorld::chunk_of(site->box.min), hi = VoxelWorld::chunk_of(site->box.max);
+            VoxelWorld w(channels), back(channels);
+            std::vector<IVec3> coords;
+            for (i32 y = lo.y; y <= hi.y; ++y) {
+                for (i32 z = lo.z; z <= hi.z; ++z) {
+                    for (i32 x = lo.x; x <= hi.x; ++x) {
+                        coords.push_back({x, y, z});
+                    }
+                }
+            }
+            for (usize i = 0; i < coords.size(); ++i) {
+                (void)w.insert_chunk(generate_chunk(land, 11, channels, coords[i]));
+                (void)back.insert_chunk(
+                    generate_chunk(fresh.get("core:ruins"), 11, channels, coords[coords.size() - 1 - i]));
+            }
+            wrong += w.hash() != back.hash();
+            const auto open_at = [&](IVec3 p) {
+                return std::ranges::any_of(site->open, [&](const IBox& o) { return o.contains(p); });
+            };
+            std::vector<IVec3> walk;
+            const IBox area = site->box;
+            for (const SitePiece& p : site->pieces) {
+                for (i32 y = p.box.min.y; y <= p.box.max.y; ++y) {
+                    for (i32 z = p.box.min.z; z <= p.box.max.z; ++z) {
+                        for (i32 x = p.box.min.x; x <= p.box.max.x; ++x) {
+                            const u32 want =
+                                p.what->at(p.what->source_pos(IVec3{x, y, z} - p.box.min, p.turns));
+                            u32 v = 0;
+                            (void)w.get({x, y, z}, kBlocks, &v);
+                            const u32 expected = turns.turn(static_cast<VoxelState>(want), p.turns);
+                            wrong +=
+                                open_at({x, y, z}) ? turns.solid(static_cast<VoxelState>(v)) : v != expected;
+                        }
+                    }
+                }
+            }
+            if (kind == 1) {
+                continue;
+            }
+            // Flood through the air of the cellar, from the room under the hut.
+            const SitePiece& gate = site->pieces.front();
+            std::vector<bool> seen(static_cast<usize>(area.volume()));
+            const auto mark = [&](IVec3 p) {
+                if (!area.contains(p) || p.y > gate.box.min.y + 4) {
+                    return;
+                }
+                const IVec3 q = p - area.min, s = area.size();
+                const usize i = static_cast<usize>(q.x + s.x * (q.z + s.z * q.y));
+                u32 v = 0;
+                (void)w.get(p, kBlocks, &v);
+                if (!seen[i] && !turns.solid(static_cast<VoxelState>(v))) {
+                    seen[i] = true;
+                    walk.push_back(p);
+                }
+            };
+            mark(gate.box.min + IVec3{3, 2, 3});
+            for (usize i = 0; i < walk.size(); ++i) {
+                const IVec3 p = walk[i];
+                for (const IVec3 d :
+                     {IVec3{1, 0, 0}, {-1, 0, 0}, {0, 0, 1}, {0, 0, -1}, {0, 1, 0}, {0, -1, 0}}) {
+                    mark(p + d);
+                }
+            }
+            for (const SitePiece& p : site->pieces) {
+                cut_off += std::ranges::none_of(walk, [&](IVec3 v) { return p.box.contains(v); });
+            }
+        }
+    }
+    VF_CHECK(t, checked == 8 && wrong == 0 && cut_off == 0);
+
+    // Markers: the same by chunk as all at once.
+    std::vector<SiteMarker> all, part;
+    const IBox area{{-256, -64, -256}, {255, 127, 255}};
+    site_markers(land, 11, area, &all);
+    for (i32 y = -2; y < 4; ++y) {
+        for (i32 z = -8; z < 8; ++z) {
+            for (i32 x = -8; x < 8; ++x) {
+                const IVec3 o{x * 32, y * 32, z * 32};
+                site_markers(land, 11, {o, o + IVec3{31, 31, 31}}, &part);
+            }
+        }
+    }
+    VF_CHECK(t, all.size() > 10 && all.size() == part.size());
+    // Another seed, other places.
+    std::vector<SitePtr> other;
+    sites_near(land, 12, {{-1200, 0, -1200}, {1200, 0, 1200}}, &other);
+    VF_CHECK(t, !other.empty() && other.front()->box != sites.front()->box);
+
+    // Recipes that cannot be.
+    const auto recipe = [](const char* site) {
+        return std::format("[a]\nrock = \"core:granite\"\nheight = {{ base = 1 }}\n[[a.sites]]\n{}", site);
+    };
+    for (const auto& [text, why] : std::initializer_list<std::pair<const char*, const char*>>{
+             {"name = \"x\"\nblueprints = [\"core:none\"]", "unknown blueprint 'core:none'"},
+             {"name = \"x\"\nblueprints = [\"core:manor\"]\ngrid = 32", "'grid' must be at least 44"},
+             {"name = \"x\"\nblueprints = [\"core:gate\"]\nrooms = [\"core:hall\"]\ncount = [2, 3]\nreach = "
+              "200",
+              "'reach' must be"},
+             {"name = \"x\"\nblueprints = [\"core:gate\"]\nbiomes = [\"moon\"]", "unknown biome 'moon'"},
+             {"name = \"x\"", "'blueprints' expects"}}) {
+        VF_CHECK(t, has_error(Content(recipe(text).c_str()), why));
+    }
+    // What a room looks like is part of the land: a save must notice.
+    VF_CHECK(
+        t,
+        Content(recipe("name = \"x\"\nblueprints = [\"core:gate\"]").c_str()).get("core:a").fingerprint !=
+            Content(recipe("name = \"x\"\nblueprints = [\"core:hall\"]").c_str()).get("core:a").fingerprint);
+}
+
 } // namespace
 
 void run_worldgen_tests(vf::test::Runner& t) {
@@ -639,6 +889,10 @@ void run_worldgen_tests(vf::test::Runner& t) {
     test_caves(t);
     t.begin("worldgen: biomes and structures");
     test_biomes(t);
+    t.begin("worldgen: blueprints");
+    test_blueprints(t);
+    t.begin("worldgen: sites");
+    test_sites(t);
     t.begin("worldgen: far land");
     test_far_land(t);
     t.begin("worldgen: streaming threads");

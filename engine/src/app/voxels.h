@@ -83,6 +83,10 @@ struct VoxelRuntime {
     u64 next_warning_tick = 0;
     WorldSaveState save;
     std::vector<worldgen::Terrain> terrains; // by name; fixed after the content is loaded
+    world::BlueprintSet blueprints;          // too
+    world::BlueprintSet own_blueprints;      // "own:house": saved or opened while the engine runs
+    world::StateTurns turns;
+    const world::Blueprint* find_blueprint(std::string_view name) const; // of either
     worldgen::Streamer streamer;
     struct Follower { // a source of interest that goes with an entity
         std::string source;

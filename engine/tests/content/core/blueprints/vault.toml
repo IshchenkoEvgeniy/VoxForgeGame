@@ -1,0 +1,88 @@
+# The room at the end: one way in.
+# Layers from the bottom up, rows from north to south. A space keeps what is there, a dot is air.
+format = "vfblueprint"
+version = 1
+size = [9, 6, 9]
+layers = [
+"""
+SSSSSSSSS
+SSSSSSSSS
+SSSSSSSSS
+SSSSSSSSS
+SSSSSSSSS
+SSSSSSSSS
+SSSSSSSSS
+SSSSSSSSS
+SSSSSSSSS
+""",
+"""
+SSSSSSSSS
+So.....oS
+S.......S
+S.......S
+S.......S
+S.......S
+S.......S
+S.......S
+SSSSSSSSS
+""",
+"""
+SSSSSSSSS
+S.......S
+S.......S
+S.......S
+S.......S
+S.......S
+S.......S
+S.......S
+SSSSSSSSS
+""",
+"""
+SSSSSSSSS
+S.......S
+S.......S
+S.......S
+S.......S
+S.......S
+S.......S
+S.......S
+SSSSSSSSS
+""",
+"""
+SSSSSSSSS
+S.......S
+S.......S
+S.......S
+S.......S
+S.......S
+S.......S
+S.......S
+SSSSSSSSS
+""",
+"""
+SSSSSSSSS
+SSSSSSSSS
+SSSSSSSSS
+SSSSSSSSS
+SSSSSSSSS
+SSSSSSSSS
+SSSSSSSSS
+SSSSSSSSS
+SSSSSSSSS
+""",
+]
+
+[key]
+"S" = "core:granite"
+"o" = "core:lamp[lit=true]"
+
+[[marker]]
+name = "treasure"
+pos = [4, 1, 1]
+facing = "south"
+
+[[joint]]
+kind = "passage"
+pos = [4, 1, 8]
+facing = "south"
+size = [3, 3]

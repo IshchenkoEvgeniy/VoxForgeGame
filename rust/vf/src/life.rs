@@ -26,6 +26,16 @@ pub struct ChunkLoaded {
     pub slept: u64,
 }
 
+impl ChunkLoaded {
+    /// Its voxels, max exclusive.
+    pub fn area(&self) -> sys::VfIBox {
+        let at = |c: i32, by: i32| (c + by) * 32;
+        let corner =
+            |by| sys::VfIVec3 { x: at(self.chunk.x, by), y: at(self.chunk.y, by), z: at(self.chunk.z, by) };
+        sys::VfIBox { min: corner(0), max: corner(1) }
+    }
+}
+
 impl Event for ChunkLoaded {
     const NAME: &'static str = sys::VF_EVENT_CHUNK_LOADED;
 }

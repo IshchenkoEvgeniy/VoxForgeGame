@@ -1,4 +1,5 @@
 // Content packs while the engine runs (engine/src/app/content_reload.h).
+#include "api/engine_api.h"
 #include "app/content_reload.h"
 #include "app/engine.h"
 #include "app/voxels.h"
@@ -12,6 +13,7 @@
 #include <cstring>
 #include <memory>
 #include <string>
+#include <yyjson.h>
 
 namespace {
 
@@ -182,6 +184,62 @@ void moved(Runner& t) {
 }
 
 void saves(Runner& t) {
+    t.begin("content: blueprints and markers as a game reads them, also after a reload");
+    {
+        constexpr const char* kRoom =
+            "format = \"vfblueprint\"\nversion = 1\nsize = [2, 1, 1]\nlayers = [\"S \"]\n"
+            "key = { S = \"base:log[axis=x]\" }\n[[marker]]\nname = \"chest\"\npos = "
+            "[1, 0, 0]\nfacing = \"east\"\n";
+        World::write("blueprints/room.toml", kRoom);
+        World::write("worldgen/w.toml",
+                     "[land]\nrock = \"base:stone\"\nheight = { base = 8 }\n[[land.sites]]\nname = "
+                     "\"room\"\ngrid = 32\nchance = 1000\nblueprints = [\"base:room\"]\n");
+        const std::string turning = "[stone]\n[log]\nproperties = { axis = [\"x\", \"y\", \"z\"] }\n[moss]\n";
+        World w(turning);
+        VF_CHECK(t, w.errors.empty());
+        const VfEngineApi& api = *api::engine_api();
+        const auto str = [](const char* s) { return VfStr{s, static_cast<uint32_t>(std::strlen(s))}; };
+        VfIVec3 size{};
+        int32_t ground = -1;
+        u32 states[2] = {};
+        VF_CHECK(t, api.blueprint_read(&w.e, str("base:room"), 1, &size, &ground, nullptr, 0) == VF_OK);
+        VF_CHECK(t, size.x == 1 && size.y == 1 && size.z == 2 && ground == 0);
+        VF_CHECK(t, api.blueprint_read(&w.e, str("base:room"), 1, &size, &ground, states, 1) ==
+                        VF_ERR_BUFFER_TOO_SMALL);
+        VF_CHECK(t, api.blueprint_read(&w.e, str("base:room"), 1, &size, &ground, states, 2) == VF_OK);
+        VF_CHECK(t, states[0] == w.state("base:log[axis=z]") && states[1] == VF_BLUEPRINT_KEEP);
+        VF_CHECK(t,
+                 api.blueprint_read(&w.e, str("base:no"), 0, &size, &ground, nullptr, 0) == VF_ERR_NOT_FOUND);
+
+        uint32_t n = 7;
+        const VfIBox area{{0, 0, 0}, {64, 32, 32}};
+        VF_CHECK(t, api.site_markers(&w.e, area, nullptr, 0, &n) == VF_OK && n == 0); // no terrain
+        create_world(w.e, w.e.voxels.find_terrain("base:land"), 3);
+        VfSiteMarker m[4];
+        VF_CHECK(t, api.site_markers(&w.e, area, m, 1, &n) == VF_ERR_BUFFER_TOO_SMALL && n == 2);
+        VF_CHECK(t, api.site_markers(&w.e, area, m, 4, &n) == VF_OK && n == 2);
+        VF_CHECK(t, m[0].name == strings::intern("chest") && m[0].site == strings::intern("room"));
+        VF_CHECK(t, m[0].pos.y == 8 && m[0].facing < 4 && m[1].pos.x >= 32);
+
+        // Saved while the engine runs; then the states of its block get other numbers.
+        (void)w.e.voxels.world.create_chunk({0, 0, 0});
+        w.put({1, 1, 1}, w.state("base:log[axis=z]"));
+        register_builtin_commands(w.e);
+        const std::string args = R"({"name":"one","box":[[1,1,1],[2,2,2]]})";
+        yyjson_doc* doc = yyjson_read(args.data(), args.size(), 0);
+        JsonWriter out;
+        VF_CHECK(t, doc && execute_command(w.e, "test", "world.blueprint.save", yyjson_doc_get_root(doc), out,
+                                           &w.error) == VF_OK);
+        yyjson_doc_free(doc);
+        World::write("voxels/blocks.toml",
+                     "[stone]\n[log]\nproperties = { wet = [false, true], axis = [\"x\", \"y\", "
+                     "\"z\"] }\n[moss]\n");
+        VF_CHECK(t, w.reload());
+        VF_CHECK(t, api.blueprint_read(&w.e, str("own:one"), 1, &size, &ground, states, 2) == VF_OK);
+        VF_CHECK(t, states[0] == w.state("base:log[axis=x]"));
+        (void)platform::file_delete(kDir + "/base/worldgen/w.toml");
+        (void)platform::file_delete(kDir + "/base/blueprints/room.toml");
+    }
     t.begin("content: a save outlives a type that is gone");
     const std::string dir = kDir + "/save";
     LoadReport r;

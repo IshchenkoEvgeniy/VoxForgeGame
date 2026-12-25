@@ -8448,6 +8448,200 @@
     },
     {
       "cost": "cheap",
+      "doc": "One blueprint: size, how many blocks of each type it takes, markers and joints.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "query",
+      "name": "world.blueprint.info",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "description": "\"pack:tower\" of <pack>/blueprints/*.toml, or \"own:house\", see world.blueprint.list",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Blueprints of the content packs and those saved or opened here.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "query",
+      "name": "world.blueprint.list",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Reads a blueprint file as 'own:<name>'; without 'name' it is called like the file.",
+      "flags": [
+        "ai_exposed",
+        "dev_only",
+        "cheat"
+      ],
+      "kind": "command",
+      "name": "world.blueprint.open",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "description": "a-z, 0-9 and _",
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Builds a blueprint in the world. pos: its corner with the lowest x and z, on the height of its ground layer; turns: quarters clockwise seen from above, doors and stairs turn too. Then the neighbours connect. Returns the markers in world coordinates.",
+      "flags": [
+        "ai_exposed",
+        "dev_only",
+        "cheat"
+      ],
+      "kind": "command",
+      "name": "world.blueprint.place",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "description": "\"pack:tower\" of <pack>/blueprints/*.toml, or \"own:house\", see world.blueprint.list",
+            "type": "string"
+          },
+          "pos": {
+            "items": {
+              "type": "integer"
+            },
+            "maxItems": 3,
+            "minItems": 3,
+            "type": "array"
+          },
+          "turns": {
+            "default": 0,
+            "maximum": 3,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "name",
+          "pos"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Copies a box of the world, up to 128 voxels a side, into a blueprint 'own:<name>' and, with 'path', into a text file (docs/architecture/06, \"Чертежи\"). Blueprints without a file are gone when the engine stops. air: false leaves out the air, so placing it keeps what stands there. ground: how many layers are cellar. markers: named places for the game, in world coordinates.",
+      "flags": [
+        "ai_exposed",
+        "dev_only",
+        "cheat"
+      ],
+      "kind": "command",
+      "name": "world.blueprint.save",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "air": {
+            "default": true,
+            "type": "boolean"
+          },
+          "box": {
+            "description": "[[min x,y,z],[max x,y,z]], max exclusive",
+            "items": {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "type": "array"
+          },
+          "ground": {
+            "default": 0,
+            "maximum": 128,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "markers": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "facing": {
+                  "default": "north",
+                  "enum": [
+                    "north",
+                    "east",
+                    "south",
+                    "west",
+                    "up",
+                    "down"
+                  ],
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "pos": {
+                  "items": {
+                    "type": "integer"
+                  },
+                  "maxItems": 3,
+                  "minItems": 3,
+                  "type": "array"
+                }
+              },
+              "required": [
+                "name",
+                "pos"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "name": {
+            "description": "a-z, 0-9 and _",
+            "type": "string"
+          },
+          "path": {
+            "description": "file to write, *.toml",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "box"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
       "doc": "Replaces the voxel world by a new one: empty, filled on demand by a terrain (world.generate, world.interest.set). Without 'terrain' nothing is generated. Unsaved voxels are lost.",
       "flags": [
         "ai_exposed",
@@ -9093,6 +9287,49 @@
         },
         "required": [
           "voxels"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Buildings and dungeons that the terrain has around a place, the nearest first: their pieces and markers. Computed: nothing has to be loaded, and what players changed does not show.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "query",
+      "name": "world.sites",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "max": {
+            "default": 16,
+            "maximum": 256,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "name": {
+            "description": "kind of site in the recipe",
+            "type": "string"
+          },
+          "pos": {
+            "items": {
+              "type": "integer"
+            },
+            "maxItems": 3,
+            "minItems": 3,
+            "type": "array"
+          },
+          "radius": {
+            "default": 512,
+            "maximum": 65536,
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "pos"
         ],
         "type": "object"
       }

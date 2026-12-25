@@ -1,0 +1,106 @@
+# A room with four ways on.
+# Layers from the bottom up, rows from north to south. A space keeps what is there, a dot is air.
+format = "vfblueprint"
+version = 1
+size = [11, 6, 9]
+layers = [
+"""
+SSSSSSSSSSS
+SSSSSSSSSSS
+SSSSSSSSSSS
+SSSSSSSSSSS
+SSSSSSSSSSS
+SSSSSSSSSSS
+SSSSSSSSSSS
+SSSSSSSSSSS
+SSSSSSSSSSS
+""",
+"""
+SSSSSSSSSSS
+So........S
+S.........S
+S.........S
+S.........S
+S.........S
+S.........S
+S........oS
+SSSSSSSSSSS
+""",
+"""
+SSSSSSSSSSS
+S.........S
+S.........S
+S.........S
+S.........S
+S.........S
+S.........S
+S.........S
+SSSSSSSSSSS
+""",
+"""
+SSSSSSSSSSS
+S.........S
+S.........S
+S.........S
+S.........S
+S.........S
+S.........S
+S.........S
+SSSSSSSSSSS
+""",
+"""
+SSSSSSSSSSS
+S.........S
+S.........S
+S.........S
+S.........S
+S.........S
+S.........S
+S.........S
+SSSSSSSSSSS
+""",
+"""
+SSSSSSSSSSS
+SSSSSSSSSSS
+SSSSSSSSSSS
+SSSSSSSSSSS
+SSSSSSSSSSS
+SSSSSSSSSSS
+SSSSSSSSSSS
+SSSSSSSSSSS
+SSSSSSSSSSS
+""",
+]
+
+[key]
+"S" = "core:granite"
+"o" = "core:lamp[lit=true]"
+
+[[marker]]
+name = "guard"
+pos = [5, 1, 4]
+facing = "north"
+
+[[joint]]
+kind = "passage"
+pos = [5, 1, 0]
+facing = "north"
+size = [3, 3]
+
+[[joint]]
+kind = "passage"
+pos = [10, 1, 4]
+facing = "east"
+size = [3, 3]
+
+[[joint]]
+kind = "passage"
+pos = [5, 1, 8]
+facing = "south"
+size = [3, 3]
+
+[[joint]]
+kind = "passage"
+pos = [0, 1, 4]
+facing = "west"
+size = [3, 3]

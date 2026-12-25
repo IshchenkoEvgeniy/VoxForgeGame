@@ -744,6 +744,7 @@ void register_builtin_commands(VfEngine& e) {
     register_wiki_commands(e);
     register_launcher_commands(e);
     register_world_commands(e);
+    register_blueprint_commands(e);
 }
 
 } // namespace vf

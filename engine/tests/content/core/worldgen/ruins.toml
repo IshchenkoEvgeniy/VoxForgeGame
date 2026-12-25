@@ -1,0 +1,26 @@
+# Places in the land (docs/architecture/06, "Места"): a house wider than a chunk, and a dungeon that every
+# time is put together anew from its rooms.
+[ruins]
+rock = "core:granite"
+height = { base = 40, amplitude = 24, scale = 300, octaves = 3 }
+surface = [{ state = "core:basalt", depth = 1 }, { state = "core:basalt", depth = 3 }]
+caves = { scale = 48, width = 6 }
+
+[[ruins.sites]]
+name = "dungeon"
+grid = 160
+chance = 700
+blueprints = ["core:gate"]
+rooms = ["core:hall", "core:corridor", "core:corridor"]
+last = ["core:vault"]
+count = [6, 14]
+reach = 64
+foundation = "core:granite"
+
+[[ruins.sites]]
+name = "manor"
+grid = 192
+chance = 600
+blueprints = ["core:manor"]
+slope = 8
+foundation = "core:granite"

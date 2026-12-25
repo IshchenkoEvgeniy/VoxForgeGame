@@ -29,6 +29,8 @@ struct VoxelContent {
     std::vector<world::VoxelRegistry::Moved> moved;
     std::vector<worldgen::Terrain> terrains;
     worldgen::StructureSet structures;
+    world::BlueprintSet blueprints;
+    world::StateTurns turns;
     std::vector<const std::vector<worldgen::Structure>*> grown; // LifeRuntime::structures
     sim::Life life;
     blocks::WorldBlocks blocks;

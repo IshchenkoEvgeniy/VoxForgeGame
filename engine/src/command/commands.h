@@ -110,31 +110,32 @@ std::string params_to_json(yyjson_val* params);
 VfResult execute_command(VfEngine& e, std::string_view source, std::string_view name, yyjson_val* params,
                          JsonWriter& out, std::string* error);
 
-void register_builtin_commands(VfEngine& e);  // builtin.cpp
-void register_ecs_commands(VfEngine& e);      // builtin_ecs.cpp
-void register_entity_commands(VfEngine& e);   // builtin_entity.cpp
-void register_physics_commands(VfEngine& e);  // builtin_physics.cpp
-void register_nav_commands(VfEngine& e);      // nav.* (builtin_nav.cpp)
-void register_day_commands(VfEngine& e);      // world.time (builtin_day.cpp)
-void register_content_commands(VfEngine& e);  // content.reload, .check, .packs (builtin_content.cpp)
-void register_creature_commands(VfEngine& e); // creature.* (builtin_creature.cpp)
-void register_particle_commands(VfEngine& e); // particles.* (builtin_particles.cpp)
-void register_fluid_commands(VfEngine& e);    // world.fluids (builtin_fluids.cpp)
-void register_audio_commands(VfEngine& e);    // audio.* (builtin_audio.cpp)
-void register_ui_commands(VfEngine& e);       // ui.* (builtin_ui.cpp)
-void register_input_commands(VfEngine& e);    // actions, modes, resource.reload (builtin_input.cpp)
-void register_model_commands(VfEngine& e);    // builtin_model.cpp
-void register_modifier_commands(VfEngine& e); // builtin_modifier.cpp
-void register_rig_commands(VfEngine& e);      // bones, poses, clips, references (builtin_rig.cpp)
-void register_generate_commands(VfEngine& e); // sculpt, generators, colouring (builtin_generate.cpp)
-void register_view_commands(VfEngine& e);     // builtin_view.cpp
-void register_render_commands(VfEngine& e);   // pictures, GIFs, icons (builtin_render.cpp)
-void register_box_commands(VfEngine& e);      // block models of boxes, textures (builtin_box.cpp)
-void register_plan_commands(VfEngine& e);     // the project plan (builtin_plan.cpp)
-void register_wiki_commands(VfEngine& e);     // the encyclopedia of the project (builtin_wiki.cpp)
-void register_launcher_commands(VfEngine& e); // programs of the project (builtin_launcher.cpp)
-void register_blocks_commands(VfEngine& e);   // shapes, block families, the stand (builtin_blocks.cpp)
-void register_world_commands(VfEngine& e);    // builtin_world.cpp
+void register_builtin_commands(VfEngine& e);   // builtin.cpp
+void register_ecs_commands(VfEngine& e);       // builtin_ecs.cpp
+void register_entity_commands(VfEngine& e);    // builtin_entity.cpp
+void register_physics_commands(VfEngine& e);   // builtin_physics.cpp
+void register_nav_commands(VfEngine& e);       // nav.* (builtin_nav.cpp)
+void register_day_commands(VfEngine& e);       // world.time (builtin_day.cpp)
+void register_content_commands(VfEngine& e);   // content.reload, .check, .packs (builtin_content.cpp)
+void register_creature_commands(VfEngine& e);  // creature.* (builtin_creature.cpp)
+void register_particle_commands(VfEngine& e);  // particles.* (builtin_particles.cpp)
+void register_fluid_commands(VfEngine& e);     // world.fluids (builtin_fluids.cpp)
+void register_audio_commands(VfEngine& e);     // audio.* (builtin_audio.cpp)
+void register_ui_commands(VfEngine& e);        // ui.* (builtin_ui.cpp)
+void register_input_commands(VfEngine& e);     // actions, modes, resource.reload (builtin_input.cpp)
+void register_model_commands(VfEngine& e);     // builtin_model.cpp
+void register_modifier_commands(VfEngine& e);  // builtin_modifier.cpp
+void register_rig_commands(VfEngine& e);       // bones, poses, clips, references (builtin_rig.cpp)
+void register_generate_commands(VfEngine& e);  // sculpt, generators, colouring (builtin_generate.cpp)
+void register_view_commands(VfEngine& e);      // builtin_view.cpp
+void register_render_commands(VfEngine& e);    // pictures, GIFs, icons (builtin_render.cpp)
+void register_box_commands(VfEngine& e);       // block models of boxes, textures (builtin_box.cpp)
+void register_plan_commands(VfEngine& e);      // the project plan (builtin_plan.cpp)
+void register_wiki_commands(VfEngine& e);      // the encyclopedia of the project (builtin_wiki.cpp)
+void register_launcher_commands(VfEngine& e);  // programs of the project (builtin_launcher.cpp)
+void register_blocks_commands(VfEngine& e);    // shapes, block families, the stand (builtin_blocks.cpp)
+void register_world_commands(VfEngine& e);     // builtin_world.cpp
+void register_blueprint_commands(VfEngine& e); // builtin_blueprint.cpp
 
 } // namespace vf
 

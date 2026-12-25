@@ -30,9 +30,11 @@ add_library(vfengine_lib STATIC
     src/world/edits.cpp
     src/world/light.cpp
     src/world/region_file.cpp
+    src/world/blueprint.cpp
     src/world/world_save.cpp
     src/core/noise.cpp
     src/worldgen/terrain.cpp
+    src/worldgen/sites.cpp
     src/worldgen/streamer.cpp
     src/mesh/mesher.cpp
     src/model/model.cpp
@@ -174,6 +176,7 @@ add_library(vfengine_lib STATIC
     src/command/builtin_wiki.cpp
     src/command/builtin_launcher.cpp
     src/command/builtin_world.cpp
+    src/command/builtin_blueprint.cpp
     src/command/builtin_entity.cpp
     src/command/commands.cpp
     src/command/params.cpp

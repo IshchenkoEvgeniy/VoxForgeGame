@@ -14,6 +14,7 @@ L2. Зависит от `core/`, `platform/` (чтение паков), `jobs/` 
   `state_name(id)`, таблицы `flags`, `light_filter`; `rebuild` — новые типы на прежних номерах, `lost_types` — заглушки
   для имён из сейва (ADR-091).
 - `voxel_content.h`: `read_content_pack` (папка), `order_content_packs` (зависимости и версии), `load_voxel_types` (разбор и проверка паков).
+- `blueprint.h`: `Blueprint` — кусок мира текстом (`parse_blueprint`, `blueprint_text`), `StateTurns` — состояние после поворота на четверть (ADR-093).
 - `channel.h`: `ChannelRegistry`, `ChannelData` — значения одного канала в одном чанке.
 - `voxel_world.h`: `VoxelWorld` — создание и удаление чанков, `ChunkHandle`, `get`, `set`,
   `read_box`, `fill_box`, `for_loaded`, `hash`, `park_chunk` (отложить изменённый чанк); `raycast` — DDA через чанки;

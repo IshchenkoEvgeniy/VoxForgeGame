@@ -106,6 +106,8 @@ boolean, hollow, thicken, smooth, noise, twist, bend, taper, recolor: правк
 (`walk.go(pos)`, `walk.arrived()`).
 Жидкости (ADR-079, глава 06): `flow = { reach, every, renews }` у типа вокселя, состояния `nature:water[level=source|1..7|falling]`; течёт ли ещё —
 `world.fluids {still}`. Рельеф с водой — `nature:lakes`.
+Чертежи и места (ADR-093, глава 06): `world.blueprint.save/open/place/list/info` (область мира ↔ `*.toml`, `turns` — поворот, `own:<имя>` — сохранённые), паки — `<пак>/blueprints/*.toml`;
+дома и подземелья из комнат — `[[рельеф.sites]]`, где они — `world.sites {pos, radius, name}`. Из Rust: `vf::Blueprint::read`, `vf::site_markers(chunk.area())`. Пример — `nature:ruins`.
 Живые блоки (ADR-088, глава 06): `changes = [{ every, next | to | structure | spread | burn | ignite | without, … }]` и `flammable` у типа вокселя;
 `world.growth`, `world.grow {box, seconds}` (прожить сразу). Сколько проспали чанк и сущность — события `core:chunk_loaded`, `core:chunk_unloaded`,
 `core:woke`; из Rust `ctx.events::<vf::Woke>()`, `vf::ChunkLoaded`, `vf::ChunkUnloaded`.

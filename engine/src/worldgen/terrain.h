@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/types.h"
+#include "world/blueprint.h"
 #include "world/far_cell.h"
 #include "world/voxel_content.h"
 #include "world/voxel_world.h"
@@ -8,6 +9,7 @@
 #include <array>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <span>
 #include <string>
 #include <string_view>
@@ -39,6 +41,20 @@ struct Structure {
 };
 // Structures reach at most this far to the sides and below, so a chunk asks only a narrow strip around it.
 constexpr i32 kStructureReach = 16, kStructureHeight = 64;
+
+// Layouts of sites that chunks asked for: speed only, a cleared cache gives the same world.
+struct SiteLayout;
+struct SiteCache {
+    static constexpr usize kMost = 1024;
+    struct Key {
+        u64 seed;
+        u32 kind;
+        i32 x, z;
+        auto operator<=>(const Key&) const = default;
+    };
+    std::mutex mutex;
+    std::map<Key, std::shared_ptr<const SiteLayout>> known; // null: no site there
+};
 
 struct Terrain {
     std::string name; // "core:hills"
@@ -110,6 +126,26 @@ struct Terrain {
     i32 climate_scale = 512;
     i32 grid = 6; // at most one structure starts in a cell of this many voxels
     std::vector<Structure> structures;
+    struct Site { // a building, or a dungeon of rooms (worldgen/sites.h)
+        using Pieces = std::vector<std::shared_ptr<const world::Blueprint>>;
+        std::string name;
+        i32 grid = 256;   // at most one in a cell of this many voxels, and it lies inside the cell
+        u32 chance = 500; // of 1000 cells
+        std::vector<std::string> biome_names;
+        std::vector<i32> biomes;          // where the entrance stands; empty: anywhere
+        Pieces blueprints;                // one of them: the building, the entrance of the dungeon
+        Pieces rooms;                     // go on from its joints, always under the ground
+        Pieces last;                      // one of each at the end, far from the entrance
+        i32 count_min = 1, count_max = 1; // pieces altogether
+        i32 reach = 0;                    // rooms stay this near to the entrance on every axis
+        bool ground = true;               // stands on the ground; otherwise its bottom is at min_y..max_y
+        i32 min_y = 0, max_y = 0;
+        i32 slope = 4;                              // the ground under it is this uneven at most
+        world::VoxelState foundation = world::kAir; // under it, where the ground is lower
+    };
+    std::vector<Site> sites;
+    std::shared_ptr<const world::StateTurns> turns; // null without sites
+    std::shared_ptr<SiteCache> site_cache;          // too
     u64 fingerprint = 0; // of the recipe with state names: tells whether a save fits
 };
 
@@ -118,7 +154,8 @@ struct Terrain {
 using StructureSet = std::map<std::string, std::vector<Structure>, std::less<>>;
 [[nodiscard]] bool load_terrains(std::span<const world::ContentPack> packs,
                                  const world::VoxelRegistry& registry, std::vector<Terrain>* out,
-                                 std::vector<std::string>* errors, StructureSet* structures = nullptr);
+                                 std::vector<std::string>* errors, StructureSet* structures = nullptr,
+                                 const world::BlueprintSet* blueprints = nullptr);
 
 // Height of the ground: the first open voxel above it.
 // It may rise above base + amplitude only by mountain_amplitude.

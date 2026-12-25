@@ -1,0 +1,46 @@
+description = "a terrain with houses and dungeons: the nearest dungeon is found, its chunks are made, the entrance has its door, rooms are lit and the markers of the recipe are there"
+
+[setup]
+game = "none"
+args = ["--content", "examples/content/nature", "--seed", "5"]
+
+[perf]
+max_tick_ms_mean = 2
+
+[[step]]
+cmd = "world.create"
+args = { terrain = "nature:ruins", seed = 5 }
+
+[[step]]
+cmd = "world.sites"
+args = { pos = [83, 0, 80], radius = 64, name = "dungeon", max = 1 }
+expect = { found = 1, sites = [{ name = "dungeon", box = [[55, 33, 52], [118, 48, 105]] }] }
+
+[[step]]
+cmd = "world.interest.set"
+args = { name = "look", pos = [86, 40, 78], radius = 3, height = 2 }
+
+[[step]]
+run_until = { query = "world.stream_status", expect = { idle = true }, max_ticks = 400 }
+
+# The entrance: its marker is a step inside of the door.
+[[step]]
+cmd = "world.get_voxels"
+args = { box = [[83, 43, 84], [84, 45, 85]] }
+expect = { total = 2, voxels = [{ state = "nature:oak_door[facing=south,half=lower,hinge=left,open=false]" }, { state = "nature:oak_door[facing=south,half=upper,hinge=left,open=false]" }] }
+
+# Two lamps in every hall and in the treasure room; the way from the hut into the first hall is open.
+[[step]]
+cmd = "world.find_voxels"
+args = { type = "nature:lamp", box = [[55, 33, 52], [118, 48, 105]] }
+expect = { count = 10 }
+
+[[step]]
+cmd = "world.get_voxels"
+args = { box = [[82, 34, 84], [85, 37, 86]] }
+expect = { total = 0 }
+
+[[step]]
+cmd = "world.sites"
+args = { pos = [0, 0, 0], name = "castle" }
+expect_error = "no site 'castle'"

@@ -3,6 +3,7 @@
 #include "core/noise.h"
 #include "core/profiler.h"
 #include "voxel/volume.h"
+#include "worldgen/sites.h"
 
 #include <algorithm>
 #include <array>
@@ -38,8 +39,9 @@ constexpr i32 kSeabed = 8; // solid ground kept between a cave and a fluid above
 
 class Loader {
   public:
-    Loader(const world::VoxelRegistry& registry, std::vector<std::string>* errors)
-        : m_registry(registry), m_errors(errors) {}
+    Loader(const world::VoxelRegistry& registry, std::vector<std::string>* errors,
+           const world::BlueprintSet* blueprints)
+        : m_registry(registry), m_errors(errors), m_blueprints(blueprints) {}
 
     const StructureSet& structures() const { return m_structures; }
 
@@ -130,6 +132,24 @@ class Loader {
             to->structures = from->structures;
         }
         for (Terrain& t : *out) {
+            for (Terrain::Site& s : t.sites) {
+                for (const std::string& name : s.biome_names) {
+                    const auto it = std::ranges::find(t.biomes, name, &Terrain::Biome::name);
+                    if (it == t.biomes.end()) {
+                        m_errors->push_back(
+                            std::format("site '{}' of '{}': unknown biome '{}'", s.name, t.name, name));
+                        continue;
+                    }
+                    s.biomes.push_back(static_cast<i32>(it - t.biomes.begin()));
+                }
+            }
+            if (!t.sites.empty()) {
+                if (!m_turns) {
+                    m_turns = std::make_shared<const world::StateTurns>(m_registry);
+                }
+                t.turns = m_turns;
+                t.site_cache = std::make_shared<SiteCache>();
+            }
             t.fingerprint = fingerprint(t);
         }
     }
@@ -304,6 +324,81 @@ class Loader {
         out->biomes.push_back(std::move(b));
     }
 
+    void pieces(const toml::table& t, std::string_view key, Terrain::Site::Pieces* out) {
+        const toml::node* n = t.get(key);
+        const toml::array* names = n ? n->as_array() : nullptr;
+        if (n && (!names || names->empty() || names->size() > 64)) {
+            fail(*n, std::format("'{}' expects a list of 1..64 names of blueprints", key));
+            return;
+        }
+        for (usize i = 0; names && i < names->size(); ++i) {
+            const std::string name = (*names)[i].value_or(std::string());
+            const auto it = m_blueprints ? m_blueprints->find(name) : world::BlueprintSet::const_iterator{};
+            if (!m_blueprints || it == m_blueprints->end()) {
+                fail((*names)[i], std::format("unknown blueprint '{}' (<pack>/blueprints/*.toml)", name));
+                continue;
+            }
+            out->push_back(it->second);
+        }
+    }
+
+    void site(const toml::table& t, Terrain* out) {
+        Terrain::Site s;
+        s.name = t["name"].value_or(std::string());
+        if (!world::is_voxel_identifier(s.name) ||
+            std::ranges::find(out->sites, s.name, &Terrain::Site::name) != out->sites.end()) {
+            fail(t, "'name' of a site expects a-z, 0-9 and _, each once");
+        }
+        s.grid = integer(t, "grid", 32, 4096, 256);
+        s.chance = static_cast<u32>(integer(t, "chance", 1, 1000, 500));
+        const toml::array* biomes = t["biomes"].as_array();
+        for (usize i = 0; biomes && i < biomes->size(); ++i) {
+            s.biome_names.push_back((*biomes)[i].value_or(std::string()));
+        }
+        if (t.get("biomes") && s.biome_names.empty()) {
+            fail(t, "'biomes' expects a list of names");
+        }
+        const usize before = m_errors->size();
+        pieces(t, "blueprints", &s.blueprints);
+        pieces(t, "rooms", &s.rooms);
+        pieces(t, "last", &s.last);
+        if (m_errors->size() != before) {
+            return;
+        }
+        if (s.blueprints.empty()) {
+            fail(t, "'blueprints' expects a list of names: one of them is the building or the entrance");
+            return;
+        }
+        if (t.get("y")) {
+            s.ground = false;
+            range(t, "y", -100000, 100000, &s.min_y, &s.max_y);
+        }
+        s.slope = integer(t, "slope", 0, 64, 4);
+        if (t.get("foundation")) {
+            s.foundation = state(t, "foundation");
+        }
+        i32 widest = 0;
+        for (const auto& b : s.blueprints) {
+            widest = std::max({widest, b->size.x, b->size.z});
+        }
+        if (s.rooms.empty()) {
+            if (!s.last.empty() || t.get("count") || t.get("reach")) {
+                fail(t, "'last', 'count' and 'reach' go with 'rooms'");
+            }
+            if (widest > s.grid) {
+                fail(t, std::format("'grid' must be at least {}: a site lies inside its cell", widest));
+            }
+        } else {
+            range(t, "count", 1, 128, &s.count_min, &s.count_max);
+            s.reach = integer(t, "reach", 8, 512, std::nullopt);
+            if (2 * s.reach > s.grid || widest > 2 * s.reach) {
+                fail(t, std::format("'reach' must be {}..{}: half the entrance to half of 'grid'",
+                                    (widest + 1) / 2, s.grid / 2));
+            }
+        }
+        out->sites.push_back(std::move(s));
+    }
+
     // [low, high]
     void range(const toml::table& t, std::string_view key, i32 lo, i32 hi, i32* a, i32* b) {
         const toml::node* n = t.get(key);
@@ -334,7 +429,7 @@ class Loader {
     void parse_terrain(const toml::table& root, Terrain* out) {
         if (!table(root, out->name,
                    {"height", "mountains", "surface", "peaks", "cliffs", "rock", "fluid", "caves", "veins",
-                    "climate", "grid", "biomes"})) {
+                    "climate", "grid", "biomes", "sites"})) {
             return;
         }
         out->rock = state(root, "rock");
@@ -416,6 +511,10 @@ class Loader {
                    {"name", "climate", "height", "surface", "cliff", "patches", "plants", "cover"},
                    [&](const toml::table& t) { biome(t, out); });
         }
+        tables(root, "sites",
+               {"name", "grid", "chance", "biomes", "blueprints", "rooms", "last", "count", "reach", "y",
+                "slope", "foundation"},
+               [&](const toml::table& t) { site(t, out); });
         if (const toml::node* n = root.get("veins")) {
             const toml::array* arr = n->as_array();
             if (!arr) {
@@ -506,6 +605,20 @@ class Loader {
                 }
             }
         }
+        for (const Terrain::Site& x : t.sites) {
+            s += std::format(";site {} {} {} {} {} {} {} {} {} {} {}", x.name, x.grid, x.chance, x.count_min,
+                             x.count_max, x.reach, x.ground, x.min_y, x.max_y, x.slope,
+                             m_registry.state_name(x.foundation));
+            for (const std::string& b : x.biome_names) {
+                s += ' ' + b;
+            }
+            for (const auto* list : {&x.blueprints, &x.rooms, &x.last}) {
+                s += '|';
+                for (const auto& b : *list) {
+                    s += world::blueprint_text(*b, m_registry);
+                }
+            }
+        }
         u64 h = 0xCBF29CE484222325ull;
         for (const char c : s) {
             h = (h ^ static_cast<u8>(c)) * 0x100000001B3ull;
@@ -521,6 +634,8 @@ class Loader {
     };
     std::vector<Shared> m_shared;
     StructureSet m_structures; // variants by name
+    const world::BlueprintSet* m_blueprints;
+    std::shared_ptr<const world::StateTurns> m_turns; // shared by the terrains with sites
 };
 
 // ---- stages ----
@@ -791,6 +906,7 @@ struct Build {
     i8 biome[kBrickSize * kBrickSize];   // only where the ground is in this chunk or just below; -1: none
     Climate climate;
     u32 values[voxel::kBrickVolume];
+    std::vector<SitePtr> sites; // in and around the chunk
 };
 
 void layers(Build& b) {
@@ -1148,7 +1264,7 @@ bool plants(Build& b) {
                 continue;
             }
             const i32 id = biome_of(t, b.seed, b.climate, x, z, ground);
-            if (id < 0) {
+            if (id < 0 || site_covers(t, b.sites, x, z)) {
                 continue;
             }
             const Structure* what = nullptr;
@@ -1258,10 +1374,11 @@ i32 biome_at(const Terrain& t, u64 seed, i32 x, i32 z) {
 }
 
 bool load_terrains(std::span<const world::ContentPack> packs, const world::VoxelRegistry& registry,
-                   std::vector<Terrain>* out, std::vector<std::string>* errors, StructureSet* structures) {
+                   std::vector<Terrain>* out, std::vector<std::string>* errors, StructureSet* structures,
+                   const world::BlueprintSet* blueprints) {
     const usize before = errors->size();
     std::vector<Terrain> terrains;
-    Loader loader(registry, errors);
+    Loader loader(registry, errors, blueprints);
     const auto each_pack = [&](auto&& f) {
         for (const world::ContentPack& p : packs) {
             // The manifest was checked with the voxel types.
@@ -1449,17 +1566,17 @@ i32 surface_bottom(const Terrain& t) {
     return t.base - t.amplitude - 1 - std::max(deepest + kSeabed, 2 * kStructureReach);
 }
 
-std::unique_ptr<world::Chunk> generate_chunk(const Terrain& t, u64 seed,
-                                             const world::ChannelRegistry& channels, IVec3 chunk) {
-    VF_PROFILE_SCOPE("generate chunk");
-    auto out = std::make_unique<world::Chunk>(chunk);
-    const auto b = std::unique_ptr<Build>(new Build{
-        t, seed, {chunk.x * kBrickSize, chunk.y * kBrickSize, chunk.z * kBrickSize}, {}, {}, {}, {}, {}});
+namespace {
+
+// The land without its sites. False: nothing but air.
+bool land(Build* b) {
+    const Terrain& t = b->t;
+    const u64 seed = b->seed;
     const i32 bottom = b->origin.y;
     const bool alive = !t.biomes.empty();
     if (bottom >= t.base + t.amplitude + t.mountain_amplitude + (alive ? kStructureHeight : 0) &&
         (t.fluid == world::kAir || bottom >= t.fluid_level)) {
-        return out; // above everything
+        return false; // above everything
     }
     if (const i32 lowest = surface_bottom(t); bottom + kBrickSize <= lowest) { // rock all through
         std::fill(std::begin(b->height), std::end(b->height), lowest + kSeabed);
@@ -1468,8 +1585,7 @@ std::unique_ptr<world::Chunk> generate_chunk(const Terrain& t, u64 seed,
         if (t.cave_scale > 0 && caves(*b)) {
             cave_cover(*b);
         }
-        out->assign(channels, world::kBlocks, b->values);
-        return out;
+        return true;
     }
     i32 highest = INT32_MIN;
     for (i32 z = 0; z < kBrickSize; ++z) {
@@ -1480,7 +1596,7 @@ std::unique_ptr<world::Chunk> generate_chunk(const Terrain& t, u64 seed,
     }
     const bool open = bottom >= highest && (t.fluid == world::kAir || bottom >= t.fluid_level);
     if (open && !alive) {
-        return out;
+        return false;
     }
     if (alive) {
         b->climate.sample(t, seed, b->origin.x - kStructureReach, b->origin.z - kStructureReach,
@@ -1537,10 +1653,32 @@ std::unique_ptr<world::Chunk> generate_chunk(const Terrain& t, u64 seed,
     if (alive) {
         const bool planted = plants(*b);
         if (!cover(*b) && !planted && open) {
-            return out;
+            return false;
         }
     }
-    out->assign(channels, world::kBlocks, b->values);
+    return true;
+}
+
+} // namespace
+
+std::unique_ptr<world::Chunk> generate_chunk(const Terrain& t, u64 seed,
+                                             const world::ChannelRegistry& channels, IVec3 chunk) {
+    VF_PROFILE_SCOPE("generate chunk");
+    auto out = std::make_unique<world::Chunk>(chunk);
+    const auto b = std::unique_ptr<Build>(new Build{
+        t, seed, {chunk.x * kBrickSize, chunk.y * kBrickSize, chunk.z * kBrickSize}, {}, {}, {}, {}, {}, {}});
+    if (!t.sites.empty()) { // as far as trees reach in
+        constexpr i32 kNear = kStructureReach + 4;
+        sites_near(t, seed,
+                   {b->origin - IVec3{kNear, 0, kNear},
+                    b->origin + IVec3{kBrickSize - 1 + kNear, 0, kBrickSize - 1 + kNear}},
+                   &b->sites);
+    }
+    bool any = land(b.get());
+    any = (!b->sites.empty() && draw_sites(t, seed, b->sites, b->origin, b->values)) || any;
+    if (any) {
+        out->assign(channels, world::kBlocks, b->values);
+    }
     return out;
 }
 

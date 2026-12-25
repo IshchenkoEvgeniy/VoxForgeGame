@@ -1,0 +1,73 @@
+description = "a hut with a ladder is saved from the world into a file, read back and built turned by a quarter: door, ladder and markers look the other way, the blocks are the same"
+
+[setup]
+game = "none"
+args = ["--content", "examples/content/nature"]
+
+[[step]]
+cmd = "world.create_chunks"
+args = { box = [[-32, -32, -32], [64, 32, 64]] }
+
+[[step]]
+cmd = "world.blueprint.info"
+args = { name = "nature:gate" }
+expect = { size = [7, 15, 7], ground = 10, materials = { "nature:oak_ladder" = 9, "nature:oak_door" = 2 } }
+
+[[step]]
+cmd = "world.blueprint.place"
+args = { name = "nature:gate", pos = [0, 0, 0] }
+expect = { box = [[0, -10, 0], [7, 5, 7]], settled = 0, markers = [{ name = "entrance", pos = [3, 0, 5], facing = "south" }] }
+
+[[step]]
+cmd = "world.blueprint.save"
+args = { name = "hut", box = [[0, -10, 0], [7, 5, 7]], ground = 10, path = "target/scenario/hut.toml", markers = [{ name = "bed", pos = [1, 0, 1], facing = "east" }] }
+expect = { name = "own:hut", size = [7, 15, 7] }
+
+[[step]]
+cmd = "world.blueprint.open"
+args = { path = "target/scenario/hut.toml", name = "again" }
+expect = { name = "own:again", ground = 10, materials = { "nature:oak_ladder" = 9, "nature:oak_door" = 2 } }
+
+[[step]]
+cmd = "world.blueprint.place"
+args = { name = "own:again", pos = [20, 0, 20], turns = 1 }
+expect = { settled = 0, markers = [{ name = "bed", pos = [25, 0, 21], facing = "south" }] }
+
+# The door was in the south wall and is in the west wall now; both halves and the ladder went with it.
+[[step]]
+cmd = "world.get_voxels"
+args = { box = [[20, 0, 23], [21, 2, 24]] }
+expect = { total = 2, voxels = [{ state = "nature:oak_door[facing=west,half=lower,hinge=left,open=false]" }, { state = "nature:oak_door[facing=west,half=upper,hinge=left,open=false]" }] }
+
+[[step]]
+cmd = "world.find_voxels"
+args = { type = "nature:oak_ladder" }
+expect = { count = 18 }
+
+[[step]]
+cmd = "world.use"
+args = { pos = [20, 0, 23] }
+
+# Turned on by three quarters it is what it was.
+[[step]]
+cmd = "world.blueprint.save"
+args = { name = "west", box = [[20, -10, 20], [27, 5, 27]], ground = 10 }
+
+[[step]]
+cmd = "world.blueprint.place"
+args = { name = "own:west", pos = [40, 0, 0], turns = 3 }
+
+[[step]]
+cmd = "world.get_voxels"
+args = { box = [[43, 0, 6], [44, 1, 7]] }
+expect = { voxels = [{ state = "nature:oak_door[facing=south,half=lower,hinge=left,open=true]" }] }
+
+[[step]]
+cmd = "world.blueprint.place"
+args = { name = "own:hut", pos = [500, 0, 0] }
+expect_error = "not loaded"
+
+[[step]]
+cmd = "world.blueprint.place"
+args = { name = "nature:palace", pos = [0, 0, 0] }
+expect_error = "unknown blueprint"

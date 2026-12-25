@@ -772,6 +772,12 @@ VfResult world_terrains(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string
             out.string(b.name);
         }
         out.end_array();
+        out.key("sites"); // world.sites tells where they are
+        out.begin_array();
+        for (const worldgen::Terrain::Site& s : t.sites) {
+            out.string(s.name);
+        }
+        out.end_array();
         out.end_object();
     }
     out.end_array();

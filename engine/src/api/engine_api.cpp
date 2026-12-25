@@ -9,6 +9,7 @@
 #include "core/memory.h"
 #include "core/strings.h"
 #include "voxel/volume.h"
+#include "worldgen/sites.h"
 
 #include <algorithm>
 #include <cmath>
@@ -955,6 +956,71 @@ VfResult api_voxels_info(VfEngine* e, const uint32_t* states, uint32_t n, VfVoxe
     return VF_OK;
 }
 
+VfResult api_blueprint_read(VfEngine* e, VfStr name, uint32_t turns, VfIVec3* out_size, int32_t* out_ground,
+                            uint32_t* out_states, size_t out_len) {
+    if (!e || !out_size || !out_ground) {
+        return fail(VF_ERR_INVALID_ARG, "blueprint_read: arguments must not be NULL");
+    }
+    const vf::world::Blueprint* b = e->voxels.find_blueprint(to_view(name));
+    if (!b) {
+        return fail(VF_ERR_NOT_FOUND,
+                    "blueprint_read: unknown blueprint '" + std::string(to_view(name)) + "'");
+    }
+    const vf::IVec3 size = b->turned_size(turns);
+    *out_size = {size.x, size.y, size.z};
+    *out_ground = b->ground;
+    if (!out_states) {
+        return VF_OK;
+    }
+    if (out_len < b->cells.size()) {
+        return fail(VF_ERR_BUFFER_TOO_SMALL, "blueprint_read: out_states is too small");
+    }
+    for (vf::i32 y = 0; y < size.y; ++y) {
+        for (vf::i32 z = 0; z < size.z; ++z) {
+            for (vf::i32 x = 0; x < size.x; ++x) {
+                const uint32_t s = b->at(b->source_pos({x, y, z}, turns));
+                *out_states++ = s == vf::world::Blueprint::kKeep
+                                    ? VF_BLUEPRINT_KEEP
+                                    : e->voxels.turns.turn(static_cast<vf::world::VoxelState>(s), turns);
+            }
+        }
+    }
+    return VF_OK;
+}
+
+VfResult api_site_markers(VfEngine* e, VfIBox box, VfSiteMarker* out, uint32_t max, uint32_t* out_count) {
+    if (!e || !out_count || (max != 0 && !out)) {
+        return fail(VF_ERR_INVALID_ARG, "site_markers: arguments must not be NULL");
+    }
+    *out_count = 0;
+    vf::IBox area;
+    std::string error;
+    if (!vf::voxel_box(box, INT64_MAX, &area, &error)) {
+        return fail(VF_ERR_INVALID_ARG, "site_markers: " + error);
+    }
+    const vf::worldgen::Terrain* t = e->voxels.streamer.terrain();
+    if (area.empty() || !t || t->sites.empty()) {
+        return VF_OK;
+    }
+    if (area.size().x > 4096 || area.size().z > 4096) {
+        return fail(VF_ERR_INVALID_ARG, "site_markers: the box is wider than 4096 voxels");
+    }
+    std::vector<vf::worldgen::SiteMarker> found;
+    vf::worldgen::site_markers(*t, e->voxels.streamer.seed(), area, &found);
+    *out_count = static_cast<uint32_t>(found.size());
+    if (found.size() > max) {
+        return max == 0 && !out ? VF_ERR_BUFFER_TOO_SMALL
+                                : fail(VF_ERR_BUFFER_TOO_SMALL, "site_markers: more markers than fit");
+    }
+    for (const vf::worldgen::SiteMarker& m : found) {
+        *out++ = {vf::strings::intern(*m.name),
+                  vf::strings::intern(*m.site),
+                  {m.pos.x, m.pos.y, m.pos.z},
+                  static_cast<uint32_t>(m.facing)};
+    }
+    return VF_OK;
+}
+
 VfResult api_content_rows(VfEngine* e, VfStr kind, uint32_t expected_size, const void** out_rows,
                           const VfStringId** out_names, uint32_t* out_count) {
     if (!e || !out_rows || !out_names || !out_count) {
@@ -1211,6 +1277,10 @@ VfEngineApi make_api() {
 
     // v0.16
     a.voxels_light = api_voxels_light;
+
+    // v0.19
+    a.blueprint_read = api_blueprint_read;
+    a.site_markers = api_site_markers;
     return a;
 }
 

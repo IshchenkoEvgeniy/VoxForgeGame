@@ -97,7 +97,7 @@ pub struct VfIBox {
 // ===================================================================================== constants
 
 pub const VF_ABI_MAJOR: u32 = 0;
-pub const VF_ABI_MINOR: u32 = 18;
+pub const VF_ABI_MINOR: u32 = 19;
 
 pub const VF_OK: VfResult = 0;
 pub const VF_ERR_UNKNOWN: VfResult = 1;
@@ -424,6 +424,19 @@ pub struct VfEmitter {
     pub sound: VfStringId,
     pub volume: f32,
     pub pitch: f32,
+}
+
+/// A voxel of a blueprint that leaves the world as it is.
+pub const VF_BLUEPRINT_KEEP: u32 = 0xFFFF_FFFF;
+
+/// A named place in a building of the terrain. `facing`: 0..5, north, east, south, west, up, down.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct VfSiteMarker {
+    pub name: VfStringId,
+    pub site: VfStringId,
+    pub pos: VfIVec3,
+    pub facing: u32,
 }
 
 /// Light at a voxel, 0..15 each: of the sky and of lamps.
@@ -935,6 +948,10 @@ pub struct VfEngineApi {
     // v0.16
     pub voxels_light:
         Option<unsafe extern "C" fn(*mut VfSystemCtx, *const VfIVec3, *mut VfLight, u32) -> VfResult>,
+    // v0.19
+    pub blueprint_read:
+        Option<unsafe extern "C" fn(E, VfStr, u32, *mut VfIVec3, *mut i32, *mut u32, usize) -> VfResult>,
+    pub site_markers: Option<unsafe extern "C" fn(E, VfIBox, *mut VfSiteMarker, u32, *mut u32) -> VfResult>,
 }
 
 // ===================================================================================== game API
@@ -1130,7 +1147,9 @@ pub mod layout {
                 input_read,
                 content_rows,
                 voxels_info,
-                voxels_light
+                voxels_light,
+                blueprint_read,
+                site_markers
             }
         );
         s!(o, VfSimTime { tick, dt, speed, paused, tick_rate });
@@ -1162,6 +1181,7 @@ pub mod layout {
         s!(o, VfViewModel { of });
         s!(o, VfMark { voxel, on, cracks });
         s!(o, VfVoxelInfo { kind, hardness, flags });
+        s!(o, VfSiteMarker { name, site, pos, facing });
         s!(o, VfLight { sky, r, g, b });
         s!(o, VfRayQuery { origin, dir, max, ignore, flags, pad });
         s!(o, VfRayHit { entity, voxel, state, kind, face, distance, pad });

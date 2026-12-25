@@ -239,6 +239,11 @@
 | [`wiki.undo`](#wikiundo) | command | engine | Undoes the last change of the encyclopedia. |
 | [`world.autosave`](#worldautosave) | control | engine | Saves the world by itself, in the background: every `seconds` of the world (the time of a pause does not count; 0: off) and with on_exit when the engine closes. Goes to the folder the world was saved to or loaded from last; a world without one is not saved. Off at the start. Without params returns the current state. |
 | [`world.biome`](#worldbiome) | query | engine | The biome at 'pos' (y does not matter) and the height of the ground there; with 'find': of the nearest place with that biome. Nothing has to be loaded. |
+| [`world.blueprint.info`](#worldblueprintinfo) | query | engine | One blueprint: size, how many blocks of each type it takes, markers and joints. |
+| [`world.blueprint.list`](#worldblueprintlist) | query | engine | Blueprints of the content packs and those saved or opened here. |
+| [`world.blueprint.open`](#worldblueprintopen) | command | engine | Reads a blueprint file as 'own:<name>'; without 'name' it is called like the file. |
+| [`world.blueprint.place`](#worldblueprintplace) | command | engine | Builds a blueprint in the world. pos: its corner with the lowest x and z, on the height of its ground layer; turns: quarters clockwise seen from above, doors and stairs turn too. Then the neighbours connect. Returns the markers in world coordinates. |
+| [`world.blueprint.save`](#worldblueprintsave) | command | engine | Copies a box of the world, up to 128 voxels a side, into a blueprint 'own:<name>' and, with 'path', into a text file (docs/architecture/06, "Чертежи"). Blueprints without a file are gone when the engine stops. air: false leaves out the air, so placing it keeps what stands there. ground: how many layers are cellar. markers: named places for the game, in world coordinates. |
 | [`world.create`](#worldcreate) | command | engine | Replaces the voxel world by a new one: empty, filled on demand by a terrain (world.generate, world.interest.set). Without 'terrain' nothing is generated. Unsaved voxels are lost. |
 | [`world.create_chunks`](#worldcreate_chunks) | command | engine | Loads the chunks (32^3) that a box touches, filled with air; loaded chunks stay as they are. Voxels can be edited only in loaded chunks. At most 131072 chunks per call. |
 | [`world.fill_box`](#worldfill_box) | command | engine | Fills a box with one voxel state (or a value of another channel). Returns how many voxels changed. Fails without changes if a part of the box is not loaded. |
@@ -258,6 +263,7 @@
 | [`world.save`](#worldsave) | command | engine | Saves the world into a folder: voxels, entities with core:persistent (awake and asleep), resources of the game, tick and seed. After the first time only changed chunks are written. Without 'path' saves where the world was saved or loaded last. An interrupted save leaves the previous one intact. background: true returns at once, see world.save_status. left_out: living entities without core:persistent, they are not part of the world. Events on their way are not saved. |
 | [`world.save_status`](#worldsave_status) | query | engine | The folder of the world, the number of unsaved chunks, whether a background save runs and how the last save ended. |
 | [`world.set_voxels`](#worldset_voxels) | command | engine | Writes single voxels, up to 65536 per call; the last write of a voxel wins. Returns how many writes changed a voxel. Fails without changes if a voxel is not loaded. |
+| [`world.sites`](#worldsites) | query | engine | Buildings and dungeons that the terrain has around a place, the nearest first: their pieces and markers. Computed: nothing has to be loaded, and what players changed does not show. |
 | [`world.stats`](#worldstats) | query | engine | Loaded chunks and their bounds, memory, non-air voxels, edit counters and the voxel channels. |
 | [`world.stream_status`](#worldstream_status) | query | engine | Terrain and seed of the world, sources of interest, loaded, parked (edited, out of interest) and requested chunks. idle: every wanted chunk is loaded. |
 | [`world.terrains`](#worldterrains) | query | engine | Terrains of the loaded content packs (<pack>/worldgen/*.toml). |
@@ -2993,6 +2999,62 @@ The biome at 'pos' (y does not matter) and the height of the ground there; with 
 | `find` | string | — |  |
 | `pos` | array of integer | **обязателен** |  |
 
+## `world.blueprint.info`
+
+One blueprint: size, how many blocks of each type it takes, markers and joints.
+
+Вид: query · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `name` | string | **обязателен** | "pack:tower" of <pack>/blueprints/*.toml, or "own:house", see world.blueprint.list |
+
+## `world.blueprint.list`
+
+Blueprints of the content packs and those saved or opened here.
+
+Вид: query · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+Без параметров.
+
+## `world.blueprint.open`
+
+Reads a blueprint file as 'own:<name>'; without 'name' it is called like the file.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed, dev_only, cheat
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `name` | string | — | a-z, 0-9 and _ |
+| `path` | string | **обязателен** |  |
+
+## `world.blueprint.place`
+
+Builds a blueprint in the world. pos: its corner with the lowest x and z, on the height of its ground layer; turns: quarters clockwise seen from above, doors and stairs turn too. Then the neighbours connect. Returns the markers in world coordinates.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed, dev_only, cheat
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `name` | string | **обязателен** | "pack:tower" of <pack>/blueprints/*.toml, or "own:house", see world.blueprint.list |
+| `pos` | array of integer | **обязателен** |  |
+| `turns` | integer 0..3 | `0` |  |
+
+## `world.blueprint.save`
+
+Copies a box of the world, up to 128 voxels a side, into a blueprint 'own:<name>' and, with 'path', into a text file (docs/architecture/06, "Чертежи"). Blueprints without a file are gone when the engine stops. air: false leaves out the air, so placing it keeps what stands there. ground: how many layers are cellar. markers: named places for the game, in world coordinates.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed, dev_only, cheat
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `air` | boolean | `true` |  |
+| `box` | array of array of integer | **обязателен** | [[min x,y,z],[max x,y,z]], max exclusive |
+| `ground` | integer 0..128 | `0` |  |
+| `markers` | array of object | — |  |
+| `name` | string | **обязателен** | a-z, 0-9 and _ |
+| `path` | string | — | file to write, *.toml |
+
 ## `world.create`
 
 Replaces the voxel world by a new one: empty, filled on demand by a terrain (world.generate, world.interest.set). Without 'terrain' nothing is generated. Unsaved voxels are lost.
@@ -3198,6 +3260,19 @@ Writes single voxels, up to 65536 per call; the last write of a voxel wins. Retu
 |---|---|---|---|
 | `channel` | string | `"core:blocks"` | voxel channel, see world.stats |
 | `voxels` | array of object | **обязателен** |  |
+
+## `world.sites`
+
+Buildings and dungeons that the terrain has around a place, the nearest first: their pieces and markers. Computed: nothing has to be loaded, and what players changed does not show.
+
+Вид: query · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `max` | integer 1..256 | `16` |  |
+| `name` | string | — | kind of site in the recipe |
+| `pos` | array of integer | **обязателен** |  |
+| `radius` | integer 1..65536 | `512` |  |
 
 ## `world.stats`
 

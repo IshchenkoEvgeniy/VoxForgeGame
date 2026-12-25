@@ -1,0 +1,106 @@
+# A corridor.
+# Layers from the bottom up, rows from north to south. A space keeps what is there, a dot is air.
+format = "vfblueprint"
+version = 1
+size = [5, 6, 12]
+layers = [
+"""
+SSSSS
+SSSSS
+SSSSS
+SSSSS
+SSSSS
+SSSSS
+SSSSS
+SSSSS
+SSSSS
+SSSSS
+SSSSS
+SSSSS
+""",
+"""
+SSSSS
+S...S
+S...S
+S...S
+S...S
+S...S
+S...S
+S...S
+S...S
+S...S
+S...S
+SSSSS
+""",
+"""
+SSSSS
+S...S
+S...S
+S...S
+S...S
+S...S
+S...S
+S...S
+S...S
+S...S
+S...S
+SSSSS
+""",
+"""
+SSSSS
+S...S
+S...S
+S...S
+S...S
+S...S
+S...S
+S...S
+S...S
+S...S
+S...S
+SSSSS
+""",
+"""
+SSSSS
+S...S
+S...S
+S...S
+S...S
+S...S
+S...S
+S...S
+S...S
+S...S
+S...S
+SSSSS
+""",
+"""
+SSSSS
+SSSSS
+SSSSS
+SSSSS
+SSSSS
+SSSSS
+SSSSS
+SSSSS
+SSSSS
+SSSSS
+SSSSS
+SSSSS
+""",
+]
+
+[key]
+"S" = "nature:stone"
+
+[[joint]]
+kind = "passage"
+pos = [2, 1, 0]
+facing = "north"
+size = [3, 3]
+
+[[joint]]
+kind = "passage"
+pos = [2, 1, 11]
+facing = "south"
+size = [3, 3]

@@ -30,6 +30,8 @@ bool load_voxel_content(VfEngine& e, std::span<const std::string> packs) {
     v.light = std::move(c.light);
     v.living.life = std::move(c.life);
     v.living.all_structures = std::move(c.structures);
+    v.blueprints = std::move(c.blueprints);
+    v.turns = std::move(c.turns);
     v.living.structures = std::move(c.grown);
     v.fluids.load(v.registry);
     e.entities.models.exchange(c.models);
@@ -54,6 +56,15 @@ const worldgen::Terrain* VoxelRuntime::find_terrain(std::string_view name) const
     const auto it = std::find_if(terrains.begin(), terrains.end(),
                                  [&](const worldgen::Terrain& t) { return t.name == name; });
     return it == terrains.end() ? nullptr : &*it;
+}
+
+const world::Blueprint* VoxelRuntime::find_blueprint(std::string_view name) const {
+    for (const world::BlueprintSet* set : {&blueprints, &own_blueprints}) {
+        if (const auto it = set->find(name); it != set->end()) {
+            return it->second.get();
+        }
+    }
+    return nullptr;
 }
 
 void move_followers(VfEngine& e) {

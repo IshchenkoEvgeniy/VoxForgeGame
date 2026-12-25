@@ -23,7 +23,7 @@ namespace {
 constexpr u64 kLookEveryNs = 250'000'000; // at the files of the packs
 constexpr const char* kFolders[] = {"",          "voxels",   "models",    "worldgen",  "structures",
                                     "resources", "textures", "sounds",    "particles", "creatures",
-                                    "entities",  "ui",       "ui/images", "ui/fonts"};
+                                    "entities",  "ui",       "ui/images", "ui/fonts",  "blueprints"};
 
 // What the loaders outside of VoxelContent replace, to put it back if a later one fails.
 struct Kept {
@@ -73,6 +73,8 @@ void exchange(VfEngine& e, VoxelContent& c, bool models) {
     std::swap(v.light, c.light);
     std::swap(v.living.life, c.life);
     std::swap(v.living.all_structures, c.structures);
+    std::swap(v.blueprints, c.blueprints);
+    std::swap(v.turns, c.turns);
     std::swap(v.living.structures, c.grown);
     if (models) {
         e.entities.models.exchange(c.models);
@@ -87,6 +89,13 @@ void renumber(VfEngine& e, std::span<const world::VoxelRegistry::Moved> moved) {
     }
     for (const auto& m : moved) {
         to[m.from] = m.to;
+    }
+    for (auto& [name, b] : e.voxels.own_blueprints) { // those of the packs were read anew
+        auto now = std::make_shared<world::Blueprint>(*b);
+        for (u32& c : now->cells) {
+            c = c < to.size() ? to[c] : c;
+        }
+        b = std::move(now);
     }
     std::vector<u16> states(voxel::kBrickVolume);
     std::vector<u32> values(voxel::kBrickVolume);
@@ -208,7 +217,7 @@ bool shows(const std::vector<std::pair<std::string, u64>>& before,
     return std::ranges::any_of(changed, [](const auto& f) {
         return std::ranges::none_of(
             std::initializer_list<std::string_view>{"/resources/", "/sounds/", "/particles/", "/creatures/",
-                                                    "/worldgen/", "/structures/"},
+                                                    "/worldgen/", "/structures/", "/blueprints/"},
             [&](std::string_view folder) { return f.first.find(folder) != std::string::npos; });
     });
 }
@@ -233,13 +242,15 @@ bool build_content(u32 tick_rate, jobs::Pool* pool, const world::VoxelRegistry* 
                    std::vector<std::string>* errors) {
     VoxelContent& c = *out;
     if (!world::load_voxel_types(c.packs, &c.registry, errors, before, std::move(lost), &c.moved) ||
-        !worldgen::load_terrains(c.packs, c.registry, &c.terrains, errors, &c.structures) ||
+        !world::load_blueprints(c.packs, c.registry, &c.blueprints, errors) ||
+        !worldgen::load_terrains(c.packs, c.registry, &c.terrains, errors, &c.structures, &c.blueprints) ||
         !c.blocks.load(c.packs, c.registry, errors) ||
         !load_life(c.registry, tick_rate, c.structures, &c.life, &c.grown, errors) ||
         (models && !c.models.load(c.packs, pool, errors))) {
         return false;
     }
     c.light = world::light_traits(c.registry);
+    c.turns = world::StateTurns(c.registry);
     // Every block is also a model: on the ground, in a hand, as an icon.
     std::map<std::string, model::Image> images;
     for (const world::VoxelType& t : c.registry.types()) {
