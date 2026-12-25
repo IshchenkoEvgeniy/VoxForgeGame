@@ -219,6 +219,16 @@
 | [`sim.set_speed`](#simset_speed) | control | engine | Sets the real-time speed multiplier (1 = tick_rate ticks per second). Ignored with --fast. |
 | [`sim.status`](#simstatus) | query | engine | Simulation state: tick, paused, speed, tick rate. |
 | [`sim.step`](#simstep) | control | engine | Pauses the simulation and runs exactly `ticks` ticks now; returns when they are done. |
+| [`stages.check`](#stagescheck) | query | engine | Mistakes: a thing that can be got too early, only later or never, a quest that gives too early or cannot be done. Holes: no goal, enemies, quests or things on a stage, things not in the game yet. |
+| [`stages.get`](#stagesget) | query | engine | Everything about one stage: all things that can first be got on it, its quests, what is wrong. |
+| [`stages.info`](#stagesinfo) | query | engine | The stages in order: goal, what each begins with (start), what should be got on it (things), new enemies, how many things can really be got first there and how many quests. never: things nobody can get. |
+| [`stages.open`](#stagesopen) | command | engine | Opens the stages of the game (*.vfstages.toml): wood, stone, copper... with the encyclopedia and the board of quests they are computed from. |
+| [`stages.redo`](#stagesredo) | command | engine | Repeats what stages.undo took back. |
+| [`stages.remove`](#stagesremove) | command | engine | Removes a stage; what was on it moves to the others. |
+| [`stages.set`](#stagesset) | command | engine | Adds and changes stages, one undo step; an error changes nothing. start: things a stage begins with, made on the one before it: all that needs them comes no earlier. things: should be got here for the first time, checked. before: the stage to stand before, "" the last. |
+| [`stages.show`](#stagesshow) | control | engine | Shows the page of the stages in the editor window, or with show = false the viewport again. |
+| [`stages.undo`](#stagesundo) | command | engine | Undoes the last change of the stages. |
+| [`stages.why`](#stageswhy) | query | engine | Why a thing belongs to its stage: the row that gives it, what that needs, and the same of those. |
 | [`systems.list`](#systemslist) | query | engine | Registered systems in execution order: phase, order, period, owner, component terms and declared resources. |
 | [`ui.click`](#uiclick) | command | engine | Clicks in the middle of an element of a screen, as with the mouse, and runs what it asks for. An error if it is not visible or something lies over it. |
 | [`ui.hover`](#uihover) | command | engine | Puts the mouse over an element of a screen: hints appear. |
@@ -2725,6 +2735,99 @@ Pauses the simulation and runs exactly `ticks` ticks now; returns when they are 
 | Параметр | Тип | По умолчанию | Описание |
 |---|---|---|---|
 | `ticks` | integer 1..100000 | `1` |  |
+
+## `stages.check`
+
+Mistakes: a thing that can be got too early, only later or never, a quest that gives too early or cannot be done. Holes: no goal, enemies, quests or things on a stage, things not in the game yet.
+
+Вид: query · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+Без параметров.
+
+## `stages.get`
+
+Everything about one stage: all things that can first be got on it, its quests, what is wrong.
+
+Вид: query · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `stage` | string | **обязателен** |  |
+
+## `stages.info`
+
+The stages in order: goal, what each begins with (start), what should be got on it (things), new enemies, how many things can really be got first there and how many quests. never: things nobody can get.
+
+Вид: query · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+Без параметров.
+
+## `stages.open`
+
+Opens the stages of the game (*.vfstages.toml): wood, stone, copper... with the encyclopedia and the board of quests they are computed from.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `path` | string | **обязателен** |  |
+
+## `stages.redo`
+
+Repeats what stages.undo took back.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+Без параметров.
+
+## `stages.remove`
+
+Removes a stage; what was on it moves to the others.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `stage` | string | **обязателен** |  |
+
+## `stages.set`
+
+Adds and changes stages, one undo step; an error changes nothing. start: things a stage begins with, made on the one before it: all that needs them comes no earlier. things: should be got here for the first time, checked. before: the stage to stand before, "" the last.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `stages` | array of object | **обязателен** |  |
+
+## `stages.show`
+
+Shows the page of the stages in the editor window, or with show = false the viewport again.
+
+Вид: control · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `show` | boolean | `true` |  |
+| `stage` | string | — |  |
+
+## `stages.undo`
+
+Undoes the last change of the stages.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+Без параметров.
+
+## `stages.why`
+
+Why a thing belongs to its stage: the row that gives it, what that needs, and the same of those.
+
+Вид: query · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `thing` | string | **обязателен** |  |
 
 ## `systems.list`
 

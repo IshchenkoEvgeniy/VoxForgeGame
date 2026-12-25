@@ -8,6 +8,7 @@
 #include "editor/keymap.h"
 #include "model/model.h"
 #include "platform/window.h"
+#include "stages/stages.h"
 #include "ui/ui.h"
 #include "wiki/wiki.h"
 
@@ -112,6 +113,13 @@ struct BoardUi {
     f32 mid_x = 0, mid_y = 0; // of the map on the screen
 };
 
+// The stages of the game (stages_page.cpp).
+struct StagesUi {
+    std::string path, last_path; // shown; the one of the last session
+    std::string wiki_path;       // the pictures are of this one
+    std::string command, params; // to run at the end of the frame
+};
+
 // The Encyclopedia page (wiki_page.cpp, wiki_entry.cpp; its pictures: wiki_pictures.cpp).
 struct WikiPack;
 struct WikiUi {
@@ -201,6 +209,7 @@ class Editor {
     friend struct BoxTestAccess;    // engine/tests/box_tests.cpp
     friend struct StandTestAccess;  // engine/tests/blocks_tests.cpp
     friend struct PlanTestAccess;   // engine/tests/plan_tests.cpp
+    friend struct StagesTestAccess; // engine/tests/stages_tests.cpp
     friend struct BoardTestAccess;  // engine/tests/board_tests.cpp
     friend struct WikiTestAccess;   // engine/tests/wiki_tests.cpp
     // Pending action after the "unsaved changes" question.
@@ -221,7 +230,8 @@ class Editor {
         kDialogNewPlan,
         kDialogOpenWiki,
         kDialogNewWiki,
-        kDialogOpenBoard
+        kDialogOpenBoard,
+        kDialogOpenStages
     };
 
     void dockspace(VfEngine& e, bool hidden);
@@ -273,6 +283,16 @@ class Editor {
                      std::string* go);
     bool board_icon(VfEngine& e, const std::string& icon, std::string* change);
     const wiki::Row* board_picture(const VfEngine& e, const board::Row& r) const;
+
+    // The stages of the game over the whole window (stages_page.cpp, ADR-096).
+    void toggle_stages(VfEngine& e);
+    void stages_file(VfEngine& e, const std::string& path);
+    void stages_add(VfEngine& e);
+    void stages_page(VfEngine& e);
+    void stages_column(VfEngine& e, u32 stage);
+    void stages_list(VfEngine& e, u32 stage, const char* title, const char* field, const std::string& section,
+                     const std::vector<std::string>& list);
+    void stages_things(VfEngine& e, u32 stage);
 
     // The Encyclopedia page over the whole window (wiki_page.cpp, ADR-090).
     void toggle_wiki(VfEngine& e);
@@ -599,6 +619,7 @@ class Editor {
     bool m_show_sounds = false;
     PlanUi m_plan;
     BoardUi m_board;
+    StagesUi m_stages;
     WikiUi m_wiki;
 
     // Shift+A primitive and its "last operation" panel: changing a value redoes the primitive.

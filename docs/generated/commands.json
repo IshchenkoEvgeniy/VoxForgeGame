@@ -7421,6 +7421,274 @@
     },
     {
       "cost": "cheap",
+      "doc": "Mistakes: a thing that can be got too early, only later or never, a quest that gives too early or cannot be done. Holes: no goal, enemies, quests or things on a stage, things not in the game yet.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "query",
+      "name": "stages.check",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Everything about one stage: all things that can first be got on it, its quests, what is wrong.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "query",
+      "name": "stages.get",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "stage": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "stage"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "The stages in order: goal, what each begins with (start), what should be got on it (things), new enemies, how many things can really be got first there and how many quests. never: things nobody can get.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "query",
+      "name": "stages.info",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Opens the stages of the game (*.vfstages.toml): wood, stone, copper... with the encyclopedia and the board of quests they are computed from.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "command",
+      "name": "stages.open",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "path": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Repeats what stages.undo took back.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "command",
+      "name": "stages.redo",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Removes a stage; what was on it moves to the others.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "command",
+      "name": "stages.remove",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "stage": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "stage"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Adds and changes stages, one undo step; an error changes nothing. start: things a stage begins with, made on the one before it: all that needs them comes no earlier. things: should be got here for the first time, checked. before: the stage to stand before, \"\" the last.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "command",
+      "name": "stages.set",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "stages": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "add_enemies": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "add_start": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "add_things": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "before": {
+                  "type": "string"
+                },
+                "enemies": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "goal": {
+                  "type": "string"
+                },
+                "id": {
+                  "type": "string"
+                },
+                "remove_enemies": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "remove_start": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "remove_things": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "start": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "things": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "title": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "stages"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Shows the page of the stages in the editor window, or with show = false the viewport again.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "control",
+      "name": "stages.show",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "show": {
+            "default": true,
+            "type": "boolean"
+          },
+          "stage": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Undoes the last change of the stages.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "command",
+      "name": "stages.undo",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Why a thing belongs to its stage: the row that gives it, what that needs, and the same of those.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "query",
+      "name": "stages.why",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "thing": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "thing"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
       "doc": "Registered systems in execution order: phase, order, period, owner, component terms and declared resources.",
       "flags": [
         "ai_exposed"

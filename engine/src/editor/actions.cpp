@@ -89,6 +89,8 @@ const char* context_label(ActionContext c) {
         return "Boxes";
     case ActionContext::Plan:
         return "Project Plan";
+    case ActionContext::Stages:
+        return "Stages of the Game";
     case ActionContext::Board:
         return "Content Board";
     case ActionContext::Wiki:
@@ -131,7 +133,8 @@ void Editor::hotkeys(VfEngine& e, const platform::WindowEvents& ev) {
     }
     for (u32 i = 0; i < ev.key_count; ++i) {
         const Action a =
-            e.board.shown     ? m_keymap.find({ev.keys[i].key, ev.keys[i].mods}, ActionContext::Board)
+            e.stages.shown    ? m_keymap.find({ev.keys[i].key, ev.keys[i].mods}, ActionContext::Stages)
+            : e.board.shown   ? m_keymap.find({ev.keys[i].key, ev.keys[i].mods}, ActionContext::Board)
             : e.wiki.shown    ? m_keymap.find({ev.keys[i].key, ev.keys[i].mods}, ActionContext::Wiki)
             : e.plan.shown    ? m_keymap.find({ev.keys[i].key, ev.keys[i].mods}, ActionContext::Plan)
             : stand_active(e) ? m_keymap.find({ev.keys[i].key, ev.keys[i].mods}, ActionContext::Stand)
@@ -147,22 +150,24 @@ void Editor::hotkeys(VfEngine& e, const platform::WindowEvents& ev) {
 }
 
 bool Editor::page_shown(const VfEngine& e) {
-    return e.plan.shown || e.wiki.shown || e.board.shown;
+    return e.plan.shown || e.wiki.shown || e.board.shown || e.stages.shown;
 }
 
 // The model behind a page must not change unseen.
 bool Editor::page_action_available(const VfEngine& e, Action a) {
-    const ActionContext page = e.board.shown  ? ActionContext::Board
-                               : e.wiki.shown ? ActionContext::Wiki
-                                              : ActionContext::Plan;
-    return action_info(a).context == page || a == Action::ToggleBoard || a == Action::TogglePlan ||
-           a == Action::ToggleWiki || a == Action::Undo || a == Action::Redo || a == Action::CommandSearch ||
-           a == Action::FileOpen || a == Action::Quit;
+    const ActionContext page = e.stages.shown  ? ActionContext::Stages
+                               : e.board.shown ? ActionContext::Board
+                               : e.wiki.shown  ? ActionContext::Wiki
+                                               : ActionContext::Plan;
+    return action_info(a).context == page || a == Action::ToggleBoard || a == Action::ToggleStages ||
+           a == Action::TogglePlan || a == Action::ToggleWiki || a == Action::Undo || a == Action::Redo ||
+           a == Action::CommandSearch || a == Action::FileOpen || a == Action::Quit;
 }
 
 bool Editor::action_available(VfEngine& e, Action a) const {
     const ActionContext c = action_info(a).context;
-    if (page_shown(e) || c == ActionContext::Plan || c == ActionContext::Wiki || c == ActionContext::Board) {
+    if (page_shown(e) || c == ActionContext::Plan || c == ActionContext::Wiki || c == ActionContext::Board ||
+        c == ActionContext::Stages) {
         return page_shown(e) && page_action_available(e, a);
     }
     if (stand_active(e) || c == ActionContext::Stand) {
@@ -236,6 +241,12 @@ void Editor::do_action(VfEngine& e, Action a, const platform::WindowEvents& ev) 
     case Action::BoardDelete:
     case Action::BoardFit:
         board_action(e, a);
+        break;
+    case Action::StagesAdd:
+        stages_add(e);
+        break;
+    case Action::ToggleStages:
+        toggle_stages(e);
         break;
     case Action::ToggleBoard:
         toggle_board(e);
@@ -612,10 +623,10 @@ void Editor::keys_settings(VfEngine& /*e*/) {
     ImGui::TableSetupColumn(tr("Second Key"), ImGuiTableColumnFlags_WidthFixed, key_w);
     ImGui::TableSetupColumn("##reset", ImGuiTableColumnFlags_WidthFixed, ImGui::GetFrameHeight());
     ImGui::TableHeadersRow();
-    const ActionContext order[] = {ActionContext::Global, ActionContext::Both, ActionContext::Edit,
-                                   ActionContext::Object, ActionContext::Pose, ActionContext::Stand,
-                                   ActionContext::Boxes,  ActionContext::Plan, ActionContext::Wiki,
-                                   ActionContext::Board};
+    const ActionContext order[] = {ActionContext::Global, ActionContext::Both,  ActionContext::Edit,
+                                   ActionContext::Object, ActionContext::Pose,  ActionContext::Stand,
+                                   ActionContext::Boxes,  ActionContext::Plan,  ActionContext::Wiki,
+                                   ActionContext::Board,  ActionContext::Stages};
     for (const ActionContext ctx : order) {
         bool header = false;
         for (u32 i = 1; i < kActionCount; ++i) {

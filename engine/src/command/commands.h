@@ -132,6 +132,7 @@ void register_render_commands(VfEngine& e);    // pictures, GIFs, icons (builtin
 void register_box_commands(VfEngine& e);       // block models of boxes, textures (builtin_box.cpp)
 void register_plan_commands(VfEngine& e);      // the project plan (builtin_plan.cpp)
 void register_board_commands(VfEngine& e);     // rows of the content on a map (builtin_board.cpp)
+void register_stages_commands(VfEngine& e);    // the stages of the game (builtin_stages.cpp)
 void register_wiki_commands(VfEngine& e);      // the encyclopedia of the project (builtin_wiki.cpp)
 void register_launcher_commands(VfEngine& e);  // programs of the project (builtin_launcher.cpp)
 void register_blocks_commands(VfEngine& e);    // shapes, block families, the stand (builtin_blocks.cpp)

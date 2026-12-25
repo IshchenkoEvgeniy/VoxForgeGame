@@ -1,0 +1,31 @@
+# The stages of the game: open with `vfhost --editor <this file>` or stages.open
+format = 1
+title = "Forest stages"
+wiki = "../wiki/forest.vfwiki.toml"
+board = "forest.vfboard.toml"
+
+[things]
+section = "items"
+tags = "tags"
+
+[enemies]
+section = "monsters"
+gives = "drops"
+
+[[way]]
+section = "recipes"
+gives = "makes"
+needs = "needs"
+
+[[stage]]
+id = "day"
+title = "Day"
+goal = "Gather sticks"
+things = ["stick"]
+
+[[stage]]
+id = "night"
+title = "Night"
+goal = "Light a torch"
+things = ["torch"]
+enemies = ["wolf"]

@@ -20,6 +20,7 @@
 #include "app/resources.h"
 #include "app/safe_graphics.h"
 #include "app/sounds.h"
+#include "app/stages_doc.h"
 #include "app/stand.h"
 #include "app/systems.h"
 #include "app/viewport.h"
@@ -87,6 +88,7 @@ struct VfEngine {
     vf::LauncherRuntime launcher; // --launcher: programs of the project (launcher.* commands)
     vf::PlanRuntime plan;         // the open project plan (plan.* commands, the Plan page)
     vf::BoardRuntime board;       // the open board of the content (board.* commands, its page)
+    vf::StagesRuntime stages;     // the open stages of the game (stages.* commands, their page)
     vf::WikiRuntime wiki;         // the open encyclopedia (wiki.* commands, the Encyclopedia page)
     vf::BoxRuntime boxes; // the box model being edited (box.* commands)                 // block families and
                           // the test stand (chapter 11)

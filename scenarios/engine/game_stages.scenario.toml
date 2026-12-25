@@ -1,0 +1,38 @@
+description = "The stages of the game (ADR-096): what can be got on which, computed from recipes and quests, and what is missing"
+
+[setup]
+client = "designer"
+
+[[step]]
+cmd = "stages.info"
+expect_error = "no stages are open"
+
+[[step]]
+cmd = "stages.open"
+args = { path = "examples/boards/forest.vfstages.toml" }
+expect = { title = "Forest stages", stages = [{ id = "day" }, { id = "night", enemies = ["wolf"] }], never = ["stick", "stone", "torch"] }
+
+# Nobody drops a stick in the example, so nothing made of it can be got either.
+[[step]]
+cmd = "stages.get"
+args = { stage = "day" }
+expect = { can_be_got = [], problems = [{ kind = "mistake", problem = "'Stick' cannot be got at all" }, { kind = "hole", problem = "nothing new can be got on it" }, { problem = "has no new enemies" }, { problem = "has no quests" }] }
+
+[[step]]
+cmd = "stages.set"
+args = { stages = [{ id = "dawn", title = "Dawn", before = "day", things = ["none"] }] }
+expect = { stages = [{ id = "dawn" }, { id = "day" }, { id = "night" }] }
+
+[[step]]
+cmd = "stages.undo"
+expect = { stages = [{ id = "day" }, { id = "night" }] }
+
+[[step]]
+cmd = "stages.set"
+args = { stages = [{ id = "dawn" }] }
+expect_error = "needs a title"
+
+[[step]]
+cmd = "stages.why"
+args = { thing = "nothing" }
+expect_error = "has no"

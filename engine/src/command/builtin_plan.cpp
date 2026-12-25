@@ -537,7 +537,7 @@ VfResult plan_show(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* err
     }
     e.plan.shown = show;
     if (show) { // one page at a time
-        e.wiki.shown = e.board.shown = false;
+        e.wiki.shown = e.board.shown = e.stages.shown = false;
     }
     out.begin_object();
     out.key("shown");

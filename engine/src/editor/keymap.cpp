@@ -26,6 +26,7 @@ constexpr ActionContext X = ActionContext::Boxes;
 constexpr ActionContext L = ActionContext::Plan;
 constexpr ActionContext W = ActionContext::Wiki;
 constexpr ActionContext D = ActionContext::Board;
+constexpr ActionContext A = ActionContext::Stages;
 
 // Indexed by Action. Defaults follow Blender where it has the action, pixel editors for the tools
 // (ADR-035), and ADR-036 for Object mode.
@@ -50,6 +51,7 @@ constexpr ActionInfo kActions[] = {
     {"view.plan", "Project Plan", G, "plan.show", {k(Key::P, kModCtrl), kNone}},
     {"view.wiki", "Encyclopedia", G, "wiki.show", {k(Key::E, kModCtrl), kNone}},
     {"view.board", "Content Board", G, "board.show", {k(Key::B, kModCtrl), kNone}},
+    {"view.stages", "Stages of the Game", G, "stages.show", {k(Key::T, kModCtrl), kNone}},
 
     {"tool.pencil", "Pencil", E, "model.brush", {k(Key::B), kNone}},
     {"tool.eraser", "Eraser", E, "model.brush", {k(Key::E), kNone}},
@@ -141,6 +143,7 @@ constexpr ActionInfo kActions[] = {
     {"board.add", "Add Card", D, "board.set", {k(Key::A, kModShift), k(Key::N)}},
     {"board.delete", "Delete Card", D, "board.remove", {k(Key::Delete), k(Key::X)}},
     {"board.fit", "Show All", D, "", {k(Key::Home), kNone}},
+    {"stages.add", "Add Stage", A, "stages.set", {k(Key::A, kModShift), k(Key::N)}},
 };
 static_assert(std::size(kActions) == kActionCount, "one entry per Action");
 
@@ -270,7 +273,7 @@ bool contexts_overlap(ActionContext a, ActionContext b) {
     }
     const auto alone = [](ActionContext c) {
         return c == ActionContext::Stand || c == ActionContext::Boxes || c == ActionContext::Plan ||
-               c == ActionContext::Wiki || c == ActionContext::Board;
+               c == ActionContext::Wiki || c == ActionContext::Board || c == ActionContext::Stages;
     };
     if (alone(a) || alone(b)) {
         return false;

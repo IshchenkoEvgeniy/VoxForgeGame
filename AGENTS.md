@@ -135,6 +135,8 @@ boolean, hollow, thicken, smooth, noise, twist, bend, taper, recolor: правк
 Доска контента (ADR-095, глава 11): строки файлов игры на карте — квесты по главам. `board.open`, `board.info {group}`, `board.get {rows | group}`, `board.set` (группы и строки
 пачкой, один шаг отмены), `board.remove/accept/check/undo/redo`, `board.show` (Ctrl+B). Файл `*.vfboard.toml` только описывает ключи, правятся сами файлы контента. Новые строки агента —
 черновики: в игру их принимает человек. Квесты игры — `../VoxColony/docs/quests.vfboard.toml`; после правок смотрите `board.check`.
+Этапы игры (ADR-096, глава 11): `stages.open`, `stages.info`, `stages.get {stage}`, `stages.why {thing}` (почему вещь на этом этапе), `stages.set`, `stages.check` (что можно получить
+слишком рано, поздно или никак, чего не хватает), `stages.show` (Ctrl+T). Файл игры — `../VoxColony/docs/stages.vfstages.toml`; изменили рецепт, добычу или награду — смотрите `stages.check`.
 Лаунчер (ADR-060): `launcher.list`, `launcher.run/stop/log {id}` в окне `cargo xtask launcher`, его RPC — `.vf/launcher.json`. Запускает только
 записанное в `launcher.vflaunch.toml`; новый экран или проверка — новая карточка там. `cargo xtask run --copy` не мешает пересборке.
 Источник правок: клиент RPC называет себя `rpc.auth {client}` → его команды идут как `ai:<имя>` в журнале и истории

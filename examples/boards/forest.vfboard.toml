@@ -1,4 +1,4 @@
-# Quests of an imaginary game on a map: open with `vfhost --editor <this file>` or board.open
+# Quests of an imaginary game on a map (its stages: forest.vfstages.toml): open with `vfhost --editor <this file>` or board.open
 format = 1
 title = "Forest quests"
 wiki = "../wiki/forest.vfwiki.toml"

@@ -9,7 +9,10 @@ use std::path::Path;
 const LAYERS: [&[&str]; 7] = [
     &["core"],
     &["jobs", "platform", "reflect"],
-    &["world", "ecs", "mesh", "assets", "voxel", "model", "blocks", "plan", "wiki", "board", "launcher"],
+    &[
+        "world", "ecs", "mesh", "assets", "voxel", "model", "blocks", "plan", "wiki", "board", "stages",
+        "launcher",
+    ],
     &["render", "physics", "nav", "sim", "audio", "ui", "worldgen", "entity", "save", "net"],
     &["command", "rpc"],
     &["app", "editor"],
@@ -40,6 +43,9 @@ const ALLOWED: &[(&str, &str, &str)] = &[
     ("launcher", "blocks", "helpers for TOML files"),
     ("board", "blocks", "helpers for TOML files"),
     ("board", "wiki", "names and links come from the encyclopedia"),
+    ("stages", "blocks", "helpers for TOML files"),
+    ("stages", "wiki", "things and recipes come from the encyclopedia"),
+    ("stages", "board", "quests are rows of a board"),
     ("launcher", "plan", "helpers for TOML files"),
 ];
 

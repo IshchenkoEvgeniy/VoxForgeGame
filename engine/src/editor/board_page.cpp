@@ -149,6 +149,11 @@ void Editor::board_page(VfEngine& e) {
     }
     tip(nullptr, Action::ToggleWiki, "wiki.show");
     ImGui::SameLine();
+    if (ImGui::Button(tr("Stages of the Game"))) {
+        toggle_stages(e);
+    }
+    tip(nullptr, Action::ToggleStages, "stages.show");
+    ImGui::SameLine();
     if (ImGui::Button(tr("Project Plan"))) {
         toggle_plan(e);
     }
