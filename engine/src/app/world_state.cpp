@@ -116,6 +116,9 @@ StateCounts apply_state(VfEngine& e, entity::WorldState&& state, bool same_world
         entity::SleepStore::resolve(e.world, id, refs);
     }
 
+    if (VfWeather* weather = weather_of(e)) { // likewise
+        *weather = default_weather();
+    }
     if (VfDay* day = day_of(e)) { // a save from before ADR-081 has none
         *day = default_day();
     }

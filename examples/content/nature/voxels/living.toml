@@ -27,4 +27,4 @@ hardness = 0.0
 light = [14, 9, 3]
 ascii = "^"
 color = "#ff8a2a"
-changes = [{ every = 2, burn = true }]
+changes = [{ every = 2, burn = true }, { every = 2, to = "core:air", rain = true }] # the rain puts it out

@@ -103,6 +103,7 @@ add_library(vfengine_lib STATIC
     src/command/builtin_fluids.cpp
     src/app/particles.cpp
     src/render/particle_draw.cpp
+    src/render/air_draw.cpp
     src/command/builtin_particles.cpp
     src/app/walk.cpp
     src/app/life.cpp
@@ -177,6 +178,9 @@ add_library(vfengine_lib STATIC
     src/command/builtin_launcher.cpp
     src/command/builtin_world.cpp
     src/command/builtin_blueprint.cpp
+    src/command/builtin_weather.cpp
+    src/app/weather.cpp
+    src/app/weather_view.cpp
     src/command/builtin_entity.cpp
     src/command/commands.cpp
     src/command/params.cpp
@@ -208,7 +212,7 @@ add_executable(vf_engine_tests tests/engine_tests.cpp tests/ecs_tests.cpp tests/
     tests/events_tests.cpp tests/voxel_tests.cpp tests/model_tests.cpp tests/file_tests.cpp tests/mesh_tests.cpp
     tests/ui_tests.cpp tests/world_tests.cpp tests/world_edit_tests.cpp tests/world_view_tests.cpp tests/world_save_tests.cpp
     tests/worldgen_tests.cpp tests/modifier_tests.cpp tests/generate_tests.cpp tests/mesh_file_tests.cpp tests/rig_tests.cpp tests/render_tests.cpp tests/blocks_tests.cpp
-    tests/box_tests.cpp tests/plan_tests.cpp tests/wiki_tests.cpp tests/launcher_tests.cpp tests/entity_tests.cpp tests/audio_tests.cpp tests/nav_tests.cpp tests/fluid_tests.cpp tests/particle_tests.cpp tests/day_tests.cpp tests/reliability_tests.cpp tests/life_tests.cpp tests/creature_tests.cpp tests/content_tests.cpp
+    tests/box_tests.cpp tests/plan_tests.cpp tests/wiki_tests.cpp tests/launcher_tests.cpp tests/entity_tests.cpp tests/audio_tests.cpp tests/nav_tests.cpp tests/fluid_tests.cpp tests/particle_tests.cpp tests/day_tests.cpp tests/reliability_tests.cpp tests/life_tests.cpp tests/creature_tests.cpp tests/content_tests.cpp tests/weather_tests.cpp
     tests/physics_tests.cpp tests/game_ui_tests.cpp)
 target_link_libraries(vf_engine_tests PRIVATE vfengine_lib)
 vf_set_compile_options(vf_engine_tests)

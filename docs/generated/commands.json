@@ -9476,6 +9476,62 @@
         },
         "type": "object"
       }
+    },
+    {
+      "cost": "cheap",
+      "doc": "The weather (resource core:weather): now, on (it changes by itself), clouds, rain, fog, wet 0..1, wind [x, z], minutes_left, and the kinds of the packs (<pack>/weather/*.toml). With 'pos' also what falls on that voxel: none, rain or snow by the biome, amount 0 under a roof.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "query",
+      "name": "world.weather",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "pos": {
+            "items": {
+              "type": "integer"
+            },
+            "maxItems": 3,
+            "minItems": 3,
+            "type": "array"
+          }
+        },
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Changes the weather; what is left out stays. A world begins without any and with on = false. name: a kind of the packs, \"\" for none; it comes within about 20 seconds, with at_once now. minutes: until the next one, which comes only with on = true. Saved with the world.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "command",
+      "name": "world.weather.set",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "at_once": {
+            "default": false,
+            "type": "boolean"
+          },
+          "minutes": {
+            "minimum": 0,
+            "type": "number"
+          },
+          "name": {
+            "description": "\"pack:rain\", \"\": none",
+            "type": "string"
+          },
+          "on": {
+            "description": "it changes by itself",
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      }
     }
   ],
   "game": "none"

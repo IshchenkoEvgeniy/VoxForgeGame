@@ -10,3 +10,24 @@ rock = "nature:stone"
 height = { base = 36, amplitude = 40, scale = 160, octaves = 4 }
 surface = [{ state = "nature:grass", depth = 1 }, { state = "nature:dirt", depth = 3 }]
 fluid = { state = "nature:water", level = 34 }
+
+# Two lands: one where the clouds bring snow, and one where they bring nothing.
+[frost]
+rock = "nature:stone"
+height = { base = 40, amplitude = 24, scale = 180, octaves = 4 }
+surface = [{ state = "nature:grass", depth = 1 }, { state = "nature:dirt", depth = 3 }]
+
+[[frost.biomes]]
+name = "snowfield"
+climate = [0, 0]
+falls = "snow"
+
+[desert]
+rock = "nature:stone"
+height = { base = 40, amplitude = 24, scale = 180, octaves = 4 }
+surface = [{ state = "nature:sand", depth = 3 }]
+
+[[desert.biomes]]
+name = "dunes"
+climate = [0, 0]
+falls = "none"

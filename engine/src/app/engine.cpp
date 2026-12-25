@@ -113,6 +113,7 @@ void register_engine_resources(VfEngine& e) {
     VF_VERIFY(e.resources.add(desc, nullptr, &e.time_resource, &error) == VF_OK,
               "core:time registration failed");
     register_day(e);
+    register_weather(e);
 }
 
 } // namespace
@@ -566,6 +567,7 @@ void run_tick(VfEngine& e) {
     update_time_resource(e);
     run_day(e);
     e.events.begin_tick(e.tick); // events live two ticks
+    run_weather(e);
     e.tick_open = true;
     apply_pending_commands(e);
     e.tick_open = false;
@@ -739,8 +741,9 @@ int engine_run() {
             exit_code = 2;
         }
     }
-    if (exit_code == 0 && (!load_sounds(e, &error) || !load_particles(e, &error) ||
-                           !load_creatures(e, &error))) { // before the tables that name them
+    if (exit_code == 0 &&
+        (!load_sounds(e, &error) || !load_weather(e, &error) || !load_particles(e, &error) ||
+         !load_creatures(e, &error))) { // before the tables that name them
         VF_ERROR("content", "{}", error);
         exit_code = 2;
     }

@@ -386,6 +386,31 @@ void update_emitters(VfEngine& e, const audio::Listener& l) {
     r.emitting = std::move(now);
 }
 
+void update_weather_loops(VfEngine& e, const audio::Listener& l) {
+    SoundRuntime& r = e.sounds;
+    constexpr f64 kHere[3] = {};
+    for (const auto& [name, heard] : e.weather.heard) {
+        const f32 volume = l.present ? weather_volume(e, name, heard, l.pos) : 0.0f;
+        const auto def = r.defs.find(name);
+        const auto was = r.weather.find(name);
+        const bool plays = was != r.weather.end() && r.mixer.playing(was->second);
+        if (def == r.defs.end() || !(volume > 0.001f)) {
+            if (was != r.weather.end()) {
+                r.mixer.stop(was->second);
+                r.weather.erase(was);
+            }
+            continue;
+        }
+        audio::Voice v = voice_of(def->second, 0, kHere, volume, 1);
+        v.range = 0; // it is everywhere
+        if (plays) {
+            r.mixer.change(was->second, v.pos, v.volume, v.pitch);
+        } else if (const u32 voice = start_voice(e, v); voice != 0) {
+            r.weather[name] = voice;
+        }
+    }
+}
+
 } // namespace
 
 bool room_around(const VfEngine& e, audio::Room* room, bool* under_water) {
@@ -501,6 +526,7 @@ void stop_sounds(VfEngine& e) {
     e.sounds.mixer.stop_all();
     e.sounds.carried.clear();
     e.sounds.emitting.clear();
+    e.sounds.weather.clear();
 }
 
 void forget_sounds(VfEngine& e) {
@@ -662,6 +688,7 @@ void update_sounds(VfEngine& e) {
         return true; // its entity is gone: the sound ends where it is
     });
     update_emitters(e, l);
+    update_weather_loops(e, l);
     update_walls(e, l);
     r.mixer.set_listener(l);
 }

@@ -44,6 +44,7 @@ mod sound;
 mod system;
 pub mod voxel;
 mod walk;
+mod weather;
 
 pub use blueprint::{Blueprint, SiteMarker, site_markers};
 pub use command::{CmdCtx, Command, CommandKind, JsonOut};
@@ -64,8 +65,9 @@ pub use particles::{Burst, Particles};
 pub use query::{Iter, OptRead, OptWrite, Query, Read, Write};
 pub use schema::{DVec3, IBox, IVec3, Schema, StringId, Vec3};
 pub use sound::{Emitter, Sound};
-pub use system::{Day, Phase, Resource, SimTime, SysCtx, SystemFn};
+pub use system::{Day, Phase, Resource, SimTime, SysCtx, SystemFn, Weather};
 pub use vf_macros::Schema;
 pub use vf_sys as sys;
 pub use voxel::{ChannelStorage, Light, VoxelChange, VoxelChannel, VoxelEdit};
 pub use walk::Walk;
+pub use weather::{Lightning, PointLight};

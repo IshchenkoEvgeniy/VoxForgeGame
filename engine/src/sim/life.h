@@ -49,8 +49,9 @@ class Life {
     void wake(world::VoxelWorld& w, const world::ChangeLog& log, u64 tick);
     bool tracks(u64 chunk_key) const;
     // The chunks whose beat is now. Their changes go to `out`, structures to `grown`.
+    // `raining`: under the open sky; for rules with `rain`, which count only for the beat of now.
     void step(world::VoxelWorld& w, std::span<const world::LightTraits> light, u64 seed, u64 tick,
-              jobs::Pool* pool, world::EditBuffer* out, std::vector<Growth>* grown);
+              jobs::Pool* pool, world::EditBuffer* out, std::vector<Growth>* grown, bool raining = false);
     // The next `beats` beats of the blocks in the box at once, without neighbours changing meanwhile.
     void hurry(world::VoxelWorld& w, std::span<const world::LightTraits> light, u64 seed, u64 tick,
                const IBox& box, i64 beats, jobs::Pool* pool, world::EditBuffer* out,
@@ -66,7 +67,7 @@ class Life {
     struct Rule {
         Act act = Act::Turn;
         u64 chance = 0; // of 2^32 per beat
-        i32 light = -1, dark = -1, covered = -1;
+        i32 light = -1, dark = -1, covered = -1, rain = -1;
         i32 on = -1, near = -1, far = -1, target = -1; // sets of states
         i32 within = 4;
         u32 to = 0; // Ignite: the fire; Grow: the structure

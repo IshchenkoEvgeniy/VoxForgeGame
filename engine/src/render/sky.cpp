@@ -50,4 +50,30 @@ SkyLight sky_at(Vec3 to_sun) {
     return s;
 }
 
+void cover(SkyLight* s, f32 clouds, f32 flash) {
+    if (clouds > 0) {
+        const auto grey = [&](Vec3 c, f32 share, f32 bright) {
+            const f32 l = (c.x * 0.3f + c.y * 0.55f + c.z * 0.15f) * bright;
+            return mix(c, Vec3{0.95f, 1.0f, 1.07f} * l, share * clouds);
+        };
+        const f32 heavy = rise(0.25f, 1.0f, clouds);
+        s->direct = s->direct * (1 - 0.92f * heavy);
+        s->below = grey(s->below, 0.8f, 0.85f);
+        s->above = grey(s->above, 0.8f, 0.85f);
+        s->ground = grey(s->ground, 0.9f * heavy, 0.75f);
+        s->horizon = grey(s->horizon, 0.9f * heavy, 0.70f);
+        s->zenith = grey(s->zenith, 0.9f * heavy, 1.10f);
+        s->dusk = s->dusk * (1 - 0.9f * heavy);
+        s->sun *= 1 - heavy;
+        s->stars *= 1 - heavy;
+    }
+    if (flash > 0) {
+        const Vec3 light = Vec3{0.62f, 0.70f, 0.95f} * (0.55f * flash);
+        s->above = s->above + light;
+        s->below = s->below + light * 0.5f;
+        s->horizon = s->horizon + light * 0.7f;
+        s->zenith = s->zenith + light * 0.5f;
+    }
+}
+
 } // namespace vf::render

@@ -1,0 +1,101 @@
+description = "the weather comes and goes, is saved with the world, rain stays outside and puts out a fire; snow and nothing by the biome"
+
+[setup]
+game = "none"
+args = ["--content", "examples/content/nature"]
+
+[[step]]
+cmd = "world.weather"
+expect = { now = "", on = false, clouds = 0.0, wet = 0.0 }
+
+[[step]]
+cmd = "world.create_chunks"
+args = { box = [[-32, 0, -32], [32, 64, 32]] }
+
+[[step]]
+cmd = "world.fill_box"
+args = { box = [[-32, 0, -32], [32, 2, 32]], state = "nature:stone" }
+
+[[step]]
+cmd = "world.fill_box"
+args = { box = [[4, 6, 4], [11, 7, 11]], state = "nature:planks" }
+
+[[step]]
+cmd = "world.weather.set"
+args = { name = "nature:hail" }
+expect_error = "kinds"
+
+[[step]]
+cmd = "world.weather.set"
+args = { name = "nature:rain" }
+expect = { now = "nature:rain", rain = 0.0 }
+
+[[step]]
+cmd = "sim.step"
+args = { ticks = 1200 }
+
+[[step]]
+cmd = "world.weather"
+args = { pos = [-5, 2, -5] }
+expect = { rain = 0.6, clouds = 0.85, here = { falls = "rain", amount = 0.6 } }
+
+[[step]]
+cmd = "world.weather"
+args = { pos = [7, 2, 7] }
+expect = { here = { falls = "rain", amount = 0.0 } }
+
+[[step]]
+cmd = "world.set_voxels"
+args = { voxels = [{ pos = [-5, 2, -5], state = "nature:fire" }] }
+
+[[step]]
+cmd = "sim.step"
+args = { ticks = 600 }
+
+[[step]]
+cmd = "world.find_voxels"
+args = { state = "nature:fire", limit = 0 }
+expect = { count = 0 }
+
+[[step]] # saved and read again
+cmd = "world.save"
+args = { path = "target/scenario-files/weather_world", overwrite = true }
+
+[[step]]
+cmd = "world.weather.set"
+args = { name = "", at_once = true }
+expect = { now = "", rain = 0.0 }
+
+[[step]]
+cmd = "world.load"
+args = { path = "target/scenario-files/weather_world" }
+
+[[step]]
+cmd = "world.weather"
+expect = { now = "nature:rain", rain = 0.6, wet_min = 0.9 }
+
+[[step]] # by the biome
+cmd = "world.create"
+args = { terrain = "nature:frost", seed = 3 }
+
+[[step]]
+cmd = "world.generate"
+args = { box = [[0, 32, 0], [32, 96, 32]] }
+
+[[step]]
+cmd = "world.weather.set"
+args = { name = "nature:storm", at_once = true, on = true, minutes = 0.1 }
+expect = { now = "nature:storm", on = true }
+
+[[step]]
+cmd = "world.weather"
+args = { pos = [5, 90, 5] }
+expect = { here = { falls = "snow", amount = 1.0 } }
+
+[[step]]
+cmd = "sim.step"
+args = { ticks = 300 }
+
+[[step]]
+cmd = "world.weather"
+expect = { on = true, minutes_left_min = 1 }

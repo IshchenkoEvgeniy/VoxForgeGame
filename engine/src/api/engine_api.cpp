@@ -4,6 +4,7 @@
 
 #include "app/engine.h"
 #include "app/physics.h"
+#include "app/weather.h"
 #include "command/commands.h"
 #include "core/log.h"
 #include "core/memory.h"
@@ -752,6 +753,23 @@ VfResult api_voxels_light(VfSystemCtx* ctx, const VfIVec3* pos, VfLight* out, ui
                   : fail(VF_ERR_NOT_LOADED, "voxels_light: some points are not loaded (read as dark)");
 }
 
+VfResult api_voxels_weather(VfSystemCtx* ctx, const VfIVec3* pos, VfWeatherAt* out, uint32_t n) {
+    if (const VfResult r = check_voxels("voxels_weather", ctx, world::kBlocks, false); r != VF_OK) {
+        return r;
+    }
+    if (n > 0 && (!pos || !out)) {
+        return fail(VF_ERR_INVALID_ARG, "voxels_weather: pos and out must not be NULL");
+    }
+    bool loaded = true;
+    for (uint32_t i = 0; i < n; ++i) {
+        const IVec3 at{pos[i].x, pos[i].y, pos[i].z};
+        out[i] = weather_at(*ctx->engine, at);
+        loaded = ctx->engine->voxels.world.find_chunk(world::VoxelWorld::chunk_of(at)).valid() && loaded;
+    }
+    return loaded ? VF_OK
+                  : fail(VF_ERR_NOT_LOADED, "voxels_weather: some points are not loaded (read as dry)");
+}
+
 VfResult apply_now(const char* fn, VfSystemCtx* ctx, const world::EditBuffer& edits) {
     const world::EditBuffer* list[] = {&edits};
     const world::EditStats stats = apply_voxel_edits(*ctx->engine, list);
@@ -1281,6 +1299,9 @@ VfEngineApi make_api() {
     // v0.19
     a.blueprint_read = api_blueprint_read;
     a.site_markers = api_site_markers;
+
+    // v0.20
+    a.voxels_weather = api_voxels_weather;
     return a;
 }
 

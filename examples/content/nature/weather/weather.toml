@@ -1,0 +1,40 @@
+# The weather (docs/architecture/06-world-systems.md, "Погода"). clouds, rain, wind, fog: 0..1; storm: strikes of
+# lightning a minute; minutes: how long it lasts; chance: against the others. Whether rain or snow comes down is up
+# to the biome (`falls`).
+[clear]
+clouds = 0.15
+wind = 0.15
+chance = 3
+minutes = [6, 14]
+
+[cloudy]
+clouds = 0.6
+wind = 0.35
+chance = 2
+minutes = [4, 10]
+
+[mist]
+clouds = 0.5
+fog = 0.8
+chance = 0.6
+minutes = [3, 6]
+
+[rain]
+clouds = 0.85
+rain = 0.6
+wind = 0.4
+fog = 0.1
+chance = 1.5
+minutes = [3, 8]
+sound = "rain"
+
+[storm]
+clouds = 1.0
+rain = 1.0
+wind = 0.9
+fog = 0.2
+storm = 6
+chance = 0.7
+minutes = [2, 5]
+sound = "rain"
+thunder = "thunder"

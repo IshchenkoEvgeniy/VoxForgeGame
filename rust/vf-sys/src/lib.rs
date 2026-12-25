@@ -97,7 +97,7 @@ pub struct VfIBox {
 // ===================================================================================== constants
 
 pub const VF_ABI_MAJOR: u32 = 0;
-pub const VF_ABI_MINOR: u32 = 19;
+pub const VF_ABI_MINOR: u32 = 20;
 
 pub const VF_OK: VfResult = 0;
 pub const VF_ERR_UNKNOWN: VfResult = 1;
@@ -217,6 +217,63 @@ pub struct VfSimTime {
 }
 
 pub const VF_RESOURCE_DAY: &str = "core:day";
+pub const VF_RESOURCE_WEATHER: &str = "core:weather";
+pub const VF_EVENT_LIGHTNING: &str = "core:lightning";
+pub const VF_COMPONENT_LIGHT: &str = "core:light";
+pub const VF_LIGHT_MAX_RADIUS: f32 = 14.0;
+pub const VF_FALLS_NONE: u32 = 0;
+pub const VF_FALLS_RAIN: u32 = 1;
+pub const VF_FALLS_SNOW: u32 = 2;
+
+/// The weather of the world; read-only for games.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct VfWeather {
+    /// Metres the clouds have gone.
+    pub drift_x: f64,
+    pub drift_z: f64,
+    /// `"pack:rain"`; 0: none.
+    pub now: VfStringId,
+    /// 1: it changes by itself.
+    pub on: u32,
+    /// 0..1, like the next ones.
+    pub clouds: f32,
+    /// Snow where the biome has it.
+    pub rain: f32,
+    pub fog: f32,
+    /// What lies under the open sky.
+    pub wet: f32,
+    /// Where it blows to, strength 0..1.
+    pub wind_x: f32,
+    pub wind_z: f32,
+    /// Seconds until the next one, with `on`.
+    pub left: f32,
+    pub changes: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct VfWeatherAt {
+    pub amount: f32,
+    pub falls: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct VfLightning {
+    pub pos: VfDVec3,
+    pub power: f32,
+    pub pad: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct VfPointLight {
+    pub color: VfVec3,
+    pub radius: f32,
+    pub offset: VfVec3,
+    pub flicker: f32,
+}
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]
@@ -952,6 +1009,9 @@ pub struct VfEngineApi {
     pub blueprint_read:
         Option<unsafe extern "C" fn(E, VfStr, u32, *mut VfIVec3, *mut i32, *mut u32, usize) -> VfResult>,
     pub site_markers: Option<unsafe extern "C" fn(E, VfIBox, *mut VfSiteMarker, u32, *mut u32) -> VfResult>,
+    // v0.20
+    pub voxels_weather:
+        Option<unsafe extern "C" fn(*mut VfSystemCtx, *const VfIVec3, *mut VfWeatherAt, u32) -> VfResult>,
 }
 
 // ===================================================================================== game API
@@ -1149,7 +1209,8 @@ pub mod layout {
                 voxels_info,
                 voxels_light,
                 blueprint_read,
-                site_markers
+                site_markers,
+                voxels_weather
             }
         );
         s!(o, VfSimTime { tick, dt, speed, paused, tick_rate });
@@ -1181,6 +1242,10 @@ pub mod layout {
         s!(o, VfViewModel { of });
         s!(o, VfMark { voxel, on, cracks });
         s!(o, VfVoxelInfo { kind, hardness, flags });
+        s!(o, VfWeather { drift_x, drift_z, now, on, clouds, rain, fog, wet, wind_x, wind_z, left, changes });
+        s!(o, VfWeatherAt { amount, falls });
+        s!(o, VfLightning { pos, power, pad });
+        s!(o, VfPointLight { color, radius, offset, flicker });
         s!(o, VfSiteMarker { name, site, pos, facing });
         s!(o, VfLight { sky, r, g, b });
         s!(o, VfRayQuery { origin, dir, max, ignore, flags, pad });
@@ -1205,6 +1270,7 @@ pub mod layout {
         s!(o, VfGameApi { struct_size, abi_major, abi_minor, name, version, init, before_reload, shutdown });
 
         k!(o, VF_ABI_MAJOR, VF_ABI_MINOR);
+        k!(o, VF_FALLS_NONE, VF_FALLS_RAIN, VF_FALLS_SNOW);
         k!(
             o,
             VF_MIND_SEES,

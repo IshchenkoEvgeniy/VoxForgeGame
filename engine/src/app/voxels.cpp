@@ -444,6 +444,7 @@ VfResult load_world(VfEngine& e, std::string_view dir, bool allow_missing, LoadR
         e.events.drop_all();
         forget_sounds(e);
         forget_particles(e);
+        forget_weather(e);
         e.walk = {}; // ids mean other entities now
         e.world_seed = loaded.manifest.seed;
         e.tick = loaded.manifest.tick + (e.tick_open ? 1 : 0);

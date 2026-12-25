@@ -153,7 +153,8 @@ void run_life(VfEngine& e) {
     VF_PROFILE_SCOPE("life");
     l.edits.clear();
     l.grown.clear();
-    l.life.step(e.voxels.world, e.voxels.light, e.world_seed, e.tick, &e.jobs, &l.edits, &l.grown);
+    l.life.step(e.voxels.world, e.voxels.light, e.world_seed, e.tick, &e.jobs, &l.edits, &l.grown,
+                weather_of(e) && weather_of(e)->rain > kRains);
     (void)apply(e);
 }
 

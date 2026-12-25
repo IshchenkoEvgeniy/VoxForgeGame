@@ -1,0 +1,10 @@
+[rain]
+files = ["rain"]
+group = "ambient"
+range = 0
+loop = true
+
+[thunder]
+files = ["thunder"]
+vary = 0.15
+range = 256

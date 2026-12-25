@@ -87,6 +87,8 @@ struct WorldFrame { // world.slang
     f32 shadow_proj[WorldMeshes::kShadowMaps][16];
     f32 shadow[4];
     u32 shadow_size[4];
+    f32 weather[4], ground_look[4], wind[4]; // render/air_draw.h
+    u64 air, air_pad;
 };
 // A frame slot keeps the camera's and one for every shadow map.
 constexpr usize kWorldFrameStep = (sizeof(WorldFrame) + 255) & ~usize{255};
@@ -589,6 +591,15 @@ bool Renderer::create_pipelines(std::string* error) {
          shaders::k_world_size,
          {.module = VK_NULL_HANDLE,
           .depth_test = true,
+          .blend = true,
+          .fragment = "fs_drop",
+          .vertex = "vs_drop"},
+         &m_drop_pipeline,
+         "rain"},
+        {shaders::k_world,
+         shaders::k_world_size,
+         {.module = VK_NULL_HANDLE,
+          .depth_test = true,
           .depth_write = true,
           .cull = true,
           .fragment = "fs_far",
@@ -707,6 +718,7 @@ void Renderer::destroy_pipelines() {
                           &m_solid_pipeline,
                           &m_fluid_pipeline,
                           &m_particle_pipeline,
+                          &m_drop_pipeline,
                           &m_far_pipeline,
                           &m_hull_pipeline,
                           &m_sky_pipeline,
@@ -1321,6 +1333,8 @@ void Renderer::record_scene(Frame& f, Scene& scene, VkImage color, VkImageView c
             m_occlusion.flush(m_gpu);
             m_particles.prepare(m_gpu, scene.particles, m_world, anchor,
                                 static_cast<u32>(frame % kFramesInFlight));
+            m_air.prepare(m_gpu, scene.air, weye, anchor, scene.world.seconds,
+                          static_cast<u32>(frame % kFramesInFlight));
             m_entities.prepare(m_gpu, scene.entities, m_world, anchor,
                                static_cast<u32>(frame % kFramesInFlight), offscreen, *m_pool, frame - 1,
                                completed);
@@ -1333,10 +1347,12 @@ void Renderer::record_scene(Frame& f, Scene& scene, VkImage color, VkImageView c
         wf.forward[0] = f_dir.x, wf.forward[1] = f_dir.y, wf.forward[2] = f_dir.z;
         wf.forward[3] = 900.0f + scene.camera.distance * 2.0f / scale; // what the camera looks at stays clear
         const f32 sc = std::cos(scene.light.sun_pitch);
-        const SkyLight air =
-            scene.world.clock ? sky_at(scene.world.to_sun)
-                              : day_sky({std::sin(scene.light.sun_yaw) * sc, std::sin(scene.light.sun_pitch),
-                                         std::cos(scene.light.sun_yaw) * sc});
+        SkyLight air = scene.world.clock
+                           ? sky_at(scene.world.to_sun)
+                           : day_sky({std::sin(scene.light.sun_yaw) * sc, std::sin(scene.light.sun_pitch),
+                                      std::cos(scene.light.sun_yaw) * sc});
+        const AirScene& sky_now = scene.air;
+        cover(&air, sky_now.clouds, sky_now.flash);
         const auto put = [](f32* to, Vec3 v, f32 w) { to[0] = v.x, to[1] = v.y, to[2] = v.z, to[3] = w; };
         put(wf.light, air.to_light, 0);
         put(wf.to_sun, air.to_sun, air.sun);
@@ -1353,6 +1369,20 @@ void Renderer::record_scene(Frame& f, Scene& scene, VkImage color, VkImageView c
             wf.forward[3] = std::max(wf.forward[3], scene.world.far_distance);
             wf.fog[0] = scene.world.far_distance, wf.fog[1] = 1e6f;
         }
+        if (const f32 thick = 12 * sky_now.fog + 1.5f * sky_now.rain + 5 * sky_now.snow; thick > 0) {
+            wf.forward[3] /= 1 + thick;
+        }
+        wf.weather[0] = sky_now.clouds, wf.weather[1] = sky_now.rain, wf.weather[2] = sky_now.snow;
+        wf.weather[3] = sky_now.flash;
+        wf.ground_look[0] = sky_now.wet, wf.ground_look[1] = sky_now.white;
+        wf.wind[0] = sky_now.wind[0], wf.wind[2] = sky_now.wind[1];
+        // The clouds stand still over the land while the eye goes below them.
+        constexpr f64 kRepeat = 40960;
+        wf.wind[1] = static_cast<f32>(
+            std::fmod(sky_now.drift[0] - static_cast<f64>(weye.x) - static_cast<f64>(anchor.x), kRepeat));
+        wf.wind[3] = static_cast<f32>(
+            std::fmod(sky_now.drift[1] - static_cast<f64>(weye.z) - static_cast<f64>(anchor.z), kRepeat));
+        wf.air = scene.world.world ? m_air.data(static_cast<u32>(frame % kFramesInFlight)) : 0;
         wf.anchor[0] = anchor.x, wf.anchor[1] = anchor.y, wf.anchor[2] = anchor.z;
         wf.anchor[3] = scene.world.cut ? scene.world.cut_y - anchor.y : 1 << 30;
         const IVec3 marked = scene.world.mark_at - anchor;
@@ -1553,6 +1583,17 @@ void Renderer::record_scene(Frame& f, Scene& scene, VkImage color, VkImageView c
             vkCmdPushConstants(cmd, m_layout, kStages, 0, sizeof(address), &address);
             vkCmdBindIndexBuffer(cmd, m_quad_indices.buffer, 0, VK_INDEX_TYPE_UINT32);
             run(m_fluid_pipeline, m_world.fluid_draws(), world_draws);
+        }
+        if (scene.world.world && m_air.drops().all() != 0) { // last: they are seen through
+            struct {
+                u64 frame;
+                AirDrops drops;
+            } push{address, m_air.drops()};
+            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_drop_pipeline);
+            vkCmdPushConstants(cmd, m_layout, kStages, 0, sizeof(push), &push);
+            vkCmdDraw(cmd, 6, push.drops.all(), 0, 0);
+            ++m_stats.draws;
+            m_stats.quads_drawn += push.drops.all();
         }
     }
     auto draw_grid = [&] {
@@ -1910,6 +1951,7 @@ void Renderer::shutdown() {
     m_occlusion.shutdown(m_gpu);
     m_entities.shutdown(m_gpu);
     m_particles.shutdown(m_gpu);
+    m_air.shutdown(m_gpu);
     for (Pixels& x : m_pixels) {
         x.buffer.destroy(m_gpu);
     }

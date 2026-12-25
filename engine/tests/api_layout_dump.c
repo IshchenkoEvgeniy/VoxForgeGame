@@ -205,6 +205,7 @@ int main(void) {
     F(VfEngineApi, voxels_light);
     F(VfEngineApi, blueprint_read);
     F(VfEngineApi, site_markers);
+    F(VfEngineApi, voxels_weather);
 
     S(VfSimTime);
     F(VfSimTime, tick);
@@ -367,6 +368,35 @@ int main(void) {
     F(VfVoxelInfo, kind);
     F(VfVoxelInfo, hardness);
     F(VfVoxelInfo, flags);
+    S(VfWeather);
+    F(VfWeather, drift_x);
+    F(VfWeather, drift_z);
+    F(VfWeather, now);
+    F(VfWeather, on);
+    F(VfWeather, clouds);
+    F(VfWeather, rain);
+    F(VfWeather, fog);
+    F(VfWeather, wet);
+    F(VfWeather, wind_x);
+    F(VfWeather, wind_z);
+    F(VfWeather, left);
+    F(VfWeather, changes);
+
+    S(VfWeatherAt);
+    F(VfWeatherAt, amount);
+    F(VfWeatherAt, falls);
+
+    S(VfLightning);
+    F(VfLightning, pos);
+    F(VfLightning, power);
+    F(VfLightning, pad);
+
+    S(VfPointLight);
+    F(VfPointLight, color);
+    F(VfPointLight, radius);
+    F(VfPointLight, offset);
+    F(VfPointLight, flicker);
+
     S(VfSiteMarker);
     F(VfSiteMarker, name);
     F(VfSiteMarker, site);
@@ -432,6 +462,9 @@ int main(void) {
     F(VfGameApi, shutdown);
 
     K(VF_ABI_MAJOR);
+    K(VF_FALLS_NONE);
+    K(VF_FALLS_RAIN);
+    K(VF_FALLS_SNOW);
     K(VF_ABI_MINOR);
     K(VF_OK);
     K(VF_ERR_UNKNOWN);

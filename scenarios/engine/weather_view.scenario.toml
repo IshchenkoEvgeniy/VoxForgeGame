@@ -1,0 +1,81 @@
+description = "how the weather looks: clouds, rain, snow by the biome and a carried light change the picture; without them it is the old one"
+
+[setup]
+game = "none"
+args = ["--content", "examples/content/nature"]
+
+[options]
+requires = ["gpu"] # skipped on machines without a Vulkan 1.3 GPU
+
+[[step]]
+cmd = "world.create"
+args = { terrain = "nature:valley", seed = 7 }
+
+[[step]]
+cmd = "world.generate"
+args = { box = [[-64, 0, -64], [64, 96, 64]] }
+
+[[step]]
+cmd = "world.fill_box"
+args = { box = [[0, 60, 0], [8, 61, 8]], state = "nature:planks" }
+
+[[step]]
+cmd = "view.world"
+args = { show = true }
+
+[[step]]
+cmd = "view.camera"
+args = { target = [3, 60, 6], yaw = 25, pitch = 8, distance = 24 }
+
+[[step]]
+cmd = "view.screenshot"
+args = { path = "target/vf-scenario-out/weather_none.png", width = 640, height = 360 }
+save = { none = "/bytes" }
+
+[[step]]
+cmd = "world.weather.set"
+args = { name = "nature:storm", at_once = true }
+
+[[step]]
+cmd = "view.screenshot"
+args = { path = "target/vf-scenario-out/weather_storm.png", width = 640, height = 360 }
+expect = { bytes_min = 60000 }
+
+[[step]]
+cmd = "world.weather.set"
+args = { name = "", at_once = true }
+
+[[step]]
+cmd = "view.screenshot"
+args = { path = "target/vf-scenario-out/weather_gone.png", width = 640, height = 360 }
+expect = { bytes = "$none" }
+
+[[step]]
+cmd = "world.time.set"
+args = { hour = 0, on = true }
+
+[[step]]
+cmd = "entity.spawn"
+args = { components = { "core:transform" = { pos = [4, 61, 4] }, "core:light" = { color = [1, 0.66, 0.32], radius = 12, offset = [0, 1.4, 0] } } }
+
+[[step]]
+cmd = "view.screenshot"
+args = { path = "target/vf-scenario-out/weather_torch.png", width = 640, height = 360 }
+expect = { bytes_min = 20000 }
+
+[[step]]
+cmd = "world.create"
+args = { terrain = "nature:frost", seed = 7 }
+
+[[step]]
+cmd = "world.generate"
+args = { box = [[-32, 0, -32], [32, 96, 32]] }
+
+[[step]]
+cmd = "world.weather.set"
+args = { name = "nature:rain", at_once = true }
+
+[[step]]
+cmd = "view.screenshot"
+args = { path = "target/vf-scenario-out/weather_snow.png", width = 640, height = 360 }
+expect = { bytes_min = 20000 }

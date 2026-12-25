@@ -726,6 +726,7 @@ void register_builtin_commands(VfEngine& e) {
     register_audio_commands(e);
     register_nav_commands(e);
     register_day_commands(e);
+    register_weather_commands(e);
     register_fluid_commands(e);
     register_particle_commands(e);
     register_content_commands(e);

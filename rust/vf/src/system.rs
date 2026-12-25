@@ -51,8 +51,16 @@ impl Resource for SimTime {
 /// The time of day, moved by the engine and saved with the world (ADR-081). Read-only for games: set it with
 /// the command `world.time.set`, e.g. `ctx.submit_json("world.time.set", r#"{"hour": 7, "on": true}"#)`.
 pub type Day = sys::VfDay;
+
 impl Resource for Day {
     const NAME: &'static str = sys::VF_RESOURCE_DAY;
+}
+
+/// The weather (ADR-094), moved by the engine and saved with the world. Read-only for games: set it with the
+/// command `world.weather.set`. What falls on a place: `ctx.voxels().weather(..)`.
+pub type Weather = sys::VfWeather;
+impl Resource for Weather {
+    const NAME: &'static str = sys::VF_RESOURCE_WEATHER;
 }
 
 /// Context of one system (or command) invocation. Valid only during the call.

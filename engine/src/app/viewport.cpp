@@ -634,6 +634,8 @@ render::Scene viewport_scene(VfEngine& e, bool evaluate) {
         s.rect_h = e.view.rect_h;
         show_entities(e, &s);
         show_particles(e, &s.particles);
+        show_weather(e, &s.air);
+        show_lights(e, &s.air);
         return s;
     }
     model::Document* d = e.models.active();

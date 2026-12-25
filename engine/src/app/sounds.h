@@ -86,6 +86,7 @@ struct SoundRuntime {
         VfStringId sound = 0;
     };
     std::map<VfEntity, Emitting> emitting; // core:emitter that is heard now
+    std::map<std::string, u32> weather;    // loops of the weather: sound -> voice
 };
 
 // Reads the sounds of all packs; all or nothing.

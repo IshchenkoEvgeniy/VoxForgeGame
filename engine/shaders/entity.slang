@@ -162,7 +162,7 @@ Pixel fs_main(VsOut i) {
     level.rgb = (light.rgb + 1.0 - strongest) * strongest * (0.25 + 0.75 * strongest);
     const float3 sun = sun_light(f, i.at, n, light.a);
     const float dark = f.options.w != 0 ? 0.30 : 0.035;
-    float3 c = color.rgb * (max(ambient * level.a, float3(dark)) + sun + level.rgb * 1.15) * ao;
+    float3 c = color.rgb * (max(ambient * level.a, float3(dark)) + sun + level.rgb * 1.15 + carried_light(f, i.at, n)) * ao;
     if ((material & 255) == 2) { // model::Material::Emissive
         c = max(c, color.rgb * min(float(material >> 16) / 256.0, 1.0) * 1.2);
     }

@@ -34,13 +34,19 @@ struct Life::Job {
     std::span<const world::LightTraits> light;
     u64 seed;
     std::vector<Task>* tasks;
+    bool raining = false;
 };
 
 // Reads states and light and remembers the chunk it read last.
 class Life::Reader {
   public:
-    Reader(const world::VoxelWorld& w, std::span<const world::LightTraits> light)
-        : m_world(&w), m_probe(w, light), m_light(light) {}
+    Reader(const world::VoxelWorld& w, std::span<const world::LightTraits> light, bool raining)
+        : m_world(&w), m_probe(w, light), m_light(light), m_raining(raining) {}
+
+    bool rained_on(IVec3 p) {
+        u8 l[4] = {};
+        return m_raining && m_probe.read(p, l) && l[0] == 15;
+    }
 
     u32 get(IVec3 p) { // not loaded: air
         const IVec3 c = world::VoxelWorld::chunk_of(p);
@@ -71,6 +77,7 @@ class Life::Reader {
     std::span<const world::LightTraits> m_light;
     IVec3 m_at{};
     bool m_known = false;
+    bool m_raining;
 };
 
 bool Life::load(const world::VoxelRegistry& registry, u32 tick_rate, std::vector<std::string>* errors) {
@@ -138,6 +145,7 @@ bool Life::load(const world::VoxelRegistry& registry, u32 tick_rate, std::vector
             r.light = c.light;
             r.dark = c.dark;
             r.covered = c.covered;
+            r.rain = c.rain;
             r.within = c.within;
             r.on = set(c.on);
             r.near = set(c.near);
@@ -347,6 +355,9 @@ bool Life::holds(Reader& r, const Rule& rule, IVec3 p) const {
     if (rule.covered >= 0 && r.blocks_light(r.get(p + kUp)) != (rule.covered != 0)) {
         return false;
     }
+    if (rule.rain >= 0 && r.rained_on(r.blocks_light(r.get(p)) ? p + kUp : p) != (rule.rain != 0)) {
+        return false;
+    }
     const auto around = [&](i32 set) {
         for (i32 y = -1; y <= 1; ++y) {
             for (i32 z = -rule.within; z <= rule.within; ++z) {
@@ -384,7 +395,7 @@ void Life::run_cell(Reader& r, Task& t, u64 seed, IVec3 p, u32 state) const {
             const Rule& rule = m_rules[sr.rule];
             const bool alone = rule.act == Act::Alone;
             const bool neighbours =
-                rule.act == Act::Spread || rule.act == Act::Burn || rule.act == Act::Ignite;
+                rule.act == Act::Spread || rule.act == Act::Burn || rule.act == Act::Ignite || rule.rain == 1;
             if (alone || (neighbours && !t.once)) {
                 refused |= u32{1} << (k & 31);
                 continue;
@@ -573,7 +584,7 @@ void Life::run(Task& t, const Job& job) const {
     }
     std::vector<u16> states(voxel::kBrickVolume);
     d->brick()->decode(states.data());
-    Reader r(*job.world, job.light);
+    Reader r(*job.world, job.light, job.raining);
     const IVec3 c = t.chunk->coord();
     const IVec3 o{c.x * voxel::kBrickSize, c.y * voxel::kBrickSize, c.z * voxel::kBrickSize};
     if ((kinds & kActive) != 0) {
@@ -605,7 +616,7 @@ void Life::finish(std::vector<Task>& tasks, world::EditBuffer* out, std::vector<
 }
 
 void Life::step(world::VoxelWorld& w, std::span<const world::LightTraits> light, u64 seed, u64 tick,
-                jobs::Pool* pool, world::EditBuffer* out, std::vector<Growth>* grown) {
+                jobs::Pool* pool, world::EditBuffer* out, std::vector<Growth>* grown, bool raining) {
     const u32 phase = static_cast<u32>(tick % kBeat);
     std::map<u64, Entry>& due = m_chunks[phase];
     if (due.empty()) {
@@ -645,7 +656,7 @@ void Life::step(world::VoxelWorld& w, std::span<const world::LightTraits> light,
         m_tasks.resize(kChunksPerTick);
         std::ranges::sort(m_tasks, {}, [](const Task& t) { return voxel::brick_key(t.chunk->coord()); });
     }
-    Job job{this, &w, light, seed, &m_tasks};
+    Job job{this, &w, light, seed, &m_tasks, raining};
     const auto run_some = [](u32 begin, u32 end, void* user) {
         const Job& j = *static_cast<const Job*>(user);
         for (u32 i = begin; i < end; ++i) {

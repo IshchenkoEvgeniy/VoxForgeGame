@@ -67,6 +67,7 @@ int main(int argc, char** argv) {
         {"fluids", run_fluid_tests},
         {"particles", run_particle_tests},
         {"day", run_day_tests},
+        {"weather", run_weather_tests},
         {"reliability", run_reliability_tests},
         {"life", run_life_tests},
         {"creatures", run_creature_tests},

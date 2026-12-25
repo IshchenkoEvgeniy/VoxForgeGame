@@ -136,6 +136,7 @@ void register_launcher_commands(VfEngine& e);  // programs of the project (built
 void register_blocks_commands(VfEngine& e);    // shapes, block families, the stand (builtin_blocks.cpp)
 void register_world_commands(VfEngine& e);     // builtin_world.cpp
 void register_blueprint_commands(VfEngine& e); // builtin_blueprint.cpp
+void register_weather_commands(VfEngine& e);   // builtin_weather.cpp
 
 } // namespace vf
 

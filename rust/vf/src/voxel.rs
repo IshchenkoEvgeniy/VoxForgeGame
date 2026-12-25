@@ -225,6 +225,18 @@ impl Voxels<'_> {
         loaded(unsafe { read(self.raw, pos.as_ptr(), out.as_mut_ptr().cast(), pos.len() as u32) })
     }
 
+    /// The rain or snow on voxels: `out[i]` at `pos[i]`, nothing under a roof. Returns `false` if some of them
+    /// are not loaded; those are dry.
+    pub fn weather(&self, pos: &[sys::VfIVec3], out: &mut [sys::VfWeatherAt]) -> Result<bool> {
+        let api = crate::engine::api().ok_or_else(|| Error::not_implemented("engine connection"))?;
+        let read = api.voxels_weather.ok_or_else(|| Error::not_implemented("voxels_weather"))?;
+        if out.len() < pos.len() {
+            return Err(too_small(pos.len(), out.len()));
+        }
+        // SAFETY: both slices are valid for `pos.len()` elements (checked above).
+        loaded(unsafe { read(self.raw, pos.as_ptr(), out.as_mut_ptr(), pos.len() as u32) })
+    }
+
     /// The first voxel on each ray that is neither air nor fluid; `None` where nothing is hit.
     /// Chunks that are not loaded count as air.
     pub fn raycast(&self, rays: &[Ray]) -> Result<Vec<Option<RayHit>>> {

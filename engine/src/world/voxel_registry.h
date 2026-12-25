@@ -87,6 +87,7 @@ struct VoxelChangeRule {
     std::vector<std::string> without; // no way to one of these over blocks with this rule (leaves, a log)
     i32 within = 4;                   // blocks aside for near and far, steps for without
     i32 light = -1, dark = -1;        // at least, at most, 0..15, of sky and lamps; -1: any
+    i32 rain = -1;                    // rain or snow comes down on it: 0 no, 1 yes, -1 any
     i32 covered = -1;                 // the block above lets no light through: 0 no, 1 yes, -1 any
 };
 

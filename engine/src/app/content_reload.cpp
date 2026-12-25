@@ -21,14 +21,15 @@ namespace vf {
 namespace {
 
 constexpr u64 kLookEveryNs = 250'000'000; // at the files of the packs
-constexpr const char* kFolders[] = {"",          "voxels",   "models",    "worldgen",  "structures",
-                                    "resources", "textures", "sounds",    "particles", "creatures",
-                                    "entities",  "ui",       "ui/images", "ui/fonts",  "blueprints"};
+constexpr const char* kFolders[] = {
+    "",          "voxels",    "models",   "worldgen", "structures", "resources", "textures",   "sounds",
+    "particles", "creatures", "entities", "ui",       "ui/images",  "ui/fonts",  "blueprints", "weather"};
 
 // What the loaders outside of VoxelContent replace, to put it back if a later one fails.
 struct Kept {
     decltype(SoundRuntime::defs) sounds;
     decltype(ParticleRuntime::defs) particles;
+    decltype(WeatherRuntime::defs) weather;
     decltype(CreatureRuntime::kinds) creatures;
     std::deque<ContentTable> tables;
     struct Value {
@@ -40,7 +41,7 @@ struct Kept {
 };
 
 Kept keep(VfEngine& e) {
-    Kept k{e.sounds.defs, e.particles.defs, e.creatures.kinds, e.content.all(), {}};
+    Kept k{e.sounds.defs, e.particles.defs, e.weather.defs, e.creatures.kinds, e.content.all(), {}};
     for (ResourceEntry* r : e.resources.all()) {
         const u8* bytes = static_cast<const u8*>(r->data);
         k.resources.push_back({r, std::vector<u8>(bytes, bytes + r->type.size), r->configured});
@@ -52,6 +53,7 @@ void put_back(VfEngine& e, Kept&& k) {
     e.sounds.defs = std::move(k.sounds);
     stop_sounds(e);
     e.particles.defs = std::move(k.particles);
+    e.weather.defs = std::move(k.weather);
     e.creatures.kinds = std::move(k.creatures);
     e.creatures.by_id.clear();
     for (const auto& [name, kind] : e.creatures.kinds) {
@@ -217,7 +219,8 @@ bool shows(const std::vector<std::pair<std::string, u64>>& before,
     return std::ranges::any_of(changed, [](const auto& f) {
         return std::ranges::none_of(
             std::initializer_list<std::string_view>{"/resources/", "/sounds/", "/particles/", "/creatures/",
-                                                    "/worldgen/", "/structures/", "/blueprints/"},
+                                                    "/worldgen/", "/structures/", "/blueprints/",
+                                                    "/weather/"},
             [&](std::string_view folder) { return f.first.find(folder) != std::string::npos; });
     });
 }
@@ -295,8 +298,9 @@ bool reload_content(VfEngine& e, bool check_only, ContentReport* report, std::ve
     Kept kept = keep(e);
     exchange(e, c, true);
     std::string error;
-    const bool ok = load_sounds(e, &error) && load_particles(e, &error) && load_creatures(e, &error) &&
-                    load_content_tables(e, &error) && load_content_resources(e, &error, &report->resources);
+    const bool ok = load_sounds(e, &error) && load_weather(e, &error) && load_particles(e, &error) &&
+                    load_creatures(e, &error) && load_content_tables(e, &error) &&
+                    load_content_resources(e, &error, &report->resources);
     if (!ok || check_only) {
         exchange(e, c, true);
         put_back(e, std::move(kept));

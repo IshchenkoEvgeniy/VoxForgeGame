@@ -271,6 +271,8 @@
 | [`world.time.set`](#worldtimeset) | command | engine | Sets the time of day; what is left out stays. A world begins with on = false: the clock stands and the light does not depend on it. The time is saved with the world. |
 | [`world.use`](#worlduse) | command | engine | Uses a block the way a hand would: opens or closes a door (both halves), a gate, a hatch. What it switches is 'interact' of the type in voxels/*.toml. Returns the new state. |
 | [`world.voxel_types`](#worldvoxel_types) | query | engine | Voxel types of the loaded content packs with their properties, flags and slice symbols. |
+| [`world.weather`](#worldweather) | query | engine | The weather (resource core:weather): now, on (it changes by itself), clouds, rain, fog, wet 0..1, wind [x, z], minutes_left, and the kinds of the packs (<pack>/weather/*.toml). With 'pos' also what falls on that voxel: none, rain or snow by the biome, amount 0 under a roof. |
+| [`world.weather.set`](#worldweatherset) | command | engine | Changes the weather; what is left out stays. A world begins without any and with on = false. name: a kind of the packs, "" for none; it comes within about 20 seconds, with at_once now. minutes: until the next one, which comes only with on = true. Saved with the world. |
 
 ## `audio.list`
 
@@ -3338,3 +3340,26 @@ Voxel types of the loaded content packs with their properties, flags and slice s
 | Параметр | Тип | По умолчанию | Описание |
 |---|---|---|---|
 | `prefix` | string | — | only names starting with this, e.g. "core:" |
+
+## `world.weather`
+
+The weather (resource core:weather): now, on (it changes by itself), clouds, rain, fog, wet 0..1, wind [x, z], minutes_left, and the kinds of the packs (<pack>/weather/*.toml). With 'pos' also what falls on that voxel: none, rain or snow by the biome, amount 0 under a roof.
+
+Вид: query · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `pos` | array of integer | — |  |
+
+## `world.weather.set`
+
+Changes the weather; what is left out stays. A world begins without any and with on = false. name: a kind of the packs, "" for none; it comes within about 20 seconds, with at_once now. minutes: until the next one, which comes only with on = true. Saved with the world.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `at_once` | boolean | `false` |  |
+| `minutes` | number ≥ 0 | — |  |
+| `name` | string | — | "pack:rain", "": none |
+| `on` | boolean | — | it changes by itself |

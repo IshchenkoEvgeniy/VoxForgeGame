@@ -277,6 +277,13 @@ class Loader {
         if (std::min(c[0], c[1]) < -100 || std::max(c[0], c[1]) > 100) {
             fail(t, "'climate' expects [temperature, moisture] in -100..100");
         }
+        if (const toml::node* n = t.get("falls")) {
+            const std::string falls = n->value_or(std::string());
+            b.falls = falls == "none" ? 0 : falls == "snow" ? 2 : 1;
+            if (falls != "none" && falls != "rain" && falls != "snow") {
+                fail(*n, "'falls' expects \"none\", \"rain\" or \"snow\"");
+            }
+        }
         b.temperature = static_cast<i32>(c[0]) * kOne / 100;
         b.moisture = static_cast<i32>(c[1]) * kOne / 100;
         b.min_y = -100000;
@@ -508,7 +515,7 @@ class Loader {
                                 n->value_or(std::string())});
         } else {
             tables(root, "biomes",
-                   {"name", "climate", "height", "surface", "cliff", "patches", "plants", "cover"},
+                   {"name", "climate", "height", "surface", "cliff", "patches", "plants", "cover", "falls"},
                    [&](const toml::table& t) { biome(t, out); });
         }
         tables(root, "sites",

@@ -65,7 +65,67 @@ public struct WorldFrame { // render/renderer.cpp
     public float4x4 shadow_proj[3];
     public float4 shadow; // xyz: metres around the eye that each map covers; w: how much round shadows fade
     public uint4 shadow_size; // x: how many maps, 0: none; y: side of one
+    // Weather and carried lights (render/air_draw.h, ADR-094). All 0: as if there were none.
+    public float4 weather; // x: clouds, y: rain, z: snow that falls, w: lightning, each 0..1
+    public float4 ground_look; // x: wet, y: white with snow; what lies under the open sky
+    public float4 wind;    // xz: where to, strength 0..1; yw: how far the clouds have gone at the eye, metres, wrapped
+    public Air* air;
+    public uint2 air_pad;
 };
+public struct CarriedLight {
+    public float4 at;    // relative to the anchor; w: radius
+    public float4 color;
+    public int4 corner;  // of its grid, relative to the anchor
+};
+public struct Air { // render/air_draw.cpp
+    public float4 drift; // xyz: how far the drops have gone within their box; w: seconds
+    public float4 bolt;  // xyz: its foot relative to the anchor, w: 1 = there is one
+    public int4 roofs_at; // xz: first column, relative; w: lights
+    public float4 eye;    // xyz: within the box of the drops
+    public CarriedLight lights[8];
+    public float roofs[4096]; // 64 x 64 columns: nothing falls below, relative to the anchor
+    public uint reach[65536]; // 8 grids of 32^3 bytes: how much of a light gets to a cell, 0 walls
+};
+// The lights that are carried around, at a face or (n = 0) in the air.
+public float3 carried_light(WorldFrame* f, float3 p, float3 n) {
+    float3 sum = float3(0.0);
+    if (f.air == nullptr) {
+        return sum;
+    }
+    const uint count = uint(f.air.roofs_at.w);
+    for (uint k = 0; k < count; ++k) {
+        const CarriedLight l = f.air.lights[k];
+        const float3 to = l.at.xyz - p;
+        const float away = length(to);
+        if (away >= l.at.w) {
+            continue;
+        }
+        // Between the cells around the point; walls do not count.
+        const float3 q = p + n * 0.5 - float3(l.corner.xyz) - 0.5;
+        const int3 base = int3(floor(q));
+        const float3 part = q - float3(base);
+        float seen = 0.0, weight = 0.0;
+        for (int i = 0; i < 8; ++i) {
+            const int3 d = int3(i & 1, (i >> 1) & 1, i >> 2), c = base + d;
+            if (all(c >= 0) && all(c < 32)) {
+                const uint at = k * 32768 + uint(c.x + 32 * (c.z + 32 * c.y));
+                const uint v = f.air.reach[at >> 2] >> ((at & 3) * 8) & 255;
+                if (v != 0) {
+                    const float3 s = lerp(1.0 - part, part, float3(d));
+                    const float w = s.x * s.y * s.z + 1e-4;
+                    seen += float(v - 1) / 254.0 * w;
+                    weight += w;
+                }
+            }
+        }
+        if (weight > 0.0) {
+            const float fall = 1.0 - away / l.at.w;
+            const float front = any(n != 0.0) ? 0.3 + 0.7 * saturate(dot(n, to / max(away, 0.05))) : 0.8;
+            sum += l.color.rgb * (fall * fall * 1.5 * front * seen / weight);
+        }
+    }
+    return sum;
+}
 public float4 light_of(uint v) { // rgb of lamps, a: sky
     return float4((v >> 4) & 15, (v >> 8) & 15, (v >> 12) & 15, v & 15) / 15.0;
 }

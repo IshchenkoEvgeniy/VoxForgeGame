@@ -118,6 +118,7 @@ struct Terrain {
         std::vector<Patch> patches;            // the first that fits
         std::vector<Plant> plants;
         std::vector<Cover> cover;
+        u8 falls = 1;        // from the clouds, VF_FALLS_*: nothing, rain, snow. Not part of the fingerprint
         world::FarWood wood; // from `plants`, with how much of the ground they hide and how tall they are
         f32 wood_area = 0, wood_height = 0;
     };

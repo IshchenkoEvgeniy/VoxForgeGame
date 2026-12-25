@@ -24,6 +24,8 @@
 #include "app/viewport.h"
 #include "app/voxels.h"
 #include "app/walk.h"
+#include "app/weather.h"
+#include "app/weather_view.h"
 #include "app/wiki_doc.h"
 #include "command/commands.h"
 #include "core/types.h"
@@ -102,6 +104,8 @@ struct VfEngine {
     vf::editor::LauncherWindow* launcher_window = nullptr; // --launcher with a window
     vf::WalkRuntime walk;                                  // who goes where (docs/architecture/06)
     vf::SoundRuntime sounds;                               // docs/architecture/12-audio.md
+    vf::WeatherRuntime weather;                            // docs/architecture/06, "Погода"
+    vf::AirView air;                                       // what of it is seen and heard
     vf::ParticleRuntime particles;                         // docs/architecture/05, "Частицы"
     vf::UiRuntime ui;                                      // screens of the game (docs/architecture/10)
     vf::SafeGraphics graphics;   // the picture is a simple one after the card failed

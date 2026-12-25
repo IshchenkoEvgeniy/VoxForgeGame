@@ -526,6 +526,15 @@ void register_entity_types(VfEngine& e) {
     add(describe(VF_COMPONENT_PARTICLES, sizeof(VfParticles), alignof(VfParticles), 0, particles,
                  "Particles that come out of the entity: smoke, sparks."),
         &r.particles);
+    const std::vector<VfFieldDesc> light = {
+        field("color", VF_FIELD_VEC3, offsetof(VfPointLight, color), "0..1 each"),
+        field("radius", VF_FIELD_F32, offsetof(VfPointLight, radius), "metres, up to 14; 0: off"),
+        field("offset", VF_FIELD_VEC3, offsetof(VfPointLight, offset), "metres from the entity"),
+        field("flicker", VF_FIELD_F32, offsetof(VfPointLight, flicker),
+              "0: steady, 1: like a fire in the wind")};
+    add(describe(VF_COMPONENT_LIGHT, sizeof(VfPointLight), alignof(VfPointLight), 0, light,
+                 "Light that goes with the entity: a torch in a hand. For the picture only; walls stop it."),
+        &r.light);
 
     const std::vector<VfFieldDesc> clip = {
         field("who", VF_FIELD_ENTITY, offsetof(VfClipEvent, who), ""),
@@ -536,6 +545,13 @@ void register_entity_types(VfEngine& e) {
                                     "An animation reached an event of its clip."),
                            8192, &r.clip_event, &error) == VF_OK,
               "core:clip_event was rejected");
+    const std::vector<VfFieldDesc> lightning = {
+        field("pos", VF_FIELD_DVEC3, offsetof(VfLightning, pos), "on top of the highest block"),
+        field("power", VF_FIELD_F32, offsetof(VfLightning, power), "0..1")};
+    VF_VERIFY(e.events.add(describe(VF_EVENT_LIGHTNING, sizeof(VfLightning), alignof(VfLightning), 0,
+                                    lightning, "Lightning has struck near somebody."),
+                           64, &r.lightning, &error) == VF_OK,
+              "core:lightning was rejected");
     const std::vector<VfFieldDesc> sound = {
         field("pos", VF_FIELD_DVEC3, offsetof(VfSound, pos), "metres; with 'at': from its origin"),
         field("at", VF_FIELD_ENTITY, offsetof(VfSound, at), "the entity the sound goes along with"),
@@ -592,6 +608,8 @@ void register_entity_types(VfEngine& e) {
                          {r.velocity, VF_ACCESS_WRITE},
                          {r.body, VF_ACCESS_READ},
                          {r.attach, VF_ACCESS_WITHOUT}});
+    r.q_lights = query(
+        {{r.light, VF_ACCESS_READ}, {r.transform, VF_ACCESS_READ}, {r.previous, VF_ACCESS_OPTIONAL_READ}});
     r.q_emitters = query({{r.emitter, VF_ACCESS_READ}, {r.transform, VF_ACCESS_OPTIONAL_READ}});
     r.q_particles = query({{r.particles, VF_ACCESS_READ}, {r.transform, VF_ACCESS_READ}});
     r.q_attached = query({{r.transform, VF_ACCESS_WRITE}, {r.attach, VF_ACCESS_WITH}});

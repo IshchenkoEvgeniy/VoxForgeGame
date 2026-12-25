@@ -23,4 +23,8 @@ SkyLight day_sky(Vec3 to_sun);
 // `to_sun`: unit length, y below 0 at night.
 SkyLight sky_at(Vec3 to_sun);
 
+// Clouds take the sun away and make the rest grey; lightning (0..1) lights all of it. Both 0: nothing
+// changes.
+void cover(SkyLight* s, f32 clouds, f32 flash);
+
 } // namespace vf::render

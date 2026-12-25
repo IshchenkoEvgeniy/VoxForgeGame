@@ -108,7 +108,9 @@ boolean, hollow, thicken, smooth, noise, twist, bend, taper, recolor: правк
 `world.fluids {still}`. Рельеф с водой — `nature:lakes`.
 Чертежи и места (ADR-093, глава 06): `world.blueprint.save/open/place/list/info` (область мира ↔ `*.toml`, `turns` — поворот, `own:<имя>` — сохранённые), паки — `<пак>/blueprints/*.toml`;
 дома и подземелья из комнат — `[[рельеф.sites]]`, где они — `world.sites {pos, radius, name}`. Из Rust: `vf::Blueprint::read`, `vf::site_markers(chunk.area())`. Пример — `nature:ruins`.
-Живые блоки (ADR-088, глава 06): `changes = [{ every, next | to | structure | spread | burn | ignite | without, … }]` и `flammable` у типа вокселя;
+Погода (ADR-094, глава 06): `<пак>/weather/*.toml`; `world.weather {pos}`, `world.weather.set {name, on, minutes, at_once}`; по умолчанию её нет. Дождь, снег или ничего — `falls` у биома.
+Молния — событие `core:lightning`, факел в руке — `core:light` (только картинка). Из Rust: `ctx.resource::<vf::Weather>()`, `ctx.voxels().weather(..)`, `vf::Lightning`, `vf::PointLight::torch()`.
+Живые блоки (ADR-088, глава 06): `changes = [{ every, next | to | structure | spread | burn | ignite | without, rain, … }]` и `flammable` у типа вокселя;
 `world.growth`, `world.grow {box, seconds}` (прожить сразу). Сколько проспали чанк и сущность — события `core:chunk_loaded`, `core:chunk_unloaded`,
 `core:woke`; из Rust `ctx.events::<vf::Woke>()`, `vf::ChunkLoaded`, `vf::ChunkUnloaded`.
 Существа (ADR-089, глава 06): `<пак>/creatures/*.toml` (чувства, `behaviour`, `spawn`); `creature.list/spawn/status`. Кого замечают — `core:side`, память — `core:mind`,

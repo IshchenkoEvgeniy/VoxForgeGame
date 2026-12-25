@@ -4,6 +4,7 @@
 #include "core/types.h"
 #include "model/image.h"
 #include "model/rig.h"
+#include "render/air_draw.h"
 #include "render/buffer.h"
 #include "render/camera.h"
 #include "render/entity_meshes.h"
@@ -81,6 +82,7 @@ struct Scene {
     Lighting light;
     EntityScene entities;     // of the world
     ParticleScene particles;  // too
+    AirScene air;             // too: weather and carried lights
     WorldScene world;         // shown when `world.world` is set, together with `instances`
     bool sky = true;          // behind a model in Shading::Game
     bool transparent = false; // offscreen: no background, the picture keeps alpha
@@ -286,6 +288,8 @@ class Renderer {
     EntityMeshes::Pipelines m_entity_pipelines;
     EntityMeshes m_entities;
     ParticleDraw m_particles;
+    AirDraw m_air;
+    VkPipeline m_drop_pipeline = VK_NULL_HANDLE;
     VkPipeline m_particle_pipeline = VK_NULL_HANDLE;
     WorldMeshes m_world;
     FarLand m_far;

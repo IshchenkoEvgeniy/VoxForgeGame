@@ -53,6 +53,15 @@ VsOut vs_main(uint vid : SV_VulkanVertexID, uint iid : SV_VulkanInstanceID) {
         o.cell = int3(p);
         o.normal = normalize(cross(m.down, m.right));
         o.uv = m.uv + m.uv_down * c.x + m.uv_right * c.y;
+        // Plants bend with the wind, their upper corners. One gust for all blocks of a column.
+        if ((f.wind.x != 0.0 || f.wind.z != 0.0) && (f.states[m.state].light >> 25 & 1) != 0) {
+            const float3 q = p + float3(item.origin);
+            const float2 along = q.xz + float2(f.anchor.xz & 1023);
+            const float gust = sin(f.cracks.z * 2.3 - dot(along, f.wind.xz) * 0.9 + along.x * 0.31 + along.y * 0.47) * 0.5 +
+                               sin(f.cracks.z * 5.1 + along.x * 1.7 + along.y * 1.1) * 0.2;
+            const float2 bend = f.wind.xz * (0.10 + 0.14 * gust) * saturate(o.local.y - p.y);
+            o.position = mul(f.view_proj, float4(o.local + float3(item.origin) + float3(bend.x, 0.0, bend.y), 1.0));
+        }
         // Far grass goes plant by plant, not along a line.
         if (f.cracks.y > 0.0 && (f.states[m.state].light >> 25 & 1) != 0) {
             const int3 at = int3(p) + item.origin;
@@ -244,15 +253,30 @@ float4 shade<let kSolid : bool>(VsOut i, out bool gone) {
     level.rgb = (light.rgb + 1.0 - strongest) * strongest * (0.25 + 0.75 * strongest);
     // The sun reaches only what sees the sky.
     const float3 sun = sun_light(f, at, n, light.a);
+    const float3 away = at - f.eye.xyz;
+    const float3 d = normalize(away);
+    float mirror = 0.0;
+    if (f.ground_look.x + f.ground_look.y > 0.0) { // rain and snow lie where the sky is right above
+        const float open = smoothstep(0.94, 1.0, light.a) * (model ? 0.6 : 1.0);
+        const float up = saturate(n.y);
+        const float wet = f.ground_look.x * open * (0.35 + 0.65 * up);
+        color.rgb *= 1.0 - 0.42 * wet;
+        mirror = wet * up * (0.06 + 0.60 * pow(1.0 - saturate(-d.y), 4.0));
+        const float white = f.ground_look.y * open * up;
+        const uint grain = hash(int3(floor(float3(at.x, 0.0, at.z) * 16.0)) + f.anchor.xyz * 16, 31);
+        color.rgb = lerp(color.rgb, float3(0.80, 0.84, 0.90), saturate(white * 1.25 - float(grain & 255) / 255.0 * 0.35));
+    }
     const float dark = f.options.w != 0 ? 0.30 : 0.035; // rooms opened by the cut stay readable
-    float3 c = color.rgb * (max(ambient * level.a, float3(dark)) + sun + level.rgb * 1.15) * ao;
+    float3 c = color.rgb * (max(ambient * level.a, float3(dark)) + sun + level.rgb * 1.15 + carried_light(f, at, n)) * ao;
+    if (mirror > 0.0) {
+        const float3 r = reflect(d, n);
+        c = lerp(c, open_sky(f, normalize(float3(r.x, abs(r.y), r.z))) * level.a, mirror * ao);
+    }
     if (!kSolid && item.kind == 1) { // cut stone: flat and dark, so that rooms stand out
         c = color.rgb * 0.22;
     }
     const float3 glow = float3(look.light & 255, (look.light >> 8) & 255, (look.light >> 16) & 255) / 15.0;
     c = max(c, color.rgb * glow * 1.2);
-    const float3 away = at - f.eye.xyz;
-    const float3 d = normalize(away);
     c = lerp(c, sky(f, normalize(float3(d.x, max(d.y, 0.02), d.z))), haze(f, away));
     return float4(c, 1.0);
 }
@@ -406,7 +430,7 @@ Pixel fs_fluid(FluidOut i) {
     const float3 ambient = ambient_light(f, n.y);
     const float sunny = smoothstep(0.86, 1.0, light.a);
     const float3 sun = sun_light(f, at, n, light.a);
-    float3 c = color * (max(ambient * level.a, float3(f.options.w != 0 ? 0.30 : 0.035)) + sun + level.rgb * 1.15);
+    float3 c = color * (max(ambient * level.a, float3(f.options.w != 0 ? 0.30 : 0.035)) + sun + level.rgb * 1.15 + carried_light(f, at, float3(0.0)));
     const float3 glow = float3(look.light & 255, (look.light >> 8) & 255, (look.light >> 16) & 255) / 15.0;
     if (any(glow > 0.0)) { // lava: bright cracks in a darker crust
         c = max(c * 0.4, color * max(glow.r, max(glow.g, glow.b)) * lerp(0.35, 2.2, wave * wave));
@@ -473,7 +497,7 @@ ParticleOut vs_particle(uint vid : SV_VulkanVertexID, uint iid : SV_VulkanInstan
     const float4 level = light * (0.25 + 0.75 * light);
     o.lit = p.glow != 0 ? float3(1.3)
                         : max(ambient_light(f, 0.5) * level.a, float3(0.035)) +
-                              f.direct.rgb * 0.59 * smoothstep(0.86, 1.0, light.a) + level.rgb * 1.15;
+                              f.direct.rgb * 0.59 * smoothstep(0.86, 1.0, light.a) + level.rgb * 1.15 + carried_light(f, p.pos, float3(0.0));
     return o;
 }
 
@@ -564,7 +588,13 @@ Pixel fs_far(FarOut i) {
     // Blocks differ a little from each other; far off they are smaller than a pixel.
     const uint h = hash(int3(floor(i.at - i.normal * 0.5)) + f.anchor.xyz, 9);
     const float grain = (float(h & 255) / 255.0 - 0.5) * 0.24 * saturate(1.0 - length(away) / 1024.0);
-    const float3 lit = i.color * (1.0 + grain) * (ambient + sun);
+    float3 color = i.color * (1.0 + grain);
+    if (f.ground_look.x + f.ground_look.y > 0.0) {
+        const float up = saturate(i.normal.y);
+        color *= 1.0 - 0.42 * f.ground_look.x * (0.35 + 0.65 * up);
+        color = lerp(color, float3(0.80, 0.84, 0.90), f.ground_look.y * up);
+    }
+    const float3 lit = color * (ambient + sun);
     const float3 seen = lerp(lit, sky(f, normalize(float3(d.x, max(d.y, 0.02), d.z))), haze(f, away));
     return pixel(float4(seen, 1.0), gone);
 }
@@ -594,6 +624,59 @@ float4 fs_hull() : SV_Target {
     return float4(0.0);
 }
 
+// Clouds (ADR-094): one layer, drawn only behind everything. A lattice of 256 cells that repeats after 40960 m.
+float puff(float2 p, int salt) {
+    const int2 c = int2(floor(p));
+    float2 t = p - float2(c);
+    t = t * t * (3.0 - 2.0 * t);
+    const float a = float(hash(int3(c.x & 255, salt, c.y & 255), 61) & 255),
+                b = float(hash(int3((c.x + 1) & 255, salt, c.y & 255), 61) & 255),
+                d = float(hash(int3(c.x & 255, salt, (c.y + 1) & 255), 61) & 255),
+                e = float(hash(int3((c.x + 1) & 255, salt, (c.y + 1) & 255), 61) & 255);
+    return lerp(lerp(a, b, t.x), lerp(d, e, t.x), t.y) / 255.0;
+}
+float3 clouds(WorldFrame* f, float3 d, float3 behind) {
+    if (f.weather.x <= 0.0 || d.y <= 0.02) {
+        return behind;
+    }
+    const float2 p = (d.xz / d.y * 260.0 - f.wind.yw) / 160.0;
+    float n = 0.0, part = 0.5;
+    for (int k = 0; k < 5; ++k) {
+        n += puff(p * float(1 << k), k) * part;
+        part *= 0.5;
+    }
+    const float bare = lerp(0.80, 0.12, f.weather.x);
+    const float thick = smoothstep(bare, bare + 0.22, n);
+    const float deep = smoothstep(bare + 0.05, bare + 0.60, n);
+    const float3 lit = f.above.rgb * 1.25 + f.direct.rgb * 0.75 * (1.0 - f.weather.x * 0.5);
+    const float3 dark = f.above.rgb * lerp(1.05, 0.55, f.weather.x);
+    const float3 c = lerp(lit, dark, deep) + f.weather.w * float3(0.5, 0.55, 0.7) * deep;
+    return lerp(behind, c, thick * 0.94 * smoothstep(0.02, 0.22, d.y));
+}
+float3 bolt(WorldFrame* f, float3 d, float3 behind) {
+    if (f.weather.w <= 0.0 || f.air == nullptr || f.air.bolt.w <= 0.0) {
+        return behind;
+    }
+    const float3 to = f.air.bolt.xyz - f.eye.xyz;
+    const float away = max(length(to.xz), 1.0);
+    const float2 ahead = to.xz / away;
+    const float along = dot(d.xz, ahead);
+    if (along <= 0.05) {
+        return behind;
+    }
+    const float t = away / along, y = d.y * t - to.y;
+    if (y < 0.0 || y > 220.0) {
+        return behind;
+    }
+    const float2 seed = float2(f.air.bolt.w * 91.0, 0.5);
+    const float bent = (puff(float2(y / 26.0, 0.0) + seed, 11) - 0.5) * 34.0 + (puff(float2(y / 7.0, 9.0) + seed, 12) - 0.5) * 9.0 +
+                       (puff(float2(y / 2.0, 17.0) + seed, 13) - 0.5) * 2.5;
+    const float root = saturate(y / 20.0); // it meets the ground where it struck
+    const float aside = abs(dot(d.xz, float2(-ahead.y, ahead.x)) * t - bent * root);
+    const float thin = 0.25 + away * 0.0016;
+    return behind + float3(0.80, 0.87, 1.0) * (smoothstep(thin * 2.0, thin, aside) * 3.0 + 0.5 * exp(-aside / (thin * 9.0))) * f.weather.w;
+}
+
 struct SkyOut {
     float4 position : SV_Position;
     float2 ndc;
@@ -610,5 +693,95 @@ float4 fs_sky(SkyOut i) : SV_Target {
     WorldFrame* f = frame;
     const float4 a = mul(f.inv_view_proj, float4(i.ndc, 1.0, 1.0)), b = mul(f.inv_view_proj, float4(i.ndc, 0.0, 1.0));
     const float3 d = f.eye.w != 0 ? f.forward.xyz : normalize(b.xyz / b.w - a.xyz / a.w);
-    return float4(sky(f, d) + night_sky(f, d), 1.0);
+    float3 c = sky(f, d) + night_sky(f, d);
+    if (f.fluid.w == 0 && f.eye.w == 0) {
+        c = clouds(f, d, c);
+        c = bolt(f, d, c);
+    }
+    return float4(c, 1.0);
+}
+
+// Rain and snow (render/air_draw.h): the place of every drop follows from its number and the time, in a box that
+// goes with the eye. The first ones fall, the last quarter of the rain splashes on the ground.
+struct DropPush {
+    WorldFrame* frame;
+    uint drops, splashes, flakes;
+};
+[[vk::push_constant]] ConstantBuffer<DropPush> drop_push;
+struct DropOut {
+    float4 position : SV_Position;
+    float2 uv;
+    float3 at;
+    nointerpolation float alpha : ALPHA;
+    nointerpolation uint kind : KIND; // 0 rain, 1 splash, 2 snow
+};
+static const float3 kDropBox = float3(40.0, 24.0, 40.0); // render/air_draw.cpp
+
+[shader("vertex")]
+DropOut vs_drop(uint vid : SV_VulkanVertexID, uint iid : SV_VulkanInstanceID) {
+    WorldFrame* f = drop_push.frame;
+    Air* air = f.air;
+    static const float2 kCorners[6] = { float2(0, 0), float2(0, 1), float2(1, 1), float2(0, 0), float2(1, 1), float2(1, 0) };
+    const float2 c = kCorners[vid];
+    DropOut o;
+    o.uv = c;
+    o.kind = iid < drop_push.drops ? 0 : iid < drop_push.drops + drop_push.splashes ? 1 : 2;
+    const uint h0 = hash(int3(int(iid), 1, 0), 51), h1 = hash(int3(int(iid), 2, 0), 52);
+    float3 q = float3(h0 & 0xFFFF, h0 >> 16, h1 & 0xFFFF) / 65536.0 * kDropBox;
+    const float luck = float(h1 >> 16) / 65536.0, time = air.drift.w;
+    float3 middle;
+    float life = 0.0;
+    if (o.kind == 1) { // a new place each time
+        const float turn = time * 3.0 + luck * 64.0;
+        life = frac(turn);
+        const uint h = hash(int3(int(iid), int(floor(turn)), 3), 53);
+        q = float3(h & 0xFFFF, 0.0, h >> 16) / 65536.0 * kDropBox;
+        middle = f.eye.xyz + (frac((q - air.eye.xyz) / kDropBox) - 0.5) * kDropBox;
+    } else {
+        const float fall = o.kind == 0 ? 18.0 : 1.5;
+        float3 gone = float3(air.drift.x, -time * fall, air.drift.z);
+        if (o.kind == 2) {
+            gone.xz += float2(sin(time * (0.7 + luck) + luck * 40.0), cos(time * (0.9 + luck * 0.5) + luck * 70.0)) * 0.5;
+        }
+        middle = f.eye.xyz + (frac((q + gone - air.eye.xyz) / kDropBox) - 0.5) * kDropBox;
+    }
+    const int2 column = int2(floor(middle.xz)) - air.roofs_at.xz;
+    const float roof = all(column >= 0) && all(column < 64) ? air.roofs[column.x + 64 * column.y] : 1e9;
+    const float3 to = middle - f.eye.xyz;
+    const float away = length(to);
+    const float3 d = to / max(away, 0.01);
+    float3 at;
+    o.alpha = smoothstep(20.0, 12.0, away) * smoothstep(0.3, 1.2, away);
+    if (o.kind == 0) {
+        const float3 way = normalize(float3(f.wind.x * 9.0, -18.0, f.wind.z * 9.0));
+        const float3 side = normalize(cross(way, d));
+        at = middle - way * 0.75 * (1.0 - c.y) + side * (c.x - 0.5) * (0.012 + 0.0012 * away);
+        at.y = max(at.y, roof);
+        o.alpha *= 0.42;
+    } else {
+        const float3 right = normalize(cross(d, abs(d.y) > 0.99 ? float3(0, 0, 1) : float3(0, 1, 0))), up = cross(right, d);
+        const float size = o.kind == 1 ? 0.05 + 0.13 * life : 0.04 + 0.035 * luck;
+        middle.y = o.kind == 1 ? roof + 0.03 : middle.y;
+        at = middle + (o.kind == 1 ? float3(1, 0, 0) * (c.x - 0.5) + float3(0, 0, 1) * (c.y - 0.5)
+                                   : right * (c.x - 0.5) + up * (0.5 - c.y)) * size;
+        o.alpha *= o.kind == 1 ? 0.55 * (1.0 - life) : 0.95;
+    }
+    o.at = at;
+    o.position = mul(f.view_proj, float4(at, 1.0));
+    if (middle.y < roof || roof > 1e8 || int(floor(roof)) > f.anchor.w || abs(middle.y - f.eye.y) > kDropBox.y) {
+        o.position = float4(0.0, 0.0, -1.0, 1.0); // under a roof
+    }
+    return o;
+}
+[shader("fragment")]
+Pixel fs_drop(DropOut i) {
+    WorldFrame* f = drop_push.frame;
+    const float2 q = i.uv * 2.0 - 1.0;
+    const float r = length(q);
+    const float shape = i.kind == 0 ? saturate(1.0 - abs(q.x)) * saturate((1.0 - abs(q.y)) * 3.0)
+                      : i.kind == 1 ? smoothstep(1.0, 0.8, r) * smoothstep(0.35, 0.7, r)
+                                    : smoothstep(1.0, 0.5, r);
+    const float3 lit = ambient_light(f, 0.5) + f.direct.rgb * 0.4 + carried_light(f, i.at, float3(0.0));
+    const float3 color = i.kind == 2 ? float3(0.95, 0.97, 1.0) * lit : float3(0.80, 0.88, 1.0) * (lit * 0.9 + 0.01);
+    return pixel(float4(color, saturate(i.alpha * shape)), f.fluid.w > 0);
 }

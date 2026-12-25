@@ -564,6 +564,8 @@ class Loader {
                     c.dark = static_cast<i32>(*whole);
                 } else if (k == "covered" && v.is_boolean()) {
                     c.covered = v.value_or(false) ? 1 : 0;
+                } else if (k == "rain" && v.is_boolean()) {
+                    c.rain = v.value_or(false) ? 1 : 0;
                 } else if (k == "when" && v.is_table()) {
                     for (const auto& [name, vn] : *v.as_table()) {
                         std::string value;
@@ -576,7 +578,7 @@ class Loader {
                     fail(v, std::format(
                                 "bad key '{}' of 'changes' (every 0.1..1000000 seconds; one of next, to, "
                                 "structure, spread, ignite, burn = true; conditions when, on, near, far, "
-                                "within 1..8, without, light 0..15, dark 0..15, covered)",
+                                "within 1..8, without, light 0..15, dark 0..15, covered, rain)",
                                 k.str()));
                 }
             }
@@ -584,7 +586,7 @@ class Loader {
                 fail(item, "'changes': exactly one of next, to, structure, spread, ignite, burn");
             } else if (!c.without.empty() &&
                        ((actions == 1 && c.to.empty()) || !c.on.empty() || !c.near.empty() ||
-                        !c.far.empty() || c.light >= 0 || c.dark >= 0 || c.covered >= 0)) {
+                        !c.far.empty() || c.light >= 0 || c.dark >= 0 || c.covered >= 0 || c.rain >= 0)) {
                 fail(item, "'changes': 'without' goes only with every, within, when and to");
             }
             t->changes->push_back(std::move(c));

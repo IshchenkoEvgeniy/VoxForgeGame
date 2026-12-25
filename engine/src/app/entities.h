@@ -32,6 +32,9 @@ struct EntityRuntime {
     VfComponentId emitter = 0; // sounds (app/sounds.h)
     VfEventId sound = 0;
     u32 q_emitters = 0;
+    VfComponentId light = 0; // app/weather_view.h
+    VfEventId lightning = 0; // app/weather.h
+    u32 q_lights = 0;
     VfComponentId particles = 0; // app/particles.h
     VfEventId burst = 0;
     u32 q_particles = 0;

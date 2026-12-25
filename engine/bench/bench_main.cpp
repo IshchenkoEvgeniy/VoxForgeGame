@@ -1269,6 +1269,23 @@ std::vector<Case> cases() {
              b.e.systems.run_phase(b.e, VF_PHASE_POST_TICK, b.e.tick, b.e.dt);
          },
          500, 50},
+        {"weather.light_grid", "where a carried light gets to, 32^3 cells; one or two a frame", 0.5,
+         [](Bench& b) { b.quads = 0; }, [](Bench& b, u64 runs) { return b.quads >= runs; },
+         [](Bench& b) {
+             static const std::vector<vf::u8> open(32 * 32 * 32);
+             static std::vector<vf::u8> reach(open.size());
+             vf::spread_light(open.data(), 14, reach.data());
+             b.quads += reach[16 + 32 * (16 + 32 * 20)] > 0 ? 1 : 0;
+         },
+         1000, 50},
+        {"weather.roofs", "the columns around the eye that are looked at in a frame while it walks", 0.5,
+         [](Bench& b) { bench_bodies(b, 0); }, [](Bench& b, u64 runs) { return b.quads >= runs * 100; },
+         [](Bench& b) {
+             for (int i = 0; i < 256; ++i) {
+                 b.quads += vf::roof_of(b.e, i % 64, i / 4, 24, 160) > 23 ? 1 : 0;
+             }
+         },
+         1000, 50},
         {"nav.search_60m", "one way of 60 m over rough ground with 1500 blocks on it", 5.0,
          [](Bench& b) { bench_bodies(b, 0); }, [](Bench& b, u64 runs) { return b.quads >= runs * 50; },
          [](Bench& b) {

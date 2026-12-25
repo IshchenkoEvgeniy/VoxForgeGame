@@ -20,7 +20,7 @@
 #include <stdint.h>
 
 #define VF_ABI_MAJOR 0u
-#define VF_ABI_MINOR 19u
+#define VF_ABI_MINOR 20u
 
 #if defined(_WIN32)
 #define VF_DLL_EXPORT __declspec(dllexport)
@@ -353,6 +353,37 @@ typedef struct VfDay {
     float daylight; /* 0 at night .. 1 by day; 1 while off                      */
 } VfDay;
 
+/* v0.20: the weather (docs/architecture/06, "Погода"). The engine moves it; games read it like core:day and
+ * set it with the command world.weather.set. Part of the world: saved. */
+#define VF_RESOURCE_WEATHER "core:weather"
+typedef struct VfWeather {
+    double drift_x, drift_z; /* metres the clouds have gone                      */
+    VfStringId now;          /* "pack:rain"; 0: none                             */
+    uint32_t on;             /* 1: it changes by itself                          */
+    float clouds;            /* 0..1, like the next ones                         */
+    float rain;              /* snow where the biome has it, see voxels_weather  */
+    float fog;
+    float wet;            /* what lies under the open sky                     */
+    float wind_x, wind_z; /* where it blows to, strength 0..1                 */
+    float left;           /* seconds until the next one, with `on`            */
+    uint32_t changes;
+} VfWeather;
+#define VF_FALLS_NONE 0u
+#define VF_FALLS_RAIN 1u
+#define VF_FALLS_SNOW 2u
+/* What comes down on a voxel. */
+typedef struct VfWeatherAt {
+    float amount;   /* 0..1; 0 under a roof                                      */
+    uint32_t falls; /* VF_FALLS_* of the biome, also in dry weather              */
+} VfWeatherAt;
+/* Lightning has struck: near a source of interest, on the highest block there. */
+#define VF_EVENT_LIGHTNING "core:lightning"
+typedef struct VfLightning {
+    VfDVec3 pos; /* on top of that block                                         */
+    float power; /* 0..1                                                         */
+    uint32_t pad;
+} VfLightning;
+
 /* ===================================================================================== */
 /* Engine-defined components of entities in the world (v0.7)                             */
 /* docs/architecture/03-ecs-and-simulation.md, "Сущности в мире". Names "core:*" belong  */
@@ -643,6 +674,18 @@ typedef struct VfParticles {
     VfVoxelState state; /* as in VfBurst                                                 */
 } VfParticles;
 
+/* v0.20: light that goes with the entity: a torch in a hand. For the picture only: voxels_light and the
+ * creatures do not see it. Walls stop it. Of all, the eight nearest to the eye shine. Needs core:transform.
+ */
+#define VF_COMPONENT_LIGHT  "core:light"
+#define VF_LIGHT_MAX_RADIUS 14.0f
+typedef struct VfPointLight {
+    VfVec3 color;  /* 0..1 each                                                          */
+    float radius;  /* metres, up to 14; 0: off                                           */
+    VfVec3 offset; /* metres from the entity                                             */
+    float flicker; /* 0: steady, 1: like a fire in the wind                              */
+} VfPointLight;
+
 /* entities_near: the entities with a transform within `radius` of `center`. */
 #define VF_NEAR_MAX_RADIUS 256.0f
 typedef struct VfNearQuery {
@@ -928,6 +971,9 @@ typedef struct VfEngineApi {
     VfResult (*blueprint_read)(VfEngine* e, VfStr name, uint32_t turns, VfIVec3* out_size,
                                int32_t* out_ground, uint32_t* out_states, size_t out_len);
     VfResult (*site_markers)(VfEngine* e, VfIBox box, VfSiteMarker* out, uint32_t max, uint32_t* out_count);
+
+    /* --- v0.20 --- the rain or snow on voxels; access and VF_ERR_NOT_LOADED as for voxels_light. */
+    VfResult (*voxels_weather)(VfSystemCtx* ctx, const VfIVec3* pos, VfWeatherAt* out, uint32_t n);
 } VfEngineApi;
 
 /* ===================================================================================== */

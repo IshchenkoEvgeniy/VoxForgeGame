@@ -46,6 +46,7 @@ void run_launcher_tests(vf::test::Runner& t);
 void run_entity_tests(vf::test::Runner& t);
 void run_nav_tests(vf::test::Runner& t);
 void run_day_tests(vf::test::Runner& t);
+void run_weather_tests(vf::test::Runner& t);
 void run_reliability_tests(vf::test::Runner& t);
 void run_life_tests(vf::test::Runner& t);
 void run_creature_tests(vf::test::Runner& t);
