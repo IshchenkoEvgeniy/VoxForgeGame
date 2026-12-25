@@ -207,6 +207,7 @@ int main(void) {
     F(VfEngineApi, site_markers);
     F(VfEngineApi, voxels_weather);
     F(VfEngineApi, voxels_biomes);
+    F(VfEngineApi, entities_points);
 
     S(VfSimTime);
     F(VfSimTime, tick);
@@ -318,7 +319,7 @@ int main(void) {
     S(VfSpawned);
     F(VfSpawned, who);
     F(VfSpawned, kind);
-    F(VfSpawned, pad);
+    F(VfSpawned, natural);
     S(VfBurst);
     F(VfBurst, pos);
     F(VfBurst, at);
@@ -392,6 +393,25 @@ int main(void) {
     F(VfLightning, power);
     F(VfLightning, pad);
 
+    S(VfAnimOver);
+    F(VfAnimOver, clip);
+    F(VfAnimOver, speed);
+    F(VfAnimOver, fade);
+    F(VfAnimOver, restart);
+    F(VfAnimOver, playing);
+    F(VfAnimOver, time);
+    F(VfAnimOver, from);
+    F(VfAnimOver, from_time);
+    F(VfAnimOver, blend);
+    F(VfAnimOver, finished);
+    F(VfAnimOver, bone);
+    F(VfAnimOver, turn);
+    F(VfAnimOver, turned);
+    F(VfAnimOver, turned_before);
+    S(VfPointQuery);
+    F(VfPointQuery, entity);
+    F(VfPointQuery, bone);
+    F(VfPointQuery, offset);
     S(VfTint);
     F(VfTint, rgb);
     F(VfTint, amount);

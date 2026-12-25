@@ -89,9 +89,9 @@ boolean, hollow, thicken, smooth, noise, twist, bend, taper, recolor: правк
 Модели из боксов с текстурами (E6b, ADR-052): `box.new/open/save/info/show` (`open` читает и `.bbmodel`, Java JSON),
 боксы `box.add/set/remove`, картинки `box.texture.add/remove/paint/pixels`, `box.undo/redo`.
 Сущности в мире (4b, ADR-056): компоненты движка `core:transform/velocity/model/anim/attach/persistent/awake` ставятся через
-`entity.spawn/set`; свои части и цвета при общей модели — `core:variant {show, slot, rgb}` (ADR-061): варианты задаёт `model.part.set {option}`, списки — `entity.models`; вспышка удара — `core:tint {rgb, amount}`; `entity.models` (модели из `<пак>/entities/*.vfmodel.toml`, их кости и клипы), `entity.near {pos, radius, with}`,
+`entity.spawn/set`; свои части и цвета при общей модели — `core:variant {show, slot, rgb}` (ADR-061): варианты задаёт `model.part.set {option}`, списки — `entity.models`; вспышка удара — `core:tint {rgb, amount}`; второй клип поверх первого — `core:anim_over {clip, bone, turn}` (ADR-098); `entity.models` (модели из `<пак>/entities/*.vfmodel.toml`, их кости и клипы), `entity.near {pos, radius, with}`,
 `entity.find {number}`, `entity.stats` (сколько живёт и спит). События клипов — `core:clip_event`. Из Rust: `vf::Transform` и другие,
-`ctx.near`, `ctx.by_number`.
+`ctx.near`, `ctx.by_number`, `ctx.points` (где точка на кости: кончик клинка).
 Тела (ADR-057): `core:body` сталкивается с блоками (стены, ступени, заборы, двери, лестницы), `core:look` — взгляд; `core:mark {voxel, on, cracks}` — рамка и трещины на блоке (ADR-065); `physics.raycast`
 {entity | pos, dir} — на что смотрит, `physics.shape {state}` — коробки блока. Из Rust: `vf::Body`, `vf::Look`, `vf::Mark`, `ctx.rays`, `vf::voxel::info` (тип и твёрдость по состоянию). Тела друг друга не толкают.
 Ввод и режимы (ADR-058): `input.list`, `input.action {action, hold | motion}` (сыграть без клавиатуры), `input.bind`; `mode.list/push/pop/switch`.

@@ -97,7 +97,7 @@ pub struct VfIBox {
 // ===================================================================================== constants
 
 pub const VF_ABI_MAJOR: u32 = 0;
-pub const VF_ABI_MINOR: u32 = 22;
+pub const VF_ABI_MINOR: u32 = 23;
 
 pub const VF_OK: VfResult = 0;
 pub const VF_ERR_UNKNOWN: VfResult = 1;
@@ -220,6 +220,7 @@ pub const VF_RESOURCE_DAY: &str = "core:day";
 pub const VF_RESOURCE_WEATHER: &str = "core:weather";
 pub const VF_EVENT_LIGHTNING: &str = "core:lightning";
 pub const VF_COMPONENT_LIGHT: &str = "core:light";
+pub const VF_COMPONENT_ANIM_OVER: &str = "core:anim_over";
 pub const VF_COMPONENT_TINT: &str = "core:tint";
 pub const VF_LIGHT_MAX_RADIUS: f32 = 14.0;
 pub const VF_FALLS_NONE: u32 = 0;
@@ -265,6 +266,33 @@ pub struct VfLightning {
     pub pos: VfDVec3,
     pub power: f32,
     pub pad: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct VfAnimOver {
+    pub clip: u32,
+    pub speed: f32,
+    pub fade: f32,
+    pub restart: u32,
+    pub playing: u32,
+    pub time: f32,
+    pub from: u32,
+    pub from_time: f32,
+    pub blend: f32,
+    pub finished: u32,
+    pub bone: u32,
+    pub turn: VfVec3,
+    pub turned: VfVec3,
+    pub turned_before: VfVec3,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct VfPointQuery {
+    pub entity: u64,
+    pub bone: u32,
+    pub offset: VfVec3,
 }
 
 #[repr(C)]
@@ -462,7 +490,7 @@ pub struct VfScare {
 pub struct VfSpawned {
     pub who: u64,
     pub kind: u32,
-    pub pad: u32,
+    pub natural: u32,
 }
 
 #[repr(C)]
@@ -1023,6 +1051,10 @@ pub struct VfEngineApi {
         Option<unsafe extern "C" fn(*mut VfSystemCtx, *const VfIVec3, *mut VfWeatherAt, u32) -> VfResult>,
     // v0.21
     pub voxels_biomes: Option<unsafe extern "C" fn(E, *const VfIVec3, *mut VfStringId, u32) -> VfResult>,
+
+    // v0.23
+    pub entities_points:
+        Option<unsafe extern "C" fn(Ctx, *const VfPointQuery, u32, *mut VfDVec3, *mut u8) -> VfResult>,
 }
 
 // ===================================================================================== game API
@@ -1222,7 +1254,8 @@ pub mod layout {
                 blueprint_read,
                 site_markers,
                 voxels_weather,
-                voxels_biomes
+                voxels_biomes,
+                entities_points
             }
         );
         s!(o, VfSimTime { tick, dt, speed, paused, tick_rate });
@@ -1240,7 +1273,7 @@ pub mod layout {
         s!(o, VfSide { side, visible, loud });
         s!(o, VfNoise { pos, who, loud, pad });
         s!(o, VfScare { who, from, seconds, pad });
-        s!(o, VfSpawned { who, kind, pad });
+        s!(o, VfSpawned { who, kind, natural });
         s!(o, VfSound { pos, at, sound, volume, pitch, pad });
         s!(o, VfWalk { goal, speed, near, jump, drop, turn, on, state, pad });
         s!(o, VfEmitter { sound, volume, pitch });
@@ -1257,6 +1290,26 @@ pub mod layout {
         s!(o, VfWeather { drift_x, drift_z, now, on, clouds, rain, fog, wet, wind_x, wind_z, left, changes });
         s!(o, VfWeatherAt { amount, falls });
         s!(o, VfLightning { pos, power, pad });
+        s!(
+            o,
+            VfAnimOver {
+                clip,
+                speed,
+                fade,
+                restart,
+                playing,
+                time,
+                from,
+                from_time,
+                blend,
+                finished,
+                bone,
+                turn,
+                turned,
+                turned_before
+            }
+        );
+        s!(o, VfPointQuery { entity, bone, offset });
         s!(o, VfTint { rgb, amount });
         s!(o, VfPointLight { color, radius, offset, flicker });
         s!(o, VfSiteMarker { name, site, pos, facing });

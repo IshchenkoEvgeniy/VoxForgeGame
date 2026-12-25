@@ -153,6 +153,52 @@ impl Default for Anim {
     }
 }
 
+/// A second clip over that of [`Anim`]: a blow while the legs run on. Only what the clip has keys for is taken
+/// from it; an empty clip fades out. The game writes the same fields as of [`Anim`], and `bone` and `turn`.
+#[derive(Clone, Copy, Debug, vf::Schema)]
+#[repr(C)]
+#[vf(name = "core:anim_over")]
+pub struct AnimOver {
+    pub clip: StringId,
+    pub speed: f32,
+    pub fade: f32,
+    pub restart: u32,
+    pub playing: StringId,
+    pub time: f32,
+    pub from: StringId,
+    pub from_time: f32,
+    pub blend: f32,
+    pub finished: u32,
+    /// The bone that `turn` turns, also without a clip.
+    pub bone: StringId,
+    /// Degrees added to its turn: an archer who aims up.
+    pub turn: Vec3,
+    pub turned: Vec3,
+    pub turned_before: Vec3,
+}
+engine_component!(AnimOver, VfAnimOver, VF_COMPONENT_ANIM_OVER);
+
+impl Default for AnimOver {
+    fn default() -> Self {
+        Self {
+            clip: StringId::EMPTY,
+            speed: 1.0,
+            fade: 0.2,
+            restart: 0,
+            playing: StringId::EMPTY,
+            time: 0.0,
+            from: StringId::EMPTY,
+            from_time: 0.0,
+            blend: 1.0,
+            finished: 0,
+            bone: StringId::EMPTY,
+            turn: Vec3::default(),
+            turned: Vec3::default(),
+            turned_before: Vec3::default(),
+        }
+    }
+}
+
 /// Held by another entity: an item in a hand, at the end of the bone.
 #[derive(Clone, Copy, Debug, vf::Schema)]
 #[repr(C)]
@@ -320,6 +366,15 @@ impl Look {
 pub const RAY_BLOCKS: u32 = sys::VF_RAY_BLOCKS;
 pub const RAY_ENTITIES: u32 = sys::VF_RAY_ENTITIES;
 
+/// A point of the model of an entity for [`SysCtx::points`]: metres from the end of `bone`, or from the origin
+/// of the model, in the axes of the model at rest.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct PointQuery {
+    pub entity: Entity,
+    pub bone: StringId,
+    pub offset: Vec3,
+}
+
 /// A ray of [`SysCtx::rays`]; `max` up to 256 m.
 pub type RayQuery = sys::VfRayQuery;
 
@@ -437,6 +492,25 @@ impl SysCtx<'_> {
                 _ => RayHit::None,
             })
             .collect())
+    }
+
+    /// Where points of models are after the last tick, as clips and holders put them: the tip of a sword in a
+    /// hand (one boundary call). `None`: no such entity, model or bone. The system must declare
+    /// [`Transform`], [`ModelRef`], [`Anim`], [`AnimOver`] and [`Attach`].
+    pub fn points(&self, queries: &[PointQuery]) -> Result<Vec<Option<DVec3>>> {
+        let api = crate::engine::api().ok_or_else(|| Error::not_implemented("engine connection"))?;
+        let points = api.entities_points.ok_or_else(|| Error::not_implemented("entities_points"))?;
+        let asked: Vec<_> = queries
+            .iter()
+            .map(|q| sys::VfPointQuery { entity: q.entity.0, bone: q.bone.0, offset: q.offset })
+            .collect();
+        let mut out = vec![DVec3::default(); asked.len()];
+        let mut found = vec![0u8; asked.len()];
+        // SAFETY: `raw` is the live context; the three arrays are equally long and valid for the call.
+        Error::check(unsafe {
+            points(self.raw(), asked.as_ptr(), asked.len() as u32, out.as_mut_ptr(), found.as_mut_ptr())
+        })?;
+        Ok(out.into_iter().zip(found).map(|(p, f)| (f != 0).then_some(p)).collect())
     }
 
     /// Live entities with these numbers ([`Persistent`]); NULL: unknown or asleep.

@@ -96,7 +96,7 @@ unsafe impl<C: Component> Term for OptWrite<C> {
     }
 }
 
-/// The column terms of a system: `()`, one term (`Write<A>`) or a tuple of up to 8 terms.
+/// The column terms of a system: `()`, one term (`Write<A>`) or a tuple of up to 10 terms.
 /// Filters without data are added on the builder: `.with::<Tag>()`, `.without::<Dead>()`.
 ///
 /// # Safety
@@ -162,6 +162,8 @@ query_tuple!(5; A 0, B 1, C 2, D 3, E 4);
 query_tuple!(6; A 0, B 1, C 2, D 3, E 4, F 5);
 query_tuple!(7; A 0, B 1, C 2, D 3, E 4, F 5, G 6);
 query_tuple!(8; A 0, B 1, C 2, D 3, E 4, F 5, G 6, H 7);
+query_tuple!(9; A 0, B 1, C 2, D 3, E 4, F 5, G 6, H 7, I 8);
+query_tuple!(10; A 0, B 1, C 2, D 3, E 4, F 5, G 6, H 7, I 8, J 9);
 
 /// The rows of one table handed to a system call. Consume it with `for item in it`, or use
 /// [`Iter::with_entities`] to get the entity of each row.

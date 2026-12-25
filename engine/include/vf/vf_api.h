@@ -20,7 +20,7 @@
 #include <stdint.h>
 
 #define VF_ABI_MAJOR 0u
-#define VF_ABI_MINOR 22u
+#define VF_ABI_MINOR 23u
 
 #if defined(_WIN32)
 #define VF_DLL_EXPORT __declspec(dllexport)
@@ -662,7 +662,7 @@ typedef struct VfScare {
 typedef struct VfSpawned {
     VfEntity who;
     VfStringId kind;
-    uint32_t pad;
+    uint32_t natural; /* 1: by the rules of `spawn`; 0: called with creature.spawn (since 0.23)  */
 } VfSpawned;
 
 /* Particles that come out of the entity while it has this: smoke, sparks. Needs core:transform. */
@@ -693,6 +693,36 @@ typedef struct VfTint {
     uint32_t rgb; /* 0xRRGGBB                                                           */
     float amount; /* 0: none, 1: nothing of its own colours is left                     */
 } VfTint;
+
+/* v0.23: a second clip over that of core:anim: a blow while the legs run on. Only the channels that the clip
+ * has keys for are taken from it, the others stay as core:anim has them. An empty clip fades the layer out.
+ * The first ten fields are those of VfAnim. `turn` is added to the turn of `bone`, also without a clip: an
+ * archer who aims up. */
+#define VF_COMPONENT_ANIM_OVER "core:anim_over"
+typedef struct VfAnimOver {
+    VfStringId clip;
+    float speed;
+    float fade;
+    uint32_t restart;
+    VfStringId playing; /* engine, to `finished`                                          */
+    float time;
+    VfStringId from;
+    float from_time;
+    float blend;
+    uint32_t finished;
+    VfStringId bone; /* the one that `turn` turns                                        */
+    VfVec3 turn;     /* degrees                                                          */
+    VfVec3 turned;   /* engine: `turn` of the last two ticks, for a smooth picture       */
+    VfVec3 turned_before;
+} VfAnimOver;
+
+/* entities_points: where a point of the model of an entity is now, as its clips and its holder put it: the
+ * tip of a sword in a hand. */
+typedef struct VfPointQuery {
+    VfEntity entity;
+    VfStringId bone; /* moves with this bone and counts from its end; empty: from the origin of the model */
+    VfVec3 offset;   /* metres, axes of the model at rest                                 */
+} VfPointQuery;
 
 /* entities_near: the entities with a transform within `radius` of `center`. */
 #define VF_NEAR_MAX_RADIUS 256.0f
@@ -986,6 +1016,12 @@ typedef struct VfEngineApi {
     /* --- v0.21 --- the biome at voxels as the terrain names it ("forest"), empty: none. Computed from the
      * seed, so nothing has to be loaded. */
     VfResult (*voxels_biomes)(VfEngine* e, const VfIVec3* pos, VfStringId* out, uint32_t n);
+
+    /* --- v0.23 --- points of models in the world, as they stand after the last tick. Systems must declare
+     * core:transform, core:model, core:anim, core:anim_over and core:attach. out_found[i] = 0: no such
+     * entity, model or bone. */
+    VfResult (*entities_points)(VfSystemCtx* ctx, const VfPointQuery* queries, uint32_t n, VfDVec3* out,
+                                uint8_t* out_found);
 } VfEngineApi;
 
 /* ===================================================================================== */

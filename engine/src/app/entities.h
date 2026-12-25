@@ -27,7 +27,8 @@ struct EntityView; // app/entity_view.cpp: meshes and colours of the models for 
 struct EntityRuntime {
     // Component ids; 0 until register_entity_types.
     VfComponentId transform = 0, previous = 0, velocity = 0, model = 0, anim = 0, attach = 0, persistent = 0,
-                  awake = 0, body = 0, look = 0, view_model = 0, variant = 0, mark = 0, tint = 0;
+                  awake = 0, body = 0, look = 0, view_model = 0, variant = 0, mark = 0, tint = 0,
+                  anim_over = 0;
     VfEventId clip_event = 0;
     VfComponentId emitter = 0; // sounds (app/sounds.h)
     VfEventId sound = 0;
@@ -70,6 +71,11 @@ void begin_entity_tick(VfEngine& e);
 void index_entities(VfEngine& e);
 // Entities of the world for the picture at `e.view.tick_part` between the last two ticks.
 void show_entities(VfEngine& e, render::Scene* scene);
+
+// Where a point of the model of an entity is after the last tick (entities_points). False: no such one.
+struct PointFinder;
+std::shared_ptr<PointFinder> point_finder(const VfEngine& e);
+bool find_point(PointFinder& f, const VfPointQuery& q, VfDVec3* out);
 
 VfEntity entity_by_number(const VfEngine& e, u64 number); // 0: unknown or asleep
 void number_entities(VfEngine& e);                        // gives new core:persistent entities their numbers

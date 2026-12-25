@@ -135,6 +135,8 @@ const _: () = assert!(size_of::<Scare>() == size_of::<sys::VfScare>());
 pub struct Spawned {
     pub who: Entity,
     pub kind: StringId,
+    /// 1: by the rules of `spawn` of its kind; 0: somebody called it (`creature.spawn`).
+    pub natural: u32,
 }
 
 impl Event for Spawned {

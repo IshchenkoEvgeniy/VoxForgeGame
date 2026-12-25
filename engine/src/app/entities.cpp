@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <cstring>
 
 namespace vf {
 namespace {
@@ -103,6 +104,39 @@ VfResult animate_system(VfSystemCtx* ctx, const VfIter* it, void*) {
     }
     flush();
     return result;
+}
+
+// The second clip, and the turn of the last two ticks for the picture.
+VfResult animate_over_system(VfSystemCtx* ctx, const VfIter* it, void* user) {
+    static_assert(offsetof(VfAnimOver, finished) == offsetof(VfAnim, finished) &&
+                  offsetof(VfAnimOver, bone) == sizeof(VfAnim));
+    auto* overs = static_cast<VfAnimOver*>(it->columns[1]);
+    VfAnim batch[64];
+    for (u32 begin = 0; begin < it->count; begin += static_cast<u32>(std::size(batch))) {
+        const u32 n = std::min(it->count - begin, static_cast<u32>(std::size(batch)));
+        bool fresh[64];
+        for (u32 i = 0; i < n; ++i) {
+            VfAnimOver& o = overs[begin + i];
+            std::memcpy(&batch[i], &o, sizeof(VfAnim));
+            // Unlike a body that has just come it fades in the first time too.
+            fresh[i] = o.playing == 0 && o.from == 0 && o.clip != 0 && o.fade > 0;
+            o.turned_before = o.turned;
+            o.turned = o.turn;
+        }
+        VfIter part = *it;
+        void* columns[2] = {static_cast<VfModelRef*>(it->columns[0]) + begin, batch};
+        part.columns = columns;
+        part.entities = it->entities + begin;
+        part.count = n;
+        if (const VfResult r = animate_system(ctx, &part, user); r != VF_OK) {
+            return r;
+        }
+        for (u32 i = 0; i < n; ++i) {
+            batch[i].blend = fresh[i] ? 0.0f : batch[i].blend;
+            std::memcpy(&overs[begin + i], &batch[i], sizeof(VfAnim));
+        }
+    }
+    return VF_OK;
 }
 
 void add_system(VfEngine& e, const char* name, const std::vector<VfTermDesc>& terms, VfSystemFn fn,
@@ -347,7 +381,9 @@ void register_creature_types(VfEngine& e) {
         field("seconds", VF_FIELD_F32, offsetof(VfScare, seconds), "")};
     const std::vector<VfFieldDesc> spawned = {
         field("who", VF_FIELD_ENTITY, offsetof(VfSpawned, who), ""),
-        field("kind", VF_FIELD_STRING_ID, offsetof(VfSpawned, kind), "pack:name")};
+        field("kind", VF_FIELD_STRING_ID, offsetof(VfSpawned, kind), "pack:name"),
+        field("natural", VF_FIELD_U32, offsetof(VfSpawned, natural),
+              "1: by the rules of spawn, 0: creature.spawn")};
     VF_VERIFY(e.events.add(describe(VF_EVENT_NOISE, sizeof(VfNoise), alignof(VfNoise), 0, noise,
                                     "Creatures that care for the side of 'who' hear it."),
                            1024, &c.noise, &error) == VF_OK &&
@@ -435,6 +471,15 @@ void register_entity_types(VfEngine& e) {
     add(describe(VF_COMPONENT_ANIM, sizeof(VfAnim), alignof(VfAnim), 0, anim,
                  "Plays clips of the model; events of the clip come as core:clip_event."),
         &r.anim);
+    std::vector<VfFieldDesc> over = anim;
+    over.push_back(field("bone", VF_FIELD_STRING_ID, offsetof(VfAnimOver, bone), "the one that turn turns"));
+    over.push_back(field("turn", VF_FIELD_VEC3, offsetof(VfAnimOver, turn), "degrees added to that bone"));
+    over.push_back(field("turned", VF_FIELD_VEC3, offsetof(VfAnimOver, turned), "engine"));
+    over.push_back(field("turned_before", VF_FIELD_VEC3, offsetof(VfAnimOver, turned_before), "engine"));
+    add(describe(VF_COMPONENT_ANIM_OVER, sizeof(VfAnimOver), alignof(VfAnimOver), 0, over,
+                 "A second clip over that of core:anim: a blow while the legs run on. Only what the clip has "
+                 "keys for is taken from it; an empty clip fades out."),
+        &r.anim_over);
     const std::vector<VfFieldDesc> attach = {
         field("to", VF_FIELD_ENTITY, offsetof(VfAttach, to), "the holder"),
         field("bone", VF_FIELD_STRING_ID, offsetof(VfAttach, bone),
@@ -642,6 +687,8 @@ void register_entity_types(VfEngine& e) {
                 {r.attach, VF_ACCESS_WITHOUT}},
                body_system, VF_SYSTEM_FLAG_VOXEL_READ);
     add_system(e, "core:animate", {{r.model, VF_ACCESS_READ}, {r.anim, VF_ACCESS_WRITE}}, animate_system);
+    add_system(e, "core:animate_over", {{r.model, VF_ACCESS_READ}, {r.anim_over, VF_ACCESS_WRITE}},
+               animate_over_system);
 }
 
 void begin_entity_tick(VfEngine& e) {

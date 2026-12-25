@@ -476,6 +476,70 @@ void looks(Runner& t) {
     VF_CHECK(t, most <= (8192 + 16) * 10 && draw().entities.palette_revision > revision);
 }
 
+void layers(Runner& t) {
+    t.begin("entity: a blow over a walk, and where the tip of the thing in the hand is");
+    World w;
+    std::string error;
+    model::Model m = walker(); // the arm of the walk stands at 0, "hit" turns it by 90 degrees
+    model::Bone leg;
+    leg.id = m.rig.next_bone_id++;
+    leg.name = "leg";
+    leg.tail = {0, 16, 0};
+    m.rig.bones.push_back(leg);
+    model::Key k;
+    k.value = {-90, 0, 0};
+    for (model::Clip& c : m.rig.clips) {
+        if (c.name == "walk") {
+            c.set_key(leg.id, model::Channel::Rotation, k);
+        }
+    }
+    VF_CHECK(t, w.e.entities.models.add("t:walker", std::move(m), nullptr, &error));
+    const VfModelRef model{strings::intern("t:walker")};
+    const VfEntity a = w.spawn({10, 1, 10}), item = w.spawn({});
+    const VfStringId arm = strings::intern("arm");
+    w.set(a, w.e.entities.model, model);
+    w.set(a, w.e.entities.anim, VfAnim{strings::intern("walk"), 1, 0, 0, 0, 0, 0, 0, 1, 0});
+    VfAnimOver over{};
+    over.speed = over.blend = 1;
+    over.fade = 0.4f;
+    over.bone = arm;
+    w.set(a, w.e.entities.anim_over, over);
+    w.set(item, w.e.entities.model, model);
+    w.set(item, w.e.entities.attach, VfAttach{a, arm, {}, {}, 1});
+    w.e.dt = 0.1f;
+    const auto point = [&](VfEntity id, const char* bone, VfVec3 offset, VfDVec3 want) {
+        VfDVec3 at{};
+        const VfPointQuery q{id, bone ? strings::intern(bone) : 0u, offset};
+        return find_point(*point_finder(w.e), q, &at) &&
+               std::abs(at.x - want.x) + std::abs(at.y - want.y) + std::abs(at.z - want.z) < 1e-4;
+    };
+    w.tick();
+    VF_CHECK(t, point(a, "arm", {}, {10, 2, 10}) && point(a, "leg", {}, {10, 1, 9}));
+    VF_CHECK(t, point(item, nullptr, {0, 1, 0}, {10, 3, 10}) && point(item, "arm", {}, {10, 3, 10}));
+    VF_CHECK(t, !point(a, "tail", {}, {}) && !point(12345, nullptr, {}, {}));
+
+    auto* o = const_cast<VfAnimOver*>(w.get<VfAnimOver>(a, w.e.entities.anim_over));
+    o->clip = strings::intern("hit");
+    w.tick(); // it fades in, the first time too
+    VF_CHECK(t, o->blend == 0 && point(a, "arm", {}, {10, 2, 10}));
+    w.tick();
+    w.tick(); // half way
+    VF_CHECK(t, point(a, "arm", {}, {10, 1 + std::sqrt(0.5), 10 + std::sqrt(0.5)}));
+    w.tick();
+    w.tick();
+    VF_CHECK(t, point(a, "arm", {}, {10, 1, 11}) && point(a, "leg", {}, {10, 1, 9})); // the leg goes on
+    VF_CHECK(t, point(item, nullptr, {0, 1, 0}, {10, 1, 12}));
+
+    o->clip = 0;
+    o->turn = {45, 0, 0};
+    w.tick();
+    VF_CHECK(t, o->turned.x == 45 && o->turned_before.x == 0);
+    for (int i = 0; i < 5; ++i) {
+        w.tick();
+    }
+    VF_CHECK(t, o->playing == 0 && point(a, "arm", {}, {10, 1 + std::sqrt(0.5), 10 + std::sqrt(0.5)}));
+}
+
 void walking(Runner& t) {
     t.begin("entity: many walk alike on any number of threads");
     u64 hashes[3] = {};
@@ -744,6 +808,7 @@ void run_entity_tests(vf::test::Runner& t) {
     clips(t);
     picture(t);
     looks(t);
+    layers(t);
     walking(t);
     saving(t);
     old_saves(t);

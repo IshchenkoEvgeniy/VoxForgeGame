@@ -92,7 +92,7 @@ void appear(VfEngine& e, const CreatureKind& k, const std::vector<Awake>& awake,
             }
         }
         std::string error;
-        if (spawn_creature(e, k, p, creature::roll(&dice, 0, 360), &error) == 0) {
+        if (spawn_creature(e, k, p, creature::roll(&dice, 0, 360), &error, true) == 0) {
             VF_ERROR("content", "creature '{}': {}", k.name, error);
             return;
         }
@@ -130,7 +130,8 @@ bool components(const VfEngine& e, const CreatureKind& k, Components* out, std::
 
 } // namespace creature
 
-VfEntity spawn_creature(VfEngine& e, const CreatureKind& k, const VfDVec3& at, f32 yaw, std::string* error) {
+VfEntity spawn_creature(VfEngine& e, const CreatureKind& k, const VfDVec3& at, f32 yaw, std::string* error,
+                        bool natural) {
     creature::Components more;
     error->clear();
     if (!k.with.empty() && !creature::components(e, k, &more, error)) {
@@ -175,7 +176,7 @@ VfEntity spawn_creature(VfEngine& e, const CreatureKind& k, const VfDVec3& at, f
     }
     ++e.creatures.spawned_total;
     e.events.begin_merge(e.tick);
-    const VfSpawned ev{id, k.id, 0};
+    const VfSpawned ev{id, k.id, natural ? 1u : 0u};
     (void)e.events.append(*e.events.get(e.creatures.spawned), &ev, 1);
     e.events.end_merge();
     return id;

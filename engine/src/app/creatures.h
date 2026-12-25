@@ -81,7 +81,7 @@ void register_creature_types(VfEngine& e);                          // with the 
 VfResult mind_system(VfSystemCtx* ctx, const VfIter* it, void*);    // core:mind, before core:walk
 void run_spawns(VfEngine& e);                                       // start of a tick, after the entities
 // A creature with everything its kind says. 0 and an error: `with` does not fit the game.
-VfEntity spawn_creature(VfEngine& e, const CreatureKind& kind, const VfDVec3& at, f32 yaw,
-                        std::string* error);
+VfEntity spawn_creature(VfEngine& e, const CreatureKind& kind, const VfDVec3& at, f32 yaw, std::string* error,
+                        bool natural = false);
 
 } // namespace vf

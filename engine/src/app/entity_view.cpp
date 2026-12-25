@@ -138,18 +138,21 @@ struct Place {
 };
 
 struct Scratch {
-    model::Pose pose, from;
+    model::Pose pose, from, under;
     std::vector<Affine> bones;
 };
 
 // Reads the world only: tasks of the frame call it side by side, no tick runs meanwhile.
 class Poser {
   public:
-    Poser(const VfEngine& e)
+    // `part`: of the way from the last tick but one to the last. `picture`: hands of the first person too,
+    // they hang on the camera.
+    Poser(const VfEngine& e, f32 part, bool picture)
         : m_e(e), m_r(e.entities), m_transform(*e.world.component(m_r.transform)),
           m_previous(*e.world.component(m_r.previous)), m_model(*e.world.component(m_r.model)),
           m_anim(*e.world.component(m_r.anim)), m_attach(*e.world.component(m_r.attach)),
-          m_view_model(*e.world.component(m_r.view_model)), m_part(e.view.tick_part) {}
+          m_view_model(*e.world.component(m_r.view_model)), m_over(*e.world.component(m_r.anim_over)),
+          m_part(part), m_picture(picture) {}
 
     VfTransform between(const VfTransform& t, const VfTransform* p) const {
         if (!p || m_part >= 1) {
@@ -206,7 +209,7 @@ class Poser {
                        at(cam.target.z, cam.fine.z, back.z)};
             out.to = model::rotation_matrix({-m_e.view.eye_pitch, m_e.view.eye_yaw, 0}) *
                      scaled(kHandScale * metres_of(id));
-            out.ok = m_e.view.first_person;
+            out.ok = m_picture && m_e.view.first_person;
             return out;
         }
         const auto* t = static_cast<const VfTransform*>(m_e.world.get(id, m_transform));
@@ -220,6 +223,8 @@ class Poser {
         out.ok = true;
         return out;
     }
+
+    bool alive(VfEntity id) const { return m_e.world.alive(id); }
 
     const EntityModel* model_of(VfEntity id) const {
         const auto* m = static_cast<const VfModelRef*>(m_e.world.get(id, m_model));
@@ -236,39 +241,25 @@ class Poser {
         s->pose.bones.clear();
         const model::Clip* shown = nullptr;
         if (const auto* a = static_cast<const VfAnim*>(m_e.world.get(id, m_anim))) {
-            const f32 back = (1 - m_part) * m_e.dt;
-            const entity::ClipInfo* now = m.clip(a->playing);
-            f32 at = 0;
-            if (now) {
-                f32 time = a->time - (a->finished != 0 ? 0 : back * std::max(0.0f, a->speed));
-                time = time >= 0 ? time : now->repeats && a->blend >= 1 ? time + now->period : 0.0f;
-                at = model::clip_frame(*now->clip, static_cast<f64>(std::max(0.0f, time)));
-                model::apply_clip(*now->clip, at, &s->pose);
-                shown = now->clip;
+            shown = layer(*a, m, s, frame);
+        }
+        if (const auto* o = static_cast<const VfAnimOver*>(m_e.world.get(id, m_over))) {
+            if (o->playing != 0 || o->blend < 1) {
+                VfAnim a;
+                std::memcpy(&a, o, sizeof(a));
+                (void)layer(a, m, s, nullptr);
             }
-            if (a->blend < 1) {
-                const f32 blend = std::max(0.0f, a->fade > 0 ? a->blend - back / a->fade : a->blend);
-                const entity::ClipInfo* old = m.clip(a->from);
-                s->from.bones.clear();
-                f32 old_at = 0;
-                if (old) {
-                    f32 time = a->from_time;
-                    if (old->repeats) { // between ticks too; one that plays once may have ended
-                        time -= back * std::max(0.0f, a->speed);
-                        time = time >= 0 ? time : time + old->period;
-                    }
-                    old_at = model::clip_frame(*old->clip, static_cast<f64>(std::max(0.0f, time)));
-                    model::apply_clip(*old->clip, old_at, &s->from);
+            const auto turn = [&](f32 was, f32 is) { return was + (is - was) * m_part; };
+            const model::Vec3 more{turn(o->turned_before.x, o->turned.x),
+                                   turn(o->turned_before.y, o->turned.y),
+                                   turn(o->turned_before.z, o->turned.z)};
+            const u32 bone = more != model::Vec3{} ? m.bone(o->bone) : ~0u;
+            if (bone != ~0u) {
+                model::BonePose p = s->pose.get(m.model.rig.bones[bone].id);
+                for (usize k = 0; k < 3; ++k) {
+                    p.rotation[k] += more[k];
                 }
-                const f32 smooth = blend * blend * (3 - 2 * blend);
-                s->pose = model::blend_pose(s->from, s->pose, smooth);
-                if (blend < 0.5f) {
-                    shown = old ? old->clip : nullptr;
-                    at = old_at;
-                }
-            }
-            if (frame) {
-                *frame = at;
+                s->pose.set(p);
             }
         }
         model::bone_matrices(m.model.rig, s->pose, &s->bones);
@@ -276,6 +267,49 @@ class Poser {
     }
 
   private:
+    // Puts the clips of `a` over s->pose. Returns the clip that is seen most, and its frame.
+    const model::Clip* layer(const VfAnim& a, const EntityModel& m, Scratch* s, f32* frame) const {
+        const f32 back = (1 - m_part) * m_e.dt;
+        const entity::ClipInfo* now = m.clip(a.playing);
+        const model::Clip* shown = nullptr;
+        f32 at = 0;
+        if (a.blend < 1) {
+            s->under = s->pose;
+        }
+        if (now) {
+            f32 time = a.time - (a.finished != 0 ? 0 : back * std::max(0.0f, a.speed));
+            time = time >= 0 ? time : now->repeats && a.blend >= 1 ? time + now->period : 0.0f;
+            at = model::clip_frame(*now->clip, static_cast<f64>(std::max(0.0f, time)));
+            model::apply_clip(*now->clip, at, &s->pose);
+            shown = now->clip;
+        }
+        if (a.blend < 1) {
+            const f32 blend = std::max(0.0f, a.fade > 0 ? a.blend - back / a.fade : a.blend);
+            const entity::ClipInfo* old = m.clip(a.from);
+            s->from = s->under;
+            f32 old_at = 0;
+            if (old) {
+                f32 time = a.from_time;
+                if (old->repeats) { // between ticks too; one that plays once may have ended
+                    time -= back * std::max(0.0f, a.speed);
+                    time = time >= 0 ? time : time + old->period;
+                }
+                old_at = model::clip_frame(*old->clip, static_cast<f64>(std::max(0.0f, time)));
+                model::apply_clip(*old->clip, old_at, &s->from);
+            }
+            const f32 smooth = blend * blend * (3 - 2 * blend);
+            s->pose = model::blend_pose(s->from, s->pose, smooth);
+            if (blend < 0.5f) {
+                shown = old ? old->clip : nullptr;
+                at = old_at;
+            }
+        }
+        if (frame) {
+            *frame = at;
+        }
+        return shown;
+    }
+
     static Affine shifted(f32 x, f32 y, f32 z) {
         Affine a;
         a.m[0][3] = x, a.m[1][3] = y, a.m[2][3] = z;
@@ -289,8 +323,9 @@ class Poser {
 
     const VfEngine& m_e;
     const EntityRuntime& m_r;
-    const ecs::ComponentEntry &m_transform, &m_previous, &m_model, &m_anim, &m_attach, &m_view_model;
+    const ecs::ComponentEntry &m_transform, &m_previous, &m_model, &m_anim, &m_attach, &m_view_model, &m_over;
     f32 m_part;
+    bool m_picture;
 };
 
 struct Drawn {
@@ -352,6 +387,42 @@ void add_shadow(const VfEngine& e, const Drawn& d, render::EntityScene* s) {
 
 } // namespace
 
+struct PointFinder {
+    Poser poser;
+    Scratch scratch;
+};
+
+std::shared_ptr<PointFinder> point_finder(const VfEngine& e) {
+    return std::make_shared<PointFinder>(PointFinder{Poser(e, 1.0f, false), {}});
+}
+
+bool find_point(PointFinder& f, const VfPointQuery& q, VfDVec3* out) {
+    *out = {};
+    const EntityModel* m = f.poser.alive(q.entity) ? f.poser.model_of(q.entity) : nullptr;
+    if (!m) {
+        return false;
+    }
+    const Place at = f.poser.place(q.entity, &f.scratch);
+    if (!at.ok) {
+        return false;
+    }
+    const f32 k = 1.0f / m->metres;
+    model::Vec3 p{q.offset.x * k, q.offset.y * k, q.offset.z * k};
+    if (q.bone != 0) {
+        const u32 bone = m->bone(q.bone);
+        if (bone == ~0u) {
+            return false;
+        }
+        f.poser.pose(q.entity, *m, &f.scratch);
+        const model::Vec3& end = m->model.rig.bones[bone].tail;
+        p = f.scratch.bones[bone].point({p[0] + end[0], p[1] + end[1], p[2] + end[2]});
+    }
+    p = at.to.point(p);
+    *out = {at.pos.x + static_cast<f64>(p[0]), at.pos.y + static_cast<f64>(p[1]),
+            at.pos.z + static_cast<f64>(p[2])};
+    return true;
+}
+
 constexpr f32 kOwnHead = 0.7f; // nearer to the eye it follows, the camera sees the model from within
 
 struct Root {
@@ -381,7 +452,7 @@ void show_entities(VfEngine& e, render::Scene* scene) {
     const render::Vec3 eye = scene->camera.eye(), forward = scene->camera.forward();
     s.origin = {static_cast<i32>(std::floor(eye.x)), static_cast<i32>(std::floor(eye.y)),
                 static_cast<i32>(std::floor(eye.z))};
-    const Poser poser(e);
+    const Poser poser(e, e.view.tick_part, true);
     // Behind the camera, but the shadow may lie before it.
     const f32 behind = scene->world.clock && scene->world.shadows != 0 ? 16.0f : 0.0f;
     std::vector<Drawn> list;

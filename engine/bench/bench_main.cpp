@@ -1383,6 +1383,23 @@ std::vector<Case> cases() {
              }
          },
          500, 50},
+        {"entities.points_300",
+         "two points on a bone of each of 300 entities of 13 parts: blades of a battle", 1.0,
+         [](Bench& b) {
+             bench_entities(b, 300);
+             vf::begin_entity_tick(b.e);
+         },
+         [](Bench& b, u64 runs) { return b.quads == runs * 600; },
+         [](Bench& b) {
+             const VfStringId bone = vf::strings::intern("b11"); // a deep one
+             const auto finder = vf::point_finder(b.e);
+             VfDVec3 at;
+             for (const VfEntity id : b.spawned) {
+                 b.quads += vf::find_point(*finder, {id, bone, {0, 0, 0}}, &at);
+                 b.quads += vf::find_point(*finder, {id, bone, {0, 1, 0}}, &at);
+             }
+         },
+         500, 50},
         {"entities.pose_300", "300 entities of 13 parts for the picture: between ticks, poses, shadows", 2.0,
          [](Bench& b) {
              bench_entities(b, 300);

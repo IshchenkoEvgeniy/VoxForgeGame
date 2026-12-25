@@ -96,7 +96,7 @@ CPU-бюджеты симуляции от пресета не зависят.
   `light.chunk` (свет чанка 32³, 3 мс), `light.points_64` (свет в 64 точках для игры, 1 мс), `world.settle_1k` (правила соседей, 5 мс),
   `blocks.stand_game` (стенд «как в игре» после правки семейства, 60 мс),
   `nav.search_60m`, `nav.walk_100` (5 и 2 мс), `audio.mix_64` (64 голоса, 0,5 мс), `physics.bodies_300`, `physics.rays_300` (тела и лучи, по 1 мс),
-  `entities.tick_1k`, `entities.near_300`, `entities.pose_300`, `entities.sleep_1k` (сущности в мире, 1, 1,5, 2 и 10 мс),
+  `entities.tick_1k`, `entities.near_300`, `entities.points_300`, `entities.pose_300`, `entities.sleep_1k` (сущности в мире, 1, 1,5, 1, 2 и 10 мс),
   `world.capture_state` (сущности и ресурсы для сейва, 15 мс), `events.10k_per_tick`, `ecs.churn_10k`. Новая горячая функция получает кейс (правило 8).
 - `cargo xtask scenario --perf` — сценарии с порогами `[perf]` (`max_tick_ms_mean`, `_p99`,
   `_max`). `cargo xtask test` проверяет их на прогоне с 4 потоками.

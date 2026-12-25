@@ -449,6 +449,37 @@ VfResult api_entities_near(VfSystemCtx* ctx, const VfNearQuery* queries, uint32_
     return VF_OK;
 }
 
+VfResult api_entities_points(VfSystemCtx* ctx, const VfPointQuery* queries, uint32_t n, VfDVec3* out,
+                             uint8_t* out_found) {
+    if (!ctx || !ctx->engine || (n > 0 && (!queries || !out || !out_found))) {
+        return fail(VF_ERR_INVALID_ARG, "entities_points: ctx and the arrays must not be NULL");
+    }
+    const EntityRuntime& r = ctx->engine->entities;
+    if (const SystemEntry* s = ctx->system; s && !(s->flags & VF_SYSTEM_FLAG_EXCLUSIVE)) {
+        for (const VfComponentId c : {r.transform, r.model, r.anim, r.anim_over, r.attach}) {
+            if (!s->can_read(c)) {
+                return fail(VF_ERR_WRONG_PHASE, "entities_points: system '" + s->name +
+                                                    "' did not declare '" +
+                                                    ctx->engine->world.component(c)->type.name +
+                                                    "' (add Read/Write or a lookup term)");
+            }
+        }
+    }
+    if (n == 0) {
+        return VF_OK;
+    }
+    const std::shared_ptr<PointFinder> finder = point_finder(*ctx->engine);
+    for (uint32_t i = 0; i < n; ++i) {
+        const VfVec3& o = queries[i].offset;
+        if (!(std::isfinite(o.x) && std::isfinite(o.y) && std::isfinite(o.z))) {
+            return fail(VF_ERR_INVALID_ARG,
+                        "entities_points: queries[" + std::to_string(i) + "].offset is not finite");
+        }
+        out_found[i] = find_point(*finder, queries[i], &out[i]) ? 1 : 0;
+    }
+    return VF_OK;
+}
+
 VfResult api_entities_by_number(VfSystemCtx* ctx, const uint64_t* numbers, uint32_t n,
                                 VfEntity* out_entities) {
     if (!ctx || !ctx->engine || (n > 0 && (!numbers || !out_entities))) {
@@ -1315,6 +1346,9 @@ VfEngineApi make_api() {
     // v0.20
     a.voxels_weather = api_voxels_weather;
     a.voxels_biomes = api_voxels_biomes;
+
+    // v0.23
+    a.entities_points = api_entities_points;
     return a;
 }
 
