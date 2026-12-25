@@ -101,6 +101,18 @@ impl Variant {
     }
 }
 
+/// A colour over the whole entity: the flash of a blow, frost. For the picture only; write it anew as it fades.
+#[derive(Clone, Copy, Debug, Default, PartialEq, vf::Schema)]
+#[repr(C)]
+#[vf(name = "core:tint")]
+pub struct Tint {
+    /// 0xRRGGBB.
+    pub rgb: u32,
+    /// 0: none, 1: nothing of its own colours is left.
+    pub amount: f32,
+}
+engine_component!(Tint, VfTint, VF_COMPONENT_TINT);
+
 /// Plays clips of the model. Write `clip`, `speed`, `fade` and `restart`; the engine keeps the rest.
 #[derive(Clone, Copy, Debug, vf::Schema)]
 #[repr(C)]

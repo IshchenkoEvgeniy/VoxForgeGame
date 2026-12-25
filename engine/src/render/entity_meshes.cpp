@@ -18,8 +18,10 @@ struct Brick { // shaders/entity.slang
     u32 palette;
     i32 chunk[3];
     u32 layer;
+    u32 tint;
+    u32 pad[3];
 };
-static_assert(sizeof(Brick) == 96);
+static_assert(sizeof(Brick) == 112);
 
 struct Push {
     u64 frame, bricks, arena, palette, shadows;
@@ -156,6 +158,7 @@ void EntityMeshes::prepare(const Gpu& gpu, const EntityScene& scene, const World
             b.base = d.base;
             world.light_of(chunk, &b.light, &b.light_value);
             b.palette = p.palette;
+            b.tint = p.tint;
             b.layer = p.layer | (p.casts ? 0 : 1u << 31);
             b.chunk[0] = chunk.x * 32 - anchor.x;
             b.chunk[1] = chunk.y * 32 - anchor.y;

@@ -14,6 +14,8 @@ struct Brick { // render/entity_meshes.cpp, one per instance and brick
     uint palette;     // first colour of the model
     int3 chunk;       // corner of that chunk relative to the anchor
     uint layer;       // render::EntityPart::layer; bit 31: gives no shadow
+    uint tint;        // 0xAARRGGBB over the colours, A: how much
+    uint3 pad;
 };
 struct Shadow { // render/entity_meshes.h: a square of the ground
     float3 corner;
@@ -151,7 +153,10 @@ Pixel fs_main(VsOut i) {
     WorldFrame* f = push.frame;
     const Brick k = push.bricks[i.brick];
     const uint entry = (k.palette + i.color) * 2;
-    const float4 color = unpack(push.palette[entry]);
+    float4 color = unpack(push.palette[entry]);
+    const float tinted = float(k.tint >> 24) / 255.0;
+    const float3 tint = unpack((k.tint >> 16 & 255) | (k.tint & 0xFF00) | (k.tint & 255) << 16).rgb;
+    color.rgb = lerp(color.rgb, tint, tinted);
     const uint material = push.palette[entry + 1];
     const float3 n = i.normal;
     const float ao = f.options.x != 0 ? 0.45 + 0.55 * ambient_occlusion(k, i.local, i.face) : 1.0;

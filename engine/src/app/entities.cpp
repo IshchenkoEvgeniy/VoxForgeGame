@@ -526,6 +526,12 @@ void register_entity_types(VfEngine& e) {
     add(describe(VF_COMPONENT_PARTICLES, sizeof(VfParticles), alignof(VfParticles), 0, particles,
                  "Particles that come out of the entity: smoke, sparks."),
         &r.particles);
+    const std::vector<VfFieldDesc> tint = {field("rgb", VF_FIELD_U32, offsetof(VfTint, rgb), "0xRRGGBB"),
+                                           field("amount", VF_FIELD_F32, offsetof(VfTint, amount),
+                                                 "0: none, 1: nothing of its own colours is left")};
+    add(describe(VF_COMPONENT_TINT, sizeof(VfTint), alignof(VfTint), 0, tint,
+                 "A colour over the whole entity: the flash of a blow, frost. For the picture only."),
+        &r.tint);
     const std::vector<VfFieldDesc> light = {
         field("color", VF_FIELD_VEC3, offsetof(VfPointLight, color), "0..1 each"),
         field("radius", VF_FIELD_F32, offsetof(VfPointLight, radius), "metres, up to 14; 0: off"),

@@ -27,6 +27,7 @@ struct EntityPart {    // a part of a model where the pose of one entity puts it
     model::Affine to;  // model voxels -> metres relative to EntityScene::origin
     u32 palette = 0;   // its first colour in EntityScene::palette
     bool casts = true; // a shadow of the sun
+    u32 tint = 0;      // 0xAARRGGBB over its colours, A: how much
     u32 layer = 0;     // of two parts with a face at the same place the one with the higher layer is seen
 };
 struct EntityShadow { // a square metre of the ground (shaders/entity.slang)

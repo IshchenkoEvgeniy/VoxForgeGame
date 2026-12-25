@@ -434,6 +434,14 @@ void looks(Runner& t) {
         VF_CHECK(t, rgb(one[0], 3) == rgb(plain[0], 3));
         VF_CHECK(t, std::abs(plain[0].to.m[1][1] - 1.0f / 32.0f) < 1e-6f);
     }
+    // A tint goes with every part and touches no palette.
+    w.set(ids[0], w.e.entities.tint, VfTint{0xFF2010, 0.5f});
+    w.set(ids[1], w.e.entities.tint, VfTint{0xFFFFFF, 0});
+    w.tick();
+    s = draw();
+    const auto flash = at(0), calm = at(1);
+    VF_CHECK(t, flash.size() == 2 && flash[0].tint == 0x80FF2010u && flash[1].tint == 0x80FF2010u);
+    VF_CHECK(t, calm.size() == 2 && calm[0].tint == 0);
     const usize size = s.entities.palette.size();
     const u32 revision = s.entities.palette_revision;
     s = draw();

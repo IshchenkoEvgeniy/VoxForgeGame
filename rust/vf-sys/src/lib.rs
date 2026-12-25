@@ -97,7 +97,7 @@ pub struct VfIBox {
 // ===================================================================================== constants
 
 pub const VF_ABI_MAJOR: u32 = 0;
-pub const VF_ABI_MINOR: u32 = 21;
+pub const VF_ABI_MINOR: u32 = 22;
 
 pub const VF_OK: VfResult = 0;
 pub const VF_ERR_UNKNOWN: VfResult = 1;
@@ -220,6 +220,7 @@ pub const VF_RESOURCE_DAY: &str = "core:day";
 pub const VF_RESOURCE_WEATHER: &str = "core:weather";
 pub const VF_EVENT_LIGHTNING: &str = "core:lightning";
 pub const VF_COMPONENT_LIGHT: &str = "core:light";
+pub const VF_COMPONENT_TINT: &str = "core:tint";
 pub const VF_LIGHT_MAX_RADIUS: f32 = 14.0;
 pub const VF_FALLS_NONE: u32 = 0;
 pub const VF_FALLS_RAIN: u32 = 1;
@@ -264,6 +265,14 @@ pub struct VfLightning {
     pub pos: VfDVec3,
     pub power: f32,
     pub pad: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct VfTint {
+    /// 0xRRGGBB.
+    pub rgb: u32,
+    pub amount: f32,
 }
 
 #[repr(C)]
@@ -1248,6 +1257,7 @@ pub mod layout {
         s!(o, VfWeather { drift_x, drift_z, now, on, clouds, rain, fog, wet, wind_x, wind_z, left, changes });
         s!(o, VfWeatherAt { amount, falls });
         s!(o, VfLightning { pos, power, pad });
+        s!(o, VfTint { rgb, amount });
         s!(o, VfPointLight { color, radius, offset, flicker });
         s!(o, VfSiteMarker { name, site, pos, facing });
         s!(o, VfLight { sky, r, g, b });

@@ -20,7 +20,7 @@
 #include <stdint.h>
 
 #define VF_ABI_MAJOR 0u
-#define VF_ABI_MINOR 21u
+#define VF_ABI_MINOR 22u
 
 #if defined(_WIN32)
 #define VF_DLL_EXPORT __declspec(dllexport)
@@ -685,6 +685,14 @@ typedef struct VfPointLight {
     VfVec3 offset; /* metres from the entity                                             */
     float flicker; /* 0: steady, 1: like a fire in the wind                              */
 } VfPointLight;
+
+/* v0.22: a colour over the whole entity: the flash of a blow, frost, a ghost. For the picture only. The game
+ * writes it anew as it fades. Parts of the model keep their light and shade. */
+#define VF_COMPONENT_TINT "core:tint"
+typedef struct VfTint {
+    uint32_t rgb; /* 0xRRGGBB                                                           */
+    float amount; /* 0: none, 1: nothing of its own colours is left                     */
+} VfTint;
 
 /* entities_near: the entities with a transform within `radius` of `center`. */
 #define VF_NEAR_MAX_RADIUS 256.0f

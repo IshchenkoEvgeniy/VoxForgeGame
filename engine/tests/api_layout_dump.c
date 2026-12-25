@@ -392,6 +392,9 @@ int main(void) {
     F(VfLightning, power);
     F(VfLightning, pad);
 
+    S(VfTint);
+    F(VfTint, rgb);
+    F(VfTint, amount);
     S(VfPointLight);
     F(VfPointLight, color);
     F(VfPointLight, radius);

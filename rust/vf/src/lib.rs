@@ -53,7 +53,7 @@ pub use creature::{Mind, Noise, Scare, Side, Spawned};
 pub use ecs::{Bundle, Component, Entity};
 pub use entity::{
     Anim, Attach, Awake, Body, ClipEvent, Look, Mark, ModelRef, NearHit, NearQuery, Persistent, RAY_BLOCKS,
-    RAY_ENTITIES, RayHit, RayQuery, Transform, Variant, Velocity, ViewModel,
+    RAY_ENTITIES, RayHit, RayQuery, Tint, Transform, Variant, Velocity, ViewModel,
 };
 pub use error::{Error, Result};
 pub use event::Event;

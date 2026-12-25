@@ -302,6 +302,7 @@ struct Drawn {
     bool held;
     bool hands; // at the eye
     Place at;
+    u32 tint = 0; // render::EntityPart::tint
 };
 
 // A round shadow on the blocks below the feet; it fades with the height.
@@ -418,7 +419,7 @@ void show_entities(VfEngine& e, render::Scene* scene) {
                     continue;
                 }
             }
-            list.push_back({ids[i], m, nullptr, distance, 0, held, root.hands, {}});
+            list.push_back({ids[i], m, nullptr, distance, 0, held, root.hands, {}, 0});
         }
     });
     if (list.empty()) {
@@ -438,10 +439,16 @@ void show_entities(VfEngine& e, render::Scene* scene) {
         ++v.palette_revision;
     }
     const ecs::ComponentEntry& variant = *e.world.component(r.variant);
+    const ecs::ComponentEntry& tint = *e.world.component(r.tint);
     u32 parts = 0;
     for (Drawn& d : list) {
         if (const auto* wanted = static_cast<const VfVariant*>(e.world.get(d.id, variant))) {
             d.look = look_of(v, *d.model, *wanted);
+        }
+        if (const auto* over = static_cast<const VfTint*>(e.world.get(d.id, tint));
+            over && over->amount > 0) {
+            const f32 amount = std::min(over->amount, 1.0f) * 255.0f + 0.5f;
+            d.tint = static_cast<u32>(amount) << 24 | (over->rgb & 0xFFFFFF);
         }
         d.first = parts;
         parts += static_cast<u32>(d.look ? d.look->parts.size() : d.model->model.parts.size());
@@ -490,6 +497,7 @@ void show_entities(VfEngine& e, render::Scene* scene) {
                     out.cell = cell;
                     out.palette = d.look ? d.look->palette : w.view->palette_of[out.source];
                     out.layer = n;
+                    out.tint = d.tint;
                     out.casts = !d.hands;
                     out.to = bone != ~0u ? to * scratch.bones[bone] : to;
                 }
