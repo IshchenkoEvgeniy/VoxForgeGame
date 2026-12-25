@@ -273,6 +273,24 @@ struct GameUi::Impl {
         run(list);
     }
 
+    // run_at('game.do', ...): the command gets 'x' and 'y', the place of the mouse from the corner of the
+    // element in dp: for maps that are dragged and zoomed.
+    void run_at(Rml::Event& event, const Rml::VariantList& a) {
+        Rml::Element* e = event.GetCurrentElement();
+        const f32 dp = e && e->GetContext() ? e->GetContext()->GetDensityIndependentPixelRatio() : 0.0f;
+        if (!(dp > 0) || a.empty()) {
+            VF_WARN("ui", "run_at() takes what run() takes");
+            return;
+        }
+        const Rml::Vector2f from = e->GetAbsoluteOffset(Rml::BoxArea::Border);
+        Rml::VariantList list(a);
+        list.emplace_back(Rml::String("x"));
+        list.emplace_back((event.GetParameter<f32>("mouse_x", 0) - from.x) / dp);
+        list.emplace_back(Rml::String("y"));
+        list.emplace_back((event.GetParameter<f32>("mouse_y", 0) - from.y) / dp);
+        run(list);
+    }
+
     Rml::Element* find(std::string_view id) const {
         for (auto it = screens.rbegin(); it != screens.rend(); ++it) {
             Rml::Element* e =
@@ -424,6 +442,9 @@ bool GameUi::bind(const reflect::TypeInfo& type, const void* data, std::string* 
                         [this](Rml::DataModelHandle, Rml::Event&, const Rml::VariantList& a) { m->run(a); });
     c.BindEventCallback(
         "run_held", [this](Rml::DataModelHandle, Rml::Event&, const Rml::VariantList& a) { m->run_held(a); });
+    c.BindEventCallback("run_at", [this](Rml::DataModelHandle, Rml::Event& e, const Rml::VariantList& a) {
+        m->run_at(e, a);
+    });
     c.BindEventCallback("run_slide", [this](Rml::DataModelHandle, Rml::Event& e, const Rml::VariantList& a) {
         m->run_slide(e, a);
     });

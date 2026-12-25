@@ -137,6 +137,7 @@ void screens(Runner& t) {
         .slot:hover .hint { display: block; } #hidden { display: none; }
         #under { position: absolute; left: 0; top: 300dp; width: 200dp; height: 200dp; }
         #over { position: absolute; left: 0; top: 350dp; width: 300dp; height: 100dp; }
+        #map { position: absolute; left: 400dp; top: 300dp; width: 100dp; height: 60dp; }
         #all { position: absolute; left: 0; top: 300dp; width: 200dp; height: 200dp; }
         </style></head><body data-model="demo:data">
         <div id="name">{{name}}</div><div id="part">{{part}}</div><div id="hidden">no</div>
@@ -145,6 +146,7 @@ void screens(Runner& t) {
             data-event-mouseover="run_held(1, 'bag.spread', 'slot', i)">
             <span data-if="c &gt; 0">{{c}}</span><div class="hint">hint</div></div>
         <div id="under" data-event-click="run('under')"/><div id="over"/>
+        <div id="map" data-event-click="run_at('map.go', 'by', 2)"/>
         </body></rml>)rml");
     put(t, "ui/bad.rml", R"rml(<rml><body data-model="demo:data"><p>{{nothing}}</p></body></rml>)rml");
     reflect::TypeInfo info;
@@ -196,6 +198,9 @@ void screens(Runner& t) {
     VF_CHECK(t, ui.click("under", 0, false, &error)); // its middle is covered, its corner is not
     asked = ui.take_commands();
     VF_CHECK(t, asked.size() == 1 && asked[0].name == "under" && asked[0].args_json == "{}");
+    VF_CHECK(t, ui.click("map", 0, false, &error)); // in dp, from the corner of the element
+    asked = ui.take_commands();
+    VF_CHECK(t, asked.size() == 1 && asked[0].args_json == R"({"by":2,"x":50,"y":30})");
 
     // Drawn over with the right button down: every slot on the way, once the button is up none.
     const auto over = [&](const char* id, bool down) {
