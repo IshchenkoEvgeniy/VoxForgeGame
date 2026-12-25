@@ -1,0 +1,3 @@
+# `cargo xtask package --no-game`: a walk through a valley, to try the packaging itself.
+title = "VoxForge Valley"
+args = ["--world", "nature:valley"]

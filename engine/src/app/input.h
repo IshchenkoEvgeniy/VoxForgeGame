@@ -75,6 +75,7 @@ class InputRuntime {
     void publish();                                   // start of a tick
     void set_state(usize i, u32 flags, f32 x, f32 y); // instead of what was published: a replay
     KeyCapture capture;                               // action empty: no
+    bool pad = false; // the player holds a gamepad now: hints name its buttons
 
   private:
     bool any(u32 flag) const;
@@ -87,6 +88,8 @@ class InputRuntime {
 bool capture_key(VfEngine& e, const platform::WindowEvents& ev); // true: waits, the input is used up
 void end_capture(VfEngine& e);
 bool actions_meet(const InputAction& a, const InputAction& b); // both can be heard at the same time
+// `now` instead of the keys of the same device: a new key leaves the button of the gamepad alone.
+std::vector<platform::Button> keys_with(const std::vector<platform::Button>& keys, platform::Button now);
 // Takes the keys of `a` away from what is heard together with it. Returns who lost one.
 std::vector<std::string> take_keys(InputRuntime& in, const InputAction& a);
 // "Space", "LMB / F": for the screens of the game, in the language of the player.

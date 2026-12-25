@@ -44,9 +44,12 @@ struct PlayedSound { // audio.log
     f32 distance = -1; // -1: nobody listens
     f32 volume = 0;    // at the ear, before the settings of the player
     f32 pitch = 1;
+    f32 muffle = 0; // 0..1: walls on the way
 };
 
 struct SoundRuntime {
+    SoundRuntime();
+    ~SoundRuntime();
     static constexpr usize kLog = 512;
 
     std::map<std::string, SoundDef, std::less<>> defs;
@@ -64,7 +67,18 @@ struct SoundRuntime {
         VfEntity at = 0;
         f64 offset[3] = {};
         f32 volume = 1, pitch = 1;
+        f32 range = 0;
     };
+    // A voice that is decoded while it plays (app/sounds.cpp).
+    struct Playback;
+    std::vector<std::unique_ptr<Playback>> playbacks;
+    static constexpr u32 kWallChecks = 16;  // a frame: for sounds that go on, in turns
+    static constexpr u32 kFirstChecks = 64; // a tick: for sounds that begin
+    u32 checks_left = kFirstChecks;
+    u32 wall_turn = 0;
+    audio::Room room;
+    u32 room_age = 0; // frames
+
     std::set<VfStringId> warned; // about these once
     std::vector<Carried> carried;
     struct Emitting {
@@ -76,6 +90,8 @@ struct SoundRuntime {
 
 // Reads the sounds of all packs; all or nothing.
 [[nodiscard]] bool load_sounds(VfEngine& e, std::string* error);
+// How closed it is around the ears: what the echo is made from. False: nobody listens.
+bool room_around(const VfEngine& e, audio::Room* room, bool* under_water);
 void open_sound(VfEngine& e); // without a sound card: a warning
 void close_sound(VfEngine& e);
 void apply_sound_settings(VfEngine& e);

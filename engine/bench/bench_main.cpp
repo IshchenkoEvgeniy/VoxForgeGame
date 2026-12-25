@@ -1301,12 +1301,14 @@ std::vector<Case> cases() {
                  clip->samples.push_back(static_cast<float>(i % 109) / 500.0f);
              }
              b.e.sounds.mixer.set_listener({{0, 0, 0}, {1, 0, 0}, true});
+             b.e.sounds.mixer.set_room({1, 12});
              for (u32 i = 0; i < vf::audio::Mixer::kMaxVoices; ++i) {
                  vf::audio::Voice v;
                  v.clip = clip;
                  v.pos[0] = static_cast<double>(i % 9) - 4;
                  v.pos[2] = static_cast<double>(i / 9) - 4;
                  v.range = 20;
+                 v.muffle = 0.5f;
                  v.pitch = 0.9f + static_cast<float>(i) * 0.003f;
                  v.loop = true;
                  b.quads += b.e.sounds.mixer.play(v) != 0;

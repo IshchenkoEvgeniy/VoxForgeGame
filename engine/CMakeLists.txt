@@ -13,6 +13,7 @@ add_library(vfengine_lib STATIC
     src/platform/crash_win32.cpp
     src/platform/window_sdl.cpp
     src/platform/audio_sdl.cpp
+    src/platform/audio_ogg.cpp
     src/audio/mixer.cpp
     src/reflect/reflect.cpp
     src/ecs/world.cpp
@@ -117,6 +118,7 @@ add_library(vfengine_lib STATIC
     src/app/input.cpp
     src/app/player_settings.cpp
     src/app/sounds.cpp
+    src/app/packaged.cpp
     src/command/builtin_audio.cpp
     src/app/content_resources.cpp
     src/app/content_reload.cpp

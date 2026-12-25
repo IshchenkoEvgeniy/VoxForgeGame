@@ -11,6 +11,7 @@
 | `cargo xtask bench [--compare]` | бенчмарки и сравнение с baseline |
 | `cargo xtask fmt` / `lint` | clang-format, rustfmt / clang-tidy, clippy |
 | `cargo xtask check-api` | сверка vf_api.h (C) и rust/vf-sys: размеры, смещения, константы |
+| `cargo xtask package` | папка и .zip для игроков: `target/package/` |
 | `cargo xtask dump-api` | реестр команд → docs/generated (компоненты и ошибки — с фазы 2) |
 
 `scenario` и `dump-api` работают с фазы 1 (`--perf` и `bench` — с фазы 2); `test` запускает всё, включая сценарии.

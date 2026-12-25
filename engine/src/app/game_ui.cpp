@@ -205,18 +205,115 @@ void update_game_ui(VfEngine& e, u32 width, u32 height) {
     u.ui->update(width, height, e.picture.ui_scale);
 }
 
-void feed_game_ui(VfEngine& e, const platform::WindowEvents& ev) {
+namespace {
+
+// Keys and letters go to the text field. True: it took Escape.
+bool type_into_field(ui::GameUi& ui, const platform::WindowEvents& ev) {
+    using platform::Key;
+    using ui::UiKey;
+    if (!ev.text.empty()) {
+        ui.text(ev.text);
+    }
+    for (u32 i = 0; i < ev.edit_count && ui.typing(); ++i) {
+        const platform::KeyPress& k = ev.edits[i];
+        const bool ctrl = (k.mods & platform::kModCtrl) != 0;
+        UiKey to = UiKey::None;
+        switch (k.key) {
+        case Key::Escape:
+            ui.stop_typing();
+            return true;
+        case Key::Backspace:
+            to = UiKey::Backspace;
+            break;
+        case Key::Delete:
+            to = UiKey::Delete;
+            break;
+        case Key::Left:
+            to = UiKey::Left;
+            break;
+        case Key::Right:
+            to = UiKey::Right;
+            break;
+        case Key::Up:
+            to = UiKey::Up;
+            break;
+        case Key::Down:
+            to = UiKey::Down;
+            break;
+        case Key::Home:
+            to = UiKey::Home;
+            break;
+        case Key::End:
+            to = UiKey::End;
+            break;
+        case Key::Enter:
+        case Key::KpEnter:
+            to = UiKey::Enter;
+            break;
+        case Key::A:
+            to = ctrl ? UiKey::SelectAll : UiKey::None;
+            break;
+        case Key::C:
+            to = ctrl ? UiKey::Copy : UiKey::None;
+            break;
+        case Key::X:
+            to = ctrl ? UiKey::Cut : UiKey::None;
+            break;
+        case Key::V:
+            to = ctrl ? UiKey::Paste : UiKey::None;
+            break;
+        default:
+            break;
+        }
+        if (to != UiKey::None) {
+            ui.key(to, (k.mods & platform::kModShift) != 0, ctrl);
+        }
+    }
+    return false;
+}
+
+// The cross or the left stick goes from button to button, A presses.
+void feed_pad(ui::GameUi& ui, const platform::WindowEvents& ev, ui::UiInput* in) {
+    const auto went = [&](platform::Button a, platform::Button b) {
+        return ev.pressed.has(a) || ev.pressed.has(b);
+    };
+    const int right = went(platform::kButtonPadRight, platform::kButtonPadMoveRight) ? 1 : 0;
+    const int left = went(platform::kButtonPadLeft, platform::kButtonPadMoveLeft) ? 1 : 0;
+    const int down = went(platform::kButtonPadDown, platform::kButtonPadMoveDown) ? 1 : 0;
+    const int up = went(platform::kButtonPadUp, platform::kButtonPadMoveUp) ? 1 : 0;
+    if (right != left || down != up) {
+        ui.go(right - left, right != left ? 0 : down - up);
+    }
+    ui.mouse(&in->x, &in->y);
+    in->held[0] = ev.held.has(platform::kButtonPadA);
+    in->pressed[0] = ev.pressed.has(platform::kButtonPadA);
+    in->held[1] = ev.held.has(platform::kButtonPadX);
+    in->pressed[1] = ev.pressed.has(platform::kButtonPadX);
+}
+
+} // namespace
+
+bool feed_game_ui(VfEngine& e, const platform::WindowEvents& ev) {
+    const bool by_mouse = ev.mouse_dx != 0 || ev.mouse_dy != 0 || ev.left || ev.right || ev.wheel != 0;
+    if (const bool pad = ev.pad_used || (e.input.pad && !by_mouse && ev.key_count == 0); pad != e.input.pad) {
+        e.input.pad = pad;
+        if (e.ui.ui) {
+            e.ui.ui->refresh(); // hints name the other device
+        }
+    }
     if (!e.ui.ui) {
-        return;
+        return false;
     }
     if (e.input.stack().empty() || e.input.captures_mouse()) {
         if (e.ui.mouse) {
             e.ui.ui->leave();
         }
         e.ui.mouse = false;
-        return;
+        return false;
     }
     e.ui.mouse = true;
+    e.ui.pad = ev.pad_used || (e.ui.pad && !by_mouse);
+    const bool escape = e.ui.ui->typing() && type_into_field(*e.ui.ui, ev);
     ui::UiInput in;
     in.x = ev.mouse_x;
     in.y = ev.mouse_y;
@@ -229,8 +326,12 @@ void feed_game_ui(VfEngine& e, const platform::WindowEvents& ev) {
     in.shift = ev.shift;
     in.ctrl = ev.ctrl;
     in.alt = ev.alt;
+    if (e.ui.pad) {
+        feed_pad(*e.ui.ui, ev, &in);
+    }
     e.ui.ui->input(in);
     run_ui_commands(e, "user");
+    return escape;
 }
 
 void run_ui_commands(VfEngine& e, std::string_view source, std::vector<std::string>* errors) {

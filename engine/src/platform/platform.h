@@ -44,8 +44,11 @@ bool file_read_all(std::string_view path, std::string* out, usize max_bytes, std
 // Writes `data` to `path` atomically: a temporary file next to it, then a replace. A crash leaves
 // either the old or the new file, never a torn one. Creates missing parent directories.
 bool file_write_atomic(std::string_view path, std::string_view data, std::string* error);
-std::string path_parent(std::string_view path); // without trailing separator; "" if none
-std::string temp_dir();                         // with trailing separator
+std::string program_dir(); // where the program itself lies, without trailing separator
+bool set_work_dir(std::string_view path);
+void message_box(const std::string& title, const std::string& text); // waits until it is closed
+std::string path_parent(std::string_view path);                      // without trailing separator; "" if none
+std::string temp_dir();                                              // with trailing separator
 // Per-user settings folder %APPDATA%/VoxForge/ (created; with trailing separator; the working
 // folder if there is no APPDATA).
 std::string user_config_dir();

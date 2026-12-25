@@ -27,6 +27,7 @@ struct UiCommand {
 struct UiItem {
     std::string screen, id, classes, text;
     f32 x = 0, y = 0, w = 0, h = 0; // pixels
+    bool field = false;             // a text field; `text` is what stands there
 };
 
 struct UiInput {
@@ -35,6 +36,23 @@ struct UiInput {
     bool held[3]{};    // left, right, middle
     bool pressed[3]{}; // since the last call, even if up again
     bool shift = false, ctrl = false, alt = false;
+};
+
+enum class UiKey : u8 { // for a text field
+    None,
+    Backspace,
+    Delete,
+    Left,
+    Right,
+    Up,
+    Down,
+    Home,
+    End,
+    Enter,
+    SelectAll,
+    Copy,
+    Cut,
+    Paste
 };
 
 class GameUi {
@@ -67,6 +85,22 @@ class GameUi {
     // A click in the middle of the element with this id.
     [[nodiscard]] bool click(std::string_view id, u32 button, bool shift, std::string* error);
     [[nodiscard]] bool hover(std::string_view id, std::string* error);
+
+    // Text fields: <input type="text" id="name" maxlength="24"/>. {{typed('name')}} is what stands there,
+    // also for a command: run('game.new', 'name', typed('name')). enter="ok": the Enter key clicks the
+    // element "ok". autofocus="": letters go there as soon as the screen appears.
+    bool typing() const; // a field has the keyboard
+    void text(std::string_view utf8);
+    void key(UiKey key, bool shift, bool ctrl);
+    void stop_typing();
+    // Replaces the text of a field and leaves the keyboard to it.
+    [[nodiscard]] bool type(std::string_view id, std::string_view text, bool enter, std::string* error);
+
+    // Without a mouse: to the next thing to press in this direction (-1, 0, 1).
+    void go(int right, int down);
+    void mouse(f32* x, f32* y) const;
+    void refresh(); // everything that depends on data is read again
+
     std::vector<UiCommand> take_commands(); // what was asked for since the last call, in order
     std::vector<UiItem> items() const;      // visible elements with an id or a text
 

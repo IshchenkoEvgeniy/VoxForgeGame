@@ -23,6 +23,8 @@ jobs:
         run: cargo xtask test --no-game
       - name: Lint
         run: cargo xtask lint
+      - name: Package for players
+        run: cargo xtask package --no-game
       - name: Logs of what failed
         if: failure()
         uses: actions/upload-artifact@v4

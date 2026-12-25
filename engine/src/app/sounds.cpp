@@ -9,6 +9,7 @@
 #include "world/voxel_content.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <format>
 #include <toml++/toml.hpp>
@@ -18,6 +19,8 @@ namespace {
 
 constexpr usize kMaxWav = usize{64} << 20;
 constexpr f32 kMaxRange = 256;
+constexpr f32 kStreamFrom = 10; // seconds: longer .ogg files are decoded while they play
+constexpr u32 kRoomEvery = 15;  // frames
 
 struct Locked { // the mixer belongs to this thread while it lives
     explicit Locked(platform::AudioOut* o) : out(o) {
@@ -40,6 +43,30 @@ u64 scatter(u64 x) { // splitmix64
     x = (x ^ (x >> 30)) * 0xBF58476D1CE4E5B9ull;
     x = (x ^ (x >> 27)) * 0x94D049BB133111EBull;
     return x ^ (x >> 31);
+}
+
+bool read_clip(const std::string& path, bool packed, audio::Clip* clip, std::string* error) {
+    std::string bytes;
+    if (!platform::file_read_all(path, &bytes, kMaxWav, error)) {
+        return false;
+    }
+    if (!packed) {
+        return platform::audio_decode_wav(bytes, audio::kRate, &clip->samples, &clip->channels, error);
+    }
+    platform::OggInfo info;
+    platform::OggFile* ogg = platform::ogg_open(bytes, &info, error);
+    if (!ogg) {
+        return false;
+    }
+    platform::ogg_close(ogg);
+    if (static_cast<f32>(info.frames) <= kStreamFrom * static_cast<f32>(info.rate)) {
+        return platform::audio_decode_ogg(bytes, audio::kRate, &clip->samples, &clip->channels, error);
+    }
+    clip->packed = std::move(bytes);
+    clip->packed_rate = info.rate;
+    clip->packed_frames = info.frames;
+    clip->channels = info.channels;
+    return true;
 }
 
 bool read_def(const world::ContentPack& pack, const toml::table& t, SoundDef* d, std::string* why) {
@@ -91,24 +118,30 @@ bool read_def(const world::ContentPack& pack, const toml::table& t, SoundDef* d,
     }
     const toml::array* files = t.get_as<toml::array>("files");
     if (!files || files->empty()) {
-        *why = "needs 'files': names of .wav files next to it, without the extension";
+        *why = "needs 'files': names of .wav or .ogg files next to it, without the extension";
         return false;
     }
     for (const toml::node& n : *files) {
         const std::string file = n.value_or(std::string());
         if (!world::is_voxel_identifier(file)) {
-            *why = std::format("has a file '{}': a name may hold a-z, 0-9 and _, without .wav", file);
+            *why = std::format("has a file '{}': a name may hold a-z, 0-9 and _, without .wav or .ogg", file);
             return false;
         }
-        const std::string path = std::format("{}/sounds/{}.wav", pack.dir, file);
-        std::string bytes, error;
+        const std::string wav = std::format("{}/sounds/{}.wav", pack.dir, file);
+        const std::string ogg = std::format("{}/sounds/{}.ogg", pack.dir, file);
+        const bool packed = platform::file_exists(ogg);
+        if (packed && platform::file_exists(wav)) {
+            *why = std::format("has a file '{}' both as .wav and as .ogg", file);
+            return false;
+        }
+        const std::string& path = packed ? ogg : wav;
+        std::string error;
         auto clip = std::make_shared<audio::Clip>();
-        if (!platform::file_read_all(path, &bytes, kMaxWav, &error) ||
-            !platform::audio_decode_wav(bytes, audio::kRate, &clip->samples, &clip->channels, &error)) {
+        if (!read_clip(path, packed, clip.get(), &error)) {
             *why = std::format("cannot read {}: {}", path, error);
             return false;
         }
-        if (clip->samples.empty()) {
+        if (clip->samples.empty() && clip->packed.empty()) {
             *why = std::format("has an empty file {}", path);
             return false;
         }
@@ -176,6 +209,143 @@ audio::Voice voice_of(const SoundDef& d, usize file, const f64 pos[3], f32 volum
     return v;
 }
 
+// ---- Walls and rooms. Presentation: only the loaded chunks are looked at.
+
+world::VoxelState block_at(const VfEngine& e, const f64 p[3]) {
+    u32 state = 0;
+    const IVec3 cell{static_cast<i32>(std::floor(p[0])), static_cast<i32>(std::floor(p[1])),
+                     static_cast<i32>(std::floor(p[2]))};
+    return e.voxels.world.get(cell, world::kBlocks, &state) ? static_cast<world::VoxelState>(state)
+                                                            : world::kAir;
+}
+
+// How much of a sound the blocks between it and the ears take, 0..1. The blocks both are in do not count:
+// a furnace sounds from its middle.
+f32 walls_between(const VfEngine& e, const audio::Listener& l, const f64 from[3]) {
+    const f64 way[3] = {from[0] - l.pos[0], from[1] - l.pos[1], from[2] - l.pos[2]};
+    const f64 length = std::hypot(way[0], way[1], way[2]);
+    if (!l.present || !(length > 1) || !(length < static_cast<f64>(kMaxRange))) {
+        return 0;
+    }
+    constexpr f64 kSteps = 64;
+    const f64 step = std::max(0.5, length / kSteps);
+    const auto cell = [](const f64 p[3]) {
+        return IVec3{static_cast<i32>(std::floor(p[0])), static_cast<i32>(std::floor(p[1])),
+                     static_cast<i32>(std::floor(p[2]))};
+    };
+    const IVec3 source = cell(from), ears_in = cell(l.pos);
+    IVec3 last = ears_in;
+    f32 through = 1;
+    for (f64 at = step; at < length && through > 0.05f; at += step) {
+        const f64 p[3] = {l.pos[0] + way[0] * at / length, l.pos[1] + way[1] * at / length,
+                          l.pos[2] + way[2] * at / length};
+        const IVec3 c = cell(p);
+        if (c == last || c == source || c == ears_in) {
+            continue;
+        }
+        last = c;
+        const u8 flags = e.voxels.registry.flags(block_at(e, p));
+        if ((flags & world::kVoxelSolid) != 0) {
+            through *= (flags & world::kVoxelFullCube) != 0 ? 0.6f : 0.85f;
+        }
+    }
+    return 1 - through;
+}
+
+f32 first_walls(VfEngine& e, const audio::Listener& l, const f64 from[3]) {
+    if (e.sounds.checks_left == 0) {
+        return 0;
+    }
+    --e.sounds.checks_left;
+    return walls_between(e, l, from);
+}
+
+// The ears, and whether they are under water.
+audio::Listener ears_in_world(const VfEngine& e) {
+    audio::Listener l = ears(e);
+    l.under_water = l.present && (e.voxels.registry.flags(block_at(e, l.pos)) & world::kVoxelFluid) != 0;
+    return l;
+}
+
+} // namespace
+
+// ---- Long files.
+
+struct SoundRuntime::Playback {
+    std::shared_ptr<const audio::Clip> clip; // the file: the decoder reads from it
+    std::shared_ptr<audio::Stream> stream;
+    platform::OggFile* ogg = nullptr;
+    std::vector<f32> piece;
+    u32 voice = 0;
+    bool repeat = false;
+    std::atomic<bool> busy{false}; // a job has it
+
+    Playback() = default;
+    ~Playback() { platform::ogg_close(ogg); }
+    Playback(const Playback&) = delete;
+    Playback& operator=(const Playback&) = delete;
+};
+
+SoundRuntime::SoundRuntime() = default;
+SoundRuntime::~SoundRuntime() = default;
+
+namespace {
+
+void decode_ahead(void* user) { // a job
+    auto& p = *static_cast<SoundRuntime::Playback*>(user);
+    constexpr u32 kPiece = 4096;
+    if (!p.ogg) {
+        platform::OggInfo info;
+        std::string error;
+        p.ogg = platform::ogg_open(p.clip->packed, &info, &error); // it was fine when the pack was read
+        p.piece.resize(usize{kPiece} * p.stream->channels);
+    }
+    bool rewound = false;
+    while (p.ogg && !p.stream->ended() && p.stream->room() >= kPiece) {
+        const u32 n = platform::ogg_read(p.ogg, p.piece.data(), kPiece);
+        p.stream->write(p.piece.data(), n);
+        if (n == kPiece) {
+            rewound = false;
+        } else if (p.repeat && !(rewound && n == 0)) {
+            platform::ogg_rewind(p.ogg); // the next piece follows without a gap
+            rewound = true;
+        } else {
+            p.stream->end();
+        }
+    }
+    if (!p.ogg) {
+        p.stream->end();
+    }
+    p.busy.store(false, std::memory_order_release);
+}
+
+void fill(VfEngine& e, SoundRuntime::Playback& p) {
+    if (!p.busy.load(std::memory_order_acquire) && !p.stream->ended() &&
+        p.stream->room() >= audio::Stream::kFrames / 4) {
+        p.busy.store(true, std::memory_order_relaxed);
+        (void)e.jobs.spawn(VF_PRIORITY_HIGH, decode_ahead, &p);
+    }
+}
+
+// Mixer::play, also for files that are decoded on the way. The output is locked.
+u32 start_voice(VfEngine& e, audio::Voice v) {
+    if (v.clip->packed.empty()) {
+        return e.sounds.mixer.play(v);
+    }
+    auto p = std::make_unique<SoundRuntime::Playback>();
+    p->clip = v.clip;
+    p->stream = std::make_shared<audio::Stream>(v.clip->channels, v.clip->packed_rate);
+    p->repeat = v.loop;
+    v.stream = p->stream;
+    v.clip = nullptr;
+    const u32 voice = p->voice = e.sounds.mixer.play(v);
+    if (voice != 0) {
+        fill(e, *p);
+        e.sounds.playbacks.push_back(std::move(p));
+    }
+    return voice;
+}
+
 void update_emitters(VfEngine& e, const audio::Listener& l) {
     SoundRuntime& r = e.sounds;
     std::map<VfEntity, SoundRuntime::Emitting> now;
@@ -201,7 +371,9 @@ void update_emitters(VfEngine& e, const audio::Listener& l) {
                 r.mixer.change(mine.voice, v.pos, v.volume, v.pitch);
                 r.emitting.erase(was);
             } else {
-                mine.voice = r.mixer.play(v);
+                audio::Voice begins = v;
+                begins.muffle = d->range > 0 ? first_walls(e, l, pos) : 0.0f;
+                mine.voice = start_voice(e, begins);
             }
             if (mine.voice != 0) {
                 now.emplace(ids[i], mine);
@@ -215,6 +387,42 @@ void update_emitters(VfEngine& e, const audio::Listener& l) {
 }
 
 } // namespace
+
+bool room_around(const VfEngine& e, audio::Room* room, bool* under_water) {
+    const audio::Listener l = ears_in_world(e);
+    *under_water = l.under_water;
+    *room = {};
+    if (!l.present) {
+        return false;
+    }
+    constexpr f64 kFar = 24;
+    u32 closed = 0;
+    f64 sum = 0;
+    // The middles and corners of a cube.
+    for (i32 i = 0; i < 27; ++i) {
+        const f64 d[3] = {static_cast<f64>(i % 3 - 1), static_cast<f64>(i / 3 % 3 - 1),
+                          static_cast<f64>(i / 9 - 1)};
+        const f64 length = std::hypot(d[0], d[1], d[2]);
+        if (length == 0 || (length > 1.1 && length < 1.5)) {
+            continue;
+        }
+        f64 at = 1;
+        bool hit = false;
+        for (; at < kFar && !hit; at += 1) {
+            const f64 p[3] = {l.pos[0] + d[0] * at / length, l.pos[1] + d[1] * at / length,
+                              l.pos[2] + d[2] * at / length};
+            hit = (e.voxels.registry.flags(block_at(e, p)) & world::kVoxelSolid) != 0;
+        }
+        closed += hit ? 1u : 0u;
+        sum += at;
+    }
+    constexpr f32 kWays = 14;
+    room->size = static_cast<f32>(sum) / kWays;
+    // Under a tree or beside a house it is still open air; a closet does not echo either.
+    room->echo = std::clamp((static_cast<f32>(closed) / kWays - 0.6f) / 0.3f, 0.0f, 1.0f) *
+                 std::clamp((room->size - 1.5f) / 5, 0.0f, 1.0f);
+    return true;
+}
 
 bool load_sounds(VfEngine& e, std::string* error) {
     std::map<std::string, SoundDef, std::less<>> defs;
@@ -273,6 +481,8 @@ void open_sound(VfEngine& e) {
 void close_sound(VfEngine& e) {
     platform::audio_close(e.sounds.out);
     e.sounds.out = nullptr;
+    e.jobs.wait_idle(); // it may still decode
+    e.sounds.playbacks.clear();
 }
 
 void apply_sound_settings(VfEngine& e) {
@@ -331,7 +541,7 @@ bool play_sound(VfEngine& e, const VfSound& s, std::string* error, bool at_ears)
     const f32 part = static_cast<f32>(scatter(dice) >> 40) / static_cast<f32>(1u << 24); // 0..1
     audio::Voice v = voice_of(*d, file, p.pos, s.volume, s.pitch * (1 + d->vary * (part * 2 - 1)));
     v.range = at_ears ? 0 : v.range;
-    const audio::Listener l = ears(e);
+    const audio::Listener l = ears_in_world(e);
     p.number = ++r.played;
     p.tick = e.tick;
     p.sound = d->name;
@@ -343,6 +553,8 @@ bool play_sound(VfEngine& e, const VfSound& s, std::string* error, bool at_ears)
     if (p.placed) {
         p.distance = l.present ? distance_to(l, p.pos) : -1.0f;
         p.volume *= l.present ? audio::loudness(p.distance, v.range) : 0.0f;
+        p.muffle = v.muffle = p.volume > 0 ? first_walls(e, l, p.pos) : 0.0f;
+        p.volume *= audio::through_walls(p.muffle);
     }
     const f32 volume = p.volume;
     r.log.push_back(std::move(p));
@@ -354,14 +566,15 @@ bool play_sound(VfEngine& e, const VfSound& s, std::string* error, bool at_ears)
     }
     const Locked lock(r.out);
     r.mixer.set_listener(l);
-    const u32 voice = r.mixer.play(v);
+    const u32 voice = start_voice(e, v);
     if (voice != 0 && s.at != 0 && v.range > 0) {
-        r.carried.push_back({voice, s.at, {s.pos.x, s.pos.y, s.pos.z}, v.volume, v.pitch});
+        r.carried.push_back({voice, s.at, {s.pos.x, s.pos.y, s.pos.z}, v.volume, v.pitch, v.range});
     }
     return true;
 }
 
 void hear_events(VfEngine& e) {
+    e.sounds.checks_left = SoundRuntime::kFirstChecks;
     const EventChannel* c = e.events.get(e.entities.sound);
     if (!c) {
         return;
@@ -382,6 +595,42 @@ void hear_events(VfEngine& e) {
     }
 }
 
+namespace {
+
+void update_walls(VfEngine& e, const audio::Listener& l) { // sounds that go on, a few each frame
+    SoundRuntime& r = e.sounds;
+    const usize n = r.carried.size() + r.emitting.size();
+    if (n == 0) {
+        return;
+    }
+    const auto look = [&](u32 voice, VfEntity at, const f64 offset[3], f32 range) {
+        const VfTransform* t = place_of(e, at);
+        if (!t || !(range > 0)) {
+            return;
+        }
+        const f64 pos[3] = {t->pos.x + offset[0], t->pos.y + offset[1], t->pos.z + offset[2]};
+        r.mixer.set_muffle(voice, walls_between(e, l, pos));
+    };
+    const usize first = r.wall_turn % n, count = std::min<usize>(n, SoundRuntime::kWallChecks);
+    r.wall_turn = static_cast<u32>((first + count) % n);
+    const auto due = [&](usize i) { return (i + n - first) % n < count; };
+    usize i = 0;
+    for (const SoundRuntime::Carried& c : r.carried) {
+        if (due(i++)) {
+            look(c.voice, c.at, c.offset, c.range);
+        }
+    }
+    constexpr f64 kHere[3] = {};
+    for (const auto& [id, m] : r.emitting) { // at most as many as there are voices
+        if (due(i++)) {
+            const SoundDef* d = find_def(e, m.sound);
+            look(m.voice, id, kHere, d ? d->range : 0.0f);
+        }
+    }
+}
+
+} // namespace
+
 void update_sounds(VfEngine& e) {
     hear_events(e);
     SoundRuntime& r = e.sounds;
@@ -389,9 +638,20 @@ void update_sounds(VfEngine& e) {
         return;
     }
     VF_PROFILE_SCOPE("sounds");
-    const audio::Listener l = ears(e);
+    const audio::Listener l = ears_in_world(e);
+    if (r.room_age++ % kRoomEvery == 0) {
+        bool wet = false;
+        room_around(e, &r.room, &wet);
+    }
     const Locked lock(r.out);
+    r.mixer.set_room(r.room);
     r.mixer.release_finished();
+    std::erase_if(r.playbacks, [&](const auto& p) {
+        return !p->busy.load(std::memory_order_acquire) && !r.mixer.playing(p->voice);
+    });
+    for (const auto& p : r.playbacks) {
+        fill(e, *p);
+    }
     std::erase_if(r.carried, [&](const SoundRuntime::Carried& c) {
         const VfTransform* t = place_of(e, c.at);
         if (t && r.mixer.playing(c.voice)) {
@@ -402,6 +662,7 @@ void update_sounds(VfEngine& e) {
         return true; // its entity is gone: the sound ends where it is
     });
     update_emitters(e, l);
+    update_walls(e, l);
     r.mixer.set_listener(l);
 }
 

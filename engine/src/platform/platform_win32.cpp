@@ -329,6 +329,20 @@ std::string user_config_dir() {
     return dir;
 }
 
+std::string program_dir() {
+    wchar_t buf[2048];
+    const DWORD n = GetModuleFileNameW(nullptr, buf, static_cast<DWORD>(std::size(buf)));
+    return n == 0 || n == std::size(buf) ? std::string(".") : path_parent(narrow(std::wstring_view(buf, n)));
+}
+
+bool set_work_dir(std::string_view path) {
+    return SetCurrentDirectoryW(widen(path).c_str()) != 0;
+}
+
+void message_box(const std::string& title, const std::string& text) {
+    MessageBoxW(nullptr, widen(text).c_str(), widen(title).c_str(), MB_OK | MB_ICONERROR);
+}
+
 std::string path_absolute(std::string_view path) {
     const std::wstring w = widen(path);
     const DWORD n = GetFullPathNameW(w.c_str(), 0, nullptr, nullptr);

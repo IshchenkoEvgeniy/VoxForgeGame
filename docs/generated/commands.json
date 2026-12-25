@@ -7219,6 +7219,36 @@
     },
     {
       "cost": "cheap",
+      "doc": "Writes into a text field of a screen, instead of what stands there; enter: then presses Enter.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "command",
+      "name": "ui.type",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "enter": {
+            "type": "boolean"
+          },
+          "id": {
+            "description": "see ui.read: field = true",
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "text"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
       "doc": "One layer of the world as text, a character per voxel: '.' air, ' ' not loaded, the legend explains the rest. Axis y (default) is the top view, z the front view, x the right view. Another channel shows its values. Default region: all loaded chunks.",
       "flags": [
         "ai_exposed"

@@ -6,11 +6,13 @@
 #include "core/log.h"
 #include "core/strings.h"
 #include "platform/platform.h"
+#include "platform/window.h"
 #include "reflect/reflect.h"
 #include "ui/game_ui_render.h"
 
 #include <RmlUi/Core.h>
 #include <RmlUi/Core/DataVariable.h>
+#include <RmlUi/Core/Elements/ElementFormControl.h>
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -162,6 +164,8 @@ class System final : public Rml::SystemInterface {
         }
         return true;
     }
+    void SetClipboardText(const Rml::String& text) override { platform::set_clipboard_text(text); }
+    void GetClipboardText(Rml::String& text) override { text = platform::clipboard_text(); }
     std::vector<std::string>* complaints = nullptr; // while a file is read
 
   private:
@@ -286,6 +290,14 @@ struct GameUi::Impl {
             *error = std::format("no visible element '{}', see ui.read", id);
             return false;
         }
+        if (reach(e, keys)) {
+            return true;
+        }
+        *error = std::format(
+            "'{}' cannot be reached with the mouse: something lies over it, or it is off the screen", id);
+        return false;
+    }
+    bool reach(Rml::Element* e, int keys) {
         const Rml::Vector2f from = e->GetAbsoluteOffset(Rml::BoxArea::Border),
                             size = e->GetBox().GetSize(Rml::BoxArea::Border);
         inside = true;
@@ -299,9 +311,27 @@ struct GameUi::Impl {
                 }
             }
         }
-        *error = std::format(
-            "'{}' cannot be reached with the mouse: something lies over it, or it is off the screen", id);
         return false;
+    }
+    // The text field with the keyboard.
+    Rml::ElementFormControl* field() const {
+        Rml::Element* e = context ? context->GetFocusElement() : nullptr;
+        return e && is_field(e) && e->IsVisible(true) ? rmlui_dynamic_cast<Rml::ElementFormControl*>(e)
+                                                      : nullptr;
+    }
+    static bool is_field(Rml::Element* e) {
+        if (e->GetTagName() == "textarea") {
+            return true;
+        }
+        const Rml::String type = e->GetAttribute<Rml::String>("type", "text");
+        return e->GetTagName() == "input" && (type == "text" || type == "password");
+    }
+    void press_enter() {
+        Rml::Element* e = field();
+        const Rml::String next = e ? e->GetAttribute<Rml::String>("enter", "") : Rml::String();
+        if (Rml::Element* button = next.empty() ? nullptr : find(next)) {
+            button->Click();
+        }
     }
     void list(const Screen& s, Rml::Element* e, std::vector<UiItem>* out) const {
         if (!e->IsVisible() || out->size() >= kMaxItems) {
@@ -313,11 +343,17 @@ struct GameUi::Impl {
                 item.text += t->GetText();
             }
         }
+        if (is_field(e)) {
+            if (const auto* control = rmlui_dynamic_cast<Rml::ElementFormControl*>(e)) {
+                item.text = control->GetValue();
+                item.field = true;
+            }
+        }
         const usize from = item.text.find_first_not_of(" \t\r\n");
         item.text = from == std::string::npos
                         ? ""
                         : item.text.substr(from, item.text.find_last_not_of(" \t\r\n") - from + 1);
-        if (!e->GetId().empty() || !item.text.empty()) {
+        if (!e->GetId().empty() || !item.text.empty() || item.field) {
             const Rml::Vector2f at = e->GetAbsoluteOffset(Rml::BoxArea::Border),
                                 size = e->GetBox().GetSize(Rml::BoxArea::Border);
             item.screen = s.name;
@@ -329,7 +365,7 @@ struct GameUi::Impl {
             item.h = size.y;
             out->push_back(std::move(item));
         }
-        for (int i = 0; i < e->GetNumChildren(); ++i) {
+        for (int i = 0; i < e->GetNumChildren() && !is_field(e); ++i) {
             list(s, e->GetChild(i), out);
         }
     }
@@ -395,6 +431,12 @@ bool GameUi::bind(const reflect::TypeInfo& type, const void* data, std::string* 
         c.RegisterTransformFunc("keys", [this](const Rml::VariantList& a) {
             return Rml::Variant(a.empty() ? Rml::String() : m->keys(m->user, a[0].Get<Rml::String>()));
         });
+        c.RegisterTransformFunc("typed", [this](const Rml::VariantList& a) {
+            const auto* f =
+                a.empty() ? nullptr
+                          : rmlui_dynamic_cast<Rml::ElementFormControl*>(m->find(a[0].Get<Rml::String>()));
+            return Rml::Variant(f ? f->GetValue() : Rml::String());
+        });
     }
     const u8* bytes = static_cast<const u8*>(data);
     m->models.push_back({&type, bytes, std::vector<u8>(bytes, bytes + type.size), c.GetModelHandle()});
@@ -435,6 +477,9 @@ void GameUi::show(std::string_view name, bool on) {
         if (s.name == name && s.document->IsVisible() != on) {
             if (on) {
                 s.document->Show(Rml::ModalFlag::None, Rml::FocusFlag::None);
+                if (Rml::Element* first = s.document->QuerySelector("[autofocus]")) {
+                    first->Focus();
+                }
             } else {
                 s.document->Hide();
             }
@@ -525,6 +570,95 @@ bool GameUi::click(std::string_view id, u32 button, bool shift, std::string* err
     m->context->ProcessMouseButtonDown(static_cast<int>(button), keys);
     m->context->ProcessMouseButtonUp(static_cast<int>(button), keys);
     return true;
+}
+
+bool GameUi::typing() const {
+    return m->field() != nullptr;
+}
+
+void GameUi::text(std::string_view utf8) {
+    if (typing()) {
+        m->context->ProcessTextInput(Rml::String(utf8));
+    }
+}
+
+void GameUi::key(UiKey key, bool shift, bool ctrl) {
+    using namespace Rml::Input;
+    constexpr KeyIdentifier kKeys[] = {KI_UNKNOWN, KI_BACK, KI_DELETE, KI_LEFT, KI_RIGHT, KI_UP, KI_DOWN,
+                                       KI_HOME,    KI_END,  KI_RETURN, KI_A,    KI_C,     KI_X,  KI_V};
+    static_assert(std::size(kKeys) == static_cast<usize>(UiKey::Paste) + 1);
+    if (!typing()) {
+        return;
+    }
+    const int mods = modifiers(shift, ctrl, false);
+    m->context->ProcessKeyDown(kKeys[static_cast<usize>(key)], mods);
+    m->context->ProcessKeyUp(kKeys[static_cast<usize>(key)], mods);
+    if (key == UiKey::Enter) {
+        m->press_enter();
+    }
+}
+
+void GameUi::stop_typing() {
+    if (Rml::Element* e = m->field()) {
+        e->Blur();
+    }
+}
+
+bool GameUi::type(std::string_view id, std::string_view text, bool enter, std::string* error) {
+    Rml::Element* e = m->find(id);
+    if (!e || !Impl::is_field(e)) {
+        *error = std::format("no visible text field '{}', see ui.read", id);
+        return false;
+    }
+    e->Focus();
+    key(UiKey::SelectAll, false, true);
+    key(UiKey::Backspace, false, false);
+    this->text(text);
+    if (enter) {
+        key(UiKey::Enter, false, false);
+    }
+    return true;
+}
+
+void GameUi::go(int right, int down) {
+    stop_typing();
+    std::vector<std::pair<f32, Rml::Element*>> found;
+    for (const Impl::Screen& s : m->screens) {
+        if (!s.document->IsVisible()) {
+            continue;
+        }
+        Rml::ElementList list;
+        s.document->QuerySelectorAll(
+            list, "[data-event-click], [data-event-mousedown], [data-event-mouseup], input, textarea");
+        for (Rml::Element* e : list) {
+            const Rml::Vector2f size = e->GetBox().GetSize(Rml::BoxArea::Border);
+            const Rml::Vector2f way = e->GetAbsoluteOffset(Rml::BoxArea::Border) + size * 0.5f - m->mouse;
+            const f32 r = static_cast<f32>(right), d = static_cast<f32>(down);
+            const f32 ahead = way.x * r + way.y * d, aside = std::abs(way.x * d) + std::abs(way.y * r);
+            if (e->IsVisible(true) && size.x > 0 && size.y > 0 && ahead > 2) {
+                found.emplace_back(ahead + aside * 2, e); // straight ahead first
+            }
+        }
+    }
+    std::ranges::sort(found, {}, &std::pair<f32, Rml::Element*>::first);
+    const Rml::Vector2f before = m->mouse;
+    for (const auto& [far, e] : found) {
+        if (m->reach(e, 0)) {
+            return;
+        }
+    }
+    m->mouse = before; // nothing there
+}
+
+void GameUi::mouse(f32* x, f32* y) const {
+    *x = m->mouse.x;
+    *y = m->mouse.y;
+}
+
+void GameUi::refresh() {
+    for (Impl::Model& d : m->models) {
+        d.handle.DirtyAllVariables();
+    }
 }
 
 std::vector<UiCommand> GameUi::take_commands() {

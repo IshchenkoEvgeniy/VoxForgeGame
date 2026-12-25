@@ -27,6 +27,7 @@ struct UiRuntime {
     std::vector<Screen> screens;
     u32 width = 1280, height = 720;
     bool mouse = false; // the screens have it
+    bool pad = false;   // the gamepad moves it, not the mouse
 };
 
 // After the game and its content; again after a hot reload. The old screens stay if a file is wrong.
@@ -34,7 +35,8 @@ struct UiRuntime {
 void unload_game_ui(VfEngine& e);
 // Shows the screens of the mode on top and lays them out for a picture of this size.
 void update_game_ui(VfEngine& e, u32 width, u32 height);
-void feed_game_ui(VfEngine& e, const platform::WindowEvents& ev);
+// True: a text field took Escape.
+bool feed_game_ui(VfEngine& e, const platform::WindowEvents& ev);
 // Runs what the screens asked for. Errors go to `errors`, or to the log.
 void run_ui_commands(VfEngine& e, std::string_view source, std::vector<std::string>* errors = nullptr);
 

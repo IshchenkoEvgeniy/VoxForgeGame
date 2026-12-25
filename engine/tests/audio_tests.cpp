@@ -155,6 +155,117 @@ void files(Runner& t) {
     }
 }
 
+void ogg(Runner& t) {
+    t.begin("audio: ogg files, whole and piece by piece");
+    std::string bytes, error;
+    std::vector<f32> whole;
+    u32 channels = 0;
+    VF_CHECK(t, platform::file_read_all(std::string(kPack) + "/sounds/tune.ogg", &bytes, 1 << 20, &error));
+    VF_CHECK(t, platform::audio_decode_ogg(bytes, 22050, &whole, &channels, &error));
+    VF_CHECK(t, channels == 1 && whole.size() == 12 * 22050);
+    platform::OggInfo info;
+    platform::OggFile* o = platform::ogg_open(bytes, &info, &error);
+    VF_CHECK(t, o && info.rate == 22050 && info.frames == 12 * 22050);
+    if (o) {
+        std::vector<f32> pieces, piece(1000);
+        for (u32 n = 1000; n == 1000;) {
+            n = platform::ogg_read(o, piece.data(), 1000);
+            pieces.insert(pieces.end(), piece.begin(), piece.begin() + n);
+        }
+        VF_CHECK(t, pieces == whole);
+        platform::ogg_rewind(o);
+        VF_CHECK(t, platform::ogg_read(o, piece.data(), 1000) == 1000 &&
+                        std::equal(piece.begin(), piece.end(), whole.begin()));
+        platform::ogg_close(o);
+    }
+    std::vector<f32> resampled;
+    VF_CHECK(t, platform::audio_decode_ogg(bytes, audio::kRate, &resampled, &channels, &error) &&
+                    std::abs(static_cast<f64>(resampled.size()) - 12.0 * audio::kRate) < 200);
+    for (const usize n : {usize{0}, usize{3}, usize{60}, usize{2000}}) {
+        VF_CHECK(t, !platform::audio_decode_ogg(std::string_view(bytes).substr(0, n), 22050, &whole,
+                                                &channels, &error));
+    }
+}
+
+void streams(Runner& t) {
+    t.begin("audio: a stream is read as it is written");
+    auto s = std::make_shared<audio::Stream>(1, audio::kRate / 2);
+    audio::Voice v;
+    v.stream = s;
+    audio::Mixer m;
+    const u32 id = m.play(v);
+    VF_CHECK(t, listen(m, 480).left == 0 && m.playing(id)); // nothing decoded yet: it waits
+    std::vector<f32> ramp(1000);
+    for (usize i = 0; i < ramp.size(); ++i) {
+        ramp[i] = static_cast<f32>(i) / 2000;
+    }
+    s->write(ramp.data(), 1000);
+    std::vector<f32> out(960);
+    m.mix(out.data(), 480);
+    VF_CHECK(t, std::abs(out[958] - 479 * 0.5f / 2000) < 1e-3f); // half the rate: half as fast
+    VF_CHECK(t, s->room() == audio::Stream::kFrames - 760);
+    (void)listen(m, 4800);
+    VF_CHECK(t, m.playing(id)); // late, not over
+    s->write(ramp.data(), 10);
+    s->end();
+    (void)listen(m, 480);
+    VF_CHECK(t, !m.playing(id));
+    m.release_finished();
+    VF_CHECK(t, s.use_count() == 2); // v and s
+    // Round the end of the ring.
+    auto ring = std::make_shared<audio::Stream>(2, audio::kRate);
+    std::vector<f32> part(usize{audio::Stream::kFrames} * 2 / 4 * 3, 0.25f);
+    const u32 frames = static_cast<u32>(part.size() / 2);
+    for (int i = 0; i < 3; ++i) {
+        VF_CHECK(t, ring->room() >= frames);
+        part[2] = static_cast<f32>(i);
+        ring->write(part.data(), frames);
+        VF_CHECK(t, ring->sample(ring->read() + 1, 0) == static_cast<f32>(i) &&
+                        ring->sample(ring->written() - 1, 1) == 0.25f);
+        ring->release(ring->written());
+    }
+}
+
+void dull_and_echo(Runner& t) {
+    t.begin("audio: walls, water and echo");
+    auto noise = std::make_shared<audio::Clip>();
+    for (u32 i = 0; i < 4800; ++i) { // the highest tone there is
+        noise->samples.push_back(i % 2 == 0 ? 0.5f : -0.5f);
+    }
+    const auto hear = [&](f32 muffle, bool water) {
+        audio::Mixer m;
+        m.set_listener({{0, 0, 0}, {1, 0, 0}, true, water});
+        audio::Voice v = at(0, 3);
+        v.clip = noise;
+        v.muffle = muffle;
+        (void)m.play(v);
+        return listen(m, 480).left;
+    };
+    VF_CHECK(t, hear(0, false) > 0.2f && hear(0.9f, false) < hear(0, false) * 0.2f);
+    VF_CHECK(t, hear(0.4f, false) < hear(0, false) && hear(0.4f, false) > hear(0.9f, false));
+    VF_CHECK(t, hear(0, true) < hear(0, false) * 0.2f);
+
+    const auto after = [&](f32 echo, audio::Group group) { // the sound is over: what is still heard
+        audio::Mixer m;
+        m.set_listener({{0, 0, 0}, {1, 0, 0}, true});
+        m.set_room({echo, 12});
+        (void)listen(m, 480);
+        audio::Voice v = at(0, 2);
+        v.group = group;
+        (void)m.play(v);
+        (void)listen(m, 4800 + 600);
+        const f32 soon = listen(m, 4800).left;
+        (void)listen(m, audio::kRate);
+        const f32 later = listen(m, 4800).left;
+        VF_CHECK(t, later <= soon * 0.5f);
+        (void)listen(m, audio::kRate * 2);
+        VF_CHECK(t, listen(m, 4800).left == 0);
+        return soon;
+    };
+    VF_CHECK(t, after(1, audio::Group::Effects) > 0.01f);
+    VF_CHECK(t, after(0, audio::Group::Effects) == 0 && after(1, audio::Group::Music) == 0);
+}
+
 struct Game {
     std::unique_ptr<VfEngine> holder = std::make_unique<VfEngine>();
     VfEngine& e = *holder;
@@ -185,7 +296,7 @@ void packs(Runner& t) {
     e.args.content = {kPack};
     std::string error;
     VF_CHECK(t, load_sounds(e, &error));
-    VF_CHECK(t, e.sounds.defs.size() == 3 && e.sounds.defs.contains(std::string_view("core:knock")));
+    VF_CHECK(t, e.sounds.defs.size() == 5 && e.sounds.defs.contains(std::string_view("core:knock")));
 
     const VfEntity hero = g.stand({10, 0, 0}), box = g.stand({13, 0, 0});
     e.view.follow = hero;
@@ -219,7 +330,7 @@ void packs(Runner& t) {
     VF_CHECK(t, e.sounds.log.size() == SoundRuntime::kLog);
 
     e.args.content = {std::string(kPack) + "/nowhere"};
-    VF_CHECK(t, !load_sounds(e, &error) && e.sounds.defs.size() == 3); // the old ones stay
+    VF_CHECK(t, !load_sounds(e, &error) && e.sounds.defs.size() == 5); // the old ones stay
 }
 
 } // namespace
@@ -229,5 +340,8 @@ void run_audio_tests(vf::test::Runner& t) {
     playing(t);
     many(t);
     files(t);
+    ogg(t);
+    streams(t);
+    dull_and_echo(t);
     packs(t);
 }

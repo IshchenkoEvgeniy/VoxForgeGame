@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <format>
+#include <iterator>
 #include <toml++/toml.hpp>
 #include <utility>
 #include <yyjson.h>
@@ -32,7 +33,7 @@ bool valid_name(std::string_view s) { // "namespace:snake_name"
 }
 
 bool fits(u32 kind, platform::Button b) {
-    return (b == platform::kButtonMouseMove) == (kind == VF_ACTION_MOTION);
+    return platform::is_motion(b) == (kind == VF_ACTION_MOTION);
 }
 
 std::string keys_file(const VfEngine& e) {
@@ -113,7 +114,8 @@ bool InputRuntime::add_action(const VfActionDesc& d, std::string* error) {
         const platform::Button b = platform::button_from_name(view(d.keys[i]));
         if (b == 0 || !fits(d.kind, b)) {
             return fail(std::format("key '{}' {}", view(d.keys[i]),
-                                    b == 0 ? "is unknown" : "does not fit: MouseMove is for motions only"));
+                                    b == 0 ? "is unknown"
+                                           : "does not fit: MouseMove and PadLook are for motions only"));
         }
         a.defaults.push_back(b);
     }
@@ -309,16 +311,35 @@ std::vector<std::string> take_keys(InputRuntime& in, const InputAction& a) {
     return lost;
 }
 
+std::vector<platform::Button> keys_with(const std::vector<platform::Button>& keys, platform::Button now) {
+    std::vector<platform::Button> out{now};
+    std::ranges::copy_if(keys, std::back_inserter(out), [now](platform::Button b) {
+        return platform::is_pad(b) != platform::is_pad(now) && b != now;
+    });
+    return out;
+}
+
 std::string keys_text(const InputRuntime& in, std::string_view action) {
     static const ui::Translator words;
     const auto a = std::ranges::find(in.actions(), action, &InputAction::name);
     std::string out;
     if (a != in.actions().end()) {
+        // Those of the device in the player's hands; all if it has none.
+        const bool some =
+            std::ranges::any_of(a->keys, [&](platform::Button b) { return platform::is_pad(b) == in.pad; });
         for (const platform::Button b : a->keys) {
+            if (some && platform::is_pad(b) != in.pad) {
+                continue;
+            }
             const auto key = static_cast<platform::Key>(b);
             const bool arrow = key == platform::Key::Left || key == platform::Key::Right ||
                                key == platform::Key::Up || key == platform::Key::Down;
-            const std::string name = std::string(arrow ? "Arrow " : "") + platform::button_name(b);
+            std::string name = std::string(arrow ? "Arrow " : "") + platform::button_name(b);
+            if (platform::is_pad(b)) { // "A", "LT", "Cross Up", "Stick Left"
+                const bool cross = b >= platform::kButtonPadUp && b <= platform::kButtonPadRight;
+                const bool stick = b >= platform::kButtonPadMoveUp && b <= platform::kButtonPadMoveRight;
+                name = (cross ? "Cross " : stick ? "Stick " : "") + name.substr(stick ? 7 : 3);
+            }
             out += (out.empty() ? "" : " / ") + std::string(words.tr(name.c_str()));
         }
     }
@@ -344,7 +365,7 @@ bool capture_key(VfEngine& e, const platform::WindowEvents& ev) {
     }
     for (platform::Button b = 1; b < platform::kButtonMouseMove; ++b) {
         if (ev.pressed.has(b)) {
-            a->keys = {b};
+            a->keys = keys_with(a->keys, b);
             take_keys(in, *a);
             std::string path, error;
             if (!save_player_keys(e, &path, &error)) {
@@ -361,19 +382,26 @@ bool feed_window(VfEngine& e, const platform::WindowEvents& ev) {
     InputRuntime& in = e.input;
     std::vector<usize> pressed; // rarely anything: no memory is taken then
     bool escape = false;
+    // Letters of a text field are no actions: only the mouse and gamepads are heard meanwhile.
+    const bool typing = e.ui.ui && e.ui.ui->typing();
+    const auto silent = [typing](platform::Button b) { return typing && b <= platform::kButtonAlt; };
     for (usize i = 0; i < in.actions().size(); ++i) {
         InputAction& a = in.action(i);
         const bool heard = in.heard(a);
         if (a.kind == VF_ACTION_MOTION) {
-            if (heard && !a.keys.empty()) {
-                a.x += ev.mouse_dx;
-                a.y += ev.mouse_dy;
+            for (const platform::Button b : a.keys) {
+                const bool pad = b == platform::kButtonPadLook;
+                a.x += !heard ? 0.0f : pad ? ev.look_dx : ev.mouse_dx;
+                a.y += !heard ? 0.0f : pad ? ev.look_dy : ev.mouse_dy;
             }
             continue;
         }
         a.key_down = false;
         bool went = false;
         for (const platform::Button b : a.keys) {
+            if (silent(b)) {
+                continue;
+            }
             a.key_down |= ev.held.has(b);
             went |= ev.pressed.has(b);
             escape |= heard && b == static_cast<platform::Button>(platform::Key::Escape);

@@ -1,6 +1,7 @@
 #include "app/engine.h"
 
 #include "api/engine_api.h"
+#include "app/packaged.h"
 #include "core/assert.h"
 #include "core/json.h"
 #include "core/log.h"
@@ -614,7 +615,17 @@ int engine_run() {
 
     LaunchArgs args;
     std::string error;
-    if (!parse_args(platform::command_line_args(), &args, &error)) {
+    std::vector<std::string> argv = platform::command_line_args();
+    Packaged packaged;
+    if (!read_start_file(platform::program_dir(), &argv, &packaged, &error)) {
+        std::fprintf(stderr, "error: %s\n", error.c_str());
+        platform::message_box("VoxForge", error);
+        return 2;
+    }
+    if (packaged.on) {
+        args.log_dir = packaged.log_dir; // --log-dir still wins
+    }
+    if (!parse_args(argv, &args, &error)) {
         std::fprintf(stderr, "error: %s\n%s", error.c_str(), usage());
         return 2;
     }
@@ -666,7 +677,7 @@ int engine_run() {
 
     std::string about = std::format("engine: ABI {}.{}, {} build, compiled {}\narguments:", VF_ABI_MAJOR,
                                     VF_ABI_MINOR, kBuild, __DATE__);
-    for (const std::string& a : platform::command_line_args()) {
+    for (const std::string& a : argv) {
         about += " " + a;
     }
     platform::crash_about(about);
@@ -697,7 +708,8 @@ int engine_run() {
         exit_code = 2;
     }
     if (exit_code == 0 && !args.headless) {
-        e.window = platform::window_create("VoxForge", 1280, 720, &error);
+        e.window =
+            platform::window_create(packaged.on ? packaged.title.c_str() : "VoxForge", 1280, 720, &error);
         if (!e.window) {
             VF_ERROR("engine", "cannot create window: {}", error);
             exit_code = 2;
@@ -813,6 +825,12 @@ int engine_run() {
     }
     VF_INFO("engine", "shutdown complete after {} ticks (exit code {})", e.tick, exit_code);
     log::shutdown();
+    if (packaged.on && exit_code != 0 && !args.headless) { // a player sees no console
+        platform::message_box(
+            packaged.title,
+            std::format("The game could not run. What happened is written in\n{}\\latest.jsonl",
+                        platform::path_absolute(args.log_dir)));
+    }
     return exit_code;
 }
 

@@ -214,6 +214,7 @@
 | [`ui.hover`](#uihover) | command | engine | Puts the mouse over an element of a screen: hints appear. |
 | [`ui.read`](#uiread) | query | engine | The screens of the game as text: what is visible now, each element with an id or a text, its place in pixels. Works without a window. |
 | [`ui.reload`](#uireload) | command | engine | Reads <pack>/ui again: change how the screens look while the game runs. |
+| [`ui.type`](#uitype) | command | engine | Writes into a text field of a screen, instead of what stands there; enter: then presses Enter. |
 | [`view.ascii_slice`](#viewascii_slice) | query | engine | One layer of the world as text, a character per voxel: '.' air, ' ' not loaded, the legend explains the rest. Axis y (default) is the top view, z the front view, x the right view. Another channel shows its values. Default region: all loaded chunks. |
 | [`view.camera`](#viewcamera) | control | engine | Reads or moves the viewport camera (orbit camera, Blender-style; units are model voxels, Y up, the model faces +Z). view: front\|back\|right\|left\|top\|bottom\|three_quarter\|three_quarter_back sets the direction; frame=true fits the active model; target, yaw and pitch (degrees; yaw 0 looks at the front, pitch > 0 from above), distance and ortho set the rest. Returns the camera. The viewport fits each model once when it is first shown. |
 | [`view.clip`](#viewclip) | control | engine | Section view: shows only voxels inside a box (min, max: model voxels, inclusive) or one layer (axis x\|y\|z, default y, and layer), so the inside of a model can be seen and picked; off=true shows everything. Only the view changes, never the model. Without params returns the current clip. |
@@ -2654,6 +2655,18 @@ Reads <pack>/ui again: change how the screens look while the game runs.
 Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
 
 Без параметров.
+
+## `ui.type`
+
+Writes into a text field of a screen, instead of what stands there; enter: then presses Enter.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `enter` | boolean | — |  |
+| `id` | string | **обязателен** | see ui.read: field = true |
+| `text` | string | **обязателен** |  |
 
 ## `view.ascii_slice`
 

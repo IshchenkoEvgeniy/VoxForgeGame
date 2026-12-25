@@ -14,3 +14,13 @@ files = ["hum"]
 group = "ambient"
 range = 10
 loop = true
+
+[tune] # longer than ten seconds: decoded while it plays
+files = ["tune"]
+group = "music"
+range = 0
+loop = true
+
+[beep]
+files = ["beep"]
+range = 20

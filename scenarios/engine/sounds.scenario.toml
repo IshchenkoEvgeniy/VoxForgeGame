@@ -7,7 +7,7 @@ args = ["--content", "engine/tests/content/core"]
 [[step]]
 cmd = "audio.list"
 args = {}
-expect = { sounds = [{ name = "core:click", group = "ui", range = 0 }, { name = "core:hum", loop = true }, { name = "core:knock" }] }
+expect = { sounds = [{ name = "core:beep" }, { name = "core:click", group = "ui", range = 0 }, { name = "core:hum", loop = true }, { name = "core:knock" }, { name = "core:tune" }] }
 
 [[step]]
 cmd = "audio.status"

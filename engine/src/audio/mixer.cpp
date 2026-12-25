@@ -13,6 +13,10 @@ constexpr f32 kSoft = 1 / 480.0f;   // of the way to the wanted loudness per fra
 constexpr f32 kSlow = 1 / 24000.0f; // loops: about half a second
 constexpr f32 kSilent = 1e-3f;
 constexpr f32 kKnee = 0.8f;
+constexpr f32 kUnderWater = 0.85f;
+constexpr f32 kEchoBack = 0.72f; // of a delay into itself
+constexpr f32 kEchoLoud = 0.5f;
+constexpr u32 kEchoTail = kRate * 2; // it is gone after that
 
 f32 limit(f32 x) { // many loud sounds at once get dense instead of crackling
     const f32 a = std::abs(x);
@@ -32,9 +36,13 @@ f32 loudness(f32 distance, f32 range) {
     return rest * rest;
 }
 
+Mixer::Mixer() : m_delay(usize{kDelays} * kDelayFrames) {
+}
+
 void Mixer::aim(Playing& p) const {
     f32 gain = p.stopping ? 0.0f : p.v.volume * m_volumes[static_cast<usize>(p.v.group)] * m_master;
     p.to_left = p.to_right = gain;
+    p.to_dull = 0;
     if (p.v.range <= 0) {
         return;
     }
@@ -47,7 +55,8 @@ void Mixer::aim(Playing& p) const {
         d[i] = static_cast<f32>(p.v.pos[i] - m_listener.pos[i]);
     }
     const f32 distance = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
-    gain *= loudness(distance, p.v.range);
+    p.to_dull = std::max(p.v.muffle, m_listener.under_water ? kUnderWater : 0.0f);
+    gain *= loudness(distance, p.v.range) * through_walls(p.to_dull);
     const f32* r = m_listener.right;
     const f32 side = (d[0] * r[0] + d[1] * r[1] + d[2] * r[2]) / std::max(distance, kNear) * kSide;
     const f32 angle = (std::clamp(side, -1.0f, 1.0f) + 1) * kPi / 4;
@@ -65,12 +74,13 @@ Mixer::Playing* Mixer::find(u32 id) {
 }
 
 u32 Mixer::play(const Voice& v) {
-    if (!v.clip || v.clip->frames() == 0 || !(v.pitch > 0)) {
+    if ((!v.stream && (!v.clip || v.clip->frames() == 0)) || !(v.pitch > 0)) {
         return 0;
     }
     Playing next;
     next.v = v;
     aim(next);
+    next.dull = next.to_dull;
     if (!v.loop) { // an attack must not be softened
         next.left = next.to_left;
         next.right = next.to_right;
@@ -103,6 +113,24 @@ void Mixer::change(u32 id, const f64 pos[3], f32 volume, f32 pitch) {
         p->v.volume = volume;
         p->v.pitch = pitch > 0 ? pitch : p->v.pitch;
         aim(*p);
+    }
+}
+
+void Mixer::set_muffle(u32 id, f32 muffle) {
+    if (Playing* p = find(id)) {
+        p->v.muffle = std::clamp(muffle, 0.0f, 1.0f);
+        aim(*p);
+    }
+}
+
+void Mixer::set_room(const Room& r) {
+    m_to_echo = std::clamp(r.echo, 0.0f, 1.0f);
+    // Longer ways in a larger room. A delay changes only while nothing is in it: that would click.
+    constexpr u32 kShort[kDelays] = {1553, 1871, 2203, 2539}; // primes: the echoes do not meet
+    const f32 scale = std::clamp(r.size / 10, 0.5f, 3.0f);
+    for (u32 i = 0; i < kDelays; ++i) {
+        m_next_length[i] =
+            std::min(static_cast<u32>(static_cast<f32>(kShort[i]) * scale) | 1u, kDelayFrames - 1);
     }
 }
 
@@ -147,45 +175,129 @@ void Mixer::set_listener(const Listener& l) {
 }
 
 void Mixer::mix(f32* out, u32 frames) noexcept {
+    for (u32 done = 0; done < frames; done += kBlock) {
+        mix_block(out + usize{done} * 2, std::min(kBlock, frames - done));
+    }
+}
+
+template <bool kStream, bool kPlace> void Mixer::add(Playing& p, f32* out, u32 frames) noexcept {
+    Stream* const stream = kStream ? p.v.stream.get() : nullptr;
+    const bool ended = stream && stream->ended(); // before what is written is looked at
+    const u64 base = stream ? stream->read() : 0;
+    const u32 n = stream ? static_cast<u32>(stream->written() - base) : p.v.clip->frames();
+    const u32 ch = stream ? stream->channels : p.v.clip->channels;
+    const f32* s = stream ? nullptr : p.v.clip->samples.data();
+    const bool repeats = p.v.loop && !stream;
+    const f32 step = p.v.loop ? kSlow : kSoft;
+    const f64 speed = static_cast<f64>(p.v.pitch) *
+                      (stream ? static_cast<f64>(stream->rate) / static_cast<f64>(kRate) : 1.0);
+    const f32 pass = 1 - 0.94f * p.dull; // of the low-pass
+    const f32 send = kPlace && (p.v.group == Group::Effects || p.v.group == Group::Ambient) ? 0.5f : 0.0f;
+    f64 cursor = p.cursor;
+    f32 left = p.left, right = p.right, low = p.low;
+    const f32 to_left = p.to_left, to_right = p.to_right;
+    for (u32 i = 0; i < frames; ++i) {
+        if (cursor >= static_cast<f64>(n)) {
+            if (kStream && !ended) {
+                break; // it is late: silence for a moment
+            }
+            if (!repeats) {
+                p.done = true;
+                break;
+            }
+            cursor = std::fmod(cursor, static_cast<f64>(n));
+        }
+        const u32 at = static_cast<u32>(cursor);
+        const u32 after = at + 1 < n ? at + 1 : (repeats ? 0 : at);
+        const f32 t = static_cast<f32>(cursor - static_cast<f64>(at));
+        const auto value = [&](u32 frame, u32 channel) {
+            if constexpr (kStream) {
+                return stream->sample(base + frame, channel);
+            } else {
+                return s[usize{frame} * ch + channel];
+            }
+        };
+        f32 l = value(at, 0), r = value(at, ch - 1);
+        l += (value(after, 0) - l) * t;
+        r += (value(after, ch - 1) - r) * t;
+        if constexpr (kPlace) { // both channels at one point
+            low += ((l + r) * 0.5f - low) * pass;
+            l = r = low;
+        }
+        left += (to_left - left) * step;
+        right += (to_right - right) * step;
+        out[usize{i} * 2] += l * left;
+        out[usize{i} * 2 + 1] += r * right;
+        if constexpr (kPlace) {
+            m_send[i] += l * (left + right) * send;
+        }
+        cursor += speed;
+    }
+    p.cursor = cursor;
+    p.left = left;
+    p.right = right;
+    p.low = low;
+    p.dull += (p.to_dull - p.dull) * std::min(1.0f, kSoft * static_cast<f32>(frames));
+    if (stream) {
+        const u32 used = std::min(static_cast<u32>(p.cursor), n);
+        stream->release(base + used);
+        p.cursor -= static_cast<f64>(used);
+    }
+    p.done |= p.stopping && std::max(p.left, p.right) < kSilent;
+}
+
+void Mixer::mix_block(f32* out, u32 frames) noexcept {
     std::fill(out, out + usize{frames} * 2, 0.0f);
+    std::fill(m_send, m_send + frames, 0.0f);
     for (Playing& p : m_voices) {
         if (p.id == 0 || p.done) {
             continue;
         }
-        const Clip& c = *p.v.clip;
-        const u32 n = c.frames();
-        const f32* s = c.samples.data();
-        const f32 step = p.v.loop ? kSlow : kSoft;
-        const f64 speed = static_cast<f64>(p.v.pitch);
-        const bool place = p.v.range > 0; // both channels at one point
-        for (u32 i = 0; i < frames; ++i) {
-            if (p.cursor >= static_cast<f64>(n)) {
-                if (!p.v.loop) {
-                    p.done = true;
-                    break;
-                }
-                p.cursor = std::fmod(p.cursor, static_cast<f64>(n));
-            }
-            const u32 at = static_cast<u32>(p.cursor);
-            const u32 after = at + 1 < n ? at + 1 : (p.v.loop ? 0 : at);
-            const f32 t = static_cast<f32>(p.cursor - static_cast<f64>(at));
-            const u32 ch = c.channels;
-            f32 l = s[at * ch] + (s[after * ch] - s[at * ch]) * t;
-            f32 r = s[at * ch + ch - 1] + (s[after * ch + ch - 1] - s[at * ch + ch - 1]) * t;
-            if (place) {
-                l = r = (l + r) * 0.5f;
-            }
-            p.left += (p.to_left - p.left) * step;
-            p.right += (p.to_right - p.right) * step;
-            out[usize{i} * 2] += l * p.left;
-            out[usize{i} * 2 + 1] += r * p.right;
-            p.cursor += speed;
+        const bool place = p.v.range > 0;
+        if (p.v.stream) {
+            place ? add<true, true>(p, out, frames) : add<true, false>(p, out, frames);
+        } else {
+            place ? add<false, true>(p, out, frames) : add<false, false>(p, out, frames);
         }
-        p.done |= p.stopping && std::max(p.left, p.right) < kSilent;
     }
+    echo(out, frames);
     for (usize i = 0; i < usize{frames} * 2; ++i) {
         out[i] = limit(out[i]);
         m_peak = std::max(m_peak, std::abs(out[i]));
+    }
+}
+
+void Mixer::echo(f32* out, u32 frames) noexcept {
+    const bool open = m_to_echo < kSilent && m_echo < kSilent;
+    if (!open && std::any_of(m_send, m_send + frames, [](f32 x) { return x != 0; })) {
+        m_tail = kEchoTail;
+    }
+    if (m_tail == 0) { // nothing in the delays
+        std::copy_n(m_next_length, kDelays, m_delay_length);
+        m_echo = m_to_echo;
+        return;
+    }
+    m_tail -= std::min(m_tail, frames);
+    for (u32 i = 0; i < frames; ++i) {
+        m_echo += (m_to_echo - m_echo) * kSlow;
+        f32 heard[kDelays], sum = 0;
+        for (u32 d = 0; d < kDelays; ++d) {
+            const u32 from = (m_delay_at - m_delay_length[d]) % kDelayFrames;
+            m_delay_low[d] += (m_delay[usize{d} * kDelayFrames + from] - m_delay_low[d]) * 0.55f;
+            heard[d] = m_delay_low[d]; // each time round a little duller
+            sum += heard[d];
+        }
+        for (u32 d = 0; d < kDelays; ++d) { // a Householder matrix: every delay feeds all, no energy is added
+            m_delay[usize{d} * kDelayFrames + m_delay_at] =
+                m_send[i] * m_echo + (heard[d] - sum * 0.5f) * kEchoBack;
+        }
+        m_delay_at = (m_delay_at + 1) % kDelayFrames;
+        out[usize{i} * 2] += (heard[0] + heard[2]) * kEchoLoud;
+        out[usize{i} * 2 + 1] += (heard[1] + heard[3]) * kEchoLoud;
+    }
+    if (m_tail == 0) {
+        std::ranges::fill(m_delay, 0.0f);
+        std::ranges::fill(m_delay_low, 0.0f);
     }
 }
 

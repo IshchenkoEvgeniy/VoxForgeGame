@@ -159,7 +159,8 @@ if(MSVC)
     target_compile_definitions(vf_cgltf PRIVATE _HAS_EXCEPTIONS=0 _CRT_SECURE_NO_WARNINGS)
 endif()
 
-# ---- stb: PNG writing (stb_image_write v1.19), PNG and JPEG reading (stb_image); ADR-026 ----------
+# ---- stb: PNG writing (stb_image_write v1.19), PNG and JPEG reading (stb_image); ADR-026.
+# OGG Vorbis reading (stb_vorbis); ADR-092 ----------------------------------------------------------
 # Public domain, header-only; no releases upstream, so a commit is pinned.
 FetchContent_Declare(stb
     URL https://github.com/nothings/stb/archive/6b5799bae8a1fe3792691ef4b72ae26434c3e799.tar.gz
@@ -168,7 +169,8 @@ FetchContent_Declare(stb
     SYSTEM
 )
 FetchContent_MakeAvailable(stb)
-add_library(vf_stb STATIC ${PROJECT_SOURCE_DIR}/engine/src/render/stb_impl.cpp)
+add_library(vf_stb STATIC ${PROJECT_SOURCE_DIR}/engine/src/render/stb_impl.cpp
+    ${PROJECT_SOURCE_DIR}/engine/src/platform/stb_vorbis_impl.cpp)
 target_include_directories(vf_stb SYSTEM PUBLIC ${stb_SOURCE_DIR})
 if(MSVC)
     target_compile_options(vf_stb PRIVATE /W0 /utf-8 /EHs-c-)

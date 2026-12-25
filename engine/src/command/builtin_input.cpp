@@ -174,11 +174,12 @@ VfResult input_bind(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* er
         yyjson_arr_foreach(list, i, n, v) {
             const std::string_view name = yyjson_is_str(v) ? yyjson_get_str(v) : "";
             const platform::Button b = platform::button_from_name(name);
-            if (b == 0 || (b == platform::kButtonMouseMove) != (a->kind == VF_ACTION_MOTION)) {
-                *error = std::format("key '{}' is unknown or does not fit (W, Space, Shift, Ctrl, Alt, F1, "
-                                     "MouseLeft, MouseRight, MouseMiddle, WheelUp, WheelDown; MouseMove for "
-                                     "motions)",
-                                     name);
+            if (b == 0 || platform::is_motion(b) != (a->kind == VF_ACTION_MOTION)) {
+                *error =
+                    std::format("key '{}' is unknown or does not fit (W, Space, Shift, Ctrl, Alt, F1, "
+                                "MouseLeft, MouseRight, MouseMiddle, WheelUp, WheelDown, PadA, PadLT, PadUp, "
+                                "PadMoveUp; MouseMove and PadLook for motions)",
+                                name);
                 return VF_ERR_INVALID_ARG;
             }
             keys.push_back(b);

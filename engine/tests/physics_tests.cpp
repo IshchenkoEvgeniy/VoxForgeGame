@@ -1,5 +1,6 @@
 // Bodies against blocks, rays, actions and modes (engine/src/physics, app/physics, app/input).
 #include "app/engine.h"
+#include "app/game_ui.h"
 #include "app/physics.h"
 #include "command/commands.h"
 #include "core/strings.h"
@@ -454,6 +455,46 @@ void camera(Runner& t) {
              call(e, "view.world", R"({"follow":false})") && std::abs(e.view.camera.fov_y - 0.698f) < 1e-3f);
 }
 
+void gamepad(Runner& t) {
+    t.begin("input: a gamepad has buttons and a motion of its own");
+    World w;
+    VfEngine& e = w.e;
+    InputRuntime& in = e.input;
+    VF_CHECK(t, declare(in) && call(e, "mode.push", R"({"mode":"t:play"})"));
+    VF_CHECK(t, call(e, "input.bind", R"({"action":"t:jump","keys":["Space","PadA"]})") &&
+                    call(e, "input.bind", R"({"action":"t:look","keys":["MouseMove","PadLook"]})"));
+    VF_CHECK(t, !call(e, "input.bind", R"({"action":"t:jump","keys":["PadLook"]})") &&
+                    !call(e, "input.bind", R"({"action":"t:look","keys":["PadA"]})"));
+    platform::WindowEvents pad;
+    pad.pressed.add(platform::kButtonPadA);
+    pad.held.add(platform::kButtonPadA);
+    pad.look_dx = 5;
+    pad.mouse_dx = 2;
+    pad.pad_used = true;
+    (void)feed_window(e, pad);
+    in.publish();
+    VF_CHECK(t, in.find("t:jump")->flags == (VF_ACTION_DOWN | VF_ACTION_PRESSED) && in.states()[3].x == 7);
+    // Hints name what is in the hands of the player.
+    VF_CHECK(t, keys_text(in, "t:jump").find('A') == std::string::npos);
+    (void)feed_game_ui(e, pad);
+    VF_CHECK(t, in.pad && keys_text(in, "t:jump") == "A");
+    (void)feed_game_ui(e, {});
+    VF_CHECK(t, in.pad); // put down for a moment
+    platform::WindowEvents mouse;
+    mouse.mouse_dx = 1;
+    (void)feed_game_ui(e, mouse);
+    VF_CHECK(t, !in.pad);
+    // A new key does not take the button of the gamepad away, and the other way round.
+    using platform::Button;
+    const Button f = platform::button_from_name("F"), b = platform::button_from_name("PadB");
+    const std::vector<Button> had = in.find("t:jump")->keys;
+    VF_CHECK(t, keys_with(had, f) == (std::vector<Button>{f, platform::kButtonPadA}));
+    VF_CHECK(t, keys_with(had, b) == (std::vector<Button>{b, had[0]}));
+    for (Button x = 1; x < platform::kButtonCount; ++x) {
+        VF_CHECK(t, platform::button_from_name(platform::button_name(x)) == x);
+    }
+}
+
 void input(Runner& t) {
     t.begin("input: keys and commands feed the same actions, a menu takes them");
     using platform::Key;
@@ -533,4 +574,5 @@ void run_physics_tests(vf::test::Runner& t) {
     rays(t);
     camera(t);
     input(t);
+    gamepad(t);
 }

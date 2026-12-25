@@ -1,0 +1,14 @@
+description = "Text fields belong to the screens of a game: without one ui.type says so"
+
+[setup]
+game = "none"
+
+[[step]]
+cmd = "ui.type"
+args = { id = "name", text = "Мир" }
+expect_error = "no screens"
+
+[[step]]
+cmd = "ui.type"
+args = { id = "name" }
+expect_error = "text"

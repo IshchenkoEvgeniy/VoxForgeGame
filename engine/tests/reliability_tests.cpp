@@ -1,4 +1,5 @@
 // What keeps a failure small: careful graphics after a hang, journals that a replay can read.
+#include "app/packaged.h"
 #include "app/replay.h"
 #include "app/safe_graphics.h"
 #include "platform/platform.h"
@@ -64,9 +65,41 @@ void journals(test::Runner& t) {
     platform::file_delete(path);
 }
 
+void start_file(test::Runner& t) {
+    t.begin("start.toml of a game folder: without it nothing changes, a wrong one says why");
+    const std::string dir = platform::temp_dir() + "vf_engine_tests_start", path = dir + "/start.toml";
+    std::string error;
+    std::vector<std::string> argv{"--headless"};
+    Packaged p;
+    platform::file_delete(path);
+    VF_CHECK(t, read_start_file(dir, &argv, &p, &error) && !p.on && argv.size() == 1);
+    const std::string here = platform::path_absolute(".");
+    for (const char* text : {"title = ", "game = \"a.dll\"", "title = \"../a\"", "title = \"..\"",
+                             "title = \"a\"\nargs = \"--x\"", "title = \"a\"\ncontent = [1]"}) {
+        VF_CHECK(t, platform::file_write_atomic(path, text, &error));
+        error.clear();
+        VF_CHECK(t,
+                 !read_start_file(dir, &argv, &p, &error) && error.find("start.toml") != std::string::npos);
+        VF_CHECK(t, !p.on && argv.size() == 1 && platform::path_absolute(".") == here);
+    }
+    VF_CHECK(
+        t, platform::file_write_atomic(path,
+                                       "title = \"My Game\"\ngame = \"g.dll\"\n"
+                                       "content = [\"content/a\", \"content/b\"]\nargs = [\"--seed\", \"3\"]",
+                                       &error));
+    VF_CHECK(t, read_start_file(dir, &argv, &p, &error) && p.on && p.title == "My Game");
+    VF_CHECK(t, p.log_dir.ends_with("games/My Game/logs"));
+    VF_CHECK(t, argv == (std::vector<std::string>{"--game", "g.dll", "--content", "content/a", "--content",
+                                                  "content/b", "--seed", "3", "--headless"}));
+    VF_CHECK(t, platform::set_work_dir(here));
+    platform::file_delete(path);
+    platform::dir_remove_empty(dir);
+}
+
 } // namespace
 
 void run_reliability_tests(test::Runner& t) {
+    start_file(t);
     safe_graphics_decision(t);
     journals(t);
 }

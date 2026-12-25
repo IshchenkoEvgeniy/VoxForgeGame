@@ -224,9 +224,83 @@ void screens(Runner& t) {
     VF_CHECK(t, ui.items().empty() && !ui.click("slot_2", 0, false, &error));
 }
 
+void typing(Runner& t) {
+    t.begin("game screens: text fields and buttons without a mouse");
+    put(t, "ui/form.rml", R"rml(<rml><head><style>
+        body { font-family: "Noto Sans"; font-size: 16dp; width: 100%; height: 100%; }
+        div { display: block; width: 100dp; height: 40dp; } input { display: block; width: 300dp; height: 30dp; }
+        </style></head><body data-model="demo:data">
+        <input type="text" id="who" maxlength="8" enter="ok" autofocus=""/><input type="text" id="seed" value="7"/>
+        <div id="ok" data-event-click="run('new', 'name', typed('who'), 'seed', typed('seed'))">ok</div>
+        <div id="back" data-event-click="run('back')">back</div><div>no button</div>
+        </body></rml>)rml");
+    reflect::TypeInfo info;
+    std::string error;
+    const VfTypeDesc desc = type("demo:data", sizeof(Data), kData, 3);
+    VF_CHECK(t, reflect::type_from_desc(desc, &info, &error) == VF_OK);
+    Data data{};
+    ui::GameUi ui;
+    VF_CHECK(t, ui.init(nullptr, nullptr, nullptr, &error) && ui.bind(info, &data, &error));
+    VF_CHECK(t, ui.open("form", std::string(kDir) + "/ui/form.rml", &error));
+    VF_CHECK(t, !ui.typing()); // nobody sees it
+    ui.show("form", true);
+    ui.update(1280, 720);
+    VF_CHECK(t, ui.typing());
+    ui.text("Мирx");
+    ui.key(ui::UiKey::Backspace, false, false);
+    ui.update(1280, 720);
+    const std::vector<ui::UiItem> items = ui.items();
+    const ui::UiItem* who = find(items, "who");
+    VF_CHECK(t, who && who->field && who->text == "Мир");
+    VF_CHECK(t, find(items, "seed") && find(items, "seed")->text == "7" && !find(items, "ok")->field);
+    VF_CHECK(t, ui.take_commands().empty());
+    ui.key(ui::UiKey::Enter, false, false);
+    std::vector<ui::UiCommand> asked = ui.take_commands();
+    VF_CHECK(t, asked.size() == 1 && asked[0].name == "new" &&
+                    asked[0].args_json == R"({"name":"Мир","seed":"7"})");
+
+    VF_CHECK(t, ui.type("who", "Долина ветров", false, &error)); // no longer than it may be
+    ui.update(1280, 720);
+    VF_CHECK(t, find(ui.items(), "who")->text == "Долина в");
+    VF_CHECK(t, ui.type("seed", "42", true, &error) && ui.take_commands().empty()); // has no 'enter'
+    VF_CHECK(t, !ui.type("ok", "x", false, &error) && !ui.type("nobody", "x", false, &error));
+    ui.stop_typing();
+    VF_CHECK(t, !ui.typing());
+    ui.text("lost");
+    ui.update(1280, 720);
+    VF_CHECK(t, find(ui.items(), "seed")->text == "42");
+
+    // A gamepad: down to the next button and no further.
+    const auto press = [&] {
+        ui::UiInput in;
+        ui.mouse(&in.x, &in.y);
+        in.held[0] = in.pressed[0] = true;
+        ui.input(in);
+        in.held[0] = in.pressed[0] = false;
+        ui.input(in);
+        const std::vector<ui::UiCommand> c = ui.take_commands();
+        return c.empty() ? std::string() : c[0].name;
+    };
+    VF_CHECK(t, ui.hover("seed", &error));
+    ui.go(0, 1);
+    VF_CHECK(t, press() == "new");
+    ui.go(0, 1);
+    VF_CHECK(t, press() == "back");
+    ui.go(0, 1);
+    VF_CHECK(t, press() == "back");
+    ui.go(0, -1);
+    VF_CHECK(t, press() == "new");
+    ui.go(0, -1);
+    VF_CHECK(t, press().empty() && ui.typing()); // the field takes the keyboard
+    ui.show("form", false);
+    ui.update(1280, 720);
+    VF_CHECK(t, !ui.typing());
+}
+
 } // namespace
 
 void run_game_ui_tests(vf::test::Runner& t) {
+    typing(t);
     tables(t);
     screens(t);
     screens(t); // after a reload: the library starts again

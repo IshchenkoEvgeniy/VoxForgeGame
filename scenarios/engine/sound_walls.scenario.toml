@@ -1,0 +1,69 @@
+description = "Walls make a sound quieter, a closed cave echoes, long .ogg files are decoded while they play"
+
+[setup]
+game = "none"
+args = ["--content", "engine/tests/content/core"]
+
+[[step]]
+cmd = "audio.list"
+args = {}
+expect = { sounds = [{ name = "core:beep", files = [{ name = "beep", streamed = false }] }, { name = "core:click" }, { name = "core:hum" }, { name = "core:knock" }, { name = "core:tune", files = [{ name = "tune", seconds = 12, streamed = true }] }] }
+
+[[step]]
+cmd = "world.create_chunks"
+args = { box = [[-32, 0, -32], [32, 64, 32]] }
+
+[[step]]
+cmd = "entity.spawn"
+args = { components = { "core:transform" = { pos = [0.5, 30, 0.5] }, "core:look" = { eye = 1.5 }, "core:awake" = true } }
+save = { hero = "/ids/0" }
+
+[[step]]
+cmd = "view.world"
+args = { show = true, follow = "$hero" }
+
+# Open air.
+[[step]]
+cmd = "audio.play"
+args = { sound = "core:beep", pos = [0.5, 31.5, 8.5] }
+expect = { heard = true, distance = 8, muffle = 0 }
+
+[[step]]
+cmd = "audio.status"
+args = {}
+expect = { echo = 0, under_water = false }
+
+# A cave: rock with a hall of 17 blocks inside.
+[[step]]
+cmd = "world.fill_box"
+args = { box = [[-16, 16, -16], [17, 48, 17]], state = "core:granite" }
+
+[[step]]
+cmd = "world.fill_box"
+args = { box = [[-8, 24, -8], [9, 40, 9]], state = "core:air" }
+
+[[step]]
+cmd = "audio.status"
+args = {}
+expect = { echo = 1 }
+
+# In the hall nothing is in the way; behind a wall of two blocks the sound is dull.
+[[step]]
+cmd = "audio.play"
+args = { sound = "core:beep", pos = [0.5, 31.5, 7.5] }
+expect = { muffle = 0 }
+
+[[step]]
+cmd = "world.fill_box"
+args = { box = [[-8, 24, 4], [9, 40, 6]], state = "core:granite" }
+
+[[step]]
+cmd = "audio.play"
+args = { sound = "core:beep", pos = [0.5, 31.5, 8.5] }
+expect = { heard = true, distance = 8, muffle = 0.64 }
+
+# What sounds from the middle of a block is not behind it.
+[[step]]
+cmd = "audio.play"
+args = { sound = "core:beep", pos = [0.5, 31.5, 4.5] }
+expect = { muffle = 0 }

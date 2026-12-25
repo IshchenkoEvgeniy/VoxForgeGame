@@ -121,9 +121,37 @@ enum : Button {
     kButtonMouse5,
     kButtonWheelUp,
     kButtonWheelDown,
-    kButtonMouseMove, // motions only
+    kButtonPadA, // gamepads, named after the Xbox layout; by place, not by letter
+    kButtonPadB,
+    kButtonPadX,
+    kButtonPadY,
+    kButtonPadLB,
+    kButtonPadRB,
+    kButtonPadLT,
+    kButtonPadRT,
+    kButtonPadBack,
+    kButtonPadStart,
+    kButtonPadLeftStick, // pressed in
+    kButtonPadRightStick,
+    kButtonPadUp, // the cross
+    kButtonPadDown,
+    kButtonPadLeft,
+    kButtonPadRight,
+    kButtonPadMoveUp, // the left stick, more than half way
+    kButtonPadMoveDown,
+    kButtonPadMoveLeft,
+    kButtonPadMoveRight,
+    kButtonMouseMove, // motions only, as the next one
+    kButtonPadLook,   // the right stick
     kButtonCount
 };
+static_assert(kButtonCount <= 128); // ButtonSet
+constexpr bool is_motion(Button b) {
+    return b == kButtonMouseMove || b == kButtonPadLook;
+}
+constexpr bool is_pad(Button b) {
+    return (b >= kButtonPadA && b <= kButtonPadMoveRight) || b == kButtonPadLook;
+}
 static_assert(kButtonCount <= 128);
 const char* button_name(Button b);              // "W", "Shift", "MouseLeft", "WheelUp"; "" for 0
 Button button_from_name(std::string_view name); // case-insensitive; 0 if unknown
@@ -164,7 +192,13 @@ struct WindowEvents {
     static constexpr u32 kMaxKeys = 16;
     u32 key_count = 0;
     KeyPress keys[kMaxKeys];
-    ButtonSet held, pressed; // now; went down during this poll (the wheel too), even if up again
+    // While window_text_input is on: what was typed (UTF-8), and all key presses with their repeats.
+    std::string text;
+    u32 edit_count = 0;
+    KeyPress edits[kMaxKeys];
+    f32 look_dx = 0, look_dy = 0; // of the right stick, as pixels of a mouse
+    bool pad_used = false;        // a gamepad did something
+    ButtonSet held, pressed;      // now; went down during this poll (the wheel too), even if up again
 };
 
 Window* window_create(const char* title, int width, int height, std::string* error);
@@ -172,6 +206,9 @@ void window_destroy(Window* window);
 void window_poll(Window* window, WindowEvents* out);
 // Hides the cursor and keeps it in the window: only motion counts. Let go while another window is active.
 void window_capture_mouse(Window* window, bool on);
+void window_text_input(Window* window, bool on); // letters arrive as WindowEvents::text
+std::string clipboard_text();                    // "" without a window system
+void set_clipboard_text(const std::string& text);
 void window_set_fullscreen(Window* window, bool on); // the whole screen, without changing its mode
 void window_set_title(Window* window, const char* title);
 void window_pixel_size(Window* window, int* width, int* height); // drawable size; 0 when minimised

@@ -29,6 +29,10 @@ set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/lib)
 
 list(APPEND CMAKE_MODULE_PATH ${CMAKE_SOURCE_DIR}/cmake)
 include(CompilerOptions)
+# Release goes to players: no paths of the developer's computer in it, neither in ours nor in libraries.
+if(MSVC)
+    add_compile_options("$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:/d1trimfile:$<SHELL_PATH:${PROJECT_SOURCE_DIR}>\\>")
+endif()
 include(Dependencies)
 include(Shaders)
 

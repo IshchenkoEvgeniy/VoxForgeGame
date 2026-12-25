@@ -62,6 +62,9 @@ void write_played(JsonWriter& out, const PlayedSound& s) {
     out.boolean(s.volume > 0);
     put(out, "volume", s.volume);
     put(out, "pitch", s.pitch);
+    if (s.placed) {
+        put(out, "muffle", s.muffle);
+    }
     out.end_object();
 }
 
@@ -90,7 +93,9 @@ VfResult audio_list(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* er
             out.begin_object();
             out.key("name");
             out.string(d.files[i]);
-            put(out, "seconds", static_cast<f32>(d.clips[i]->frames()) / static_cast<f32>(audio::kRate));
+            put(out, "seconds", d.clips[i]->seconds());
+            out.key("streamed"); // decoded while it plays
+            out.boolean(!d.clips[i]->packed.empty());
             out.key("channels");
             out.u64(d.clips[i]->channels);
             out.end_object();
@@ -208,6 +213,14 @@ VfResult audio_status(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* 
     }
     out.key("emitters");
     out.u64(r.emitting.size());
+    audio::Room room;
+    bool under_water = false;
+    if (room_around(e, &room, &under_water)) {
+        put(out, "echo", room.echo);
+        put(out, "room", room.size);
+        out.key("under_water");
+        out.boolean(under_water);
+    }
     out.key("played");
     out.u64(r.played);
     write_volumes(e, out);

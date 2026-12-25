@@ -53,6 +53,7 @@ cargo xtask dump-api                   # docs/generated/commands.{md,json}: ко
 cargo xtask check-layers               # #include движка против слоёв (docs/architecture/01-overview.md)
 cargo xtask check-api                  # vf_api.h (C) против rust/vf-sys
 cargo xtask bench [-- --update-baseline]  # стенд engine/bench: бюджеты и регрессии против bench/baseline.json
+cargo xtask package                    # папка и .zip для игроков в target/package/ (название и запуск — vfpackage.toml игры)
 cargo xtask scenario --perf [...]      # сценарии с проверкой порогов [perf]
 cargo xtask fmt && cargo xtask lint
 target/debug/vfctl.exe help            # CLI к движку: status, call, list, describe, step, log, launch
@@ -94,6 +95,7 @@ boolean, hollow, thicken, smooth, noise, twist, bend, taper, recolor: правк
 Тела (ADR-057): `core:body` сталкивается с блоками (стены, ступени, заборы, двери, лестницы), `core:look` — взгляд; `core:mark {voxel, on, cracks}` — рамка и трещины на блоке (ADR-065); `physics.raycast`
 {entity | pos, dir} — на что смотрит, `physics.shape {state}` — коробки блока. Из Rust: `vf::Body`, `vf::Look`, `vf::Mark`, `ctx.rays`, `vf::voxel::info` (тип и твёрдость по состоянию). Тела друг друга не толкают.
 Ввод и режимы (ADR-058): `input.list`, `input.action {action, hold | motion}` (сыграть без клавиатуры), `input.bind`; `mode.list/push/pop/switch`.
+Геймпад — кнопки тех же действий: `PadA`, `PadLT`, `PadMoveUp`, движение `PadLook` (глава 10).
 Из Rust: `app.mode`, `app.action`, `ctx.input()`, `.mode("…")` у системы. Числа игры — `<пак>/resources/*.toml`, `resource.reload`.
 Перезагрузка контента (ADR-091, глава 08): окно само перечитывает паки после правки файла, headless — `--watch-content`; `content.reload`, `content.check`
 (только проверить), `content.packs` (порядок, версии, заглушки удалённых типов, ошибки).
@@ -112,8 +114,9 @@ boolean, hollow, thicken, smooth, noise, twist, bend, taper, recolor: правк
 Частицы (ADR-080, глава 05): `<пак>/particles/*.toml`; `particles.list/burst/status`. Из Rust:
 `ctx.send(&[vf::Burst::new("игра:осколки").at(pos).block(state)])`, дым — `vf::Particles` на сущности.
 Звук (ADR-077, глава 12): `<пак>/sounds/*.toml` + `.wav`; `audio.list/play/log/status/settings/stop`. Что прозвучало, показывает `audio.log` (и headless).
+Музыка — `.ogg` (длинные распаковываются на ходу), стены глушат (`muffle` в `audio.log`), в пещере эхо (`echo` в `audio.status`), ADR-092.
 Из Rust: `ctx.send(&[vf::Sound::new("игра:удар").at(pos)])`, петли — `vf::Emitter` на сущности. Окно без звука — `vfhost --no-sound`.
-Экраны игры (ADR-064): `<пак>/ui/*.rml`, `ui.read` (что на экране, текстом), `ui.click {id, button, shift}`, `ui.hover`, `ui.reload`; картинка с
+Экраны игры (ADR-064): `<пак>/ui/*.rml`, `ui.read` (что на экране, текстом), `ui.click {id, button, shift}`, `ui.hover`, `ui.type {id, text, enter}` (поле ввода), `ui.reload`; картинка с
 интерфейсом — `view.screenshot {ui: true}`. Любой блок — модель `block:<тип>`.
 Камера за героем — `view.world {follow, distance, fov, bob}`; `distance: 0` — вид из глаз: вместо героя видны руки, сущность с
 `core:view_model {of}` (ADR-059). Флаг тела 256 — «осторожно»: не сходит с края. Команда при запуске — `vfhost --start "adventure.start"`.

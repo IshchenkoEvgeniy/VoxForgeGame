@@ -56,6 +56,10 @@ VfResult ui_read(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* error
             out.key("text");
             out.string(i.text);
         }
+        if (i.field) {
+            out.key("field");
+            out.boolean(true);
+        }
         out.key("rect");
         out.begin_array();
         for (const f32 v : {i.x, i.y, i.w, i.h}) {
@@ -125,6 +129,20 @@ VfResult ui_hover(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* erro
     return act(e, e.ui.ui->hover(id, error), out, error);
 }
 
+VfResult ui_type(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* error) {
+    std::string_view id, text;
+    bool enter = false;
+    if (!check_keys(p, {"id", "text", "enter"}, error) || !params::get_str(p, "id", &id, error, true) ||
+        !params::get_str(p, "text", &text, error, true) ||
+        !params::get_bool(p, "enter", false, &enter, error)) {
+        return VF_ERR_INVALID_ARG;
+    }
+    if (!ready(e, error)) {
+        return VF_ERR_NOT_FOUND;
+    }
+    return act(e, e.ui.ui->type(id, text, enter, error), out, error);
+}
+
 VfResult ui_reload(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* error) {
     if (!check_keys(p, {}, error)) {
         return VF_ERR_INVALID_ARG;
@@ -159,6 +177,10 @@ void register_ui_commands(VfEngine& e) {
          "Puts the mouse over an element of a screen: hints appear.",
          R"({"type":"object","properties":{"id":{"type":"string","description":"see ui.read"}},"required":["id"],"additionalProperties":false})",
          ui_hover},
+        {"ui.type", CmdKind::Command, VF_CMD_FLAG_AI_EXPOSED,
+         "Writes into a text field of a screen, instead of what stands there; enter: then presses Enter.",
+         R"({"type":"object","properties":{"id":{"type":"string","description":"see ui.read: field = true"},"text":{"type":"string"},"enter":{"type":"boolean"}},"required":["id","text"],"additionalProperties":false})",
+         ui_type},
         {"ui.reload", CmdKind::Command, VF_CMD_FLAG_AI_EXPOSED,
          "Reads <pack>/ui again: change how the screens look while the game runs.",
          R"({"type":"object","properties":{},"additionalProperties":false})", ui_reload},

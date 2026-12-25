@@ -6,6 +6,7 @@
 //! `cargo xtask` forwards here with `--game-dir <its root>`.
 
 mod layers;
+mod package;
 
 use std::collections::BTreeSet;
 use std::env;
@@ -41,6 +42,8 @@ commands:
   scenario     build, then run scenario tests: cargo xtask scenario [file|dir ...]
                (default: scenarios/ of the engine and of the game)
   dump-api     regenerate docs/generated/commands.{md,json} from the live command registry
+  package      release build of the game as a folder and a .zip for players: target/package/ (title and
+               start arguments: vfpackage.toml of the game), then a trial run of a copy elsewhere
 
 options:
   --config <debug|dev|release>   build configuration (default: dev)
@@ -138,6 +141,7 @@ fn main() -> ExitCode {
         "lint" => lint(),
         "scenario" => scenario(&opts),
         "dump-api" => dump_api(&opts, None),
+        "package" => package::package(&opts),
         "help" | "--help" | "-h" => {
             print!("{HELP}");
             Ok(())
