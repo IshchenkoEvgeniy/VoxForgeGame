@@ -146,6 +146,11 @@ fn run_inner(
         }
     }
     let setup = doc.get("setup").cloned().unwrap_or(json!({}));
+    for key in setup.as_object().into_iter().flat_map(|o| o.keys()) {
+        if !["game", "seed", "args", "client", "commands"].contains(&key.as_str()) {
+            return Err(format!("unknown key '{key}' in [setup]"));
+        }
+    }
     let game = setup["game"].as_str().unwrap_or("none");
     let mut opts = LaunchOptions::new(engine_root, crate::resolve_game(project, game), project);
     opts.log_dir = log_dir.to_path_buf();

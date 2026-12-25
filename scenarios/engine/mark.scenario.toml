@@ -3,6 +3,8 @@ description = "core:mark: a frame and cracks on the block that the followed enti
 [setup]
 game = "none"
 args = ["--content", "examples/content/nature"]
+
+[options]
 requires = ["gpu"] # skipped on machines without a Vulkan 1.3 GPU
 
 [[step]]
