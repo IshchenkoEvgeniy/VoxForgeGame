@@ -306,7 +306,28 @@ fn exec(cmd: &mut Command, what: &str) -> R {
 
 // ------------------------------------------------------------------------------------------ build
 
+/// One build of the engine at a time: two of them write the same files and both fail (two cards of the
+/// launcher, a test beside `run`). Free again when the file is closed, also after a crash.
+fn build_lock() -> Result<fs::File, String> {
+    let path = root().join("build/xtask.lock");
+    let err = |e: std::io::Error| format!("{}: {e}", path.display());
+    fs::create_dir_all(root().join("build")).map_err(err)?;
+    let file = fs::OpenOptions::new()
+        .create(true)
+        .read(true)
+        .write(true)
+        .truncate(false)
+        .open(&path)
+        .map_err(err)?;
+    if file.try_lock().is_err() {
+        step("waiting: another build of the engine is running");
+        file.lock().map_err(err)?;
+    }
+    Ok(file)
+}
+
 fn build_cpp(c: Config, target: Option<&str>) -> R {
+    let _one_at_a_time = build_lock()?;
     if !root().join("build/vs/CMakeCache.txt").exists() {
         step("cmake configure");
         exec(Command::new("cmake").current_dir(root()).args(["--preset", "vs"]), "cmake configure")?;
