@@ -211,6 +211,12 @@
 | [`resource.reload`](#resourcereload) | command | engine | Reads resources/*.toml and the tables of the game (content.list) again: tune numbers of the game while it runs. All or nothing; fields that the files do not name keep their values. |
 | [`resource.save`](#resourcesave) | command | engine | Keeps a resource of the game for this player on this computer, for settings: a game in a window reads it at the next start, over the values of the content. Headless nothing is written. |
 | [`resource.set`](#resourceset) | command | engine | Changes fields of a game resource (partial update, validated against its schema). Journaled. |
+| [`saves.delete`](#savesdelete) | control | engine | Deletes a world and its backup for good: ask the player first. Not the one that is played. |
+| [`saves.list`](#saveslist) | control | engine | The worlds of the player, the last played first: folders with a save, a title, a date, the minutes of play and a picture. kind: only those (kept for the resource core:saves, which screens show; "": all). In a window they lie in the player's folder, headless in <log dir>/saves. |
+| [`saves.load`](#savesload) | command | engine | Opens a world of the list like world.load with allow_missing, and keeps it as it was as its backup. After an error (also in core:saves) the running world stays. |
+| [`saves.new`](#savesnew) | command | engine | Makes the running world a new one of the list and saves it in the background. From then on world.save without a path and world.autosave go there and keep date, minutes and picture. kind and note belong to the game: which mode it is, what to show under the title. |
+| [`saves.rename`](#savesrename) | control | engine | Another title; the id stays. |
+| [`saves.restore`](#savesrestore) | control | engine | Brings back the world as it was when it was opened last; what it is now becomes the backup, so doing it twice changes nothing. Not the one that is played. |
 | [`shape.list`](#shapelist) | query | engine | Shape templates of block families: stairs, fence, door, ... with their states, parameters (in 1/16 of a block) and tags. With `shape`: one of them, also its neighbour rules and material slots. |
 | [`shape.load`](#shapeload) | command | engine | Adds a shape template from a .vfshape.toml file, or replaces the one of the same name; open families that use it are rebuilt. |
 | [`shape.preview`](#shapepreview) | command | engine | Opens one state of a shape as a new model: a part per element, the palette named by material slots. To draw a template by hand, change it, save it as a model and name the file in `model` of a .vfshape.toml. |
@@ -264,7 +270,7 @@
 | [`world.blueprint.open`](#worldblueprintopen) | command | engine | Reads a blueprint file as 'own:<name>'; without 'name' it is called like the file. |
 | [`world.blueprint.place`](#worldblueprintplace) | command | engine | Builds a blueprint in the world. pos: its corner with the lowest x and z, on the height of its ground layer; turns: quarters clockwise seen from above, doors and stairs turn too. Then the neighbours connect. Returns the markers in world coordinates. |
 | [`world.blueprint.save`](#worldblueprintsave) | command | engine | Copies a box of the world, up to 128 voxels a side, into a blueprint 'own:<name>' and, with 'path', into a text file (docs/architecture/06, "Чертежи"). Blueprints without a file are gone when the engine stops. air: false leaves out the air, so placing it keeps what stands there. ground: how many layers are cellar. markers: named places for the game, in world coordinates. |
-| [`world.create`](#worldcreate) | command | engine | Replaces the voxel world by a new one: empty, filled on demand by a terrain (world.generate, world.interest.set). Without 'terrain' nothing is generated. Unsaved voxels are lost. |
+| [`world.create`](#worldcreate) | command | engine | Replaces the voxel world by a new one: empty, filled on demand by a terrain (world.generate, world.interest.set). Without 'terrain' nothing is generated. Unsaved voxels are lost. Entities and resources stay, unless fresh: true: then all entities go, the resources of the game are as at the start and the ticks count from 0, as for a new game. |
 | [`world.create_chunks`](#worldcreate_chunks) | command | engine | Loads the chunks (32^3) that a box touches, filled with air; loaded chunks stay as they are. Voxels can be edited only in loaded chunks. At most 131072 chunks per call. |
 | [`world.fill_box`](#worldfill_box) | command | engine | Fills a box with one voxel state (or a value of another channel). Returns how many voxels changed. Fails without changes if a part of the box is not loaded. |
 | [`world.find_voxels`](#worldfind_voxels) | query | engine | Counts voxels of a type (any state) or of one exact state in a box or in the whole loaded world. Returns `count`, their `bounds` and the first `limit` positions. |
@@ -2660,6 +2666,69 @@ Changes fields of a game resource (partial update, validated against its schema)
 | `name` | string | **обязателен** |  |
 | `value` | object | **обязателен** | fields to change |
 
+## `saves.delete`
+
+Deletes a world and its backup for good: ask the player first. Not the one that is played.
+
+Вид: control · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `id` | string | **обязателен** | see saves.list |
+
+## `saves.list`
+
+The worlds of the player, the last played first: folders with a save, a title, a date, the minutes of play and a picture. kind: only those (kept for the resource core:saves, which screens show; "": all). In a window they lie in the player's folder, headless in <log dir>/saves.
+
+Вид: control · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `kind` | string | — |  |
+
+## `saves.load`
+
+Opens a world of the list like world.load with allow_missing, and keeps it as it was as its backup. After an error (also in core:saves) the running world stays.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `id` | string | **обязателен** | see saves.list |
+
+## `saves.new`
+
+Makes the running world a new one of the list and saves it in the background. From then on world.save without a path and world.autosave go there and keep date, minutes and picture. kind and note belong to the game: which mode it is, what to show under the title.
+
+Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `kind` | string | — |  |
+| `note` | string | — |  |
+| `title` | string | **обязателен** |  |
+
+## `saves.rename`
+
+Another title; the id stays.
+
+Вид: control · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `id` | string | **обязателен** |  |
+| `title` | string | **обязателен** |  |
+
+## `saves.restore`
+
+Brings back the world as it was when it was opened last; what it is now becomes the backup, so doing it twice changes nothing. Not the one that is played.
+
+Вид: control · владелец: engine · стоимость: cheap · флаги: ai_exposed
+
+| Параметр | Тип | По умолчанию | Описание |
+|---|---|---|---|
+| `id` | string | **обязателен** | see saves.list |
+
 ## `shape.list`
 
 Shape templates of block families: stairs, fence, door, ... with their states, parameters (in 1/16 of a block) and tags. With `shape`: one of them, also its neighbour rules and material slots.
@@ -3272,12 +3341,14 @@ Copies a box of the world, up to 128 voxels a side, into a blueprint 'own:<name>
 
 ## `world.create`
 
-Replaces the voxel world by a new one: empty, filled on demand by a terrain (world.generate, world.interest.set). Without 'terrain' nothing is generated. Unsaved voxels are lost.
+Replaces the voxel world by a new one: empty, filled on demand by a terrain (world.generate, world.interest.set). Without 'terrain' nothing is generated. Unsaved voxels are lost. Entities and resources stay, unless fresh: true: then all entities go, the resources of the game are as at the start and the ticks count from 0, as for a new game.
 
 Вид: command · владелец: engine · стоимость: cheap · флаги: ai_exposed, dev_only, cheat
 
 | Параметр | Тип | По умолчанию | Описание |
 |---|---|---|---|
+| `fresh` | boolean | `false` | no entities, no progress of the old world |
+| `keep` | array of string | — | fresh: resources that stay |
 | `seed` | integer ≥ 0 | — | default: the seed of the engine |
 | `terrain` | string | — | terrain of a content pack, e.g. "core:hills", see world.terrains |
 

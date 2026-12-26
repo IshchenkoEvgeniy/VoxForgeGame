@@ -19,6 +19,7 @@
 #include "app/replay.h"
 #include "app/resources.h"
 #include "app/safe_graphics.h"
+#include "app/saves.h"
 #include "app/sounds.h"
 #include "app/stages_doc.h"
 #include "app/stand.h"
@@ -109,6 +110,7 @@ struct VfEngine {
     vf::WalkRuntime walk;                                  // who goes where (docs/architecture/06)
     vf::SoundRuntime sounds;                               // docs/architecture/12-audio.md
     vf::WeatherRuntime weather;                            // docs/architecture/06, "Погода"
+    vf::SavesRuntime saves;                                // the worlds of the player (docs/architecture/08)
     vf::AirView air;                                       // what of it is seen and heard
     vf::ParticleRuntime particles;                         // docs/architecture/05, "Частицы"
     vf::UiRuntime ui;                                      // screens of the game (docs/architecture/10)

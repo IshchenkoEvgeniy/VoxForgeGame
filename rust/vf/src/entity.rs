@@ -113,6 +113,17 @@ pub struct Tint {
 }
 engine_component!(Tint, VfTint, VF_COMPONENT_TINT);
 
+/// The camera that follows the entity trembles: a blow, a blast nearby. For the picture only: where the entity
+/// looks and what it aims at stay. Write it anew as it fades.
+#[derive(Clone, Copy, Debug, Default, PartialEq, vf::Schema)]
+#[repr(C)]
+#[vf(name = "core:shake")]
+pub struct Shake {
+    /// 0: none, 1: as much as one can stand.
+    pub amount: f32,
+}
+engine_component!(Shake, VfShake, VF_COMPONENT_SHAKE);
+
 /// Plays clips of the model. Write `clip`, `speed`, `fade` and `restart`; the engine keeps the rest.
 #[derive(Clone, Copy, Debug, vf::Schema)]
 #[repr(C)]

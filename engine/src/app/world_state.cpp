@@ -151,6 +151,22 @@ StateCounts apply_state(VfEngine& e, entity::WorldState&& state, bool same_world
     return counts;
 }
 
+void clear_state(VfEngine& e, std::span<const std::string_view> keep) {
+    apply_state(e, {}, false);
+    for (ResourceEntry* res : e.resources.all()) {
+        if (!is_saved(*res) || res->type.name.starts_with("core:") ||
+            std::ranges::find(keep, res->type.name) != keep.end()) {
+            continue;
+        }
+        for (const reflect::FieldInfo& f : res->type.fields) {
+            if (!res->configured.contains(f.name)) {
+                std::memcpy(static_cast<u8*>(res->data) + f.offset, res->initial.data() + f.offset,
+                            usize{f.elem_size} * f.array_len);
+            }
+        }
+    }
+}
+
 ecs::EntityNames entity_names(VfEngine& e) {
     ecs::EntityNames names;
     names.user = &e;

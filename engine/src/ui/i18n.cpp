@@ -947,6 +947,12 @@ constexpr Entry kRussian[] = {
     {"size at the high end relative to the low end", "размер верхнего конца относительно нижнего"},
     {"colour to replace; 0: every colour", "какой цвет заменить; 0 — все"},
     {"new colour", "новый цвет"},
+    {"The game broke down last time. Show the report, so that you can send it to the author? It is never "
+     "sent "
+     "by itself.",
+     "В прошлый раз игра закрылась из-за ошибки. Показать отчёт, чтобы отправить его автору? Сам он никуда "
+     "не "
+     "отправляется."},
 };
 
 } // namespace

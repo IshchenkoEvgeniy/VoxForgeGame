@@ -76,9 +76,10 @@ struct ViewState {
     f32 bob = 0;                // 0..1: how much the first person sways while walking
     f32 walked = 0, stride = 0; // metres on the ground; 0..1: standing to walking
     f32 walked_before = 0, stride_before = 0;
-    bool first_person = false;      // set with every scene: the camera is in the head of `follow`
-    f32 eye_yaw = 0, eye_pitch = 0; // of that picture, degrees
-    u64 input_ns = 0;               // of the last viewport_input
+    f32 shake = 0, shake_before = 0; // core:shake of the followed entity
+    bool first_person = false;       // set with every scene: the camera is in the head of `follow`
+    f32 eye_yaw = 0, eye_pitch = 0;  // of that picture, degrees
+    u64 input_ns = 0;                // of the last viewport_input
     // The 3D view inside the window (pixels): the whole window, or the central area of the editor
     // panels (set every frame by the editor). w = 0: not known yet (headless: kHeadless* size).
     i32 rect_x = 0, rect_y = 0;

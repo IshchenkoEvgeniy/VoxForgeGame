@@ -63,6 +63,13 @@ impl Resource for Weather {
     const NAME: &'static str = sys::VF_RESOURCE_WEATHER;
 }
 
+/// The worlds of the player (ADR-101), for the screens of a menu and for what follows `saves.load`: `opened` is
+/// empty if it failed. Not part of the world, so not for its logic.
+pub type Saves = sys::VfSaves;
+impl Resource for Saves {
+    const NAME: &'static str = sys::VF_RESOURCE_SAVES;
+}
+
 /// Context of one system (or command) invocation. Valid only during the call.
 pub struct SysCtx<'a> {
     raw: *mut sys::VfSystemCtx,

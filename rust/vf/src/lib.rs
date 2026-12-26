@@ -53,7 +53,8 @@ pub use creature::{Mind, Noise, Scare, Side, Spawned};
 pub use ecs::{Bundle, Component, Entity};
 pub use entity::{
     Anim, AnimOver, Attach, Awake, Body, ClipEvent, Look, Mark, ModelRef, NearHit, NearQuery, Persistent,
-    PointQuery, RAY_BLOCKS, RAY_ENTITIES, RayHit, RayQuery, Tint, Transform, Variant, Velocity, ViewModel,
+    PointQuery, RAY_BLOCKS, RAY_ENTITIES, RayHit, RayQuery, Shake, Tint, Transform, Variant, Velocity,
+    ViewModel,
 };
 pub use error::{Error, Result};
 pub use event::Event;
@@ -65,7 +66,7 @@ pub use particles::{Burst, Particles};
 pub use query::{Iter, OptRead, OptWrite, Query, Read, Write};
 pub use schema::{DVec3, IBox, IVec3, Schema, StringId, Vec3};
 pub use sound::{Emitter, Sound};
-pub use system::{Day, Phase, Resource, SimTime, SysCtx, SystemFn, Weather};
+pub use system::{Day, Phase, Resource, Saves, SimTime, SysCtx, SystemFn, Weather};
 pub use vf_macros::Schema;
 pub use vf_sys as sys;
 pub use voxel::{ChannelStorage, Light, VoxelChange, VoxelChannel, VoxelEdit};

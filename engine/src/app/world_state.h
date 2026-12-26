@@ -3,7 +3,9 @@
 #include "ecs/world.h"
 #include "entity/state_file.h"
 
+#include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 struct VfEngine;
@@ -29,6 +31,10 @@ void check_state(VfEngine& e, const entity::WorldState& state, std::vector<std::
 // player's files have set keep their values. Unknown names are left out. `same_world`: sources of interest
 // and the camera stay with their entities, found by number.
 StateCounts apply_state(VfEngine& e, entity::WorldState&& state, bool same_world);
+
+// No entities, the clocks at rest, the resources of the game as at the start (configured fields and `keep`
+// stay).
+void clear_state(VfEngine& e, std::span<const std::string_view> keep);
 
 // For world.hash: a number for entities that have one, else the id; 0 for dead ones.
 ecs::EntityNames entity_names(VfEngine& e);

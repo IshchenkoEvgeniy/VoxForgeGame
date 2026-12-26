@@ -121,6 +121,7 @@ void register_creature_commands(VfEngine& e);  // creature.* (builtin_creature.c
 void register_particle_commands(VfEngine& e);  // particles.* (builtin_particles.cpp)
 void register_fluid_commands(VfEngine& e);     // world.fluids (builtin_fluids.cpp)
 void register_audio_commands(VfEngine& e);     // audio.* (builtin_audio.cpp)
+void register_saves_commands(VfEngine& e);     // saves.* (builtin_saves.cpp)
 void register_ui_commands(VfEngine& e);        // ui.* (builtin_ui.cpp)
 void register_input_commands(VfEngine& e);     // actions, modes, resource.reload (builtin_input.cpp)
 void register_model_commands(VfEngine& e);     // builtin_model.cpp

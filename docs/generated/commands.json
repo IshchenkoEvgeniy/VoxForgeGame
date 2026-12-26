@@ -7253,6 +7253,148 @@
     },
     {
       "cost": "cheap",
+      "doc": "Deletes a world and its backup for good: ask the player first. Not the one that is played.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "control",
+      "name": "saves.delete",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "description": "see saves.list",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "The worlds of the player, the last played first: folders with a save, a title, a date, the minutes of play and a picture. kind: only those (kept for the resource core:saves, which screens show; \"\": all). In a window they lie in the player's folder, headless in <log dir>/saves.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "control",
+      "name": "saves.list",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Opens a world of the list like world.load with allow_missing, and keeps it as it was as its backup. After an error (also in core:saves) the running world stays.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "command",
+      "name": "saves.load",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "description": "see saves.list",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Makes the running world a new one of the list and saves it in the background. From then on world.save without a path and world.autosave go there and keep date, minutes and picture. kind and note belong to the game: which mode it is, what to show under the title.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "command",
+      "name": "saves.new",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "type": "string"
+          },
+          "note": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "title"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Another title; the id stays.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "control",
+      "name": "saves.rename",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
+      "doc": "Brings back the world as it was when it was opened last; what it is now becomes the backup, so doing it twice changes nothing. Not the one that is played.",
+      "flags": [
+        "ai_exposed"
+      ],
+      "kind": "control",
+      "name": "saves.restore",
+      "owner": "engine",
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "description": "see saves.list",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "cost": "cheap",
       "doc": "Shape templates of block families: stairs, fence, door, ... with their states, parameters (in 1/16 of a block) and tags. With `shape`: one of them, also its neighbour rules and material slots.",
       "flags": [
         "ai_exposed"
@@ -9219,7 +9361,7 @@
     },
     {
       "cost": "cheap",
-      "doc": "Replaces the voxel world by a new one: empty, filled on demand by a terrain (world.generate, world.interest.set). Without 'terrain' nothing is generated. Unsaved voxels are lost.",
+      "doc": "Replaces the voxel world by a new one: empty, filled on demand by a terrain (world.generate, world.interest.set). Without 'terrain' nothing is generated. Unsaved voxels are lost. Entities and resources stay, unless fresh: true: then all entities go, the resources of the game are as at the start and the ticks count from 0, as for a new game.",
       "flags": [
         "ai_exposed",
         "dev_only",
@@ -9231,6 +9373,18 @@
       "params": {
         "additionalProperties": false,
         "properties": {
+          "fresh": {
+            "default": false,
+            "description": "no entities, no progress of the old world",
+            "type": "boolean"
+          },
+          "keep": {
+            "description": "fresh: resources that stay",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "seed": {
             "description": "default: the seed of the engine",
             "minimum": 0,

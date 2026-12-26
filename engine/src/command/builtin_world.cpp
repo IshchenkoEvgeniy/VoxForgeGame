@@ -228,7 +228,10 @@ VfResult world_create_chunks(VfEngine& e, yyjson_val* p, JsonWriter& out, std::s
 VfResult world_create(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* error) {
     std::string_view name;
     u64 seed = 0;
-    if (!check_keys(p, {"terrain", "seed"}, error) || !params::get_str(p, "terrain", &name, error, false) ||
+    bool fresh = false;
+    if (!check_keys(p, {"terrain", "seed", "fresh", "keep"}, error) ||
+        !params::get_str(p, "terrain", &name, error, false) ||
+        !params::get_bool(p, "fresh", false, &fresh, error) ||
         !params::get_u64(p, "seed", e.world_seed, 0, UINT64_MAX, &seed, error)) {
         return VF_ERR_INVALID_ARG;
     }
@@ -236,6 +239,24 @@ VfResult world_create(VfEngine& e, yyjson_val* p, JsonWriter& out, std::string* 
     if (!name.empty() && !terrain) {
         *error = std::format("unknown terrain '{}' (world.terrains lists them)", name);
         return VF_ERR_NOT_FOUND;
+    }
+    std::vector<std::string_view> keep;
+    yyjson_val* names = params::get(p, "keep");
+    usize i, n;
+    yyjson_val* v;
+    yyjson_arr_foreach(names, i, n, v) {
+        keep.emplace_back(yyjson_is_str(v) ? yyjson_get_str(v) : "");
+        if (!e.resources.find(keep.back())) {
+            *error = std::format("'keep': no resource '{}', see resource.list", keep.back());
+            return VF_ERR_NOT_FOUND;
+        }
+    }
+    if (names && (!yyjson_is_arr(names) || !fresh)) {
+        *error = "'keep' is a list of resources that stay with fresh: true";
+        return VF_ERR_INVALID_ARG;
+    }
+    if (fresh) {
+        clear_world(e, seed, keep);
     }
     create_world(e, terrain, seed);
     out.begin_object();
@@ -1366,167 +1387,174 @@ constexpr u32 kEdit = VF_CMD_FLAG_AI_EXPOSED | VF_CMD_FLAG_DEV_ONLY | VF_CMD_FLA
 } // namespace
 
 void register_world_commands(VfEngine& e) {
-    const NativeCommandDesc list[] = {
-        {"world.create", CmdKind::Command, kEdit,
-         "Replaces the voxel world by a new one: empty, filled on demand by a terrain "
-         "(world.generate, "
-         "world.interest.set). Without 'terrain' nothing is generated. Unsaved voxels are lost.",
-         R"({"type":"object","properties":{"terrain":{"type":"string","description":"terrain of a content pack, e.g. \"core:hills\", see world.terrains"},"seed":{"type":"integer","minimum":0,"description":"default: the seed of the engine"}},"additionalProperties":false})",
-         world_create},
-        {"world.generate", CmdKind::Command, kEdit,
-         "Loads the chunks (32^3) that a box touches now, from the terrain of the world; loaded "
-         "chunks stay "
-         "as "
-         "they are. At most 131072 chunks per call.",
-         R"({"type":"object","properties":{)" VF_BOX_SCHEMA
-         R"(},"required":["box"],"additionalProperties":false})",
-         world_generate},
-        {"world.interest.set", CmdKind::Command, kEdit,
-         "Adds or moves a source of interest: chunks around it are loaded while the simulation "
-         "ticks, "
-         "nearest "
-         "first, and chunks that no source wants are unloaded (edited ones are kept aside with "
-         "their "
-         "contents). Without sources nothing is loaded or unloaded by itself. With 'entity' "
-         "instead of 'pos' the "
-         "source goes with that entity and ends with it.",
-         R"({"type":"object","properties":{"name":{"type":"string","minLength":1,"maxLength":64},"pos":{"type":"array","items":{"type":"integer"},"minItems":3,"maxItems":3,"description":"voxel"},"radius":{"type":"integer","minimum":0,"maximum":64,"default":8,"description":"horizontal, in chunks"},"height":{"type":"integer","minimum":0,"maximum":64,"default":4,"description":"up and down, in chunks"},"entity":{"type":"integer","description":"instead of pos: the source follows it"}},"required":["name"],"additionalProperties":false})",
-         world_interest_set},
-        {"world.interest.remove", CmdKind::Command, kEdit, "Removes a source of interest.",
-         R"({"type":"object","properties":{"name":{"type":"string"}},"required":["name"],"additionalProperties":false})",
-         world_interest_remove},
-        {"world.stream_status", CmdKind::Query, VF_CMD_FLAG_AI_EXPOSED,
-         "Terrain and seed of the world, sources of interest, loaded, parked (edited, out of "
-         "interest) and "
-         "requested chunks. idle: every wanted chunk is loaded.",
-         kNoParams, world_stream_status},
-        {"world.biome", CmdKind::Query, VF_CMD_FLAG_AI_EXPOSED,
-         "The biome at 'pos' (y does not matter) and the height of the ground there; with 'find': "
-         "of the nearest place with that biome. Nothing has to be loaded.",
-         R"({"type":"object","properties":{"pos":{"type":"array","items":{"type":"integer"},"minItems":3,"maxItems":3},"find":{"type":"string"}},"required":["pos"],"additionalProperties":false})",
-         world_biome},
-        {"world.terrains", CmdKind::Query, VF_CMD_FLAG_AI_EXPOSED,
-         "Terrains of the loaded content packs (<pack>/worldgen/*.toml).", kNoParams, world_terrains},
-        {"world.create_chunks", CmdKind::Command, kEdit,
-         "Loads the chunks (32^3) that a box touches, filled with air; loaded chunks stay as "
-         "they are. "
-         "Voxels can be edited only in loaded chunks. At most 131072 chunks per call.",
-         R"({"type":"object","properties":{)" VF_BOX_SCHEMA
-         R"(},"required":["box"],"additionalProperties":false})",
-         world_create_chunks},
-        {"world.fill_box", CmdKind::Command, kEdit,
-         "Fills a box with one voxel state (or a value of another channel). Returns how many "
-         "voxels "
-         "changed. Fails without changes if a part of the box is not loaded.",
-         R"({"type":"object","properties":{)" VF_BOX_SCHEMA "," VF_VALUE_SCHEMA "," VF_CHANNEL_SCHEMA
-         R"(},"required":["box"],"additionalProperties":false})",
-         world_fill_box},
-        {"world.set_voxels", CmdKind::Command, kEdit,
-         "Writes single voxels, up to 65536 per call; the last write of a voxel wins. Returns "
-         "how many "
-         "writes changed a voxel. Fails without changes if a voxel is not loaded.",
-         R"({"type":"object","properties":{"voxels":{"type":"array","minItems":1,"maxItems":65536,"items":{"type":"object","properties":{"pos":{"type":"array","items":{"type":"integer"},"minItems":3,"maxItems":3},)" VF_VALUE_SCHEMA
-         R"(},"required":["pos"],"additionalProperties":false}},)" VF_CHANNEL_SCHEMA
-         R"(},"required":["voxels"],"additionalProperties":false})",
-         world_set_voxels},
-        {"world.place", CmdKind::Command, kEdit,
-         "Places one block the way a person would: turned by the `orient` rules of its type "
-         "(properties "
-         "written in 'state' stay), doors with both halves, then the neighbours connect. look: "
-         "the "
-         "horizontal "
-         "direction the person looks in; face: the side of the block that was clicked; hit_y: "
-         "how high on "
-         "it. "
-         "Returns the state the block got, 'changed' and 'settled' (voxels the neighbour rules "
-         "changed).",
-         R"({"type":"object","properties":{"pos":{"type":"array","items":{"type":"integer"},"minItems":3,"maxItems":3},"state":{"type":"string","description":"e.g. \"core:oak_door\""},"look":{"type":"string","enum":["north","east","south","west"],"default":"north"},"face":{"type":"string","enum":["north","east","south","west","up","down"],"default":"up"},"hit_y":{"type":"number","minimum":0,"maximum":1,"default":0}},"required":["pos","state"],"additionalProperties":false})",
-         world_place},
-        {"world.use", CmdKind::Command, kEdit,
-         "Uses a block the way a hand would: opens or closes a door (both halves), a gate, a hatch. "
-         "What it "
-         "switches is 'interact' of the type in voxels/*.toml. Returns the new state.",
-         R"({"type":"object","properties":{"pos":{"type":"array","items":{"type":"integer"},"minItems":3,"maxItems":3}},"required":["pos"],"additionalProperties":false})",
-         world_use},
-        {"world.save", CmdKind::Command, kEdit,
-         "Saves the world into a folder: voxels, entities with core:persistent (awake and asleep), "
-         "resources of the game, tick and seed. After the first time only changed chunks "
-         "are written. "
-         "Without 'path' saves where the world was saved or loaded last. An interrupted save "
-         "leaves the "
-         "previous one intact. background: true returns at once, see world.save_status. left_out: "
-         "living entities without core:persistent, they are not part of the world. Events on their "
-         "way are not saved.",
-         R"({"type":"object","properties":{"path":{"type":"string","description":"folder of the save, e.g. \"saves/my_world\""},"overwrite":{"type":"boolean","default":false,"description":"replace another save in this folder"},"background":{"type":"boolean","default":false}},"additionalProperties":false})",
-         world_save},
-        {"world.load", CmdKind::Command, kEdit,
-         "Replaces the world by a save: voxels, all entities, resources, tick and seed; on any "
-         "error the running world stays. Entities get new ids and keep their numbers. Fields of "
-         "resources set by content packs or saved by resource.save keep their values. Sources of "
-         "interest are not part of a save. An old save with voxels only (entities: null) leaves "
-         "the rest as it is. Voxel subscribers get no changes for it.",
-         R"({"type":"object","properties":{"path":{"type":"string","description":"folder of the save"},"allow_missing":{"type":"boolean","default":false,"description":"drop channels, components and resources that are not loaded instead of failing. Voxel states that the content does not have never fail: they stay as placeholders under their names, see 'lost' in the answer"}},"required":["path"],"additionalProperties":false})",
-         world_load},
-        {"world.grow", CmdKind::Command, kEdit,
-         "The blocks in the box live through that many seconds at once (rules 'changes' of the types): "
-         "plants grow, leaves without a log fall. What needs changing neighbours, spreading and fire, "
-         "does not happen.",
-         R"({"type":"object","properties":{"box":{"type":"array","description":"[[min], [max]], max exclusive"},"seconds":{"type":"number","description":"up to 86400"}},"required":["box","seconds"],"additionalProperties":false})",
-         world_grow},
-        {"world.growth", CmdKind::Query, VF_CMD_FLAG_AI_EXPOSED,
-         "Living blocks: chunks that have some, their beats (one every 32 ticks) and changes so far, "
-         "structures grown and those that had no room.",
-         kNoParams, world_growth},
-        {"world.autosave", CmdKind::Control, VF_CMD_FLAG_AI_EXPOSED,
-         "Saves the world by itself, in the background: every `seconds` of the world (the time of a "
-         "pause does not count; 0: off) and with on_exit when the engine closes. Goes to the folder "
-         "the world was saved to or loaded from last; a world without one is not saved. Off at the "
-         "start. Without params returns the current state.",
-         R"({"type":"object","properties":{"seconds":{"type":"integer","minimum":0,"maximum":86400,"description":"0: off, otherwise at least 5"},"on_exit":{"type":"boolean"}},"additionalProperties":false})",
-         world_autosave},
-        {"world.save_status", CmdKind::Query, VF_CMD_FLAG_AI_EXPOSED,
-         "The folder of the world, the number of unsaved chunks, whether a background save runs "
-         "and how "
-         "the last save ended.",
-         kNoParams, world_save_status},
-        {"world.get_voxels", CmdKind::Query, VF_CMD_FLAG_AI_EXPOSED,
-         "Voxels of a box (up to 2^18) that differ from the channel default (air), ordered by y, "
-         "z, x. "
-         "`loaded` is false if a part of the box is not loaded.",
-         R"({"type":"object","properties":{)" VF_BOX_SCHEMA "," VF_CHANNEL_SCHEMA
-         R"(,"limit":{"type":"integer","minimum":1,"maximum":65536,"default":1000}},"required":["box"],"additionalProperties":false})",
-         world_get_voxels},
-        {"world.find_voxels", CmdKind::Query, VF_CMD_FLAG_AI_EXPOSED,
-         "Counts voxels of a type (any state) or of one exact state in a box or in the whole "
-         "loaded world. "
-         "Returns `count`, their `bounds` and the first `limit` positions.",
-         R"({"type":"object","properties":{"type":{"type":"string","description":"voxel type, e.g. \"core:log\""},"state":{"type":"string","description":"exact state; omitted properties take their defaults"},)" VF_BOX_SCHEMA R"(,"limit":{"type":"integer","minimum":0,"maximum":65536,"default":100}},"additionalProperties":false})",
-         world_find_voxels},
-        {"world.raycast", CmdKind::Query, VF_CMD_FLAG_AI_EXPOSED,
-         "First voxel on a ray that is neither air nor fluid, with the face the ray enters. "
-         "Chunks that "
-         "are not loaded count as air.",
-         R"({"type":"object","properties":{"origin":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3},"dir":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3,"description":"direction, any length"},"max_distance":{"type":"number","exclusiveMinimum":0,"maximum":4096,"default":256}},"required":["origin","dir"],"additionalProperties":false})",
-         world_raycast},
-        {"world.stats", CmdKind::Query, VF_CMD_FLAG_AI_EXPOSED,
-         "Loaded chunks and their bounds, memory, non-air voxels, edit counters and the voxel "
-         "channels.",
-         kNoParams, world_stats},
-        {"world.voxel_types", CmdKind::Query, VF_CMD_FLAG_AI_EXPOSED,
-         "Voxel types of the loaded content packs with their properties, flags and slice "
-         "symbols.",
-         R"({"type":"object","properties":{"prefix":{"type":"string","description":"only names starting with this, e.g. \"core:\""}},"additionalProperties":false})",
-         world_voxel_types},
-        {"view.ascii_slice", CmdKind::Query, VF_CMD_FLAG_AI_EXPOSED,
-         "One layer of the world as text, a character per voxel: '.' air, ' ' not loaded, the "
-         "legend "
-         "explains the rest. Axis y (default) is the top view, z the front view, x the right "
-         "view. "
-         "Another channel shows its values. Default region: all loaded chunks.",
-         R"({"type":"object","properties":{"layer":{"type":"integer","description":"coordinate of the slice along the axis"},"axis":{"type":"string","enum":["x","y","z"],"default":"y"},)" VF_BOX_SCHEMA
-         "," VF_CHANNEL_SCHEMA R"(},"required":["layer"],"additionalProperties":false})",
-         view_ascii_slice},
-    };
+    const NativeCommandDesc
+        list[] =
+            {
+                {"world.create", CmdKind::Command, kEdit,
+                 "Replaces the voxel world by a new one: empty, filled on demand by a terrain "
+                 "(world.generate, "
+                 "world.interest.set). Without 'terrain' nothing is generated. Unsaved voxels are lost. "
+                 "Entities and resources stay, unless fresh: true: then all entities go, the resources of "
+                 "the game "
+                 "are as at the start and the ticks count from 0, as for a new game.",
+                 R"({"type":"object","properties":{"terrain":{"type":"string","description":"terrain of a content pack, e.g. \"core:hills\", see world.terrains"},"seed":{"type":"integer","minimum":0,"description":"default: the seed of the engine"},"fresh":{"type":"boolean","default":false,"description":"no entities, no progress of the old world"},"keep":{"type":"array","items":{"type":"string"},"description":"fresh: resources that stay"}},"additionalProperties":false})",
+                 world_create},
+                {"world.generate", CmdKind::Command, kEdit,
+                 "Loads the chunks (32^3) that a box touches now, from the terrain of the world; loaded "
+                 "chunks stay "
+                 "as "
+                 "they are. At most 131072 chunks per call.",
+                 R"({"type":"object","properties":{)" VF_BOX_SCHEMA
+                 R"(},"required":["box"],"additionalProperties":false})",
+                 world_generate},
+                {"world.interest.set", CmdKind::Command, kEdit,
+                 "Adds or moves a source of interest: chunks around it are loaded while the simulation "
+                 "ticks, "
+                 "nearest "
+                 "first, and chunks that no source wants are unloaded (edited ones are kept aside with "
+                 "their "
+                 "contents). Without sources nothing is loaded or unloaded by itself. With 'entity' "
+                 "instead of 'pos' the "
+                 "source goes with that entity and ends with it.",
+                 R"({"type":"object","properties":{"name":{"type":"string","minLength":1,"maxLength":64},"pos":{"type":"array","items":{"type":"integer"},"minItems":3,"maxItems":3,"description":"voxel"},"radius":{"type":"integer","minimum":0,"maximum":64,"default":8,"description":"horizontal, in chunks"},"height":{"type":"integer","minimum":0,"maximum":64,"default":4,"description":"up and down, in chunks"},"entity":{"type":"integer","description":"instead of pos: the source follows it"}},"required":["name"],"additionalProperties":false})",
+                 world_interest_set},
+                {"world.interest.remove", CmdKind::Command, kEdit, "Removes a source of interest.",
+                 R"({"type":"object","properties":{"name":{"type":"string"}},"required":["name"],"additionalProperties":false})",
+                 world_interest_remove},
+                {"world.stream_status", CmdKind::Query, VF_CMD_FLAG_AI_EXPOSED,
+                 "Terrain and seed of the world, sources of interest, loaded, parked (edited, out of "
+                 "interest) and "
+                 "requested chunks. idle: every wanted chunk is loaded.",
+                 kNoParams, world_stream_status},
+                {"world.biome", CmdKind::Query, VF_CMD_FLAG_AI_EXPOSED,
+                 "The biome at 'pos' (y does not matter) and the height of the ground there; with 'find': "
+                 "of the nearest place with that biome. Nothing has to be loaded.",
+                 R"({"type":"object","properties":{"pos":{"type":"array","items":{"type":"integer"},"minItems":3,"maxItems":3},"find":{"type":"string"}},"required":["pos"],"additionalProperties":false})",
+                 world_biome},
+                {"world.terrains", CmdKind::Query, VF_CMD_FLAG_AI_EXPOSED,
+                 "Terrains of the loaded content packs (<pack>/worldgen/*.toml).", kNoParams, world_terrains},
+                {"world.create_chunks", CmdKind::Command, kEdit,
+                 "Loads the chunks (32^3) that a box touches, filled with air; loaded chunks stay as "
+                 "they are. "
+                 "Voxels can be edited only in loaded chunks. At most 131072 chunks per call.",
+                 R"({"type":"object","properties":{)" VF_BOX_SCHEMA
+                 R"(},"required":["box"],"additionalProperties":false})",
+                 world_create_chunks},
+                {"world.fill_box", CmdKind::Command, kEdit,
+                 "Fills a box with one voxel state (or a value of another channel). Returns how many "
+                 "voxels "
+                 "changed. Fails without changes if a part of the box is not loaded.",
+                 R"({"type":"object","properties":{)" VF_BOX_SCHEMA "," VF_VALUE_SCHEMA "," VF_CHANNEL_SCHEMA
+                 R"(},"required":["box"],"additionalProperties":false})",
+                 world_fill_box},
+                {"world.set_voxels", CmdKind::Command, kEdit,
+                 "Writes single voxels, up to 65536 per call; the last write of a voxel wins. Returns "
+                 "how many "
+                 "writes changed a voxel. Fails without changes if a voxel is not loaded.",
+                 R"({"type":"object","properties":{"voxels":{"type":"array","minItems":1,"maxItems":65536,"items":{"type":"object","properties":{"pos":{"type":"array","items":{"type":"integer"},"minItems":3,"maxItems":3},)" VF_VALUE_SCHEMA
+                 R"(},"required":["pos"],"additionalProperties":false}},)" VF_CHANNEL_SCHEMA
+                 R"(},"required":["voxels"],"additionalProperties":false})",
+                 world_set_voxels},
+                {"world.place", CmdKind::Command, kEdit,
+                 "Places one block the way a person would: turned by the `orient` rules of its type "
+                 "(properties "
+                 "written in 'state' stay), doors with both halves, then the neighbours connect. look: "
+                 "the "
+                 "horizontal "
+                 "direction the person looks in; face: the side of the block that was clicked; hit_y: "
+                 "how high on "
+                 "it. "
+                 "Returns the state the block got, 'changed' and 'settled' (voxels the neighbour rules "
+                 "changed).",
+                 R"({"type":"object","properties":{"pos":{"type":"array","items":{"type":"integer"},"minItems":3,"maxItems":3},"state":{"type":"string","description":"e.g. \"core:oak_door\""},"look":{"type":"string","enum":["north","east","south","west"],"default":"north"},"face":{"type":"string","enum":["north","east","south","west","up","down"],"default":"up"},"hit_y":{"type":"number","minimum":0,"maximum":1,"default":0}},"required":["pos","state"],"additionalProperties":false})",
+                 world_place},
+                {"world.use", CmdKind::Command, kEdit,
+                 "Uses a block the way a hand would: opens or closes a door (both halves), a gate, a hatch. "
+                 "What it "
+                 "switches is 'interact' of the type in voxels/*.toml. Returns the new state.",
+                 R"({"type":"object","properties":{"pos":{"type":"array","items":{"type":"integer"},"minItems":3,"maxItems":3}},"required":["pos"],"additionalProperties":false})",
+                 world_use},
+                {"world.save", CmdKind::Command, kEdit,
+                 "Saves the world into a folder: voxels, entities with core:persistent (awake and asleep), "
+                 "resources of the game, tick and seed. After the first time only changed chunks "
+                 "are written. "
+                 "Without 'path' saves where the world was saved or loaded last. An interrupted save "
+                 "leaves the "
+                 "previous one intact. background: true returns at once, see world.save_status. left_out: "
+                 "living entities without core:persistent, they are not part of the world. Events on their "
+                 "way are not saved.",
+                 R"({"type":"object","properties":{"path":{"type":"string","description":"folder of the save, e.g. \"saves/my_world\""},"overwrite":{"type":"boolean","default":false,"description":"replace another save in this folder"},"background":{"type":"boolean","default":false}},"additionalProperties":false})",
+                 world_save},
+                {"world.load", CmdKind::Command, kEdit,
+                 "Replaces the world by a save: voxels, all entities, resources, tick and seed; on any "
+                 "error the running world stays. Entities get new ids and keep their numbers. Fields of "
+                 "resources set by content packs or saved by resource.save keep their values. Sources of "
+                 "interest are not part of a save. An old save with voxels only (entities: null) leaves "
+                 "the rest as it is. Voxel subscribers get no changes for it.",
+                 R"({"type":"object","properties":{"path":{"type":"string","description":"folder of the save"},"allow_missing":{"type":"boolean","default":false,"description":"drop channels, components and resources that are not loaded instead of failing. Voxel states that the content does not have never fail: they stay as placeholders under their names, see 'lost' in the answer"}},"required":["path"],"additionalProperties":false})", world_load},
+                {"world.grow", CmdKind::Command, kEdit,
+                 "The blocks in the box live through that many seconds at once (rules 'changes' of the "
+                 "types): "
+                 "plants grow, leaves without a log fall. What needs changing neighbours, spreading and "
+                 "fire, "
+                 "does not happen.",
+                 R"({"type":"object","properties":{"box":{"type":"array","description":"[[min], [max]], max exclusive"},"seconds":{"type":"number","description":"up to 86400"}},"required":["box","seconds"],"additionalProperties":false})",
+                 world_grow},
+                {"world.growth", CmdKind::Query, VF_CMD_FLAG_AI_EXPOSED,
+                 "Living blocks: chunks that have some, their beats (one every 32 ticks) and changes so far, "
+                 "structures grown and those that had no room.",
+                 kNoParams, world_growth},
+                {"world.autosave", CmdKind::Control, VF_CMD_FLAG_AI_EXPOSED,
+                 "Saves the world by itself, in the background: every `seconds` of the world (the time of a "
+                 "pause does not count; 0: off) and with on_exit when the engine closes. Goes to the folder "
+                 "the world was saved to or loaded from last; a world without one is not saved. Off at the "
+                 "start. Without params returns the current state.",
+                 R"({"type":"object","properties":{"seconds":{"type":"integer","minimum":0,"maximum":86400,"description":"0: off, otherwise at least 5"},"on_exit":{"type":"boolean"}},"additionalProperties":false})",
+                 world_autosave},
+                {"world.save_status", CmdKind::Query, VF_CMD_FLAG_AI_EXPOSED,
+                 "The folder of the world, the number of unsaved chunks, whether a background save runs "
+                 "and how "
+                 "the last save ended.",
+                 kNoParams, world_save_status},
+                {"world.get_voxels", CmdKind::Query, VF_CMD_FLAG_AI_EXPOSED,
+                 "Voxels of a box (up to 2^18) that differ from the channel default (air), ordered by y, "
+                 "z, x. "
+                 "`loaded` is false if a part of the box is not loaded.",
+                 R"({"type":"object","properties":{)" VF_BOX_SCHEMA "," VF_CHANNEL_SCHEMA
+                 R"(,"limit":{"type":"integer","minimum":1,"maximum":65536,"default":1000}},"required":["box"],"additionalProperties":false})",
+                 world_get_voxels},
+                {"world.find_voxels", CmdKind::Query, VF_CMD_FLAG_AI_EXPOSED,
+                 "Counts voxels of a type (any state) or of one exact state in a box or in the whole "
+                 "loaded world. "
+                 "Returns `count`, their `bounds` and the first `limit` positions.",
+                 R"({"type":"object","properties":{"type":{"type":"string","description":"voxel type, e.g. \"core:log\""},"state":{"type":"string","description":"exact state; omitted properties take their defaults"},)" VF_BOX_SCHEMA
+                 R"(,"limit":{"type":"integer","minimum":0,"maximum":65536,"default":100}},"additionalProperties":false})",
+                 world_find_voxels},
+                {"world.raycast", CmdKind::Query, VF_CMD_FLAG_AI_EXPOSED,
+                 "First voxel on a ray that is neither air nor fluid, with the face the ray enters. "
+                 "Chunks that "
+                 "are not loaded count as air.",
+                 R"({"type":"object","properties":{"origin":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3},"dir":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3,"description":"direction, any length"},"max_distance":{"type":"number","exclusiveMinimum":0,"maximum":4096,"default":256}},"required":["origin","dir"],"additionalProperties":false})",
+                 world_raycast},
+                {"world.stats", CmdKind::Query, VF_CMD_FLAG_AI_EXPOSED,
+                 "Loaded chunks and their bounds, memory, non-air voxels, edit counters and the voxel "
+                 "channels.",
+                 kNoParams, world_stats},
+                {"world.voxel_types", CmdKind::Query, VF_CMD_FLAG_AI_EXPOSED,
+                 "Voxel types of the loaded content packs with their properties, flags and slice "
+                 "symbols.",
+                 R"({"type":"object","properties":{"prefix":{"type":"string","description":"only names starting with this, e.g. \"core:\""}},"additionalProperties":false})",
+                 world_voxel_types},
+                {"view.ascii_slice", CmdKind::Query, VF_CMD_FLAG_AI_EXPOSED,
+                 "One layer of the world as text, a character per voxel: '.' air, ' ' not loaded, the "
+                 "legend "
+                 "explains the rest. Axis y (default) is the top view, z the front view, x the right "
+                 "view. "
+                 "Another channel shows its values. Default region: all loaded chunks.",
+                 R"({"type":"object","properties":{"layer":{"type":"integer","description":"coordinate of the slice along the axis"},"axis":{"type":"string","enum":["x","y","z"],"default":"y"},)" VF_BOX_SCHEMA
+                 "," VF_CHANNEL_SCHEMA R"(},"required":["layer"],"additionalProperties":false})",
+                 view_ascii_slice},
+            };
     for (const NativeCommandDesc& d : list) {
         e.commands.add_native(d);
     }

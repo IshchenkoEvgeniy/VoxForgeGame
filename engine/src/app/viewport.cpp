@@ -446,12 +446,17 @@ void viewport_follow_tick(VfEngine& e) {
     const EntityRuntime& r = e.entities;
     v.walked_before = v.walked;
     v.stride_before = v.stride;
+    v.shake_before = v.shake;
+    v.shake = 0;
     if (v.follow == 0 || !e.world.alive(v.follow)) {
         return;
     }
     const auto get = [&](VfComponentId c) { return e.world.get(v.follow, *e.world.component(c)); };
     if (const auto* l = static_cast<const VfLook*>(get(r.look))) {
         v.follow_before = *l;
+    }
+    if (const auto* s = static_cast<const VfShake*>(get(r.shake)); s && std::isfinite(s->amount)) {
+        v.shake = std::clamp(s->amount, 0.0f, 1.0f);
     }
     const auto* t = static_cast<const VfTransform*>(get(r.transform));
     const auto* before = static_cast<const VfTransform*>(get(r.previous)); // same layout as core:previous
@@ -499,7 +504,14 @@ void follow_entity(VfEngine& e) {
     const f64 k = static_cast<f64>(part);
     const VfLook& was = e.view.follow_before;
     const f32 turn = std::remainder(l->yaw - was.yaw, 360.0f);
-    const f32 yaw = was.yaw + turn * part, pitch = was.pitch + (l->pitch - was.pitch) * part;
+    f32 yaw = was.yaw + turn * part, pitch = was.pitch + (l->pitch - was.pitch) * part;
+    if (const f32 shake = e.view.shake_before + (e.view.shake - e.view.shake_before) * part; shake > 0) {
+        // Two sines that do not meet again: no direction is preferred, and a pause stands still.
+        constexpr f32 kDegrees = 2.2f;
+        const f64 s = std::fmod((static_cast<f64>(e.tick) + k) * static_cast<f64>(e.dt), 3600.0);
+        yaw += kDegrees * shake * static_cast<f32>(std::sin(s * 71) * 0.6 + std::sin(s * 113 + 1) * 0.4);
+        pitch += kDegrees * shake * static_cast<f32>(std::sin(s * 83 + 2) * 0.6 + std::sin(s * 127) * 0.4);
+    }
     VfDVec3 eye{from.pos.x + (t->pos.x - from.pos.x) * k,
                 from.pos.y + (t->pos.y - from.pos.y) * k +
                     static_cast<f64>(was.eye + (l->eye - was.eye) * part),

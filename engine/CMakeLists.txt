@@ -122,9 +122,11 @@ add_library(vfengine_lib STATIC
     src/physics/body.cpp
     src/app/input.cpp
     src/app/player_settings.cpp
+    src/app/saves.cpp
     src/app/sounds.cpp
     src/app/packaged.cpp
     src/command/builtin_audio.cpp
+    src/command/builtin_saves.cpp
     src/app/content_resources.cpp
     src/app/content_reload.cpp
     src/app/content_tables.cpp

@@ -145,7 +145,7 @@ void screens(Runner& t) {
             data-event-mousedown="run('bag.press', 'slot', i, 'button', ev.button, 'half', 0.5, 'who', name, 'shift', ev.shift_key)"
             data-event-mouseover="run_held(1, 'bag.spread', 'slot', i)">
             <span data-if="c &gt; 0">{{c}}</span><div class="hint">hint</div></div>
-        <div id="under" data-event-click="run('under')"/><div id="over"/>
+        <div id="under" sound="demo:tap" data-event-click="run('under')"/><div id="over" sound="demo:no"/>
         <div id="map" data-event-click="run_at('map.go', 'by', 2)"/>
         </body></rml>)rml");
     put(t, "ui/bad.rml", R"rml(<rml><body data-model="demo:data"><p>{{nothing}}</p></body></rml>)rml");
@@ -197,7 +197,8 @@ void screens(Runner& t) {
     VF_CHECK(t, !ui.click("hidden", 0, false, &error) && !ui.click("nobody", 0, false, &error));
     VF_CHECK(t, ui.click("under", 0, false, &error)); // its middle is covered, its corner is not
     asked = ui.take_commands();
-    VF_CHECK(t, asked.size() == 1 && asked[0].name == "under" && asked[0].args_json == "{}");
+    VF_CHECK(t, asked.size() == 2 && asked[0].name == "under" && asked[0].args_json == "{}" &&
+                    asked[1].name == "audio.play" && asked[1].args_json == R"({"sound":"demo:tap"})");
     VF_CHECK(t, ui.click("map", 0, false, &error)); // in dp, from the corner of the element
     asked = ui.take_commands();
     VF_CHECK(t, asked.size() == 1 && asked[0].args_json == R"({"by":2,"x":50,"y":30})");

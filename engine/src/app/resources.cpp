@@ -25,6 +25,12 @@ VfResult ResourceRegistry::add(const VfTypeDesc& desc, const void* initial, VfRe
         return VF_ERR_INVALID_ARG;
     }
 
+    std::vector<u8> first(type.size);
+    if (initial) {
+        std::memcpy(first.data(), initial, type.size);
+    } else {
+        reflect::init_defaults(type, first.data());
+    }
     if (ResourceEntry* existing = find(type.name)) {
         if (!reflect::same_layout(existing->type, type)) {
             void* data = mem::alloc(type.size, type.align, mem::Tag::Game);
@@ -37,6 +43,7 @@ VfResult ResourceRegistry::add(const VfTypeDesc& desc, const void* initial, VfRe
             existing->data = data;
         }
         existing->type = std::move(type);
+        existing->initial = std::move(first);
         if (out_id) {
             *out_id = existing->id;
         }
@@ -46,11 +53,8 @@ VfResult ResourceRegistry::add(const VfTypeDesc& desc, const void* initial, VfRe
     auto* e = new ResourceEntry();
     e->id = static_cast<VfResourceId>(m_entries.size() + 1);
     e->data = mem::alloc(type.size, type.align, mem::Tag::Game);
-    if (initial) {
-        std::memcpy(e->data, initial, type.size);
-    } else {
-        reflect::init_defaults(type, e->data);
-    }
+    std::memcpy(e->data, first.data(), type.size);
+    e->initial = std::move(first);
     e->type = std::move(type);
     m_entries.push_back(e);
     if (out_id) {

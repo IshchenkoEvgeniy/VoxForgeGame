@@ -109,6 +109,30 @@ void loaded_reach(const VfEngine& e, VfEntity followed, f32 reach[2]) {
     }
 }
 
+namespace {
+
+// What still refers to the entities and the time of the old world.
+void begin_at(VfEngine& e, u64 tick) {
+    e.events.drop_all();
+    forget_sounds(e);
+    forget_particles(e);
+    forget_weather(e);
+    e.walk = {}; // ids mean other entities now
+    e.tick = tick + (e.tick_open ? 1 : 0);
+    e.voxels.next_warning_tick = 0;
+    log::set_tick(e.tick);
+    update_time_resource(e);
+}
+
+} // namespace
+
+void clear_world(VfEngine& e, u64 seed, std::span<const std::string_view> keep) {
+    poll_world_save(e, true);
+    clear_state(e, keep);
+    e.world_seed = seed;
+    begin_at(e, 0);
+}
+
 void create_world(VfEngine& e, const worldgen::Terrain* terrain, u64 seed) {
     poll_world_save(e, true);
     VoxelRuntime& v = e.voxels;
@@ -123,6 +147,7 @@ void create_world(VfEngine& e, const worldgen::Terrain* terrain, u64 seed) {
     v.save.dir.clear(); // a new world must not continue the save of the old one
     v.save.name.clear();
     v.save.generation = 0;
+    save_opened(e, {});
 }
 
 world::EditStats apply_voxel_edits(VfEngine& e, std::span<const world::EditBuffer* const> buffers) {
@@ -204,6 +229,7 @@ void finish_save(VfEngine& e, SaveJob& job) {
     s.generation = job.result.manifest.generation;
     s.last = std::move(job.result);
     s.last_counts = job.counts;
+    save_written(e, s.dir, job.request.meta.tick);
     VF_INFO("world", "saved {} chunks in {} regions and {} entities to {} ({} bytes, {:.0f} ms)",
             s.last.chunks, s.last.regions, s.last_counts.entities, s.dir, s.last.bytes, s.last_ms);
 }
@@ -312,6 +338,7 @@ VfResult start_world_save(VfEngine& e, std::string_view dir, bool overwrite, boo
         return VF_ERR_ALREADY_EXISTS;
     }
     job->started_ns = platform::now_ns();
+    save_begins(e, path);
     job->snapshot = world::take_snapshot(e.voxels.world, !same);
     if (e.entities.transform != 0) {
         job->state = capture_state(e, &job->counts);
@@ -441,16 +468,8 @@ VfResult load_world(VfEngine& e, std::string_view dir, bool allow_missing, LoadR
     }
     if (report->has_state) {
         report->counts = apply_state(e, std::move(state), path == v.save.dir);
-        e.events.drop_all();
-        forget_sounds(e);
-        forget_particles(e);
-        forget_weather(e);
-        e.walk = {}; // ids mean other entities now
         e.world_seed = loaded.manifest.seed;
-        e.tick = loaded.manifest.tick + (e.tick_open ? 1 : 0);
-        v.next_warning_tick = 0;
-        log::set_tick(e.tick);
-        update_time_resource(e);
+        begin_at(e, loaded.manifest.tick);
     }
     v.living.life.clear(); // the chunks arrive with the next tick
     v.fluids.clear();      // what was still flowing goes on
@@ -458,6 +477,7 @@ VfResult load_world(VfEngine& e, std::string_view dir, bool allow_missing, LoadR
     v.save.dir = path;
     v.save.name = loaded.manifest.name;
     v.save.generation = loaded.manifest.generation;
+    save_opened(e, path);
     VF_INFO("world", "loaded {} chunks and {} entities from {}", v.world.chunk_count(),
             report->counts.entities, path);
     for (const std::string& name : loaded.missing) {

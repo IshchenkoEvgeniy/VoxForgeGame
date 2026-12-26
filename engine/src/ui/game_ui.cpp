@@ -148,7 +148,7 @@ class System final : public Rml::SystemInterface {
   public:
     double GetElapsedTime() override { return static_cast<double>(platform::now_ns() - m_start) / 1e9; }
     void JoinPath(Rml::String& out, const Rml::String& document, const Rml::String& path) override {
-        if (path.starts_with("model:")) {
+        if (path.starts_with("model:") || path.starts_with("save:")) {
             out = path;
         } else {
             SystemInterface::JoinPath(out, document, path);
@@ -203,7 +203,7 @@ void write_value(JsonWriter& out, const Rml::Variant& v) {
 
 } // namespace
 
-struct GameUi::Impl {
+struct GameUi::Impl final : Rml::EventListener {
     struct Model {
         const reflect::TypeInfo* type;
         const u8* data;
@@ -235,6 +235,28 @@ struct GameUi::Impl {
             VF_WARN("ui", "run_held() takes a button, 0..2, and then what run() takes");
         } else if (held[button]) {
             run(Rml::VariantList(a.begin() + 1, a.end()));
+        }
+    }
+
+    // <body sound="game:click">, or nearer to the element: what a click on anything that listens to it
+    // sounds like; sound="" is silence.
+    void ProcessEvent(Rml::Event& event) override {
+        bool listens = false;
+        for (Rml::Element* e = event.GetTargetElement(); e; e = e->GetParentNode()) {
+            listens =
+                listens || e->HasAttribute("data-event-click") || e->HasAttribute("data-event-mousedown");
+            if (!listens || !e->HasAttribute("sound")) {
+                continue;
+            }
+            if (const Rml::String sound = e->GetAttribute<Rml::String>("sound", ""); !sound.empty()) {
+                JsonWriter json;
+                json.begin_object();
+                json.key("sound");
+                json.string(sound);
+                json.end_object();
+                commands.push_back({"audio.play", json.str()});
+            }
+            return;
         }
     }
 
@@ -421,6 +443,7 @@ bool GameUi::init(LoadPicture load, KeysText keys, void* user, std::string* erro
         *error = "RmlUi: no context or font";
         return false;
     }
+    m->context->GetRootElement()->AddEventListener(Rml::EventId::Click, m.get());
     return true;
 }
 

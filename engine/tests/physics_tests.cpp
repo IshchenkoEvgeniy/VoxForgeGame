@@ -2,6 +2,7 @@
 #include "app/engine.h"
 #include "app/game_ui.h"
 #include "app/physics.h"
+#include "app/viewport.h"
 #include "command/commands.h"
 #include "core/strings.h"
 #include "physics/body.h"
@@ -429,6 +430,32 @@ void camera(Runner& t) {
     VF_CHECK(t, follow(R"(,"distance":0)") && shown() == 0x110);
     const render::Vec3 eye = e.view.camera.eye();
     VF_CHECK(t, std::abs(eye.y - 1.6f) < 1e-4f && std::abs(eye.z - 0.5f) < 1e-4f);
+
+    t.begin("camera: a shake turns the picture, not the aim, and ends");
+    const auto tick = [&] {
+        viewport_follow_tick(e);
+        ++e.tick;
+    };
+    e.dt = w.dt;
+    VfShake shake{1};
+    set(ids[0], r.shake, &shake);
+    tick();
+    e.view.tick_part = 1;
+    bool turned = false;
+    for (int i = 0; i < 10; ++i) {
+        (void)viewport_scene(e);
+        const f32 off = std::abs(std::remainder(e.view.eye_yaw - look.yaw, 360.0f));
+        turned = turned || off > 0.1f;
+        VF_CHECK(t, off <= 2.3f && std::abs(e.view.eye_pitch - look.pitch) <= 2.3f);
+        tick();
+    }
+    const auto* aim = static_cast<const VfLook*>(e.world.get(ids[0], *e.world.component(r.look)));
+    VF_CHECK(t, turned && aim && aim->yaw == look.yaw && aim->pitch == look.pitch);
+    shake.amount = 0;
+    set(ids[0], r.shake, &shake);
+    tick();
+    (void)viewport_scene(e);
+    VF_CHECK(t, e.view.eye_yaw == look.yaw && e.view.eye_pitch == look.pitch);
 
     t.begin("camera: a wall, a corner and a low ceiling bring it nearer");
     VF_CHECK(t, follow(R"(,"distance":4)"));

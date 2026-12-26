@@ -13,6 +13,7 @@
 #include "platform/platform.h"
 #include "platform/window.h"
 #include "render/renderer.h"
+#include "ui/i18n.h"
 
 #include <cmath>
 #include <cstddef>
@@ -114,6 +115,7 @@ void register_engine_resources(VfEngine& e) {
               "core:time registration failed");
     register_day(e);
     register_weather(e);
+    register_saves(e);
 }
 
 } // namespace
@@ -689,6 +691,14 @@ int engine_run() {
     platform::crash_about(about);
     if (const std::string last = platform::crash_watch(args.log_dir); !last.empty()) {
         VF_WARN("engine", "the last run crashed, report: {}", last);
+        // Nothing is ever sent by itself: the player decides (ADR-103).
+        if (packaged.on && !args.headless &&
+            platform::ask_box(
+                packaged.title,
+                ui::Translator().tr("The game broke down last time. Show the report, so that you can "
+                                    "send it to the author? It is never sent by itself."))) {
+            platform::show_in_folder(last);
+        }
     }
 
     register_engine_resources(e);

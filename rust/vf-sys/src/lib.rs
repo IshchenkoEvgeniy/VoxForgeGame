@@ -97,7 +97,7 @@ pub struct VfIBox {
 // ===================================================================================== constants
 
 pub const VF_ABI_MAJOR: u32 = 0;
-pub const VF_ABI_MINOR: u32 = 23;
+pub const VF_ABI_MINOR: u32 = 25;
 
 pub const VF_OK: VfResult = 0;
 pub const VF_ERR_UNKNOWN: VfResult = 1;
@@ -222,8 +222,40 @@ pub const VF_EVENT_LIGHTNING: &str = "core:lightning";
 pub const VF_COMPONENT_LIGHT: &str = "core:light";
 pub const VF_COMPONENT_ANIM_OVER: &str = "core:anim_over";
 pub const VF_COMPONENT_TINT: &str = "core:tint";
+pub const VF_COMPONENT_SHAKE: &str = "core:shake";
 pub const VF_LIGHT_MAX_RADIUS: f32 = 14.0;
 pub const VF_FALLS_NONE: u32 = 0;
+pub const VF_RESOURCE_SAVES: &str = "core:saves";
+pub const VF_SAVES_SHOWN: usize = 24;
+
+/// The worlds of the player, for the screens of a menu; not part of the world.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct VfSaves {
+    /// The last played first.
+    pub id: [VfStringId; VF_SAVES_SHOWN],
+    pub title: [VfStringId; VF_SAVES_SHOWN],
+    /// What the game wrote about it.
+    pub note: [VfStringId; VF_SAVES_SHOWN],
+    /// Local time.
+    pub saved: [VfStringId; VF_SAVES_SHOWN],
+    /// For `<img>`; 0: none.
+    pub picture: [VfStringId; VF_SAVES_SHOWN],
+    /// Of play.
+    pub minutes: [u32; VF_SAVES_SHOWN],
+    /// 0: the files are damaged.
+    pub playable: [u32; VF_SAVES_SHOWN],
+    /// 1: `saves.restore` can bring it back.
+    pub backup: [u32; VF_SAVES_SHOWN],
+    /// Rows in use.
+    pub count: u32,
+    /// The world that is played; 0: none.
+    pub opened: VfStringId,
+    /// Of the last `saves.*`; 0: none.
+    pub error: VfStringId,
+    pub changes: u32,
+}
+
 pub const VF_FALLS_RAIN: u32 = 1;
 pub const VF_FALLS_SNOW: u32 = 2;
 
@@ -300,6 +332,12 @@ pub struct VfPointQuery {
 pub struct VfTint {
     /// 0xRRGGBB.
     pub rgb: u32,
+    pub amount: f32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct VfShake {
     pub amount: f32,
 }
 
@@ -1288,6 +1326,23 @@ pub mod layout {
         s!(o, VfMark { voxel, on, cracks });
         s!(o, VfVoxelInfo { kind, hardness, flags });
         s!(o, VfWeather { drift_x, drift_z, now, on, clouds, rain, fog, wet, wind_x, wind_z, left, changes });
+        s!(
+            o,
+            VfSaves {
+                id,
+                title,
+                note,
+                saved,
+                picture,
+                minutes,
+                playable,
+                backup,
+                count,
+                opened,
+                error,
+                changes
+            }
+        );
         s!(o, VfWeatherAt { amount, falls });
         s!(o, VfLightning { pos, power, pad });
         s!(
@@ -1311,6 +1366,7 @@ pub mod layout {
         );
         s!(o, VfPointQuery { entity, bone, offset });
         s!(o, VfTint { rgb, amount });
+        s!(o, VfShake { amount });
         s!(o, VfPointLight { color, radius, offset, flicker });
         s!(o, VfSiteMarker { name, site, pos, facing });
         s!(o, VfLight { sky, r, g, b });

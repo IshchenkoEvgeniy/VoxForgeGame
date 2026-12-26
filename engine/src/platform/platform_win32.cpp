@@ -222,7 +222,7 @@ bool dir_remove_empty(std::string_view path) {
     return RemoveDirectoryW(widen(path).c_str()) != 0;
 }
 
-std::vector<std::string> dir_list(std::string_view dir) {
+static std::vector<std::string> names_in(std::string_view dir, bool folders) {
     std::vector<std::string> names;
     std::wstring pattern = widen(dir);
     if (!pattern.empty() && pattern.back() != L'\\' && pattern.back() != L'/') {
@@ -235,13 +235,36 @@ std::vector<std::string> dir_list(std::string_view dir) {
         return names;
     }
     do {
-        if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) {
+        const std::wstring_view name = fd.cFileName;
+        if (((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0) == folders && name != L"." &&
+            name != L"..") {
             names.push_back(narrow(fd.cFileName));
         }
     } while (FindNextFileW(h, &fd));
     FindClose(h);
     std::sort(names.begin(), names.end()); // stable order for callers
     return names;
+}
+
+std::vector<std::string> dir_list(std::string_view dir) {
+    return names_in(dir, false);
+}
+
+std::vector<std::string> dir_list_folders(std::string_view dir) {
+    return names_in(dir, true);
+}
+
+bool dir_exists(std::string_view path) {
+    const DWORD a = GetFileAttributesW(widen(path).c_str());
+    return a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY) != 0;
+}
+
+bool dir_move(std::string_view from, std::string_view to) {
+    return MoveFileExW(widen(from).c_str(), widen(to).c_str(), 0) != 0;
+}
+
+bool file_link(std::string_view from, std::string_view to) {
+    return CreateHardLinkW(widen(to).c_str(), widen(from).c_str(), nullptr) != 0;
 }
 
 bool file_read_all(std::string_view path, std::string* out, usize max_bytes, std::string* error) {
@@ -341,6 +364,16 @@ bool set_work_dir(std::string_view path) {
 
 void message_box(const std::string& title, const std::string& text) {
     MessageBoxW(nullptr, widen(text).c_str(), widen(title).c_str(), MB_OK | MB_ICONERROR);
+}
+
+bool ask_box(const std::string& title, const std::string& question) {
+    return MessageBoxW(nullptr, widen(question).c_str(), widen(title).c_str(),
+                       MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) == IDYES;
+}
+
+void show_in_folder(std::string_view path) {
+    const std::wstring args = L"/select,\"" + widen(path_absolute(path)) + L"\"";
+    ShellExecuteW(nullptr, L"open", L"explorer.exe", args.c_str(), nullptr, SW_SHOWNORMAL);
 }
 
 std::string path_absolute(std::string_view path) {

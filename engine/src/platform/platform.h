@@ -39,6 +39,10 @@ bool file_is_readable_exclusive(std::string_view path); // false while a writer 
 bool dir_create_all(std::string_view path);
 bool dir_remove_empty(std::string_view path);            // removes the directory only if it is empty
 std::vector<std::string> dir_list(std::string_view dir); // names of the files in a folder (no subfolders)
+std::vector<std::string> dir_list_folders(std::string_view dir);
+bool dir_exists(std::string_view path);
+bool dir_move(std::string_view from, std::string_view to);  // on the same drive; `to` must not exist
+bool file_link(std::string_view from, std::string_view to); // a second name; false: copy it instead
 // Whole-file read; fails on files larger than `max_bytes`.
 bool file_read_all(std::string_view path, std::string* out, usize max_bytes, std::string* error);
 // Writes `data` to `path` atomically: a temporary file next to it, then a replace. A crash leaves
@@ -47,6 +51,8 @@ bool file_write_atomic(std::string_view path, std::string_view data, std::string
 std::string program_dir(); // where the program itself lies, without trailing separator
 bool set_work_dir(std::string_view path);
 void message_box(const std::string& title, const std::string& text); // waits until it is closed
+bool ask_box(const std::string& title, const std::string& question); // yes or no; no is the default
+void show_in_folder(std::string_view path);                          // a file in the file manager
 std::string path_parent(std::string_view path);                      // without trailing separator; "" if none
 std::string temp_dir();                                              // with trailing separator
 // Per-user settings folder %APPDATA%/VoxForge/ (created; with trailing separator; the working

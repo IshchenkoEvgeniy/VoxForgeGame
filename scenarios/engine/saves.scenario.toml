@@ -1,0 +1,139 @@
+description = "The worlds of the player: a new one, its list, saving, opening, the backup, another title, deleting; a fresh world has no entities"
+
+[setup]
+game = "none"
+args = ["--content", "engine/tests/content/core"]
+commands = [
+    { cmd = "world.create_chunks", args = { box = [[0, 0, 0], [32, 32, 32]] } },
+    { cmd = "world.fill_box", args = { box = [[0, 0, 0], [32, 2, 32]], state = "core:granite" } },
+]
+
+[options]
+replay = false # it saves and opens
+
+[[step]]
+cmd = "saves.list"
+expect = { opened = "", saves = { count = 0 } }
+
+[[step]]
+cmd = "saves.new"
+args = { title = "" }
+expect_error = "1..200"
+
+[[step]]
+cmd = "entity.spawn"
+args = { components = { "core:transform" = { pos = [1, 3, 1] }, "core:persistent" = {} } }
+
+[[step]]
+run_ticks = 1900
+
+[[step]]
+cmd = "saves.new"
+args = { title = "Долина \"Тихая\"", kind = "walk", note = "easy" }
+expect = { id = "world_1" }
+
+[[step]]
+cmd = "world.save"
+
+[[step]]
+cmd = "saves.list"
+expect = { opened = "world_1", saves = [{ id = "world_1", title = "Долина \"Тихая\"", kind = "walk", note = "easy", minutes = 1, playable = true, backup = false }] }
+
+[[step]]
+cmd = "resource.get"
+args = { name = "core:saves" }
+expect = { value = { count = 1, opened = "world_1", error = "" } }
+
+# The one that is played stays.
+[[step]]
+cmd = "saves.delete"
+args = { id = "world_1" }
+expect_error = "being played"
+
+# A new world has nothing of the old one.
+[[step]]
+cmd = "world.create"
+args = { fresh = true }
+
+[[step]]
+cmd = "entity.stats"
+expect = { entities = 0 }
+
+[[step]]
+cmd = "saves.load"
+args = { id = "world_1" }
+
+[[step]]
+cmd = "world.get_voxels"
+args = { box = [[0, 1, 0], [1, 2, 1]] }
+
+[[step]]
+cmd = "world.fill_box"
+args = { box = [[0, 2, 0], [4, 3, 4]], state = "core:basalt" }
+
+[[step]]
+cmd = "world.save"
+
+[[step]]
+cmd = "world.create"
+args = { fresh = true }
+
+[[step]]
+cmd = "saves.list"
+expect = { saves = [{ id = "world_1", backup = true }] }
+
+# As it was before the basalt.
+[[step]]
+cmd = "saves.restore"
+args = { id = "world_1" }
+
+[[step]]
+cmd = "saves.load"
+args = { id = "world_1" }
+
+[[step]]
+cmd = "world.find_voxels"
+args = { box = [[0, 0, 0], [32, 32, 32]], state = "core:basalt" }
+expect = { count = 0 }
+
+[[step]]
+cmd = "saves.rename"
+args = { id = "world_1", title = "Another" }
+
+[[step]]
+cmd = "saves.list"
+args = { kind = "other" }
+expect = { saves = { count = 0 } }
+
+[[step]]
+cmd = "saves.list"
+args = { kind = "" }
+expect = { saves = [{ title = "Another", note = "easy" }] }
+
+# Ids do not lead out of the folder.
+[[step]]
+cmd = "saves.delete"
+args = { id = "../world_1" }
+expect_error = "no world"
+
+[[step]]
+cmd = "world.create"
+args = { fresh = true }
+
+[[step]]
+cmd = "saves.delete"
+args = { id = "world_1" }
+
+[[step]]
+cmd = "saves.list"
+expect = { saves = { count = 0 } }
+
+[[step]]
+cmd = "saves.load"
+args = { id = "world_1" }
+expect_error = "no world"
+
+[[step]]
+cmd = "resource.get"
+args = { name = "core:saves" }
+expect = { value = { count = 0, error = "no world 'world_1', see saves.list" } }

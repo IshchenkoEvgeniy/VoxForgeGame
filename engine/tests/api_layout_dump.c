@@ -384,6 +384,20 @@ int main(void) {
     F(VfWeather, left);
     F(VfWeather, changes);
 
+    S(VfSaves);
+    F(VfSaves, id);
+    F(VfSaves, title);
+    F(VfSaves, note);
+    F(VfSaves, saved);
+    F(VfSaves, picture);
+    F(VfSaves, minutes);
+    F(VfSaves, playable);
+    F(VfSaves, backup);
+    F(VfSaves, count);
+    F(VfSaves, opened);
+    F(VfSaves, error);
+    F(VfSaves, changes);
+
     S(VfWeatherAt);
     F(VfWeatherAt, amount);
     F(VfWeatherAt, falls);
@@ -415,6 +429,8 @@ int main(void) {
     S(VfTint);
     F(VfTint, rgb);
     F(VfTint, amount);
+    S(VfShake);
+    F(VfShake, amount);
     S(VfPointLight);
     F(VfPointLight, color);
     F(VfPointLight, radius);

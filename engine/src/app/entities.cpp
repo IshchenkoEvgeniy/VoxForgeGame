@@ -577,6 +577,11 @@ void register_entity_types(VfEngine& e) {
     add(describe(VF_COMPONENT_TINT, sizeof(VfTint), alignof(VfTint), 0, tint,
                  "A colour over the whole entity: the flash of a blow, frost. For the picture only."),
         &r.tint);
+    const std::vector<VfFieldDesc> shake = {
+        field("amount", VF_FIELD_F32, offsetof(VfShake, amount), "0: none, 1: as much as one can stand")};
+    add(describe(VF_COMPONENT_SHAKE, sizeof(VfShake), alignof(VfShake), 0, shake,
+                 "The camera that follows the entity trembles. For the picture only: the aim stays."),
+        &r.shake);
     const std::vector<VfFieldDesc> light = {
         field("color", VF_FIELD_VEC3, offsetof(VfPointLight, color), "0..1 each"),
         field("radius", VF_FIELD_F32, offsetof(VfPointLight, radius), "metres, up to 14; 0: off"),

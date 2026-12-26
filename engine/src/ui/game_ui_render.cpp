@@ -70,6 +70,10 @@ Rml::TextureHandle UiRenderer::LoadTexture(Rml::Vector2i& size, const Rml::Strin
     if (source.starts_with("model:")) {
         p.source = source; // made when it is drawn
         p.width = p.height = source.find(';') == source.npos ? kIconSide : kPortraitSide;
+    } else if (source.starts_with("save:")) { // likewise
+        p.source = source;
+        p.width = 480;
+        p.height = 270;
     } else {
         model::Image image;
         std::string error;

@@ -5,10 +5,12 @@
 #include "core/log.h"
 #include "core/profiler.h"
 #include "core/strings.h"
+#include "model/image.h"
 #include "platform/platform.h"
 
 #include <algorithm>
 #include <charconv>
+#include <cstring>
 #include <format>
 #include <toml++/toml.hpp>
 #include <yyjson.h>
@@ -49,9 +51,28 @@ void dress(const entity::EntityModel& m, std::string_view text, model::Model* co
     });
 }
 
+// "save:<id>@<when>": the picture of a world of the player.
+bool load_save_picture(VfEngine& e, std::string_view source, u32 width, u32 height, std::vector<u8>* rgba) {
+    model::Image image;
+    std::string error;
+    const std::string path =
+        std::format("{}/{}/picture.png", saves_dir(e), source.substr(0, source.find('@')));
+    if (source.find_first_of("/\\.") != source.npos || !model::load_image(path, &image, &error)) {
+        VF_WARN("ui", "{}", error);
+        return false;
+    }
+    image = model::resize_image(image, static_cast<i32>(width), static_cast<i32>(height));
+    rgba->resize(image.pixels.size() * 4);
+    std::memcpy(rgba->data(), image.pixels.data(), rgba->size());
+    return true;
+}
+
 // "model:<entity model>", and after a ';' what it wears.
 bool load_picture(void* user, std::string_view source, u32* width, u32* height, std::vector<u8>* rgba) {
     VfEngine& e = *static_cast<VfEngine*>(user);
+    if (constexpr std::string_view kSave = "save:"; source.starts_with(kSave)) {
+        return load_save_picture(e, source.substr(kSave.size()), *width, *height, rgba);
+    }
     constexpr std::string_view kModel = "model:";
     std::string_view name = source.starts_with(kModel) ? source.substr(kModel.size()) : std::string_view();
     const usize worn = name.find(';');
@@ -163,7 +184,8 @@ bool load_game_ui(VfEngine& e, std::string* error) {
         return false;
     }
     for (const ResourceEntry* r : e.resources.all()) {
-        if (!r->type.name.starts_with("core:") && !ui->bind(r->type, r->data, error)) {
+        if ((!r->type.name.starts_with("core:") || r->type.name == VF_RESOURCE_SAVES) &&
+            !ui->bind(r->type, r->data, error)) {
             return false;
         }
     }

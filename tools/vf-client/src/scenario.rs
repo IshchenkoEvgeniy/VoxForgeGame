@@ -170,6 +170,8 @@ fn run_inner(
     if doc["options"]["replay"].as_bool().unwrap_or(true) {
         report.replay = Some(replay_options(&opts, &log_dir.join("commands.jsonl"), &log_dir.join("replay")));
     }
+    // Worlds that the last run left (saves.*).
+    let _ = std::fs::remove_dir_all(log_dir.join("saves"));
     let mut client = Client::launch(&opts).map_err(|e| format!("launch: {e}"))?;
     if let Some(name) = setup["client"].as_str() {
         client.identify(name).map_err(|e| format!("setup.client: {e}"))?;

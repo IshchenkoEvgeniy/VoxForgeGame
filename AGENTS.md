@@ -70,6 +70,7 @@ ECS (фаза 2): `ecs.components`, `ecs.query`, `entity.inspect/spawn/set/remov
 Воксельный мир (фаза 4): паки типов — `vfhost --content <папка>` (можно несколько раз); `world.create_chunks` (без
 загруженных чанков правки невозможны), `world.fill_box/set_voxels`, `world.get_voxels/find_voxels/raycast/stats/voxel_types`,
 `view.ascii_slice`; сохранения мира (воксели, сущности с `core:persistent`, ресурсы, tick, seed; ADR-076) — `world.save/load/save_status`, проверка — поле `saved` в `world.hash`; область — `box: [[min],[max]]`, max не включается. Рельеф из паков (`worldgen/*.toml`): `world.terrains`, `world.create {terrain, seed}`, биомы и деревья — там же и в `structures/*.toml` (ADR-066), `world.biome {pos, find}`, `world.generate {box}`;
+миры игрока (ADR-101, глава 08): `saves.list/new/load/rename/delete/restore`, ресурс `core:saves` для меню, `world.create {fresh, keep}` — новая игра без следов старой;
 стриминг: `world.interest.set/remove` ({entity} — за сущностью, край мира в тумане), `world.stream_status`. Из Rust: `ctx.voxels()`, `ctx.voxels_mut()`,
 `app.channel`, `app.on_voxel_change`.
 Модели (фаза 3, E0): `model.new/list/close`, `model.palette.*`, `model.part.*`, правка
@@ -89,7 +90,7 @@ boolean, hollow, thicken, smooth, noise, twist, bend, taper, recolor: правк
 Модели из боксов с текстурами (E6b, ADR-052): `box.new/open/save/info/show` (`open` читает и `.bbmodel`, Java JSON),
 боксы `box.add/set/remove`, картинки `box.texture.add/remove/paint/pixels`, `box.undo/redo`.
 Сущности в мире (4b, ADR-056): компоненты движка `core:transform/velocity/model/anim/attach/persistent/awake` ставятся через
-`entity.spawn/set`; свои части и цвета при общей модели — `core:variant {show, slot, rgb}` (ADR-061): варианты задаёт `model.part.set {option}`, списки — `entity.models`; вспышка удара — `core:tint {rgb, amount}`; второй клип поверх первого — `core:anim_over {clip, bone, turn}` (ADR-098); `entity.models` (модели из `<пак>/entities/*.vfmodel.toml`, их кости и клипы), `entity.near {pos, radius, with}`,
+`entity.spawn/set`; свои части и цвета при общей модели — `core:variant {show, slot, rgb}` (ADR-061): варианты задаёт `model.part.set {option}`, списки — `entity.models`; вспышка удара — `core:tint {rgb, amount}`; тряска камеры — `core:shake {amount}`; второй клип поверх первого — `core:anim_over {clip, bone, turn}` (ADR-098); `entity.models` (модели из `<пак>/entities/*.vfmodel.toml`, их кости и клипы), `entity.near {pos, radius, with}`,
 `entity.find {number}`, `entity.stats` (сколько живёт и спит). События клипов — `core:clip_event`. Из Rust: `vf::Transform` и другие,
 `ctx.near`, `ctx.by_number`, `ctx.points` (где точка на кости: кончик клинка).
 Тела (ADR-057): `core:body` сталкивается с блоками (стены, ступени, заборы, двери, лестницы), `core:look` — взгляд; `core:mark {voxel, on, cracks}` — рамка и трещины на блоке (ADR-065); `physics.raycast`

@@ -20,7 +20,7 @@
 #include <stdint.h>
 
 #define VF_ABI_MAJOR 0u
-#define VF_ABI_MINOR 23u
+#define VF_ABI_MINOR 25u
 
 #if defined(_WIN32)
 #define VF_DLL_EXPORT __declspec(dllexport)
@@ -368,6 +368,25 @@ typedef struct VfWeather {
     float left;           /* seconds until the next one, with `on`            */
     uint32_t changes;
 } VfWeather;
+/* v0.25: the worlds of the player (docs/architecture/08, "Миры игрока"), for the screens of a menu. The
+ * engine fills it from the folder of the saves; commands: saves.*. Not part of the world, so not for its
+ * logic. */
+#define VF_RESOURCE_SAVES "core:saves"
+#define VF_SAVES_SHOWN    24u
+typedef struct VfSaves {
+    VfStringId id[VF_SAVES_SHOWN]; /* the last played first                          */
+    VfStringId title[VF_SAVES_SHOWN];
+    VfStringId note[VF_SAVES_SHOWN];    /* what the game wrote about it                   */
+    VfStringId saved[VF_SAVES_SHOWN];   /* local time, "2026-12-26 16:40"                 */
+    VfStringId picture[VF_SAVES_SHOWN]; /* for <img>; 0: none                             */
+    uint32_t minutes[VF_SAVES_SHOWN];   /* of play                                        */
+    uint32_t playable[VF_SAVES_SHOWN];  /* 0: the files are damaged                       */
+    uint32_t backup[VF_SAVES_SHOWN];    /* 1: saves.restore can bring it back             */
+    uint32_t count;                     /* rows in use                                    */
+    VfStringId opened;                  /* id of the world that is played; 0: none        */
+    VfStringId error;                   /* of the last saves.*, for the player; 0: none   */
+    uint32_t changes;
+} VfSaves;
 #define VF_FALLS_NONE 0u
 #define VF_FALLS_RAIN 1u
 #define VF_FALLS_SNOW 2u
@@ -693,6 +712,13 @@ typedef struct VfTint {
     uint32_t rgb; /* 0xRRGGBB                                                           */
     float amount; /* 0: none, 1: nothing of its own colours is left                     */
 } VfTint;
+
+/* v0.24: the camera that follows this entity (view.world {follow}) trembles: a blow, a blast nearby. For the
+ * picture only: core:look and what it aims at stay. The game writes it anew as it fades. */
+#define VF_COMPONENT_SHAKE "core:shake"
+typedef struct VfShake {
+    float amount; /* 0: none, 1: as much as one can stand                              */
+} VfShake;
 
 /* v0.23: a second clip over that of core:anim: a blow while the legs run on. Only the channels that the clip
  * has keys for are taken from it, the others stay as core:anim has them. An empty clip fades the layer out.

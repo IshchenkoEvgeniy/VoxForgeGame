@@ -127,6 +127,9 @@ bool check_voxel_value(const VoxelRuntime& v, world::ChannelId channel, u32 valu
 
 // Replaces the voxel world by an empty one that `terrain` (nullptr: nothing) fills on demand.
 void create_world(VfEngine& e, const worldgen::Terrain* terrain, u64 seed);
+// Before it, for a new game: the entities and the progress of the old one go, the ticks begin at 0. Resources
+// in `keep` stay.
+void clear_world(VfEngine& e, u64 seed, std::span<const std::string_view> keep);
 // Starts a save into `dir` (empty: where the world was saved or loaded last). Main thread, between
 // ticks. In the background only the snapshot happens now; poll_world_save picks up the result.
 // Otherwise returns when the save is complete.

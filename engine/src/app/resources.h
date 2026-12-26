@@ -22,6 +22,7 @@ struct ResourceEntry {
     // Fields set by content packs or by the player's files. They belong to the installed game, not to the
     // world: loading a save keeps them.
     std::unordered_set<std::string> configured;
+    std::vector<u8> initial;  // what the game registered it with: a fresh world begins with this
     bool from_player = false; // the player's files had something for it
 };
 
